@@ -1490,6 +1490,12 @@ impl BridgeCore {
                 }
                 let instance_size =
                     self.realize_ivars(class_addr, superclass_name.as_deref())?;
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: realized {name} super {:?} size {instance_size}",
+                        superclass_name
+                    );
+                }
                 if let Ok(data) = self.read_u64(class_addr + 32) {
                     self.record_ro_protocols(&name, data & !7);
                 }
@@ -1604,6 +1610,10 @@ impl BridgeCore {
         // size as realized.
         let ro_flags = (self.read_u64(ro)? & 0xffff_ffff) as u32;
         if ro_flags & 0x80 != 0 {
+            // Publish the actual superclass size as
+            // instanceStart: the Swift runtime lays out this
+            // class's fields from it for ObjC superclasses.
+            self.write_u32(ro + 4, superclass_size as u32);
             let compiled = self.read_u64(ro + 8)? & 0xffff_ffff;
             return Ok(compiled.max(superclass_size).max(8));
         }
@@ -1856,6 +1866,27 @@ impl BridgeCore {
     pub fn fix_swift_field_offsets(&mut self, meta: u64) {
         if meta == 0 {
             return;
+        }
+        // The Swift runtime sizes this class's fields from
+        // the ro instanceStart when the superclass is ObjC
+        // (the SDK superclass size baked at compile time, a
+        // placeholder for resilient superclasses). Publish
+        // the actual guest superclass size there before the
+        // runtime's layout pass reads it, so its field-offset
+        // vector and the field-offset globals it updates
+        // agree with the guest ivar layout.
+        if let Ok(superclass) = self.read_u64(meta + 8) {
+            if superclass != 0 {
+                if let Some((super_size, _)) = self.superclass_instance_layout(superclass) {
+                    if let Ok(data) = self.read_u64(meta + 32) {
+                        let ro = data & !7;
+                        let ro_flags = self.read_u32(ro).unwrap_or(0);
+                        if ro_flags & 0x80 != 0 {
+                            self.write_u32(ro + 4, super_size as u32);
+                        }
+                    }
+                }
+            }
         }
         if !self.pending_field_repairs.contains(&meta) {
             self.pending_field_repairs.push(meta);
