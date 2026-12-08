@@ -918,15 +918,16 @@ fn dispatch_call(
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
-    if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
-        && (call.class.contains("Window")
-            || call.class.contains("Hosting")
-            || call.class.contains("ViewController")
-            || call.selector.contains("Window")
-            || call.selector.contains("rootViewController")
-            || call.selector.contains("makeKey")
-            || call.selector.contains("loadView")
-            || call.selector.contains("viewDidLoad"))
+    if std::env::var_os("IOS_RUNTIME_TRACE_ALL").is_some()
+        || (std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+            && (call.class.contains("Window")
+                || call.class.contains("Hosting")
+                || call.class.contains("ViewController")
+                || call.selector.contains("Window")
+                || call.selector.contains("rootViewController")
+                || call.selector.contains("makeKey")
+                || call.selector.contains("loadView")
+                || call.selector.contains("viewDidLoad")))
     {
         eprintln!(
             "trace: dispatch {} {} addr={:#x} class_method={}",

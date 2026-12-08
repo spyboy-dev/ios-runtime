@@ -490,8 +490,9 @@ pub mod libsys_fn {
     pub const BRIDGE_ARRAY_FROM_OBJC_OPT: u32 = 1115;
     pub const BRIDGE_DICT_FROM_OBJC_OPT: u32 = 1116;
     pub const BRIDGE_STRING_FROM_OBJC_OPT: u32 = 1117;
+    pub const DEMANGLE_SYMBOLIC_NAME_REF: u32 = 1118;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1117;
+    pub const LAST: u32 = 1118;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1085,6 +1086,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___udivti3" => f::UDIVTI3,
         "___umodti3" => f::UMODTI3,
         "_swift_once" => f::SWIFT_ONCE,
+        // OpenSwiftUI imports the libswiftDemangle spelling;
+        // the guest libswiftCore only carries the __runtime
+        // spelling as a local symbol, so the import used to
+        // bulk-trap to an empty StringRef and every mangled
+        // name lookup failed.
+        "__ZN5swift8Demangle32makeSymbolicMangledNameStringRefEPKc"
+        | "__ZN5swift8Demangle9__runtime32makeSymbolicMangledNameStringRefEPKc" => {
+            f::DEMANGLE_SYMBOLIC_NAME_REF
+        }
         _ => return None,
     })
 }
@@ -7304,7 +7314,7 @@ fn call_libsys_fn_census(
         f::OS_LOG_IMPL => {
             let format = read_cstr_lossy(core, x[3]);
             if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-                eprintln!("trace: os_log lr={:#x} format={format}", gate.x[30]);
+                eprintln!("trace: os_log format={format}");
             }
             // Decode the argument buffer so %s/%@ payloads (e.g.
             // precondition failure messages) are visible: items
@@ -8482,6 +8492,11 @@ fn call_libsys_fn_census(
                     }
                 }
             }
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!(
+                    "trace: dynamicCastObjCClass object={object:#x} target={target:#x} result={result:#x}"
+                );
+            }
             ret(gate, result);
         }
         f::PTHREAD_MAIN_THREAD_NP => ret(gate, 1),
@@ -8498,6 +8513,38 @@ fn call_libsys_fn_census(
                 core.write_u64(x[0], u64::MAX);
             }
             ret(gate, 0);
+        }
+        f::DEMANGLE_SYMBOLIC_NAME_REF => {
+            // makeSymbolicMangledNameStringRef(const char *)
+            // -> StringRef {ptr, len} in x0/x1. The scan skips
+            // symbolic references embedded in the name: a byte
+            // below 0x18 carries a 4-byte relative offset, a
+            // byte in 0x18..=0x1f an 8-byte one; the name ends
+            // at the first NUL outside a reference. Mirrors
+            // libswiftCore's __runtime implementation.
+            let ptr = x[0];
+            if ptr == 0 {
+                gate.x[1] = 0;
+                ret(gate, 0);
+            } else {
+                let mut p = ptr;
+                loop {
+                    let byte = core.read_bytes(p, 1).map(|b| b[0]).unwrap_or(0);
+                    if byte == 0 {
+                        break;
+                    }
+                    let extra: u64 = if byte < 0x18 {
+                        4
+                    } else if byte & 0xf8 == 0x18 {
+                        8
+                    } else {
+                        0
+                    };
+                    p += extra + 1;
+                }
+                gate.x[1] = p - ptr;
+                ret(gate, ptr);
+            }
         }
         _ => ret(gate, 0),
     }

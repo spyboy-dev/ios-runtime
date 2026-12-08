@@ -235,8 +235,8 @@ fn swiftui_fixture_runs_on_guest_components() {
     let mut census: Vec<&android_bridge::audit::CensusEntry> =
         report.selector_census.iter().collect();
     census.sort_by(|a, b| b.count.cmp(&a.count));
-    eprintln!("selector census top-20:");
-    for entry in census.iter().take(20) {
+    eprintln!("selector census top-200:");
+    for entry in census.iter().take(200) {
         eprintln!(
             "  {} {} {} implemented={}",
             entry.count, entry.class, entry.selector, entry.implemented

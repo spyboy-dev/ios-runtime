@@ -2487,31 +2487,6 @@ impl BridgeCore {
         false
     }
 
-    /// objc_readClassPair: for dynamic pairs, report the
-    /// name and the superclass slot so the Swift runtime can
-    /// finish realization. Static classes return false.
-    pub fn read_class_pair(&mut self, addr: u64, out: u64) -> bool {
-        // The Swift runtime reads the pair info for classes
-        // it realizes from metadata, so any class struct
-        // with a readable ro name answers, not only dynamic
-        // pairs. The superclass slot is the class struct's
-        // superclass field, which the caller may patch.
-        let name = match self.class_name_of_addr(addr) {
-            Some(name) => name,
-            None => match self.name_from_class_struct(addr) {
-                Ok(name) if !name.is_empty() => name,
-                _ => return false,
-            },
-        };
-        let name_cstr = self.data_alloc(name.len() + 1, 1);
-        let mut nb = name.as_bytes().to_vec();
-        nb.push(0);
-        self.write_bytes(name_cstr, &nb).ok();
-        self.write_u64(out, name_cstr);
-        self.write_u64(out + 8, addr + 8);
-        true
-    }
-
     /// Parse `__objc_protolist` from a materialized image
     /// and register every protocol by name, with its adopted
     /// protocols. Returns the number registered.
@@ -3478,6 +3453,35 @@ impl DirectBridge {
         for (i, slot) in stack.iter_mut().enumerate() {
             *slot = self.core.read_u64(gate.sp + (i as u64) * 8).unwrap_or(0);
         }
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+            && selector == "class"
+            && class == "UIViewController"
+        {
+            // Guest backtrace: lr, then the x29 chain (saved
+            // x29 sits at gate+320 in the stub frame).
+            let mut frames = vec![gate.lr];
+            let base = gate as *const DirectGate as *const u8;
+            let mut fp = unsafe { std::ptr::read_unaligned(base.add(320) as *const u64) };
+            for _ in 0..14 {
+                if fp == 0 {
+                    break;
+                }
+                let ret = self.core.read_u64(fp + 8).unwrap_or(0);
+                if ret == 0 {
+                    break;
+                }
+                frames.push(ret);
+                fp = self.core.read_u64(fp).unwrap_or(0);
+            }
+            eprintln!(
+                "trace: UIViewController class backtrace: {}",
+                frames
+                    .iter()
+                    .map(|f| format!("{f:#x}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+        }
         let call = MsgCall {
             class: class.clone(),
             is_class_method,
@@ -4071,7 +4075,14 @@ impl DirectBridge {
                 gate.x[0] = self.core.ivar_types_addr(x0);
             }
             rf::READ_CLASS_PAIR => {
-                gate.x[0] = u64::from(self.core.read_class_pair(x0, x1));
+                // objc_readClassPair(cls, imageInfo): Swift
+                // hands over a class pair it built (generic
+                // specializations) for registration. x1 is a
+                // const image-info input, never an output.
+                // Realize the pair so dispatch can resolve it,
+                // and return the class.
+                let _ = self.core.realize_swift_class(x0);
+                gate.x[0] = x0;
             }
             rf::REALIZE_CLASS_FROM_SWIFT => {
                 // Register the Swift class pair (classes from
@@ -4082,6 +4093,12 @@ impl DirectBridge {
             }
             rf::ADD_LOAD_IMAGE_FUNC => {
                 let images = self.core.dyld_images.clone();
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: objc_addLoadImageFunc callback={x0:#x} images={}",
+                        images.len()
+                    );
+                }
                 if x0 != 0 {
                     self.core.load_image_funcs.push(x0);
                     for image in &images {
