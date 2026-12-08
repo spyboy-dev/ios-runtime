@@ -1547,8 +1547,13 @@ impl BridgeCore {
         class_addr: u64,
         superclass_name: Option<&str>,
     ) -> Result<u64, BridgeError> {
+        let data = self.read_u64(class_addr + 32)?;
+        let ro = data & !7;
+        // Root classes have no superclass: their emitted
+        // ivar offsets are already absolute, so the shift
+        // base is the compiled instanceStart, not 8.
         let superclass_size = match superclass_name {
-            None => 8,
+            None => (self.read_u64(ro)? >> 32) as u32 as u64,
             Some(super_name) => self
                 .classes
                 .get(super_name)
@@ -1556,8 +1561,6 @@ impl BridgeCore {
                 .filter(|size| *size >= 8)
                 .unwrap_or(8),
         };
-        let data = self.read_u64(class_addr + 32)?;
-        let ro = data & !7;
         // Swift classes (RO_IS_SWIFT, ro flags bit 7) carry
         // compile-time ivar offsets: their offset variables
         // are constants in read-only __TEXT,__const, and the
@@ -1729,7 +1732,12 @@ impl BridgeCore {
     /// our guest structs do not have).
     fn superclass_instance_layout(&self, superclass: u64) -> Option<(u64, u64)> {
         let data = self.read_u64(superclass + 32).ok()?;
-        if data & 2 != 0 {
+        // Swift superclasses (RO_IS_SWIFT in the ro flags)
+        // carry a real metadata header; their
+        // runtime-computed header size is the layout truth
+        // (ro sizes are compile-time assumptions).
+        let ro_flags = self.read_u32(data & !7).unwrap_or(0);
+        if ro_flags & 0x80 != 0 {
             let size = u64::from(self.read_u32(superclass + 0x30).ok()?);
             let align = u64::from(self.read_u16(superclass + 0x34).ok()?);
             if size > 0 {
@@ -1823,6 +1831,23 @@ impl BridgeCore {
         if superclass == 0 {
             return;
         }
+        // Only ObjC superclasses need repair: their guest
+        // instance size differs from the SDK size the
+        // runtime used (ro instanceStart, 0 when resilient).
+        // Swift superclasses (RO_IS_SWIFT in the ro flags)
+        // lay out correctly by construction, and
+        // non-resilient subclasses bake those offsets into
+        // compiled code.
+        let Ok(super_data) = self.read_u64(superclass + 32) else {
+            return;
+        };
+        let super_ro = super_data & !7;
+        let Ok(super_ro_flags) = self.read_u32(super_ro) else {
+            return;
+        };
+        if super_ro_flags & 0x80 != 0 {
+            return;
+        }
         let Some((super_size, super_align)) = self.superclass_instance_layout(superclass)
         else {
             if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
@@ -1833,20 +1858,20 @@ impl BridgeCore {
             return;
         };
         let vector = meta + u64::from(fovo) * 8;
-        let Ok(first) = self.read_u64(vector) else {
-            return;
-        };
-        // A correct vector never places a field at offset 0
-        // (the isa lives there); the runtime only produces
-        // that when it computed against a zero-size
-        // superclass. Anything else is its own layout.
-        if first != 0 {
-            return;
-        }
-        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-            eprintln!(
-                "trace: field offset repair candidate meta {meta:#x} super {superclass:#x} super_size {super_size} fields {num_fields}"
-            );
+        // The runtime computes the vector against the
+        // superclass size it can see: the superclass header
+        // when the superclass data carries bit 1, else the
+        // subclass ro instanceStart (the SDK superclass
+        // size, 0 for resilient superclasses). Guest ObjC
+        // superclasses have their own instance sizes, so
+        // recompute against the actual superclass size and
+        // rewrite only when the vector differs.
+        let mut existing: Vec<u64> = Vec::with_capacity(num_fields as usize);
+        for i in 0..u64::from(num_fields) {
+            let Ok(value) = self.read_u64(vector + i * 8) else {
+                return;
+            };
+            existing.push(value);
         }
         let Ok(field_rel) = self.read_i32(descriptor + 16) else {
             return;
@@ -1912,6 +1937,16 @@ impl BridgeCore {
             offsets.push(offset);
             offset += size;
             max_align = max_align.max(align_mask);
+        }
+        if offsets == existing {
+            return;
+        }
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            eprintln!(
+                "trace: field offset repair candidate meta {meta:#x} super {superclass:#x} super_size {super_size} fields {num_fields} first {} -> {}",
+                existing.first().copied().unwrap_or(0),
+                offsets.first().copied().unwrap_or(0)
+            );
         }
         for (i, value) in offsets.iter().enumerate() {
             self.write_u64(vector + i as u64 * 8, *value);
@@ -2861,7 +2896,8 @@ impl BridgeCore {
         let Ok(data) = self.read_u64(class_addr + 32) else {
             return 0;
         };
-        if data & 2 == 0 {
+        let ro_flags = self.read_u32(data & !7).unwrap_or(0);
+        if ro_flags & 0x80 == 0 {
             return 0;
         }
         self.read_u32(class_addr + 0x30)

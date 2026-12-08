@@ -15668,6 +15668,20 @@ fn resolve_import(
         }
         return Some(address);
     }
+    // Guest stub frameworks lack the reexport load commands
+    // their Apple counterparts carry (Foundation reexports
+    // libswiftFoundation, UIKit reexports libswiftUIKit,
+    // QuartzCore reexports libswiftQuartzCore), so two-level
+    // resolution misses symbols that exist in the image set.
+    // Fall back to a flat lookup before trapping.
+    if let GraphResolution::Defined { address, image, .. } = graph.resolve_flat(name) {
+        if system_names.contains(&image) {
+            system_bound.insert(name.to_string());
+        } else {
+            shipped_bound.insert(name.to_string());
+        }
+        return Some(address);
+    }
     if let Some(address) = resolve_hle_symbol(core, state, name) {
         return Some(address);
     }
@@ -15675,6 +15689,13 @@ fn resolve_import(
         return None;
     }
     None.or_else(|| {
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+            && !bulk_bound.iter().any(|n| n == name)
+        {
+            eprintln!(
+                "trace: bulk bind {name} ordinal {ordinal} from {self_name} weak {weak}"
+            );
+        }
         if !bulk_bound.iter().any(|n| n == name) {
             bulk_bound.push(name.to_string());
         }

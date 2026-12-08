@@ -173,8 +173,22 @@ fn merged_root() -> Option<PathBuf> {
     let root = std::env::temp_dir().join(format!("swift-guest-image-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).ok()?;
-    link_stub_tree(&stubs, &root);
+    // Components first: link_tree keeps the first writer, so
+    // real component frameworks (Combine, SwiftUI) shadow
+    // their survey stubs; the stub tree fills the rest. The
+    // repo guest-system tree carries the real guest dylibs
+    // (Combine, UIKit, QuartzCore, WebKit, AVFoundation)
+    // that the P3 stub image only surveys, so it links
+    // between components and stubs: a SwiftUI typeref's
+    // indirect symbolic reference to a Combine descriptor
+    // must land on the real descriptor, not a bulk trap.
     link_tree(&components, &root);
+    let guest_system = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/guest-dylib/guest-system");
+    if guest_system.is_dir() {
+        link_tree(&guest_system, &root);
+    }
+    link_stub_tree(&stubs, &root);
     Some(root)
 }
 
