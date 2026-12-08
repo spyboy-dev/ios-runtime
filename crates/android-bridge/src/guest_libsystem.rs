@@ -1552,6 +1552,22 @@ impl LibSysState {
     fn heap_alloc(&mut self, core: &BridgeCore, size: u64, align: u64) -> u64 {
         let size = size.max(16);
         let align = align.max(16).next_power_of_two();
+        // Zero the block before handing it out. Real malloc
+        // does not guarantee this, but guest code in the
+        // wild (OpenSwiftUI's Compute Subgraph constructor
+        // leaves its parents vector word to the allocator)
+        // relies on fresh-page zeroes; recycled dirty blocks
+        // turn that into wild pointers. Zeroing is always
+        // safe for correct programs.
+        let zero = |addr: u64| {
+            let zeros = [0u8; 4096];
+            let mut done = 0u64;
+            while done < size {
+                let chunk = (size - done).min(4096) as usize;
+                let _ = core.write_bytes(addr + done, &zeros[..chunk]);
+                done += chunk as u64;
+            }
+        };
         // First fit over free blocks.
         let mut best: Option<usize> = None;
         for (i, &(addr, block_size)) in self.heap_free.iter().enumerate() {
@@ -1580,6 +1596,7 @@ impl LibSysState {
                 let entry = self.heap_used.get_mut(&aligned).unwrap();
                 entry.2 += tail;
             }
+            zero(aligned);
             return aligned;
         }
         let offset = self.heap_next.div_ceil(align) * align;
@@ -1590,6 +1607,7 @@ impl LibSysState {
         self.heap_next = total.div_ceil(16) * 16;
         let addr = core.heap_base + offset;
         self.heap_used.insert(addr, (size, addr, size));
+        zero(addr);
         addr
     }
 
@@ -2742,7 +2760,105 @@ pub fn call_libsys_fn(
     use libsys_fn as f;
     let x = gate.x;
     if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-        eprintln!("trace: libsys {} x0={:#x} x1={:#x} x2={:#x}", index, x[0], x[1], x[2]);
+        eprintln!("trace: libsys {} x0={:#x} x1={:#x} x2={:#x} lr={:#x}", index, x[0], x[1], x[2], gate.lr);
+    }
+    if index == f::OS_UNFAIR_LOCK_LOCK {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LOCK_CALLS: AtomicU64 = AtomicU64::new(0);
+        let n = LOCK_CALLS.fetch_add(1, Ordering::Relaxed);
+        if n % 20000 == 0 && n > 0 {
+            eprintln!("lockwatch: {} locks, x0={:#x} lr={:#x}", n, x[0], gate.lr);
+        }
+        if n > 60000 {
+            eprintln!("lockwatch: aborting at {} locks, x0={:#x} lr={:#x}", n, x[0], gate.lr);
+            let base = gate as *const _ as *const u8;
+            let mut fp = unsafe { std::ptr::read_unaligned(base.add(320) as *const u64) };
+            let mut frames: Vec<u64> = Vec::new();
+            for depth in 0..24 {
+                if fp == 0 {
+                    break;
+                }
+                let ret = core.read_u64(fp + 8).unwrap_or(0);
+                eprintln!("lockwatch: frame {} fp={:#x} ret={:#x}", depth, fp, ret);
+                frames.push(fp);
+                fp = core.read_u64(fp).unwrap_or(0);
+            }
+            // Dump qwords below frame 2 (inside
+            // _swift_getGenericMetadata): the descriptor
+            // pointer lives in a callee-saved register slot.
+            // Resolve candidate descriptors to names.
+            if let Some(f2) = frames.get(2) {
+                for i in 0..40u64 {
+                    let addr = f2.wrapping_sub(320 - i * 8);
+                    let v = core.read_u64(addr).unwrap_or(0);
+                    if v == 0 {
+                        continue;
+                    }
+                    let mut name = String::new();
+                    if let Ok(rel) = core.read_u64(v + 8) {
+                        let rel32 = (rel & 0xffff_ffff) as u32 as i32 as i64;
+                        let name_addr = (v + 8).wrapping_add(rel32 as u64);
+                        if let Ok(bytes) = core.read_bytes(name_addr, 48) {
+                            let end = bytes.iter().position(|b| *b == 0).unwrap_or(0);
+                            if end > 0 && bytes[..end].iter().all(|b| (0x20..0x7f).contains(b)) {
+                                name = String::from_utf8_lossy(&bytes[..end]).into_owned();
+                            }
+                        }
+                    }
+                    eprintln!("lockwatch: stack[{i}] @{addr:#x} = {v:#x} {name}");
+                }
+            }
+            // Dump the UIHostingController specialization
+            // metadata (classpair addr from earlier logs).
+            for meta in [0x7c04fc8e8u64] {
+                let words: Vec<String> = (0..20)
+                    .map(|i| format!("{:#x}", core.read_u64(meta + i * 8).unwrap_or(0)))
+                    .collect();
+                eprintln!("lockwatch: meta {meta:#x} [{}]", words.join(", "));
+                let data = core.read_u64(meta + 32).unwrap_or(0);
+                let ro = data & !7;
+                let ro_flags = core.read_u64(ro).unwrap_or(0) as u32;
+                eprintln!("lockwatch: meta ro {ro:#x} flags {ro_flags:#x}");
+            }
+            // Identify the image owning gate.lr: scan down to the
+            // Mach-O header (magic at image base = slide cursor).
+            let mut base = gate.lr & !0x3fff;
+            for _ in 0..20000 {
+                let magic = core.read_u64(base).unwrap_or(0) as u32;
+                if magic == 0xfeedfacf {
+                    break;
+                }
+                if base == 0 {
+                    break;
+                }
+                base -= 0x4000;
+            }
+            eprintln!("lockwatch: lr image base={:#x} offset={:#x}", base, gate.lr - base);
+            if let Ok(hdr) = core.read_bytes(base, 4096) {
+                let ncmds = u32::from_le_bytes(hdr[16..20].try_into().unwrap_or([0; 4])) as usize;
+                let mut off = 32usize;
+                for _ in 0..ncmds.min(64) {
+                    if off + 8 > hdr.len() {
+                        break;
+                    }
+                    let cmd = u32::from_le_bytes(hdr[off..off + 4].try_into().unwrap_or([0; 4]));
+                    let size = u32::from_le_bytes(hdr[off + 4..off + 8].try_into().unwrap_or([0; 4])) as usize;
+                    if size < 8 {
+                        break;
+                    }
+                    if cmd == 0xd && off + 24 <= hdr.len() {
+                        let name_off = u32::from_le_bytes(hdr[off + 8..off + 12].try_into().unwrap_or([0; 4])) as usize;
+                        let start = off + name_off;
+                        if start < hdr.len() {
+                            let end = hdr[start..].iter().position(|b| *b == 0).map(|p| start + p).unwrap_or(hdr.len());
+                            eprintln!("lockwatch: lr image {}", String::from_utf8_lossy(&hdr[start..end]));
+                        }
+                    }
+                    off += size;
+                }
+            }
+            return Err(BridgeError::Dispatch("unfair lock loop".into()));
+        }
     }
     if (f::MATH_BASE..f::MATH_BASE + 160).contains(&index) {
         return eval_math(core, index - f::MATH_BASE, gate);

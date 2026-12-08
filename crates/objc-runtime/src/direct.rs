@@ -5019,9 +5019,12 @@ impl DirectBridge {
                     std::ptr::read_unaligned(gate_ptr.add(slot_offset) as *const u64)
                 };
                 self.release_and_teardown(saved);
-                unsafe {
-                    std::ptr::write_unaligned(gate_ptr.add(slot_offset) as *mut u64, 0);
-                }
+                // The register itself is callee-saved and
+                // keeps its value: callers release through
+                // xN and still use the pointer afterwards
+                // (UIHostingView init returns x21 after
+                // objc_release_x21). Zeroing the saved slot
+                // turned that return into nil.
                 gate.x[0] = 0;
             }
             other => {
