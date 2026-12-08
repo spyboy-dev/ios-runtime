@@ -2097,7 +2097,14 @@ fn scene_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[Di
         }
         "role" => DispatchValue::Text("UIWindowSceneSessionRoleApplication".to_string()),
         "persistentIdentifier" => DispatchValue::Text(format!("scene-{handle}")),
-        "configuration" => DispatchValue::Object(0),
+        "configuration" => DispatchValue::Object(
+            rt.wave2
+                .scenes
+                .values()
+                .find(|s| s.session == handle)
+                .map(|s| s.configuration)
+                .unwrap_or(0),
+        ),
         "userInfo" => DispatchValue::Object(0),
         "setUserInfo:" => DispatchValue::Void,
         "stateRestorationActivity" => DispatchValue::Object(0),
@@ -2105,6 +2112,123 @@ fn scene_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[Di
         _ => return None,
     };
     Some(Ok(result))
+}
+
+fn scene_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    let result = match selector {
+        "initWithName:sessionRole:" => {
+            rt.wave2.scene_configurations.insert(
+                handle,
+                SceneConfigurationState {
+                    name: text_arg(args, 0),
+                    role: text_arg(args, 1),
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "init" => {
+            rt.wave2
+                .scene_configurations
+                .entry(handle)
+                .or_default();
+            DispatchValue::Object(handle)
+        }
+        "name" => {
+            let name = rt
+                .wave2
+                .scene_configurations
+                .get(&handle)
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
+            if name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(name)
+            }
+        }
+        "role" => {
+            let role = rt
+                .wave2
+                .scene_configurations
+                .get(&handle)
+                .map(|c| c.role.clone())
+                .unwrap_or_default();
+            if role.is_empty() {
+                DispatchValue::Text("UIWindowSceneSessionRoleApplication".to_string())
+            } else {
+                DispatchValue::Text(role)
+            }
+        }
+        "delegateClass" => {
+            let class = rt
+                .wave2
+                .scene_configurations
+                .get(&handle)
+                .map(|c| c.delegate_class.clone())
+                .unwrap_or_default();
+            if class.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Class(class)
+            }
+        }
+        "setDelegateClass:" => {
+            if let Some(config) = rt.wave2.scene_configurations.get_mut(&handle) {
+                config.delegate_class = text_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        "storyboard" => DispatchValue::Object(0),
+        "setStoryboard:" => {
+            if let Some(config) = rt.wave2.scene_configurations.get_mut(&handle) {
+                config.storyboard = text_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn connection_options_dispatch(rt: &mut UIKitRuntime, _handle: u64, selector: &str, _args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    let result = match selector {
+        "URLContexts" | "userActivities" => DispatchValue::Objects(Vec::new()),
+        "shortcutItem" | "sourceApplication" | "notificationResponse" | "handoffUserActivityType" => {
+            DispatchValue::Object(0)
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+/// Create the default scene + session + connection options
+/// for a scene-based launch. Returns (scene, session,
+/// options) host handles.
+pub fn make_scene_connection(rt: &mut UIKitRuntime) -> (u64, u64, u64) {
+    let scene = default_scene(rt);
+    let session = rt.wave2.scenes.get(&scene).map(|s| s.session).unwrap_or(0);
+    let options = rt.alloc_aux("UISceneConnectionOptions");
+    rt.wave2.connection_options.insert(options);
+    (scene, session, options)
+}
+
+/// The scene delegate class name a configuration carries.
+pub fn scene_configuration_delegate_class(rt: &UIKitRuntime, handle: u64) -> Option<String> {
+    rt.wave2
+        .scene_configurations
+        .get(&handle)
+        .map(|c| c.delegate_class.clone())
+        .filter(|c| !c.is_empty())
+}
+
+/// Link a scene to its configuration and delegate.
+pub fn scene_link(rt: &mut UIKitRuntime, scene: u64, configuration: u64, delegate_guest: u64) {
+    if let Some(state) = rt.wave2.scenes.get_mut(&scene) {
+        state.configuration = configuration;
+        state.delegate = ObjRef::guest(delegate_guest);
+        state.activation_state = 0;
+    }
 }
 
 fn space_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
@@ -5463,6 +5587,18 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
         }
     }
     let result = match (class_name, selector) {
+        ("UISceneConfiguration", "configurationWithName:sessionRole:") => {
+            let handle = rt.alloc_aux("UISceneConfiguration");
+            rt.wave2.scene_configurations.insert(
+                handle,
+                SceneConfigurationState {
+                    name: text_arg(args, 0),
+                    role: text_arg(args, 1),
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
         ("UIApplication", "sharedApplication") => DispatchValue::Object(APP_HANDLE),
         ("UIDevice", "currentDevice") => DispatchValue::Object(DEVICE_HANDLE),
         ("UIScreen", "mainScreen") => DispatchValue::Object(MAIN_SCREEN_HANDLE),
@@ -6280,8 +6416,24 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, _class_name: &str, selector: &str, 
     if rt.wave2.menu_elements.contains_key(&object) {
         return menu_dispatch(rt, object, selector, args);
     }
-    if rt.wave2.scenes.contains_key(&object) {
+    if rt.wave2.scenes.contains_key(&object)
+        || rt.wave2.scenes.values().any(|s| s.session == object)
+        || rt
+            .wave2
+            .aux_class
+            .get(&object)
+            .map(|c| c == "UISceneSession")
+            .unwrap_or(false)
+    {
         return scene_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_configurations.contains_key(&object)
+        || rt.wave2.aux_class.get(&object).map(|c| c == "UISceneConfiguration").unwrap_or(false)
+    {
+        return scene_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.connection_options.contains(&object) {
+        return connection_options_dispatch(rt, object, selector, args);
     }
     if rt.wave2.coordinate_spaces.contains_key(&object) {
         return space_dispatch(rt, object, selector, args);
@@ -6793,6 +6945,24 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("stateRestorationActivity", "@@:"),
             ("setStateRestorationActivity:", "v@:@"),
             ("scene", "@@:"),
+        ],
+        "UISceneConfiguration" => vec![
+            ("configurationWithName:sessionRole:", "@@:@ @"),
+            ("initWithName:sessionRole:", "@@:@ @"),
+            ("name", "@@:"),
+            ("role", "@@:"),
+            ("delegateClass", "#@:"),
+            ("setDelegateClass:", "v@:#"),
+            ("storyboard", "@@:"),
+            ("setStoryboard:", "v@:@"),
+        ],
+        "UISceneConnectionOptions" => vec![
+            ("URLContexts", "@@:"),
+            ("userActivities", "@@:"),
+            ("shortcutItem", "@@:"),
+            ("sourceApplication", "@@:"),
+            ("notificationResponse", "@@:"),
+            ("handoffUserActivityType", "@@:"),
         ],
         "NSLayoutConstraint" => vec![
             ("constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:", "@@:@ q q @ q d d"),

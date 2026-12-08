@@ -152,6 +152,7 @@ pub struct HleState {
     pub(crate) foundation: FoundationRuntime,
     app: UIApplication,
     app_delegate_addr: u64,
+    scene_delegate_addr: u64,
     pub(crate) app_window_addr: u64,
     pub(crate) root_controller_addr: u64,
     /// Guest UIWindow address and its mirror window handle
@@ -325,6 +326,7 @@ impl HleState {
             foundation: FoundationRuntime::new(),
             app: UIApplication::new(),
             app_delegate_addr: 0,
+            scene_delegate_addr: 0,
             app_window_addr: 0,
             root_controller_addr: 0,
             guest_window_addr: 0,
@@ -838,6 +840,9 @@ const BASICS: &[&str] = &[
     "performSelector:withObject:withObject:",
     "isProxy",
     "zone",
+    "self",
+    "copyWithZone:",
+    "mutableCopyWithZone:",
 ];
 
 /// Extra selectors the dispatcher implements for Foundation
@@ -913,6 +918,21 @@ fn dispatch_call(
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+        && (call.class.contains("Window")
+            || call.class.contains("Hosting")
+            || call.class.contains("ViewController")
+            || call.selector.contains("Window")
+            || call.selector.contains("rootViewController")
+            || call.selector.contains("makeKey")
+            || call.selector.contains("loadView")
+            || call.selector.contains("viewDidLoad"))
+    {
+        eprintln!(
+            "trace: dispatch {} {} addr={:#x} class_method={}",
+            call.class, call.selector, call.object_addr, call.is_class_method
+        );
+    }
     // alloc and new allocate the receiver class; they are not
     // chain-dispatched. A guest alloc/new IMP still wins.
     if call.is_class_method && (call.selector == "alloc" || call.selector == "new") {
@@ -1579,6 +1599,8 @@ fn basics(
             "autorelease" => Ok(MsgSendResult::Value(core.autorelease(call.object_addr))),
             "retainCount" => Ok(MsgSendResult::Value(core.refcount(call.object_addr) as u64)),
             "copy" | "mutableCopy" => copy_object(state, core, call, selector == "mutableCopy"),
+            "copyWithZone:" => copy_object(state, core, call, false),
+            "mutableCopyWithZone:" => copy_object(state, core, call, true),
             "description" => {
                 if call.class == "NSString" || call.class == "NSMutableString" {
                     return Ok(self_result(call));
@@ -1630,6 +1652,12 @@ fn basics(
                     }
                     class = core.superclass_name(&name).map(|s| s.to_string());
                 }
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: isKindOfClass {} is {} -> {}",
+                        call.class, target, found
+                    );
+                }
                 Ok(MsgSendResult::Value(u64::from(found)))
             }
             "isMemberOfClass:" => {
@@ -1637,6 +1665,7 @@ fn basics(
                 Ok(MsgSendResult::Value(u64::from(target == call.class)))
             }
             "conformsToProtocol:" => Ok(MsgSendResult::Value(0)),
+            "self" => Ok(MsgSendResult::Value(call.object_addr)),
             "isProxy" => Ok(MsgSendResult::Value(0)),
             "zone" => Ok(MsgSendResult::Value(0)),
             "performSelector:" | "performSelector:withObject:"
@@ -1823,6 +1852,10 @@ fn try_class(
         && !cell.borrow().is_uikit_class(class)
     {
         return foundation_dispatch(cell, core, class, call);
+    }
+    if class == "UIApplication" || guest_class_inherits(core, class, "UIApplication") {
+        let mut state = cell.borrow_mut();
+        return application_dispatch(&mut state, core, call);
     }
     if cell.borrow().is_uikit_class(class) {
         let result = {
@@ -3174,6 +3207,14 @@ fn uikit_value_result(
             let id = state.foundation.nsstring(&t);
             state.object_result(core, id)
         }
+        DispatchValue::Class(name) => {
+            let addr = if let Some(guest) = core.guest_class(&name) {
+                guest.class_addr
+            } else {
+                core.register_hle_class_chain(&name, &|c| state.superclass_of(c))
+            };
+            MsgSendResult::Value(addr)
+        }
     }
 }
 
@@ -3959,6 +4000,8 @@ fn basics_types(selector: &str) -> Option<&'static str> {
         "performSelector:withObject:" => "@@::@",
         "performSelector:withObject:withObject:" => "@@::@@",
         "isProxy" => "c@:",
+        "self" => "@@:",
+        "copyWithZone:" | "mutableCopyWithZone:" => "@@:^{_NSZone=}",
         "zone" => "^{_NSZone=}@:",
         _ => return None,
     })
@@ -4489,6 +4532,39 @@ fn foundation_interception(
     if selector == "predicateWithFormat:arguments:" {
         let mut cursor = ValueCursor::va_list(core, ints[1]);
         return Some(finish_predicate_format(state, core, call, &mut cursor));
+    }
+
+    // Fast string contents: Swift String bridging reads the
+    // NSString's internal buffers through these. Return a
+    // guest buffer holding the bytes (ASCII C string for
+    // _fastCStringContents:, UTF-16 for
+    // _fastCharacterContents:), or nil when the fast path
+    // does not apply.
+    if matches!(selector, "_fastCStringContents:" | "_fastCharacterContents:")
+        && matches!(class, "NSString" | "NSMutableString")
+        && !call.is_class_method
+    {
+        let text = state.nsstring_value_of(core, call.object_addr);
+        return Some(Ok(match text {
+            Some(text) if selector == "_fastCStringContents:" => {
+                if text.is_ascii() {
+                    let mut bytes = text.into_bytes();
+                    bytes.push(0);
+                    MsgSendResult::Value(core.data_slot(&bytes))
+                } else {
+                    MsgSendResult::Value(0)
+                }
+            }
+            Some(text) => {
+                let mut bytes = Vec::with_capacity(text.len() * 2 + 2);
+                for unit in text.encode_utf16() {
+                    bytes.extend_from_slice(&unit.to_le_bytes());
+                }
+                bytes.extend_from_slice(&[0, 0]);
+                MsgSendResult::Value(core.data_slot(&bytes))
+            }
+            None => MsgSendResult::Value(0),
+        }));
     }
 
     // String constructors that read guest memory.
@@ -10006,6 +10082,13 @@ fn application_dispatch(
             let id = state.foundation.nsarray(&[]);
             Ok(state.object_result(core, id))
         }
+        "connectedScenes" => {
+            let scene_h = uikit::wave2::misc::default_scene(&mut state.uikit);
+            let scene_addr = core.object_addr_for("UIWindowScene", scene_h);
+            let scene_id = state.foundation.external(scene_addr, "UIWindowScene");
+            let id = state.foundation.nsset(&[scene_id]);
+            Ok(state.object_result(core, id))
+        }
         "applicationState" => Ok(MsgSendResult::Value(match state.app.state {
             ApplicationState::Active => 0,
             ApplicationState::Inactive => 1,
@@ -10670,8 +10753,19 @@ fn call_delegate_method(
     selector: &str,
     int_args: &[u64],
 ) -> Result<(), BridgeError> {
+    call_delegate_method_ret(core, class, delegate, selector, int_args)?;
+    Ok(())
+}
+
+fn call_delegate_method_ret(
+    core: &mut BridgeCore,
+    class: &str,
+    delegate: u64,
+    selector: &str,
+    int_args: &[u64],
+) -> Result<Option<u64>, BridgeError> {
     let Some(method) = core.guest_imp(class, selector, false) else {
-        return Ok(());
+        return Ok(None);
     };
     let imp = method.imp;
     let sel = core.intern_selector(selector);
@@ -10682,7 +10776,121 @@ fn call_delegate_method(
         floats: [0; 8],
         stack: [0; 8],
     };
-    core.call_guest_method(imp, delegate, sel, &args, 0)?;
+    let ret = core.call_guest_method(imp, delegate, sel, &args, 0)?;
+    Ok(Some(ret.x0))
+}
+
+/// Scene-based launch: ask the app delegate for a scene
+/// configuration, instantiate its scene delegate, and
+/// connect the default window scene (willConnect, then
+/// foreground/active). SwiftUI's AppDelegate only builds
+/// its window through this path.
+fn connect_scene(
+    cell: &Rc<RefCell<HleState>>,
+    core: &mut BridgeCore,
+    delegate_class: &str,
+    delegate: u64,
+    app_addr: u64,
+) -> Result<(), BridgeError> {
+    if core
+        .guest_imp(
+            delegate_class,
+            "application:configurationForConnectingSceneSession:options:",
+            false,
+        )
+        .is_none()
+    {
+        return Ok(());
+    }
+    let (scene_h, session_h, options_h) = {
+        let mut state = cell.borrow_mut();
+        uikit::wave2::misc::make_scene_connection(&mut state.uikit)
+    };
+    let scene_addr = core.object_addr_for("UIWindowScene", scene_h);
+    let session_addr = core.object_addr_for("UISceneSession", session_h);
+    let options_addr = core.object_addr_for("UISceneConnectionOptions", options_h);
+    let Some(config_addr) = call_delegate_method_ret(
+        core,
+        delegate_class,
+        delegate,
+        "application:configurationForConnectingSceneSession:options:",
+        &[app_addr, session_addr, options_addr],
+    )?
+    else {
+        return Ok(());
+    };
+    if config_addr == 0 {
+        return Ok(());
+    }
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: scene config addr={config_addr:#x}");
+    }
+    let Some((_, config_h)) = core.lookup_object(config_addr) else {
+        return Ok(());
+    };
+    let delegate_class_found = {
+        let state = cell.borrow();
+        uikit::wave2::misc::scene_configuration_delegate_class(&state.uikit, config_h)
+    };
+    let Some(scene_delegate_class) = delegate_class_found else {
+        return Ok(());
+    };
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: scene delegate class {scene_delegate_class}");
+    }
+    if !core.is_guest_class(&scene_delegate_class) {
+        return Ok(());
+    }
+    let scene_delegate = core.alloc_guest_object(&scene_delegate_class)?;
+    let scene_delegate = if let Some(method) = core.guest_imp(&scene_delegate_class, "init", false) {
+        let imp = method.imp;
+        let sel = core.intern_selector("init");
+        let args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let ret = core.call_guest_method(imp, scene_delegate, sel, &args, 0)?;
+        if ret.x0 != 0 {
+            ret.x0
+        } else {
+            scene_delegate
+        }
+    } else {
+        scene_delegate
+    };
+    {
+        let mut state = cell.borrow_mut();
+        state.scene_delegate_addr = scene_delegate;
+        uikit::wave2::misc::scene_link(&mut state.uikit, scene_h, config_h, scene_delegate);
+    }
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: scene willConnect delegate={scene_delegate:#x}");
+    }
+    call_delegate_method(
+        core,
+        &scene_delegate_class,
+        scene_delegate,
+        "scene:willConnectToSession:options:",
+        &[scene_addr, session_addr, options_addr],
+    )?;
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: scene willConnect done");
+    }
+    call_delegate_method(
+        core,
+        &scene_delegate_class,
+        scene_delegate,
+        "sceneWillEnterForeground:",
+        &[scene_addr],
+    )?;
+    call_delegate_method(
+        core,
+        &scene_delegate_class,
+        scene_delegate,
+        "sceneDidBecomeActive:",
+        &[scene_addr],
+    )?;
     Ok(())
 }
 
@@ -10788,6 +10996,7 @@ fn ui_application_main(
                 "application:didFinishLaunchingWithOptions:",
                 &[app_addr, options],
             )?;
+            connect_scene(cell, core, name, delegate, app_addr)?;
             cell.borrow_mut().app.launch();
             call_delegate_method(
                 core,
@@ -15317,6 +15526,7 @@ fn graph_resolve(
     self_name: &str,
     name: &str,
     ordinal: i64,
+    stub_images: &HashSet<String>,
 ) -> Option<(u64, String)> {
     let resolution = if ordinal > 0 {
         let dep = deps.get((ordinal - 1) as usize)?;
@@ -15341,10 +15551,50 @@ fn graph_resolve(
         return None;
     };
     match resolution {
-        GraphResolution::Defined { image, address, .. } => Some((address, image)),
+        GraphResolution::Defined { image, address, .. } => {
+            // A survey stub dylib exports recording traps for
+            // symbols a real guest component also defines
+            // (Foundation.framework stubs vs libswiftFoundation's
+            // bridging surface). Real guest code wins: fall back
+            // to flat lookup and prefer a non-stub definition.
+            if stub_images.contains(&image) {
+                if let GraphResolution::Defined {
+                    image: flat_image,
+                    address: flat_address,
+                    ..
+                } = graph.resolve_flat(name)
+                {
+                    if !stub_images.contains(&flat_image) {
+                        return Some((flat_address, flat_image));
+                    }
+                }
+            }
+            Some((address, image))
+        }
         GraphResolution::StubAndResolver { image, stub, .. } => Some((stub, image)),
         GraphResolution::Unresolved { .. } => None,
     }
+}
+
+/// NSString-valued data constants with a known string value.
+/// Guest code compares these by value (scene session roles
+/// gate window creation), so a zeroed stub slot is not a
+/// usable stand-in.
+fn string_constant_text(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "_UIWindowSceneSessionRoleApplication" => "UIWindowSceneSessionRoleApplication",
+        "_UIWindowSceneSessionRoleExternalDisplay" => {
+            "UIWindowSceneSessionRoleExternalDisplay"
+        }
+        "_UIWindowSceneSessionRoleCarTemplate" => "UIWindowSceneSessionRoleCarTemplate",
+        "_UIWindowSceneSessionRoleVolumetricApplication" => {
+            "UIWindowSceneSessionRoleVolumetricApplication"
+        }
+        "_UIWindowSceneSessionRoleImmersiveSpaceApplication" => {
+            "UIWindowSceneSessionRoleImmersiveSpaceApplication"
+        }
+        _ => return None,
+    })
 }
 
 /// Resolve one import: shipped-image definitions first
@@ -15365,11 +15615,47 @@ fn resolve_import(
     shipped_bound: &mut HashSet<String>,
     system_bound: &mut HashSet<String>,
     system_names: &HashSet<String>,
+    stub_images: &HashSet<String>,
     name: &str,
     ordinal: i64,
     weak: bool,
 ) -> Option<u64> {
-    if let Some((address, image)) = graph_resolve(graph, deps, self_name, name, ordinal) {
+    // Implemented CF/libobjc runtime symbols win over survey
+    // stub exports: the stub dylibs export these names as
+    // recording traps, which would shadow the real HLE
+    // implementations (CFRuntime, objc_retain_xN, pools).
+    let hle_priority = (name.starts_with("_CF")
+        || name.starts_with("__CF")
+        || name.starts_with("_objc_")
+        || name.starts_with("__objc")
+        || name.starts_with("_dyld_")
+        || name.starts_with("__dyld_")
+        || name == "_pthread_main_thread_np"
+        || name.starts_with("_swift_dynamicCastObjCClass")
+        || name.starts_with("_kdebug")
+        || name.contains("BridgeFromObjectiveC")
+        || name.contains("bridgeFromObjectiveC"))
+        && crate::guest_libsystem::libsys_fn_for_symbol(name).is_some();
+    if hle_priority {
+        if let Some(address) = resolve_hle_symbol(core, state, name) {
+            return Some(address);
+        }
+    }
+    // NSString-valued data constants the guest compares by
+    // value (scene session roles): the survey stub exports
+    // them as zeroed slots, which reads as nil and fails
+    // every comparison. Bind them to a real NSString object.
+    if let Some(text) = string_constant_text(name) {
+        let slot = core.bulk_data_addr(name);
+        if core.read_u64(slot).unwrap_or(0) == 0 {
+            let id = state.foundation.nsstring(text);
+            let result = state.object_result(core, id);
+            let addr = result_addr(core, &result);
+            let _ = core.write_u64(slot, addr);
+        }
+        return Some(slot);
+    }
+    if let Some((address, image)) = graph_resolve(graph, deps, self_name, name, ordinal, stub_images) {
         if system_names.contains(&image) {
             system_bound.insert(name.to_string());
         } else {
@@ -15417,6 +15703,7 @@ fn apply_image_fixups(
     shipped_cell: &RefCell<&mut HashSet<String>>,
     system_cell: &RefCell<&mut HashSet<String>>,
     system_names: &HashSet<String>,
+    stub_images: &HashSet<String>,
 ) -> Result<(Vec<u8>, usize, Vec<String>), BridgeError> {
     let resolver = |name: &str, ordinal: i64, weak: bool| -> Option<u64> {
         let mut core = core_cell.borrow_mut();
@@ -15434,6 +15721,7 @@ fn apply_image_fixups(
             &mut shipped,
             &mut system,
             system_names,
+            stub_images,
             name,
             ordinal,
             weak,
@@ -17911,6 +18199,7 @@ pub fn launch_real_ipa_session_with_system(
                 &shipped_cell,
                 &system_cell,
                 &system_names,
+                &stub_images,
             )?
         };
         let mut loader = MachOLoader::with_slide(shipped.slide)
@@ -17969,6 +18258,7 @@ pub fn launch_real_ipa_session_with_system(
                 &shipped_cell,
                 &system_cell,
                 &system_names,
+                &stub_images,
             )?
         };
         let mut loader = MachOLoader::with_slide(slide)
@@ -18256,7 +18546,14 @@ pub fn launch_real_ipa_session_with_system(
         &mut initializers,
     );
 
-    let stack = RealMapping::new_stack(4 * 1024 * 1024)?;
+    // Guest stack below 2^36 like the bridge arenas: guest
+    // runtime code masks pointers taken from stack slots.
+    let stack = RealMapping::new_fixed(
+        &vec![0u8; 4 * 1024 * 1024],
+        0xF0A00_0000,
+        guest_memory::PROT_READ | guest_memory::PROT_WRITE,
+    )
+    .or_else(|_| RealMapping::new_stack(4 * 1024 * 1024))?;
     let stack_base = stack.as_ptr() as u64;
     let stack_top = stack_base + stack.len() as u64;
     bridge

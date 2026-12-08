@@ -296,6 +296,10 @@ pub struct Wave2State {
     pub responder_objects: HashMap<u64, ResponderState>,
     /// UIScene / UIWindowScene objects.
     pub scenes: HashMap<u64, SceneState>,
+    /// UISceneConfiguration objects.
+    pub scene_configurations: HashMap<u64, SceneConfigurationState>,
+    /// UISceneConnectionOptions handles.
+    pub connection_options: std::collections::HashSet<u64>,
     /// UIAppearance proxies.
     pub appearance_proxies: HashMap<u64, AppearanceProxy>,
     /// Recorded appearance setters per class name.
@@ -315,6 +319,15 @@ pub struct ResponderState {
     pub a11y: AccessibilityProps,
 }
 
+/// UISceneConfiguration state.
+#[derive(Debug, Clone, Default)]
+pub struct SceneConfigurationState {
+    pub name: String,
+    pub role: String,
+    pub delegate_class: String,
+    pub storyboard: String,
+}
+
 /// UIScene / UIWindowScene state.
 #[derive(Debug, Clone, Default)]
 pub struct SceneState {
@@ -322,6 +335,7 @@ pub struct SceneState {
     pub windows: Vec<u64>,
     pub delegate: ObjRef,
     pub session: u64,
+    pub configuration: u64,
     pub title: String,
     pub subtitle: String,
     pub interface_orientation: i64,

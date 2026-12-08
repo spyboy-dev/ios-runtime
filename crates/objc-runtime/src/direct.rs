@@ -333,6 +333,25 @@ pub struct DirectGate {
     pub lr: u64,        // 232: return address (host may redirect)
 }
 
+/// Read a caller register saved by the direct stub frame
+/// (x0-x8 in the gate, x9-x15 and x19-x28 in the saved
+/// area past the gate). Used by objc_retain_xN /
+/// objc_release_xN handlers, whose object lives in a
+/// callee-saved register. x16-x18 are not preserved by
+/// the stub and read as 0.
+pub fn saved_reg(gate: &DirectGate, n: u32) -> u64 {
+    if n <= 8 {
+        return gate.x[n as usize];
+    }
+    let offset = match n {
+        9..=15 => 336 + (n - 9) * 8,
+        19..=28 => 240 + (n - 19) * 8,
+        _ => return 0,
+    };
+    let base = gate as *const DirectGate as *const u8;
+    unsafe { std::ptr::read_unaligned(base.add(offset as usize) as *const u64) }
+}
+
 /// Stub frame size: gate (240) + saved callee-saved registers
 /// (96) + saved x9-x15 (56), padded to a 16-byte multiple so
 /// the gate pointer (the frame base) stays 16-aligned for the
@@ -344,7 +363,7 @@ const STUB_FRAME: u32 = 400;
 /// rounded up to a 16-byte slot.
 const STUB_SLOT: usize = 272;
 /// C-function stub slots pre-emitted for the caller's table.
-pub const C_FN_SLOTS: u64 = 1024;
+pub const C_FN_SLOTS: u64 = 2048;
 /// Bulk-trap stub slots pre-emitted for unimplemented imports.
 /// Each slot is assigned to one symbol name at bind time.
 pub const BULK_SLOTS: u64 = 512;
@@ -523,6 +542,7 @@ pub struct BridgeCore {
     objects_by_addr: HashMap<u64, (String, u64)>,
     objects_by_key: HashMap<(String, u64), u64>,
     guest_object_addrs: HashSet<u64>,
+    cf_live_addrs: HashSet<u64>,
     refcounts: HashMap<u64, i64>,
     weak_slots: HashMap<u64, u64>,
     associated: HashMap<(u64, u64), u64>,
@@ -641,9 +661,36 @@ const CALLBACK_SLICE: u64 = 1024 * 1024;
 /// runtime and Foundation allocate heavily here.
 const HEAP_REGION_BYTES: usize = 256 * 1024 * 1024;
 
+/// Fixed low bases for the bridge arenas. Guest Swift and
+/// Objective-C runtime code masks class pointers out of
+/// non-pointer isa words with a 36-bit mask, so every arena
+/// that can hold a class object, a metadata record, or a
+/// guest object must live below 2^36. Plain host mmaps land
+/// far above that on both qemu and Android, which corrupts
+/// isa decoding in guest runtime code. Each arena tries its
+/// fixed base first and falls back to a plain mapping when
+/// the range is taken.
+const ARENA_DATA_BASE: u64 = 0xF0000_0000;
+const ARENA_STUB_BASE: u64 = 0xF0100_0000;
+const ARENA_OBJECT_BASE: u64 = 0xF0200_0000;
+const ARENA_GUEST_OBJECT_BASE: u64 = 0xF0400_0000;
+const ARENA_CALLBACK_STACK_BASE: u64 = 0xF0800_0000;
+const ARENA_HEAP_BASE: u64 = 0xF1000_0000;
+
+fn arena_mapping(
+    bytes: &[u8],
+    prot: u32,
+    fixed_base: u64,
+) -> Result<RealMapping, BridgeError> {
+    match RealMapping::new_fixed(bytes, fixed_base, prot) {
+        Ok(mapping) => Ok(mapping),
+        Err(_) => Ok(RealMapping::new_with_prot(bytes, prot)?),
+    }
+}
+
 impl BridgeCore {
     pub fn new() -> Result<Self, BridgeError> {
-        let data = RealMapping::new_with_prot(&vec![0u8; DATA_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE)?;
+        let data = arena_mapping(&vec![0u8; DATA_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE, ARENA_DATA_BASE)?;
         let data_base = data.as_ptr() as u64;
         // Entry shim: saves the trampoline return label (x30 at
         // entry) into a data slot, calls the guest entry address
@@ -700,21 +747,27 @@ impl BridgeCore {
             STUB_REGION_BYTES
         );
         stub_bytes.resize(STUB_REGION_BYTES, 0);
-        let stubs = RealMapping::new_with_prot(
+        let stubs = arena_mapping(
             &stub_bytes,
             guest_memory::PROT_READ | guest_memory::PROT_EXEC,
+            ARENA_STUB_BASE,
         )?;
         let stub_base = stubs.as_ptr() as u64;
         let shim_addr = stub_base + shim_addr;
-        let objects = RealMapping::new_with_prot(&vec![0u8; OBJECT_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE)?;
+        let objects = arena_mapping(&vec![0u8; OBJECT_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE, ARENA_OBJECT_BASE)?;
         let object_base = objects.as_ptr() as u64;
-        let guest_objects = RealMapping::new_with_prot(&vec![0u8; GUEST_OBJECT_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE)?;
+        let guest_objects = arena_mapping(&vec![0u8; GUEST_OBJECT_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE, ARENA_GUEST_OBJECT_BASE)?;
         let guest_object_base = guest_objects.as_ptr() as u64;
-        let callback_stack = RealMapping::new_stack(CALLBACK_STACK_BYTES)?;
+        let callback_stack = arena_mapping(
+            &vec![0u8; CALLBACK_STACK_BYTES],
+            guest_memory::PROT_READ | guest_memory::PROT_WRITE,
+            ARENA_CALLBACK_STACK_BASE,
+        )?;
         let callback_top = callback_stack.as_ptr() as u64 + CALLBACK_STACK_BYTES as u64;
-        let heap = RealMapping::new_with_prot(
+        let heap = arena_mapping(
             &vec![0u8; HEAP_REGION_BYTES],
             guest_memory::PROT_READ | guest_memory::PROT_WRITE,
+            ARENA_HEAP_BASE,
         )?;
         let heap_base = heap.as_ptr() as u64;
 
@@ -745,6 +798,7 @@ impl BridgeCore {
             objects_by_addr: HashMap::new(),
             objects_by_key: HashMap::new(),
             guest_object_addrs: HashSet::new(),
+            cf_live_addrs: HashSet::new(),
             refcounts: HashMap::new(),
             weak_slots: HashMap::new(),
             associated: HashMap::new(),
@@ -2774,7 +2828,18 @@ impl BridgeCore {
         addr != 0
             && (self.is_immortal(addr)
                 || self.objects_by_addr.contains_key(&addr)
-                || self.guest_object_addrs.contains(&addr))
+                || self.guest_object_addrs.contains(&addr)
+                || self.cf_live_addrs.contains(&addr))
+    }
+
+    /// Mark a CFRuntime instance address live so bulk-trap
+    /// stret zeroing never writes through it.
+    pub fn mark_cf_live(&mut self, addr: u64) {
+        self.cf_live_addrs.insert(addr);
+    }
+
+    pub fn unmark_cf_live(&mut self, addr: u64) {
+        self.cf_live_addrs.remove(&addr);
     }
 
     /// Current refcount of a tracked object (1 for immortal or
@@ -2937,6 +3002,34 @@ impl BridgeCore {
         let result = enter_guest(&mut state);
         self.callback_release();
         result.map_err(BridgeError::from)
+    }
+
+    /// Like `call_guest_fn`, but returns both x0 and x1 for
+    /// two-word Swift value returns (String guts, etc.).
+    pub fn call_guest_fn2(
+        &mut self,
+        addr: u64,
+        int_args: &[u64],
+        float_args: &[f64],
+    ) -> Result<(u64, u64), BridgeError> {
+        let stack_top = self
+            .callback_slice()
+            .ok_or_else(|| BridgeError::InvalidState("callback stack exhausted".into()))?;
+        let mut state = GuestState {
+            pc: addr,
+            sp: stack_top,
+            ..Default::default()
+        };
+        for (i, arg) in int_args.iter().enumerate().take(8) {
+            state.set_x(i, *arg);
+        }
+        for (i, arg) in float_args.iter().enumerate().take(8) {
+            state.set_f64(i, *arg);
+        }
+        let result = enter_guest(&mut state);
+        self.callback_release();
+        result.map_err(BridgeError::from)?;
+        Ok((state.x(0), state.x(1)))
     }
 
     /// Call a guest IMP as a method: x0 = self, x1 = _cmd,

@@ -3693,7 +3693,9 @@ static UIImage *gu_image_copy(UIImage *source) {
 }
 
 - (id)initWithWindowScene:(UIWindowScene *)scene {
-    return [self initWithFrame:[[UIScreen mainScreen] bounds]];
+    self = [self initWithFrame:[[UIScreen mainScreen] bounds]];
+    _windowScene = scene;
+    return self;
 }
 
 - (UIViewController *)rootViewController {
@@ -3753,7 +3755,7 @@ static UIImage *gu_image_copy(UIImage *source) {
 }
 
 - (UIWindowScene *)windowScene {
-    return nil;
+    return _windowScene;
 }
 
 - (void)sendEvent:(UIEvent *)event {

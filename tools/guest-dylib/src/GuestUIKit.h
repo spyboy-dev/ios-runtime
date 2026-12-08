@@ -1679,6 +1679,7 @@ int UIApplicationMain(int argc, char **argv, NSString *principalClassName,
     UIWindowLevel _windowLevel;
     BOOL _isKeyWindow;
     UIScreen *_screen;
+    UIWindowScene *_windowScene;
 }
 - (id)initWithWindowScene:(UIWindowScene *)scene;
 - (UIViewController *)rootViewController;
