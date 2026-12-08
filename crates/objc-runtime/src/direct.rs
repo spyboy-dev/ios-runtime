@@ -637,6 +637,18 @@ pub struct BridgeCore {
     /// Swift field offsets computed against a zero-size
     /// ObjC superclass.
     pub swift_get_type_by_mangled_name_in_context: u64,
+    /// Swift class metadata addresses whose field-offset
+    /// repair is deferred until a safe flush point (alloc,
+    /// dispatch, subclass realization). Repair resolves field
+    /// types through the guest runtime with a Complete
+    /// request; running it during objc_readClassPair (inside
+    /// the runtime's own metadata initialization) re-enters
+    /// metadata resolution and can deadlock on a dependency
+    /// cycle back to the class being initialized.
+    pending_field_repairs: Vec<u64>,
+    /// Metadata addresses whose repair is currently running,
+    /// guarding against flush re-entry.
+    field_repairs_in_progress: Vec<u64>,
 }
 
 /// One loaded image as the dyld image APIs report it.
@@ -848,6 +860,8 @@ impl BridgeCore {
             dyld_images: Vec::new(),
             load_image_funcs: Vec::new(),
             swift_get_type_by_mangled_name_in_context: 0,
+            pending_field_repairs: Vec::new(),
+            field_repairs_in_progress: Vec::new(),
         };
         core.add_range(stub_base, stub_base, STUB_REGION_BYTES as u64);
         core.add_range(data_base, data_base, DATA_REGION_BYTES as u64);
@@ -1816,31 +1830,97 @@ impl BridgeCore {
     /// value-witness layout. Runs at objc_readClassPair,
     /// after the runtime computed the vector and before it
     /// publishes the offsets to ivar offset globals.
+    /// Entry point from class-pair realization: record the
+    /// repair as pending and flush superclass repairs (their
+    /// metadata initialization has finished, so resolving
+    /// their field types cannot cycle back). This class's own
+    /// repair runs at the next alloc or dispatch.
     pub fn fix_swift_field_offsets(&mut self, meta: u64) {
-        let lookup = self.swift_get_type_by_mangled_name_in_context;
-        if lookup == 0 || meta == 0 {
+        if meta == 0 {
             return;
         }
-        let Ok(descriptor) = self.read_u64(meta + 0x40) else {
+        if !self.pending_field_repairs.contains(&meta) {
+            self.pending_field_repairs.push(meta);
+        }
+        if let Ok(superclass) = self.read_u64(meta + 8) {
+            if superclass != 0 {
+                self.flush_field_repair_chain(superclass);
+            }
+        }
+    }
+
+    /// Run pending field-offset repairs for `meta` and its
+    /// superclass chain, superclass first.
+    pub fn flush_field_repair_chain(&mut self, meta: u64) {
+        let mut chain = Vec::new();
+        let mut current = meta;
+        for _ in 0..32 {
+            if current == 0 {
+                break;
+            }
+            chain.push(current);
+            match self.read_u64(current + 8) {
+                Ok(superclass) => current = superclass,
+                Err(_) => break,
+            }
+        }
+        for addr in chain.into_iter().rev() {
+            self.flush_field_repair(addr);
+        }
+    }
+
+    /// Flush the pending repair for a class by name (dispatch
+    /// and alloc paths resolve classes by name).
+    pub fn flush_field_repair_for_class(&mut self, class: &str) {
+        if let Some(addr) = self.class_object(class) {
+            self.flush_field_repair_chain(addr);
+        }
+    }
+
+    fn flush_field_repair(&mut self, meta: u64) {
+        if !self.pending_field_repairs.contains(&meta)
+            || self.field_repairs_in_progress.contains(&meta)
+        {
             return;
+        }
+        self.field_repairs_in_progress.push(meta);
+        let completed = self.run_field_offset_repair(meta);
+        self.field_repairs_in_progress.retain(|addr| *addr != meta);
+        if completed {
+            self.pending_field_repairs.retain(|addr| *addr != meta);
+        }
+    }
+
+    /// Recompute a Swift class's field-offset vector against
+    /// the actual guest superclass size. Returns false when a
+    /// field type could not be resolved yet (repair stays
+    /// pending); true when the vector is correct or no repair
+    /// applies.
+    fn run_field_offset_repair(&mut self, meta: u64) -> bool {
+        let lookup = self.swift_get_type_by_mangled_name_in_context;
+        if lookup == 0 || meta == 0 {
+            return true;
+        }
+        let Ok(descriptor) = self.read_u64(meta + 0x40) else {
+            return true;
         };
         if descriptor == 0 {
-            return;
+            return true;
         }
         let (Ok(num_fields), Ok(fovo)) = (
             self.read_u32(descriptor + 36),
             self.read_u32(descriptor + 40),
         ) else {
-            return;
+            return true;
         };
         if num_fields == 0 || num_fields > 512 || fovo == 0 {
-            return;
+            return true;
         }
         let Ok(superclass) = self.read_u64(meta + 8) else {
-            return;
+            return true;
         };
         if superclass == 0 {
-            return;
+            return true;
         }
         // Only ObjC superclasses need repair: their guest
         // instance size differs from the SDK size the
@@ -1850,14 +1930,14 @@ impl BridgeCore {
         // non-resilient subclasses bake those offsets into
         // compiled code.
         let Ok(super_data) = self.read_u64(superclass + 32) else {
-            return;
+            return true;
         };
         let super_ro = super_data & !7;
         let Ok(super_ro_flags) = self.read_u32(super_ro) else {
-            return;
+            return true;
         };
         if super_ro_flags & 0x80 != 0 {
-            return;
+            return true;
         }
         let Some((super_size, super_align)) = self.superclass_instance_layout(superclass)
         else {
@@ -1866,7 +1946,7 @@ impl BridgeCore {
                     "trace: field offset repair no superclass layout meta {meta:#x} super {superclass:#x}"
                 );
             }
-            return;
+            return true;
         };
         let vector = meta + u64::from(fovo) * 8;
         // The runtime computes the vector against the
@@ -1880,25 +1960,25 @@ impl BridgeCore {
         let mut existing: Vec<u64> = Vec::with_capacity(num_fields as usize);
         for i in 0..u64::from(num_fields) {
             let Ok(value) = self.read_u64(vector + i * 8) else {
-                return;
+                return true;
             };
             existing.push(value);
         }
         let Ok(field_rel) = self.read_i32(descriptor + 16) else {
-            return;
+            return true;
         };
         if field_rel == 0 {
-            return;
+            return true;
         }
         let field_desc = descriptor.wrapping_add(16).wrapping_add(field_rel as u64);
         let (Ok(record_size), Ok(fd_fields)) = (
             self.read_u16(field_desc + 10),
             self.read_u32(field_desc + 12),
         ) else {
-            return;
+            return true;
         };
         if record_size < 12 || fd_fields != num_fields {
-            return;
+            return true;
         }
         let generic_args = meta + 0x50;
         let mut offsets: Vec<u64> = Vec::with_capacity(num_fields as usize);
@@ -1907,11 +1987,11 @@ impl BridgeCore {
         for i in 0..u64::from(num_fields) {
             let record = field_desc + 16 + i * u64::from(record_size);
             let Ok(name_rel) = self.read_i32(record + 4) else {
-                return;
+                return true;
             };
             let name_addr = record.wrapping_add(4).wrapping_add(name_rel as u64);
             let Some(name_len) = self.symbolic_mangled_name_len(name_addr) else {
-                return;
+                return true;
             };
             let Ok(field_meta) =
                 self.call_guest_fn(lookup, &[name_addr, name_len, descriptor, generic_args], &[])
@@ -1919,7 +1999,7 @@ impl BridgeCore {
                 if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
                     eprintln!("trace: field offset repair abort field {i} lookup error");
                 }
-                return;
+                return false;
             };
             if field_meta == 0 {
                 if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
@@ -1927,22 +2007,22 @@ impl BridgeCore {
                         "trace: field offset repair abort field {i} unresolved type @{name_addr:#x} len {name_len}"
                     );
                 }
-                return;
+                return false;
             }
             let Ok(vwt) = self.read_u64(field_meta.wrapping_sub(8)) else {
-                return;
+                return true;
             };
             if vwt == 0 {
-                return;
+                return true;
             }
             let (Ok(size), Ok(align_mask)) = (
                 self.read_u64(vwt + 64),
                 self.read_u32(vwt + 80).map(|f| u64::from(f & 0xff)),
             ) else {
-                return;
+                return true;
             };
             if size > (1 << 20) || align_mask > 0x7f || (align_mask + 1) & align_mask != 0 {
-                return;
+                return true;
             }
             offset = (offset + align_mask) & !align_mask;
             offsets.push(offset);
@@ -1950,7 +2030,7 @@ impl BridgeCore {
             max_align = max_align.max(align_mask);
         }
         if offsets == existing {
-            return;
+            return true;
         }
         if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
             eprintln!(
@@ -1982,6 +2062,7 @@ impl BridgeCore {
                 );
             }
         }
+        true
     }
 
     /// Parse `__objc_catlist` from a materialized image and
@@ -2926,6 +3007,11 @@ impl BridgeCore {
             .get(class)
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
+        self.flush_field_repair_chain(class_addr);
+        let guest = self
+            .guest_classes
+            .get(class)
+            .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let instance_size = guest
             .instance_size
             .max(self.swift_metadata_instance_size(class_addr));
@@ -2946,6 +3032,11 @@ impl BridgeCore {
             .get(class)
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
+        self.flush_field_repair_chain(class_addr);
+        let guest = self
+            .guest_classes
+            .get(class)
+            .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let instance_size = guest
             .instance_size
             .max(self.swift_metadata_instance_size(class_addr));
@@ -3762,6 +3853,10 @@ impl DirectBridge {
             }
             ResolvedReceiver::CFString { addr } => ("NSString".to_string(), false, None, *addr),
         };
+        // Field stores in the IMP below read the class's
+        // field-offset vector; flush any deferred repair for
+        // the receiver's class chain first.
+        self.core.flush_field_repair_for_class(&class);
         let super_start = if is_super && super_start.is_none() {
             // Registry superclass missing (registration-order
             // gap): read the superclass pointer out of the
