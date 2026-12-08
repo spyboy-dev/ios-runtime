@@ -1904,6 +1904,34 @@ impl BridgeCore {
         if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
             eprintln!("trace: ro patch scan types {count}");
         }
+        // Index class ro structures by the name their name
+        // pointer references (the descriptor name string and
+        // the ro name string are different copies).
+        let mut ro_by_name: std::collections::HashMap<String, u64> =
+            std::collections::HashMap::new();
+        for (data_addr, data_bytes) in &data_ranges {
+            let mut offset = 24usize;
+            while offset + 8 <= data_bytes.len() {
+                let value = u64::from_le_bytes(
+                    data_bytes[offset..offset + 8].try_into().unwrap(),
+                );
+                if value > slide && value < slide + (1 << 28) {
+                    let ro_flags = u32::from_le_bytes(
+                        data_bytes[offset - 24..offset - 20].try_into().unwrap(),
+                    );
+                    if ro_flags & 0x80 != 0 {
+                        if let Ok(name) = self.read_cstr(value) {
+                            if !name.is_empty() && name.len() < 256 {
+                                ro_by_name
+                                    .entry(name)
+                                    .or_insert(data_addr + (offset as u64) - 24);
+                            }
+                        }
+                    }
+                }
+                offset += 8;
+            }
+        }
         for i in 0..count {
             let entry = types_addr + (i as u64) * 4;
             let rel = i32::from_le_bytes([
@@ -1950,28 +1978,7 @@ impl BridgeCore {
                 Some(info) if info.instance_size >= 8 => info.instance_size,
                 _ => continue,
             };
-            // Find the class ro by its name pointer in the
-            // data segments.
-            let mut ro_found = None;
-            'scan: for (data_addr, data_bytes) in &data_ranges {
-                let mut offset = 24usize;
-                while offset + 8 <= data_bytes.len() {
-                    let value = u64::from_le_bytes(
-                        data_bytes[offset..offset + 8].try_into().unwrap(),
-                    );
-                    if value == name_addr {
-                        let ro = data_addr + (offset as u64) - 24;
-                        let ro_flags = u32::from_le_bytes(
-                            data_bytes[offset - 24..offset - 20].try_into().unwrap(),
-                        );
-                        if ro_flags & 0x80 != 0 {
-                            ro_found = Some(ro);
-                            break 'scan;
-                        }
-                    }
-                    offset += 8;
-                }
-            }
+            let ro_found = ro_by_name.get(&class_name).copied();
             if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
                 && class_name.contains("HostingController")
             {
