@@ -1453,6 +1453,12 @@ impl BridgeCore {
                         .or_else(|| self.name_from_class_struct(superclass_addr).ok())
                         .filter(|name| !name.is_empty())
                 };
+                // A superclass still pending in this image's
+                // registration pass is a guest class even
+                // though it has no registry entry yet; realizing
+                // the subclass first would size it against the
+                // fallback root size and shift its ivars into
+                // the superclass's storage.
                 let superclass_is_guest = superclass_name
                     .as_deref()
                     .map(|super_name| {
@@ -1460,6 +1466,8 @@ impl BridgeCore {
                             .get(super_name)
                             .map(|info| info.is_guest)
                             .unwrap_or(false)
+                            || remaining.iter().any(|(_, _, n, _, _)| n == super_name)
+                            || deferred.iter().any(|(_, _, n, _, _)| n == super_name)
                     })
                     .unwrap_or(false);
                 let superclass_realized = superclass_name
@@ -1608,6 +1616,8 @@ impl BridgeCore {
             eprintln!("trace: ivars @{ivars:#x} ro @{ro:#x}");
         }
         if ivars == 0 {
+            self.write_u32(ro + 4, superclass_size as u32);
+            self.write_u32(ro + 8, superclass_size as u32);
             return Ok(superclass_size);
         }
         let header = self.read_u64(ivars)?;
@@ -1631,7 +1641,14 @@ impl BridgeCore {
             self.write_bytes(offset_var, &(final_offset as u32).to_le_bytes())?;
             span = span.max(relative + size.max(8));
         }
-        Ok((superclass_size + span).max(8))
+        let instance_size = (superclass_size + span).max(8);
+        // Publish the realized layout in the ro: the Swift
+        // runtime sizes subclasses of this class from the ro
+        // instanceSize, and the compiled value assumes the
+        // SDK superclass layout.
+        self.write_u32(ro + 4, superclass_size as u32);
+        self.write_u32(ro + 8, instance_size as u32);
+        Ok(instance_size)
     }
 
     /// Realize one guest class from its class struct, the
