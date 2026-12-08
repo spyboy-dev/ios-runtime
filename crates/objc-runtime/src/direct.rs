@@ -371,6 +371,152 @@ pub const HOST_BLOCK_SLOTS: u64 = 64;
 
 /// Emit one direct stub. `host_fn` is the address of
 /// `hle_direct_entry`.
+/// Whether a method type encoding's return type travels
+/// through the x8 struct-return buffer: composite size over
+/// 16 bytes and not a homogeneous floating-point aggregate
+/// of at most four members.
+fn encoding_returns_stret(types: &str) -> bool {
+    let ret = types.trim_start_matches(['r', 'n', 'N', 'o', 'O', 'R', 'V']);
+    let bytes = ret.as_bytes();
+    if bytes.first() != Some(&b'{') {
+        return false;
+    }
+    let mut pos = 0usize;
+    let Some((size, hfa)) = encoding_composite(bytes, &mut pos) else {
+        return false;
+    };
+    size > 16 && !hfa
+}
+
+/// Parse one composite (`{...}` or `[...]`) at `pos`,
+/// returning its size and whether it is a homogeneous
+/// floating-point aggregate of at most four members.
+fn encoding_composite(bytes: &[u8], pos: &mut usize) -> Option<(usize, bool)> {
+    let open = *bytes.get(*pos)?;
+    if open == b'{' {
+        *pos += 1;
+        // Skip the struct name up to '='.
+        while let Some(&b) = bytes.get(*pos) {
+            *pos += 1;
+            if b == b'=' {
+                break;
+            }
+        }
+        let mut size = 0usize;
+        let mut align = 1usize;
+        let mut fp_kind: Option<u8> = None;
+        let mut fp_count = 0usize;
+        let mut homogeneous = true;
+        while let Some(&b) = bytes.get(*pos) {
+            if b == b'}' {
+                *pos += 1;
+                let padded = size.div_ceil(align) * align;
+                return Some((padded, homogeneous && fp_count <= 4 && fp_kind.is_some()));
+            }
+            let (field_size, field_align, field_fp) = encoding_field(bytes, pos)?;
+            size = size.div_ceil(field_align) * field_align + field_size;
+            align = align.max(field_align);
+            match field_fp {
+                Some((kind, count)) => {
+                    match fp_kind {
+                        None => fp_kind = Some(kind),
+                        Some(existing) if existing != kind => homogeneous = false,
+                        _ => {}
+                    }
+                    fp_count += count;
+                }
+                None => homogeneous = false,
+            }
+        }
+        None
+    } else if open == b'[' {
+        *pos += 1;
+        let mut count = 0usize;
+        while let Some(&b) = bytes.get(*pos) {
+            if b.is_ascii_digit() {
+                count = count * 10 + usize::from(b - b'0');
+                *pos += 1;
+            } else {
+                break;
+            }
+        }
+        let (elem_size, elem_align, elem_fp) = encoding_field(bytes, pos)?;
+        if bytes.get(*pos) != Some(&b']') {
+            return None;
+        }
+        *pos += 1;
+        let stride = elem_size.div_ceil(elem_align) * elem_align;
+        let hfa = matches!(elem_fp, Some((_, c)) if c * count <= 4);
+        Some((stride * count, hfa))
+    } else {
+        None
+    }
+}
+
+/// Parse one field type: (size, alignment, FP member info
+/// as (kind byte, member count) when purely floating-point).
+fn encoding_field(bytes: &[u8], pos: &mut usize) -> Option<(usize, usize, Option<(u8, usize)>)> {
+    let b = *bytes.get(*pos)?;
+    match b {
+        b'{' | b'[' => {
+            let (size, hfa) = encoding_composite(bytes, pos)?;
+            let align = if size >= 8 { 8 } else { 4 };
+            let fp = if hfa {
+                // Member kind/count recovered approximately:
+                // HFA composites here are float/double nests.
+                Some((b'd', 1))
+            } else {
+                None
+            };
+            Some((size, align, fp))
+        }
+        b'd' => {
+            *pos += 1;
+            Some((8, 8, Some((b'd', 1))))
+        }
+        b'f' => {
+            *pos += 1;
+            Some((4, 4, Some((b'f', 1))))
+        }
+        b'q' | b'Q' | b'l' | b'L' | b'^' | b'@' | b'#' | b':' | b'*' => {
+            *pos += 1;
+            if b == b'^' {
+                // Pointer: skip the pointee type.
+                let _ = encoding_field(bytes, pos);
+            }
+            if b == b'@' && bytes.get(*pos) == Some(&b'"') {
+                while let Some(&c) = bytes.get(*pos) {
+                    *pos += 1;
+                    if c == b'"' {
+                        break;
+                    }
+                }
+            }
+            Some((8, 8, None))
+        }
+        b'i' | b'I' => {
+            *pos += 1;
+            Some((4, 4, None))
+        }
+        b's' | b'S' => {
+            *pos += 1;
+            Some((2, 2, None))
+        }
+        b'c' | b'C' | b'B' => {
+            *pos += 1;
+            Some((1, 1, None))
+        }
+        b'b' => {
+            *pos += 1;
+            while bytes.get(*pos).is_some_and(|c| c.is_ascii_digit()) {
+                *pos += 1;
+            }
+            Some((4, 4, None))
+        }
+        _ => None,
+    }
+}
+
 fn emit_direct_stub(kind: u64, index: u64, host_fn: u64) -> [u8; STUB_SLOT] {
     let mut words: Vec<u32> = Vec::with_capacity(60);
     words.push(enc_sub_sp_imm(STUB_FRAME));
@@ -915,6 +1061,27 @@ impl BridgeCore {
         self.writable_ranges.push((guest, len));
     }
 
+    /// Whether the method's return type travels through the
+    /// x8 struct-return buffer on arm64: a composite larger
+    /// (see encoding_returns_stret below)
+    /// than 16 bytes that is not a homogeneous floating-point
+    /// aggregate of at most four members (those return in
+    /// v0-v3). Plain objc_msgSend carries stret returns in
+    /// x8 on arm64 (there is no separate stret entry point),
+    /// so the send kind alone does not say: CGAffineTransform
+    /// (six doubles) is the common case.
+    pub fn method_returns_stret(
+        &self,
+        class: &str,
+        selector: &str,
+        is_class_method: bool,
+    ) -> bool {
+        let Some(method) = self.guest_imp(class, selector, is_class_method) else {
+            return false;
+        };
+        encoding_returns_stret(&method.types)
+    }
+
     /// Whether `guest` can be a struct-return buffer: writable
     /// and outside every loaded image (stret buffers live on
     /// the stack or in heap objects, never in image globals;
@@ -936,6 +1103,7 @@ impl BridgeCore {
     /// Bytes writable at `guest` before the writable span ends
     /// (0 when the address is not writable).
     pub fn writable_room(&self, guest: u64) -> usize {
+        // (encoding_returns_stret is defined below)
         for &(g, len) in &self.writable_ranges {
             if guest >= g && guest < g + len {
                 return (g + len - guest) as usize;
@@ -4180,6 +4348,13 @@ impl DirectBridge {
         // field-offset vector; flush any deferred repair for
         // the receiver's class chain first.
         self.core.flush_field_repair_for_class(&class);
+        // arm64 plain objc_msgSend carries large struct
+        // returns through x8; the send kind alone does not
+        // say so. Detect it from the method signature.
+        let stret = stret
+            || self
+                .core
+                .method_returns_stret(&class, &selector, is_class_method);
         let super_start = if is_super && super_start.is_none() {
             // Registry superclass missing (registration-order
             // gap): read the superclass pointer out of the
@@ -4304,7 +4479,7 @@ impl DirectBridge {
         };
         match result {
             MsgSendResult::AffineTransform(a, b, c, d, tx, ty) => {
-                if stret {
+                if stret || self.core.is_stret_buffer(dest) {
                     write_struct(&self.core, &[a, b, c, d, tx, ty]);
                     gate.x[0] = dest;
                 } else {

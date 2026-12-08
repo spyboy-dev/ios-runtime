@@ -15661,6 +15661,19 @@ fn resolve_import(
         return Some(slot);
     }
     if let Some((address, image)) = graph_resolve(graph, deps, self_name, name, ordinal, stub_images) {
+        // A survey stub definition loses to a real libSystem
+        // implementation: the stub dylibs export recording
+        // traps for libSystem names (the libSystem stub's
+        // _memcpy trap hashes its first argument as a name
+        // string), which would shadow the bridge's working
+        // C functions.
+        if stub_images.contains(&image)
+            && crate::guest_libsystem::libsys_fn_for_symbol(name).is_some()
+        {
+            if let Some(hle) = resolve_hle_symbol(core, state, name) {
+                return Some(hle);
+            }
+        }
         if system_names.contains(&image) {
             system_bound.insert(name.to_string());
         } else {
@@ -15675,6 +15688,13 @@ fn resolve_import(
     // resolution misses symbols that exist in the image set.
     // Fall back to a flat lookup before trapping.
     if let GraphResolution::Defined { address, image, .. } = graph.resolve_flat(name) {
+        if stub_images.contains(&image)
+            && crate::guest_libsystem::libsys_fn_for_symbol(name).is_some()
+        {
+            if let Some(hle) = resolve_hle_symbol(core, state, name) {
+                return Some(hle);
+            }
+        }
         if system_names.contains(&image) {
             system_bound.insert(name.to_string());
         } else {
