@@ -479,7 +479,7 @@ pub mod libsys_fn {
     pub const OBJC_ROOT_AUTORELEASE: u32 = 1103;
     pub const OBJC_BEGIN_CATCH: u32 = 1104;
     pub const SWIFT_CAST_OBJC_CLASS: u32 = 1105;
-    pub const OBJC_END_CATCH: u32 = 1105;
+    pub const OBJC_END_CATCH: u32 = 1108;
     pub const OBJC_EXCEPTION_RETHROW: u32 = 1106;
     pub const OBJC_TERMINATE: u32 = 1107;
     pub const BRIDGE_SET_FROM_OBJC: u32 = 1110;
@@ -7303,6 +7303,9 @@ fn call_libsys_fn_census(
         }
         f::OS_LOG_IMPL => {
             let format = read_cstr_lossy(core, x[3]);
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!("trace: os_log lr={:#x} format={format}", gate.x[30]);
+            }
             // Decode the argument buffer so %s/%@ payloads (e.g.
             // precondition failure messages) are visible: items
             // are (descriptor, size, payload); string items carry

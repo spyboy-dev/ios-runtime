@@ -10875,7 +10875,11 @@ fn connect_scene(
         &[scene_addr, session_addr, options_addr],
     )?;
     if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-        eprintln!("trace: scene willConnect done");
+        let state = cell.borrow();
+        eprintln!(
+            "trace: scene willConnect done app_window={:#x} root_controller={:#x} guest_window_handle={:#x}",
+            state.app_window_addr, state.root_controller_addr, state.guest_window_handle
+        );
     }
     call_delegate_method(
         core,
