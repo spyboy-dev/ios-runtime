@@ -18172,6 +18172,14 @@ pub fn launch_real_ipa_session_with_system(
         }
         graph.add_image(&shipped.install_name, exports);
     }
+    // The Swift field-offset repair in the objc runtime
+    // resolves field types through the guest runtime's
+    // mangled-name lookup; hand it the resolved address.
+    if let GraphResolution::Defined { address, .. } =
+        graph.resolve_flat("_swift_getTypeByMangledNameInContext")
+    {
+        bridge.core.swift_get_type_by_mangled_name_in_context = address;
+    }
     let mut bulk_bound_symbols: Vec<String> = Vec::new();
     let mut shipped_bound: HashSet<String> = HashSet::new();
     let mut system_bound: HashSet<String> = HashSet::new();

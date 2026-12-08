@@ -631,6 +631,12 @@ pub struct BridgeCore {
     pub dyld_images: Vec<DyldImageInfo>,
     /// Callbacks registered through objc_addLoadImageFunc.
     load_image_funcs: Vec<u64>,
+    /// Guest address of _swift_getTypeByMangledNameInContext
+    /// (0 when libswiftCore is not loaded), resolved by the
+    /// launch code from the export graph. Used to repair
+    /// Swift field offsets computed against a zero-size
+    /// ObjC superclass.
+    pub swift_get_type_by_mangled_name_in_context: u64,
 }
 
 /// One loaded image as the dyld image APIs report it.
@@ -841,6 +847,7 @@ impl BridgeCore {
             ivar_slots: HashMap::new(),
             dyld_images: Vec::new(),
             load_image_funcs: Vec::new(),
+            swift_get_type_by_mangled_name_in_context: 0,
         };
         core.add_range(stub_base, stub_base, STUB_REGION_BYTES as u64);
         core.add_range(data_base, data_base, DATA_REGION_BYTES as u64);
@@ -1006,6 +1013,28 @@ impl BridgeCore {
     }
 
     pub fn write_u64(&self, guest: u64, value: u64) {
+        let _ = self.write_bytes(guest, &value.to_le_bytes());
+    }
+
+    pub fn read_u32(&self, guest: u64) -> Result<u32, BridgeError> {
+        let bytes = self.read_bytes(guest, 4)?;
+        Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    pub fn read_i32(&self, guest: u64) -> Result<i32, BridgeError> {
+        Ok(self.read_u32(guest)? as i32)
+    }
+
+    pub fn read_u16(&self, guest: u64) -> Result<u16, BridgeError> {
+        let bytes = self.read_bytes(guest, 2)?;
+        Ok(u16::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    pub fn write_u32(&self, guest: u64, value: u32) {
+        let _ = self.write_bytes(guest, &value.to_le_bytes());
+    }
+
+    pub fn write_u16(&self, guest: u64, value: u16) {
         let _ = self.write_bytes(guest, &value.to_le_bytes());
     }
 
@@ -1690,6 +1719,223 @@ impl BridgeCore {
             },
         );
         Ok(name)
+    }
+
+    /// Instance size and alignment mask of a superclass
+    /// struct/metadata, for field-offset repair. Swift
+    /// superclasses carry both in their metadata header;
+    /// ObjC superclasses resolve through the registry (the
+    /// runtime's own extents path needs a realized header
+    /// our guest structs do not have).
+    fn superclass_instance_layout(&self, superclass: u64) -> Option<(u64, u64)> {
+        let data = self.read_u64(superclass + 32).ok()?;
+        if data & 2 != 0 {
+            let size = u64::from(self.read_u32(superclass + 0x30).ok()?);
+            let align = u64::from(self.read_u16(superclass + 0x34).ok()?);
+            if size > 0 {
+                return Some((size, align));
+            }
+        }
+        let name = self
+            .class_name(superclass)
+            .map(|s| s.to_string())
+            .or_else(|| self.name_from_class_struct(superclass).ok())?;
+        if let Some(guest) = self.guest_classes.get(&name) {
+            if guest.instance_size > 0 {
+                return Some((guest.instance_size, 15));
+            }
+        }
+        if let Some(info) = self.classes.get(&name) {
+            if info.instance_size > 0 {
+                return Some((info.instance_size, 15));
+            }
+        }
+        let ro = data & !7;
+        let size = u64::from(self.read_u32(ro + 8).ok()?);
+        if size > 0 {
+            return Some((size, 15));
+        }
+        None
+    }
+
+    /// Length of a symbolic mangled name at `addr`, using
+    /// the runtime scan: a byte below 0x18 carries a 4-byte
+    /// relative offset, a byte in 0x18..=0x1f an 8-byte one.
+    fn symbolic_mangled_name_len(&self, addr: u64) -> Option<u64> {
+        if addr == 0 {
+            return None;
+        }
+        let mut p = addr;
+        for _ in 0..8192 {
+            let byte = self.read_bytes(p, 1).ok()?[0];
+            if byte == 0 {
+                return Some(p - addr);
+            }
+            let extra: u64 = if byte < 0x18 {
+                4
+            } else if byte & 0xf8 == 0x18 {
+                8
+            } else {
+                0
+            };
+            p += extra + 1;
+        }
+        None
+    }
+
+    /// Repair a Swift class metadata field-offset vector
+    /// that libswiftCore computed against a zero-size ObjC
+    /// superclass. The runtime reads the superclass size
+    /// from the superclass metadata header when the
+    /// superclass looks realized (data bit 1), and from the
+    /// subclass ro instanceStart otherwise; guest ObjC
+    /// structs never carry the bit, and resilient
+    /// superclasses compile instanceStart as 0, so fields
+    /// land at offset 0 and the first field store
+    /// overwrites the isa. Recompute the vector from the
+    /// registry superclass size and each field type's
+    /// value-witness layout. Runs at objc_readClassPair,
+    /// after the runtime computed the vector and before it
+    /// publishes the offsets to ivar offset globals.
+    pub fn fix_swift_field_offsets(&mut self, meta: u64) {
+        let lookup = self.swift_get_type_by_mangled_name_in_context;
+        if lookup == 0 || meta == 0 {
+            return;
+        }
+        let Ok(descriptor) = self.read_u64(meta + 0x40) else {
+            return;
+        };
+        if descriptor == 0 {
+            return;
+        }
+        let (Ok(num_fields), Ok(fovo)) = (
+            self.read_u32(descriptor + 36),
+            self.read_u32(descriptor + 40),
+        ) else {
+            return;
+        };
+        if num_fields == 0 || num_fields > 512 || fovo == 0 {
+            return;
+        }
+        let Ok(superclass) = self.read_u64(meta + 8) else {
+            return;
+        };
+        if superclass == 0 {
+            return;
+        }
+        let Some((super_size, super_align)) = self.superclass_instance_layout(superclass)
+        else {
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!(
+                    "trace: field offset repair no superclass layout meta {meta:#x} super {superclass:#x}"
+                );
+            }
+            return;
+        };
+        let vector = meta + u64::from(fovo) * 8;
+        let Ok(first) = self.read_u64(vector) else {
+            return;
+        };
+        // A correct vector never places a field at offset 0
+        // (the isa lives there); the runtime only produces
+        // that when it computed against a zero-size
+        // superclass. Anything else is its own layout.
+        if first != 0 {
+            return;
+        }
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            eprintln!(
+                "trace: field offset repair candidate meta {meta:#x} super {superclass:#x} super_size {super_size} fields {num_fields}"
+            );
+        }
+        let Ok(field_rel) = self.read_i32(descriptor + 16) else {
+            return;
+        };
+        if field_rel == 0 {
+            return;
+        }
+        let field_desc = descriptor.wrapping_add(16).wrapping_add(field_rel as u64);
+        let (Ok(record_size), Ok(fd_fields)) = (
+            self.read_u16(field_desc + 10),
+            self.read_u32(field_desc + 12),
+        ) else {
+            return;
+        };
+        if record_size < 12 || fd_fields != num_fields {
+            return;
+        }
+        let generic_args = meta + 0x50;
+        let mut offsets: Vec<u64> = Vec::with_capacity(num_fields as usize);
+        let mut offset = super_size;
+        let mut max_align = super_align;
+        for i in 0..u64::from(num_fields) {
+            let record = field_desc + 16 + i * u64::from(record_size);
+            let Ok(name_rel) = self.read_i32(record + 4) else {
+                return;
+            };
+            let name_addr = record.wrapping_add(4).wrapping_add(name_rel as u64);
+            let Some(name_len) = self.symbolic_mangled_name_len(name_addr) else {
+                return;
+            };
+            let Ok(field_meta) =
+                self.call_guest_fn(lookup, &[name_addr, name_len, descriptor, generic_args], &[])
+            else {
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!("trace: field offset repair abort field {i} lookup error");
+                }
+                return;
+            };
+            if field_meta == 0 {
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: field offset repair abort field {i} unresolved type @{name_addr:#x} len {name_len}"
+                    );
+                }
+                return;
+            }
+            let Ok(vwt) = self.read_u64(field_meta.wrapping_sub(8)) else {
+                return;
+            };
+            if vwt == 0 {
+                return;
+            }
+            let (Ok(size), Ok(align_mask)) = (
+                self.read_u64(vwt + 64),
+                self.read_u32(vwt + 80).map(|f| u64::from(f & 0xff)),
+            ) else {
+                return;
+            };
+            if size > (1 << 20) || align_mask > 0x7f || (align_mask + 1) & align_mask != 0 {
+                return;
+            }
+            offset = (offset + align_mask) & !align_mask;
+            offsets.push(offset);
+            offset += size;
+            max_align = max_align.max(align_mask);
+        }
+        for (i, value) in offsets.iter().enumerate() {
+            self.write_u64(vector + i as u64 * 8, *value);
+        }
+        self.write_u32(meta + 0x30, offset as u32);
+        self.write_u16(meta + 0x34, max_align as u16);
+        if let Ok(data) = self.read_u64(meta + 32) {
+            let ro = data & !7;
+            self.write_u32(ro + 4, super_size as u32);
+            self.write_u32(ro + 8, offset as u32);
+        }
+        if let Some(name) = self.class_name(meta).map(|s| s.to_string()) {
+            if let Some(guest) = self.guest_classes.get_mut(&name) {
+                guest.instance_size = offset;
+            }
+            if let Some(info) = self.classes.get_mut(&name) {
+                info.instance_size = offset;
+            }
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!(
+                    "trace: fixed field offsets {name} super_size {super_size} instance_size {offset}"
+                );
+            }
+        }
     }
 
     /// Parse `__objc_catlist` from a materialized image and
@@ -2607,6 +2853,22 @@ impl BridgeCore {
     /// ivars at direct offsets from this base.
     /// alloc_guest_object with `extra` bytes past the
     /// instance size (class_createInstance).
+    /// Instance size from a Swift class metadata header,
+    /// 0 for non-Swift classes. Swift field stores run to
+    /// the metadata size, which can exceed the registry
+    /// size (ro sizes assume the SDK superclass layout).
+    fn swift_metadata_instance_size(&self, class_addr: u64) -> u64 {
+        let Ok(data) = self.read_u64(class_addr + 32) else {
+            return 0;
+        };
+        if data & 2 == 0 {
+            return 0;
+        }
+        self.read_u32(class_addr + 0x30)
+            .map(u64::from)
+            .unwrap_or(0)
+    }
+
     pub fn alloc_guest_object_sized(
         &mut self,
         class: &str,
@@ -2617,7 +2879,10 @@ impl BridgeCore {
             .get(class)
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
-        let size = ((guest.instance_size.max(16) as usize + extra) + 15) & !15;
+        let instance_size = guest
+            .instance_size
+            .max(self.swift_metadata_instance_size(class_addr));
+        let size = ((instance_size.max(16) as usize + extra) + 15) & !15;
         let aligned = (self.guest_object_next + 15) & !15;
         self.guest_object_next = aligned + size;
         let addr = self.guest_object_base + aligned as u64;
@@ -2634,7 +2899,10 @@ impl BridgeCore {
             .get(class)
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
-        let size = (guest.instance_size.max(16) as usize + 15) & !15;
+        let instance_size = guest
+            .instance_size
+            .max(self.swift_metadata_instance_size(class_addr));
+        let size = (instance_size.max(16) as usize + 15) & !15;
         let aligned = (self.guest_object_next + 15) & !15;
         self.guest_object_next = aligned + size;
         let addr = self.guest_object_base + aligned as u64;
@@ -2642,6 +2910,11 @@ impl BridgeCore {
         self.write_u64(addr, class_addr);
         self.guest_object_addrs.insert(addr);
         self.refcounts.insert(addr, 1);
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            eprintln!(
+                "trace: alloc guest object {class} @{addr:#x} isa {class_addr:#x} size {size}"
+            );
+        }
         Ok(addr)
     }
 
@@ -3954,6 +4227,13 @@ impl DirectBridge {
                         .unwrap_or(16),
                     None => 0,
                 };
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: class_getInstanceSize {x0:#x} name {:?} -> {}",
+                        self.core.class_name(x0),
+                        gate.x[0]
+                    );
+                }
             }
             rf::OPT_SELF => gate.x[0] = x0,
             rf::ALLOC_WITH_ZONE => match self.alloc_class(x0) {
@@ -4080,8 +4360,11 @@ impl DirectBridge {
                 // specializations) for registration. x1 is a
                 // const image-info input, never an output.
                 // Realize the pair so dispatch can resolve it,
-                // and return the class.
+                // repair field offsets computed against a
+                // zero-size ObjC superclass, and return the
+                // class.
                 let _ = self.core.realize_swift_class(x0);
+                self.core.fix_swift_field_offsets(x0);
                 gate.x[0] = x0;
             }
             rf::REALIZE_CLASS_FROM_SWIFT => {
@@ -4089,6 +4372,7 @@ impl DirectBridge {
                 // __objc_classlist are already realized; this
                 // covers metadata-only Swift classes).
                 let _ = self.core.realize_swift_class(x0);
+                self.core.fix_swift_field_offsets(x0);
                 gate.x[0] = x0;
             }
             rf::ADD_LOAD_IMAGE_FUNC => {
