@@ -1858,6 +1858,164 @@ impl BridgeCore {
     /// value-witness layout. Runs at objc_readClassPair,
     /// after the runtime computed the vector and before it
     /// publishes the offsets to ivar offset globals.
+    /// Publish actual guest superclass sizes as ro
+    /// instanceStart for every Swift class in an image whose
+    /// superclass is ObjC. The Swift runtime lays out such
+    /// classes' fields from the ro instanceStart (the SDK
+    /// superclass size baked at compile time, a placeholder
+    /// for resilient superclasses) and updates the
+    /// field-offset globals from its computed vector, so the
+    /// value must be right before the runtime initializes
+    /// the class. Runs at load, after guest class
+    /// registration has sized the superclasses.
+    pub fn patch_swift_ro_instance_starts(&mut self, image: &MachOImage, slide: u64) {
+        let mut types_range = None;
+        let mut data_range = None;
+        for segment in &image.segments {
+            for section in &segment.sections {
+                if section.name == "__swift5_types" {
+                    types_range = Some((section.addr + slide, section.size));
+                }
+                if section.name == "__data" {
+                    data_range = Some((section.addr + slide, section.size));
+                }
+            }
+        }
+        let (Some((types_addr, types_size)), Some((data_addr, data_size))) =
+            (types_range, data_range)
+        else {
+            return;
+        };
+        let Ok(types_bytes) = self.read_bytes(types_addr, types_size as usize) else {
+            return;
+        };
+        let Ok(data_bytes) = self.read_bytes(data_addr, data_size as usize) else {
+            return;
+        };
+        let read_rel = |core: &Self, addr: u64| -> Option<u64> {
+            let rel = core.read_i32(addr).ok()?;
+            if rel == 0 {
+                return None;
+            }
+            Some(addr.wrapping_add(rel as u64))
+        };
+        let count = (types_size / 4) as usize;
+        for i in 0..count {
+            let entry = types_addr + (i as u64) * 4;
+            let rel = i32::from_le_bytes([
+                types_bytes[i * 4],
+                types_bytes[i * 4 + 1],
+                types_bytes[i * 4 + 2],
+                types_bytes[i * 4 + 3],
+            ]);
+            if rel == 0 {
+                continue;
+            }
+            let descriptor = entry.wrapping_add(rel as u64);
+            let Ok(flags) = self.read_u32(descriptor) else {
+                continue;
+            };
+            // ContextDescriptorKind::Class = 16.
+            if flags & 0x1f != 16 {
+                continue;
+            }
+            let Some(name_addr) = read_rel(self, descriptor + 8) else {
+                continue;
+            };
+            let Ok(class_name) = self.read_cstr(name_addr) else {
+                continue;
+            };
+            // Superclass typeref: resolve to an ObjC class
+            // name when it names one directly or through a
+            // symbolic reference to a class struct.
+            let Some(super_type) = read_rel(self, descriptor + 20) else {
+                continue;
+            };
+            let super_name = match self.swift_typeref_objc_class_name(super_type) {
+                Some(name) => name,
+                None => continue,
+            };
+            let super_size = match self.classes.get(&super_name) {
+                Some(info) if info.instance_size >= 8 => info.instance_size,
+                _ => continue,
+            };
+            // Find the class ro by its name pointer in __data.
+            let mut ro_found = None;
+            let mut offset = 24usize;
+            while offset + 8 <= data_bytes.len() {
+                let value = u64::from_le_bytes(
+                    data_bytes[offset..offset + 8].try_into().unwrap(),
+                );
+                if value == name_addr {
+                    let ro = data_addr + (offset as u64) - 24;
+                    let ro_flags = u32::from_le_bytes(
+                        data_bytes[offset - 24..offset - 20].try_into().unwrap(),
+                    );
+                    if ro_flags & 0x80 != 0 {
+                        ro_found = Some(ro);
+                        break;
+                    }
+                }
+                offset += 8;
+            }
+            if let Some(ro) = ro_found {
+                self.write_u32(ro + 4, super_size as u32);
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: ro instanceStart {class_name} super {super_name} size {super_size}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Resolve a Swift superclass typeref (mangled name with
+    /// possible symbolic references) to an ObjC class name.
+    /// Returns None for Swift superclasses and unresolvable
+    /// typerefs.
+    fn swift_typeref_objc_class_name(&self, typeref: u64) -> Option<String> {
+        // Symbolic reference: byte < 0x18 carries a 4-byte
+        // relative offset to the referenced descriptor or
+        // class; 0x18..=0x1f an 8-byte one; kind 2 is
+        // indirect through a GOT slot.
+        let first = self.read_bytes(typeref, 1).ok()?[0];
+        if first < 0x20 {
+            let (kind, target) = if first < 0x18 {
+                let rel = self.read_i32(typeref + 1).ok()?;
+                (first, (typeref + 1).wrapping_add(rel as u64))
+            } else {
+                let rel = self.read_u64(typeref + 1).ok()? as i64;
+                (first - 0x18, (typeref + 1).wrapping_add(rel as u64))
+            };
+            let class_addr = if kind == 2 {
+                self.read_u64(target).ok()?
+            } else {
+                target
+            };
+            return self.class_name(class_addr).map(|s| s.to_string());
+        }
+        // Plain mangled name: So<len><name>C names an ObjC
+        // class.
+        let bytes = self.read_bytes(typeref, 128).ok()?;
+        if bytes.len() < 4 || &bytes[0..2] != b"So" {
+            return None;
+        }
+        let mut pos = 2usize;
+        let mut len = 0usize;
+        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+            len = len * 10 + (bytes[pos] - b'0') as usize;
+            pos += 1;
+        }
+        if len == 0 || pos + len > bytes.len() {
+            return None;
+        }
+        let name = std::str::from_utf8(&bytes[pos..pos + len]).ok()?;
+        if bytes.get(pos + len) != Some(&b'C') {
+            return None;
+        }
+        Some(name.to_string())
+    }
+
     /// Entry point from class-pair realization: record the
     /// repair as pending and flush superclass repairs (their
     /// metadata initialization has finished, so resolving

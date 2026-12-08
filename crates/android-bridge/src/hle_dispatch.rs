@@ -18352,6 +18352,9 @@ pub fn launch_real_ipa_session_with_system(
             .register_guest_classes(&shipped.image, shipped.slide)?;
         bridge
             .core
+            .patch_swift_ro_instance_starts(&shipped.image, shipped.slide);
+        bridge
+            .core
             .register_guest_protocols(&shipped.image, shipped.slide)?;
         if is_stub_image {
             let mut state_ref = state.borrow_mut();
@@ -18374,6 +18377,14 @@ pub fn launch_real_ipa_session_with_system(
         }
     }
     bridge.core.register_guest_classes(image, slide)?;
+    bridge.core.patch_swift_ro_instance_starts(image, slide);
+    // Second pass: a Swift image may register before the
+    // image defining its ObjC superclasses.
+    for shipped in &all_images {
+        bridge
+            .core
+            .patch_swift_ro_instance_starts(&shipped.image, shipped.slide);
+    }
     bridge.core.register_guest_protocols(image, slide)?;
     categories_merged += bridge.core.register_guest_categories(image, slide)?;
 
