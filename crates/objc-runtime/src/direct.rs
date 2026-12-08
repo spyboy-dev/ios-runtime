@@ -1436,6 +1436,8 @@ impl BridgeCore {
         loop {
             let mut progress = false;
             let mut deferred = Vec::new();
+            let pending_names: Vec<String> =
+                remaining.iter().map(|(_, _, n, _, _)| n.clone()).collect();
             for (class_addr, metaclass_addr, name, superclass_addr, _compiled_size) in remaining {
                 // The superclass struct may belong to an image
                 // whose classes register later (SwiftUI's
@@ -1466,8 +1468,7 @@ impl BridgeCore {
                             .get(super_name)
                             .map(|info| info.is_guest)
                             .unwrap_or(false)
-                            || remaining.iter().any(|(_, _, n, _, _)| n == super_name)
-                            || deferred.iter().any(|(_, _, n, _, _)| n == super_name)
+                            || pending_names.iter().any(|n| n == super_name)
                     })
                     .unwrap_or(false);
                 let superclass_realized = superclass_name
