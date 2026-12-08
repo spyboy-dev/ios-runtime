@@ -1423,10 +1423,21 @@ impl BridgeCore {
             let mut progress = false;
             let mut deferred = Vec::new();
             for (class_addr, metaclass_addr, name, superclass_addr, _compiled_size) in remaining {
+                // The superclass struct may belong to an image
+                // whose classes register later (SwiftUI's
+                // AppDelegate over guest UIKit's UIResponder);
+                // its ro name is readable as soon as the image
+                // is mapped, so fall back to it rather than
+                // registering the class as a root, which made
+                // super dispatch recurse into the class itself.
                 let superclass_name = if superclass_addr == 0 {
                     None
                 } else {
-                    self.class_by_addr.get(&superclass_addr).cloned()
+                    self.class_by_addr
+                        .get(&superclass_addr)
+                        .cloned()
+                        .or_else(|| self.name_from_class_struct(superclass_addr).ok())
+                        .filter(|name| !name.is_empty())
                 };
                 let superclass_is_guest = superclass_name
                     .as_deref()
@@ -3752,7 +3763,23 @@ impl DirectBridge {
             ResolvedReceiver::CFString { addr } => ("NSString".to_string(), false, None, *addr),
         };
         let super_start = if is_super && super_start.is_none() {
-            self.core.superclass_name(&class).map(|s| s.to_string())
+            // Registry superclass missing (registration-order
+            // gap): read the superclass pointer out of the
+            // receiver's class struct and name it from its ro.
+            self.core
+                .superclass_name(&class)
+                .map(|s| s.to_string())
+                .or_else(|| {
+                    let class_addr = self.core.class_object(&class)?;
+                    let superclass_addr = self.core.read_u64(class_addr + 8).ok()?;
+                    if superclass_addr == 0 {
+                        return None;
+                    }
+                    self.core
+                        .class_name(superclass_addr)
+                        .map(|s| s.to_string())
+                        .or_else(|| self.core.name_from_class_struct(superclass_addr).ok())
+                })
         } else {
             super_start
         };
