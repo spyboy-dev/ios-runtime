@@ -2131,6 +2131,62 @@ impl BridgeCore {
         }
     }
 
+    /// Whether a field's symbolic mangled type name denotes
+    /// a class reference (or an Optional of one, or a
+    /// metatype): pointer-sized with pointer alignment, so
+    /// field layout needs no metadata resolution. Covers
+    /// nominal class types (trailing `C`), ObjC class types
+    /// (`So...C`), bound generics whose generic type's
+    /// descriptor is a class, and symbolic references to a
+    /// class descriptor.
+    fn field_type_is_class_reference(&self, name_addr: u64, name_len: u64) -> bool {
+        let Ok(bytes) = self.read_bytes(name_addr, name_len as usize) else {
+            return false;
+        };
+        let mut end = bytes.len();
+        // Optional<T> of a class reference stays one word.
+        while end >= 2 && &bytes[end - 2..end] == b"Sg" {
+            end -= 2;
+        }
+        if end == 0 {
+            return false;
+        }
+        let last = bytes[end - 1];
+        if last == b'M' {
+            return true;
+        }
+        if last == b'C' {
+            return true;
+        }
+        // Bound generic or plain symbolic reference: decode
+        // the first symbolic reference's descriptor.
+        if bytes[0] == 0x01 || bytes[0] == 0x02 {
+            if bytes.len() < 5 {
+                return false;
+            }
+            let rel = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+            let target = name_addr.wrapping_add(1).wrapping_add(rel as u64);
+            let descriptor = if bytes[0] == 0x01 {
+                target
+            } else {
+                match self.read_u64(target) {
+                    Ok(value) => value,
+                    Err(_) => return false,
+                }
+            };
+            if descriptor == 0 {
+                return false;
+            }
+            let Ok(flags) = self.read_u32(descriptor) else {
+                return false;
+            };
+            let kind = flags & 0x1f;
+            let type_kind = (flags >> 8) & 0x1f;
+            return (kind == 16 || kind == 17) && type_kind == 0;
+        }
+        false
+    }
+
     /// Recompute a Swift class's field-offset vector against
     /// the actual guest superclass size. Returns false when a
     /// field type could not be resolved yet (repair stays
@@ -2243,6 +2299,23 @@ impl BridgeCore {
             let Some(name_len) = self.symbolic_mangled_name_len(name_addr) else {
                 return true;
             };
+            // Class-typed fields are pointer-sized: their
+            // layout needs no metadata resolution. Resolving
+            // one through the Complete-request lookup while
+            // this class is mid-initialization can cycle back
+            // to this class's in-progress entry and spin the
+            // metadata worker (UIHostingController.host is a
+            // _UIHostingView whose viewController field points
+            // back). Value-type fields complete without this
+            // class reaching LayoutComplete, so the lookup is
+            // safe for them.
+            if self.field_type_is_class_reference(name_addr, name_len) {
+                offset = (offset + 7) & !7;
+                offsets.push(offset);
+                offset += 8;
+                max_align = max_align.max(7);
+                continue;
+            }
             let Ok(field_meta) =
                 self.call_guest_fn(lookup, &[name_addr, name_len, descriptor, generic_args], &[])
             else {
@@ -4460,6 +4533,10 @@ impl DirectBridge {
     fn handle_runtime_fn(&mut self, gate: &mut DirectGate) {
         use runtime_fn as rf;
         let x0 = gate.x[0];
+        if matches!(gate.index, rf::GET_CLASS | rf::LOOKUP_CLASS | rf::GET_META_CLASS) {
+            let name = self.core.read_cstr(x0).unwrap_or_default();
+            eprintln!("rtclass: rf{} {name:?}", gate.index);
+        }
         let x1 = gate.x[1];
         let x2 = gate.x[2];
         let x3 = gate.x[3];
@@ -4771,7 +4848,8 @@ impl DirectBridge {
                 // repair field offsets computed against a
                 // zero-size ObjC superclass, and return the
                 // class.
-                let _ = self.core.realize_swift_class(x0);
+                let realized = self.core.realize_swift_class(x0);
+                eprintln!("classpair: {x0:#x} -> {realized:?}");
                 self.core.fix_swift_field_offsets(x0);
                 gate.x[0] = x0;
             }
