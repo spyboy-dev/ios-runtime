@@ -1870,26 +1870,27 @@ impl BridgeCore {
     /// registration has sized the superclasses.
     pub fn patch_swift_ro_instance_starts(&mut self, image: &MachOImage, slide: u64) {
         let mut types_range = None;
-        let mut data_range = None;
+        let mut data_ranges: Vec<(u64, Vec<u8>)> = Vec::new();
         for segment in &image.segments {
             for section in &segment.sections {
                 if section.name == "__swift5_types" {
                     types_range = Some((section.addr + slide, section.size));
                 }
-                if section.name == "__data" {
-                    data_range = Some((section.addr + slide, section.size));
+                // Class ro structures live across the data
+                // segments (__objc_data, __const, __data).
+                if segment.name.starts_with("__DATA") && section.size > 0 {
+                    if let Ok(bytes) =
+                        self.read_bytes(section.addr + slide, section.size as usize)
+                    {
+                        data_ranges.push((section.addr + slide, bytes));
+                    }
                 }
             }
         }
-        let (Some((types_addr, types_size)), Some((data_addr, data_size))) =
-            (types_range, data_range)
-        else {
+        let Some((types_addr, types_size)) = types_range else {
             return;
         };
         let Ok(types_bytes) = self.read_bytes(types_addr, types_size as usize) else {
-            return;
-        };
-        let Ok(data_bytes) = self.read_bytes(data_addr, data_size as usize) else {
             return;
         };
         let read_rel = |core: &Self, addr: u64| -> Option<u64> {
@@ -1900,6 +1901,9 @@ impl BridgeCore {
             Some(addr.wrapping_add(rel as u64))
         };
         let count = (types_size / 4) as usize;
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            eprintln!("trace: ro patch scan types {count}");
+        }
         for i in 0..count {
             let entry = types_addr + (i as u64) * 4;
             let rel = i32::from_le_bytes([
@@ -1933,30 +1937,47 @@ impl BridgeCore {
             };
             let super_name = match self.swift_typeref_objc_class_name(super_type) {
                 Some(name) => name,
-                None => continue,
+                None => {
+                    if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                        && (class_name.contains("Hosting") || class_name.contains("AppDelegate"))
+                    {
+                        eprintln!("trace: ro patch skip {class_name} typeref unresolved");
+                    }
+                    continue;
+                }
             };
             let super_size = match self.classes.get(&super_name) {
                 Some(info) if info.instance_size >= 8 => info.instance_size,
                 _ => continue,
             };
-            // Find the class ro by its name pointer in __data.
+            // Find the class ro by its name pointer in the
+            // data segments.
             let mut ro_found = None;
-            let mut offset = 24usize;
-            while offset + 8 <= data_bytes.len() {
-                let value = u64::from_le_bytes(
-                    data_bytes[offset..offset + 8].try_into().unwrap(),
-                );
-                if value == name_addr {
-                    let ro = data_addr + (offset as u64) - 24;
-                    let ro_flags = u32::from_le_bytes(
-                        data_bytes[offset - 24..offset - 20].try_into().unwrap(),
+            'scan: for (data_addr, data_bytes) in &data_ranges {
+                let mut offset = 24usize;
+                while offset + 8 <= data_bytes.len() {
+                    let value = u64::from_le_bytes(
+                        data_bytes[offset..offset + 8].try_into().unwrap(),
                     );
-                    if ro_flags & 0x80 != 0 {
-                        ro_found = Some(ro);
-                        break;
+                    if value == name_addr {
+                        let ro = data_addr + (offset as u64) - 24;
+                        let ro_flags = u32::from_le_bytes(
+                            data_bytes[offset - 24..offset - 20].try_into().unwrap(),
+                        );
+                        if ro_flags & 0x80 != 0 {
+                            ro_found = Some(ro);
+                            break 'scan;
+                        }
                     }
+                    offset += 8;
                 }
-                offset += 8;
+            }
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                && class_name.contains("HostingController")
+            {
+                eprintln!(
+                    "trace: ro patch {class_name} super {super_name} size {super_size} ro {ro_found:?} name_addr {name_addr:#x}"
+                );
             }
             if let Some(ro) = ro_found {
                 self.write_u32(ro + 4, super_size as u32);
@@ -2054,6 +2075,11 @@ impl BridgeCore {
                 self.flush_field_repair_chain(superclass);
             }
         }
+        // Repair now, before the generated singleton
+        // initializer copies the vector into the field-offset
+        // globals; an unresolved field type leaves the repair
+        // pending for the alloc/dispatch flush.
+        self.flush_field_repair(meta);
     }
 
     /// Run pending field-offset repairs for `meta` and its
@@ -2170,6 +2196,16 @@ impl BridgeCore {
                 return true;
             };
             existing.push(value);
+        }
+        // The runtime lays fields out from the ro
+        // instanceStart; when that already covers the actual
+        // superclass storage, its vector and the field-offset
+        // globals agree and no repair is needed. Resolving
+        // field types anyway would re-enter metadata
+        // resolution during class realization, which can
+        // deadlock on a dependency cycle back to this class.
+        if existing.first().copied().unwrap_or(0) >= super_size {
+            return true;
         }
         let Ok(field_rel) = self.read_i32(descriptor + 16) else {
             return true;
