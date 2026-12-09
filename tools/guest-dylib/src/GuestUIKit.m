@@ -1026,6 +1026,7 @@ static void gu_uninstall_constraint(NSLayoutConstraint *constraint);
 }
 
 - (void)setNeedsLayout {
+    IOSGuestViewSetNeedsLayout(self);
 }
 
 - (void)layoutIfNeeded {

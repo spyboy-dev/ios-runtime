@@ -3661,7 +3661,10 @@ impl BridgeCore {
         if addr == 0 || self.is_immortal(addr) {
             return addr;
         }
-        if self.objects_by_addr.contains_key(&addr) || self.guest_object_addrs.contains(&addr) {
+        if self.objects_by_addr.contains_key(&addr)
+            || self.guest_object_addrs.contains(&addr)
+            || self.cf_live_addrs.contains(&addr)
+        {
             *self.refcounts.entry(addr).or_insert(1) += 1;
         }
         addr
@@ -3693,6 +3696,15 @@ impl BridgeCore {
         }
         self.associated.retain(|(obj, _), _| *obj != addr);
         self.guest_object_addrs.remove(&addr);
+        if self.cf_live_addrs.remove(&addr) {
+            // CFRuntime instance: the dispatcher's dealloc
+            // runs the CF finalize/reclaim and frees the
+            // block. One shared refcount serves objc_retain,
+            // swift_retain (via objc_retain), and CFRetain,
+            // so no path can finalize under a live Swift
+            // reference.
+            return Some(("__cf__".to_string(), addr));
+        }
         if let Some((class, handle)) = self.objects_by_addr.remove(&addr) {
             self.objects_by_key.remove(&(class.clone(), handle));
             return Some((class, handle));
@@ -3710,9 +3722,16 @@ impl BridgeCore {
     }
 
     /// Mark a CFRuntime instance address live so bulk-trap
-    /// stret zeroing never writes through it.
+    /// stret zeroing never writes through it. The instance
+    /// starts with refcount 1 in the shared refcount map.
     pub fn mark_cf_live(&mut self, addr: u64) {
         self.cf_live_addrs.insert(addr);
+        self.refcounts.entry(addr).or_insert(1);
+    }
+
+    /// Whether `addr` is a live CFRuntime instance.
+    pub fn is_cf_live(&self, addr: u64) -> bool {
+        self.cf_live_addrs.contains(&addr)
     }
 
     pub fn unmark_cf_live(&mut self, addr: u64) {

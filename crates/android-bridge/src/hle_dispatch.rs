@@ -900,7 +900,13 @@ impl DirectDispatcher for HleDispatcher {
         dispatch_call(&self.state, core, call)
     }
 
-    fn dealloc(&mut self, _core: &mut BridgeCore, _class: &str, _handle: u64) {
+    fn dealloc(&mut self, core: &mut BridgeCore, class: &str, handle: u64) {
+        if class == "__cf__" {
+            // CFRuntime instance whose shared refcount hit
+            // zero through objc_release: run its finalize.
+            let _ = crate::guest_libsystem::cf_finalize_instance(&self.state, core, handle);
+            return;
+        }
         // Host objects stay in their runtime maps; the bridge
         // mapping is already dropped. Removing views from the
         // hierarchy on dealloc is R2 work.
@@ -11073,7 +11079,7 @@ fn call_c_fn(
     if index == crate::guest_uikit::guest_fn::APPLICATION_MAIN {
         return ui_application_main(cell, core, gate);
     }
-    if (crate::guest_uikit::guest_fn::VIEW_CREATED
+    if (crate::guest_uikit::guest_fn::VIEW_SET_NEEDS_LAYOUT
         ..=crate::guest_uikit::guest_fn::PICKER_SET_SHOWS)
         .contains(&index)
     {
@@ -11098,7 +11104,7 @@ fn call_c_fn(
         crate::guest_uikit::guest_fn::APPLICATION_MAIN => {
             return ui_application_main(cell, core, gate);
         }
-        crate::guest_uikit::guest_fn::VIEW_CREATED
+        crate::guest_uikit::guest_fn::VIEW_SET_NEEDS_LAYOUT
             ..=crate::guest_uikit::guest_fn::PICKER_SET_SHOWS => {
             return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
         }
@@ -17899,6 +17905,40 @@ fn bridge_keyboard_return(
 
 /// Run guest `drawRect:` for views that need display, into
 /// their draw caches, before rendering.
+/// Run host layout passes until no view asks for layout:
+/// layout_pass queues LayoutSubviews/ViewWillLayoutSubviews
+/// events, draining delivers them to guest code (a SwiftUI
+/// hosting view lays out its view graph and marks itself
+/// needing display, which can dirty layout again).
+fn run_layout_cycle(
+    cell: &Rc<RefCell<HleState>>,
+    core: &mut BridgeCore,
+    window_handle: u64,
+) {
+    if window_handle == 0 {
+        return;
+    }
+    let backing = uikit::ViewId(window_handle as u32);
+    for _ in 0..8 {
+        {
+            let mut state = cell.borrow_mut();
+            state.uikit.layout_pass(backing);
+        }
+        drain_uikit_pending(cell, core);
+        let dirty = {
+            let state = cell.borrow();
+            state
+                .uikit
+                .views
+                .keys()
+                .any(|id| state.uikit.view_ext(*id).needs_layout)
+        };
+        if !dirty {
+            break;
+        }
+    }
+}
+
 fn prepare_guest_draw(
     cell: &Rc<RefCell<HleState>>,
     core: &mut BridgeCore,
@@ -18187,6 +18227,15 @@ pub fn launch_real_ipa_session_with_system(
     all_images.extend(system_images);
     all_images.extend(shipped_images);
     let all_images = order_images(all_images);
+    if std::env::var_os("IOS_RUNTIME_IMAGE_MAP").is_some() {
+        for image in &all_images {
+            eprintln!(
+                "imagemap {:#x} {}",
+                image.slide.wrapping_add(image_span(&image.image).0),
+                image.install_name
+            );
+        }
+    }
     let mut graph = ExportGraph::new();
     // Survey stub classes are marked at registration so
     // alloc keeps host allocation for them. The image's
@@ -20420,6 +20469,7 @@ impl RealAppSession {
         let render_h = ((win_h * scale).round() as u32).clamp(1, height);
         let _guard = self.bridge.activate();
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         prepare_guest_draw(&self.state, &mut self.bridge.core, self.window_handle);
         drain_uikit_pending(&self.state, &mut self.bridge.core);
         let state = self.state.borrow();
@@ -20450,6 +20500,7 @@ impl RealAppSession {
     pub fn render_png(&mut self, width: u32, height: u32, path: &str) -> Result<(), String> {
         let _guard = self.bridge.activate();
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         prepare_guest_draw(&self.state, &mut self.bridge.core, self.window_handle);
         drain_uikit_pending(&self.state, &mut self.bridge.core);
         let state = self.state.borrow();
@@ -20523,6 +20574,7 @@ impl RealAppSession {
         let presses =
             bridge_tick(&self.state, &mut self.bridge.core, ms).map_err(|e| e.to_string())?;
         self.guest_presses += presses as u64;
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         Ok(presses > 0)
     }
 

@@ -19,6 +19,500 @@
 
 use std::path::{Path, PathBuf};
 
+/// Diagnostic only: report the faulting guest PC/LR and the
+/// frame chain on SIGSEGV so a guest crash names its site
+/// instead of dying inside qemu with no context.
+fn install_segv_reporter() {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        extern "C" fn handler(_sig: i32, info: *mut u8, ctx: *mut u8) {
+            unsafe {
+                // Allocation-free hex printing: format! can
+                // die on a corrupted heap and lose the report.
+                fn put_hex(buf: &mut [u8; 512], n: &mut usize, v: u64) {
+                    buf[*n] = b'0';
+                    buf[*n + 1] = b'x';
+                    *n += 2;
+                    let mut started = false;
+                    for i in (0..16).rev() {
+                        let d = ((v >> (i * 4)) & 0xf) as u8;
+                        if d != 0 || started || i == 0 {
+                            started = true;
+                            buf[*n] = if d < 10 { b'0' + d } else { b'a' + d - 10 };
+                            *n += 1;
+                        }
+                    }
+                }
+                fn put_str(buf: &mut [u8; 512], n: &mut usize, s: &[u8]) {
+                    for b in s {
+                        buf[*n] = *b;
+                        *n += 1;
+                    }
+                }
+                // siginfo_t: si_addr at offset 16 on aarch64.
+                let addr = *(info.add(16) as *const u64);
+                // ucontext: uc_mcontext at 168; mcontext is
+                // fault_address, regs x0..x30, sp, pc, pstate.
+                let mctx = ctx.add(168 + 8);
+                let reg = |i: usize| *(mctx.add(i * 8) as *const u64);
+                // Layout: fault, x0..x30, sp, pc, pstate.
+                let pc = reg(33);
+                let sp = reg(32);
+                let xreg = |i: usize| -> u64 {
+                    if i == 31 {
+                        sp
+                    } else {
+                        reg(i + 1)
+                    }
+                };
+                let vreg = |i: usize| -> u64 {
+                    if i == 31 {
+                        0
+                    } else {
+                        reg(i + 1)
+                    }
+                };
+                // Write watch on the IAG node page: the page
+                // is mprotected read-only after launch; a
+                // store faulting here is performed by hand
+                // and execution resumes, except a store to
+                // node 0xa40's header, which names its writer.
+                if (0xf10000000..0xf10001000).contains(&addr) {
+                    unsafe fn mprotect(addr: u64, len: u64, prot: u64) {
+                        core::arch::asm!(
+                            "svc #0",
+                            in("x8") 226u64,
+                            in("x0") addr,
+                            in("x1") len,
+                            in("x2") prot,
+                            lateout("x0") _,
+                        );
+                    }
+                    let insn0 = *(pc as *const u32);
+                    let store_size: u64 = if insn0 & 0xffc00000 == 0xf9000000 || insn0 & 0xffe00000 == 0xf8000000 || insn0 & 0xffe00c00 == 0xf8200800 || insn0 & 0xffc00000 == 0xfd000000 {
+                        8
+                    } else if insn0 & 0xff800000 == 0xa9000000 || insn0 & 0xff800000 == 0xa9800000 || insn0 & 0xff800000 == 0xa8800000 || insn0 & 0xffc00000 == 0x3d800000 || insn0 & 0xff800000 == 0x6d000000 {
+                        16
+                    } else if insn0 & 0xff800000 == 0xad000000 || insn0 & 0xff800000 == 0xad800000 || insn0 & 0xff800000 == 0xac800000 {
+                        32
+                    } else if insn0 & 0xffc00000 == 0xb9000000 || insn0 & 0xff800000 == 0x29000000 {
+                        4
+                    } else {
+                        1
+                    };
+                    if (addr < 0xf10000850 && addr + store_size > 0xf10000840) || (addr < 0xf100005d0 && addr + store_size > 0xf100005c0) || (addr < 0xf1000081c && addr + store_size > 0xf10000819) {
+                        let mut buf = [0u8; 512];
+                        let mut n = 0usize;
+                        put_str(&mut buf, &mut n, b"WRITE840 addr=");
+                        put_hex(&mut buf, &mut n, addr);
+                        put_str(&mut buf, &mut n, b" pc=");
+                        put_hex(&mut buf, &mut n, pc);
+                        put_str(&mut buf, &mut n, b" lr=");
+                        put_hex(&mut buf, &mut n, xreg(30));
+                        for i in 0..10usize {
+                            put_str(&mut buf, &mut n, b" x");
+                            buf[n] = b'0' + i as u8;
+                            n += 1;
+                            buf[n] = b'=';
+                            n += 1;
+                            put_hex(&mut buf, &mut n, xreg(i));
+                        }
+                        for i in [19usize, 20, 21, 23] {
+                            put_str(&mut buf, &mut n, b" x");
+                            buf[n] = b'0' + (i / 10) as u8;
+                            n += 1;
+                            buf[n] = b'0' + (i % 10) as u8;
+                            n += 1;
+                            buf[n] = b'=';
+                            n += 1;
+                            put_hex(&mut buf, &mut n, xreg(i));
+                        }
+                        buf[n] = b'\n';
+                        n += 1;
+                        write(2, buf.as_ptr(), n);
+                        n = 0;
+                        put_str(&mut buf, &mut n, b"  meta@x21:");
+                        let meta = 0x7c04f2540u64;
+                        if (0xf00000000..0xf20000000).contains(&meta) || (0x6a0000000..0x6b0000000).contains(&meta) || (0x7c0000000..0x7d0000000).contains(&meta) {
+                            for i in 0..12u64 {
+                                buf[n] = b' ';
+                                n += 1;
+                                put_hex(&mut buf, &mut n, *((meta + i * 8) as *const u64));
+                            }
+                            let wit = *((meta - 8) as *const u64);
+                            put_str(&mut buf, &mut n, b" wit=");
+                            put_hex(&mut buf, &mut n, wit);
+                            if (0xf00000000..0xf20000000).contains(&wit) || (0x6a0000000..0x6b0000000).contains(&wit) || (0x7c0000000..0x7d0000000).contains(&wit) {
+                                put_str(&mut buf, &mut n, b" size=");
+                                put_hex(&mut buf, &mut n, *((wit + 0x40) as *const u64));
+                                put_str(&mut buf, &mut n, b" stride=");
+                                put_hex(&mut buf, &mut n, *((wit + 0x48) as *const u64));
+                                put_str(&mut buf, &mut n, b" flags=");
+                                put_hex(&mut buf, &mut n, *((wit + 0x50) as *const u64));
+                            }
+                        }
+                        buf[n] = b'\n';
+                        n += 1;
+                        write(2, buf.as_ptr(), n);
+                        exit(140);
+                    }
+                    let insn = *(pc as *const u32);
+                    let rt = (insn & 0x1f) as usize;
+                    let rn = ((insn >> 5) & 0x1f) as usize;
+                    let base = xreg(rn);
+                    let mut done = false;
+                    mprotect(0xf10000000, 0x1000, 3);
+                    if insn & 0xffc00000 == 0xf9000000 {
+                        let imm = ((insn >> 10) & 0xfff) as u64 * 8;
+                        *((base + imm) as *mut u64) = vreg(rt);
+                        done = true;
+                    } else if insn & 0xffc00000 == 0x39000000 {
+                        let imm = ((insn >> 10) & 0xfff) as u64;
+                        *((base + imm) as *mut u8) = vreg(rt) as u8;
+                        done = true;
+                    } else if insn & 0xffc00000 == 0x79000000 {
+                        let imm = ((insn >> 10) & 0xfff) as u64 * 2;
+                        *((base + imm) as *mut u16) = vreg(rt) as u16;
+                        done = true;
+                    } else if insn & 0xffc00000 == 0xb9000000 {
+                        let imm = ((insn >> 10) & 0xfff) as u64 * 4;
+                        *((base + imm) as *mut u32) = vreg(rt) as u32;
+                        done = true;
+                    } else if insn & 0xff800000 == 0xa8000000 || insn & 0xff800000 == 0xa8800000 || insn & 0xff800000 == 0xa9000000 {
+                        let rt2 = ((insn >> 10) & 0x1f) as usize;
+                        let imm7 = (((insn >> 15) & 0x7f) as i64) << 57 >> 57;
+                        let off = imm7 * 8;
+                        let pre = insn & 0xff800000 == 0xa9800000;
+                        let post = insn & 0xff800000 == 0xa8800000;
+                        let target = if post { base } else { (base as i64 + off) as u64 };
+                        *(target as *mut u64) = vreg(rt);
+                        *((target + 8) as *mut u64) = vreg(rt2);
+                        if pre || post {
+                            let nb = (base as i64 + off) as u64;
+                            if rn == 31 {
+                                *(mctx.add(32 * 8) as *mut u64) = nb;
+                            } else {
+                                *(mctx.add((rn + 1) * 8) as *mut u64) = nb;
+                            }
+                        }
+                        done = true;
+                    } else if insn & 0xffe00000 == 0xf8000000 {
+                        let imm9 = (((insn >> 12) & 0x1ff) as i64) << 55 >> 55;
+                        *((base as i64 + imm9) as *mut u64) = vreg(rt);
+                        done = true;
+                    } else if insn & 0xffe00000 == 0x38000000 {
+                        let imm9 = (((insn >> 12) & 0x1ff) as i64) << 55 >> 55;
+                        *((base as i64 + imm9) as *mut u8) = vreg(rt) as u8;
+                        done = true;
+                    } else if insn & 0xffe00000 == 0x78000000 {
+                        let imm9 = (((insn >> 12) & 0x1ff) as i64) << 55 >> 55;
+                        *((base as i64 + imm9) as *mut u16) = vreg(rt) as u16;
+                        done = true;
+                    } else if insn & 0xffe00000 == 0xb8000000 {
+                        let imm9 = (((insn >> 12) & 0x1ff) as i64) << 55 >> 55;
+                        *((base as i64 + imm9) as *mut u32) = vreg(rt) as u32;
+                        done = true;
+                    } else if insn & 0xffe00c00 == 0xf8200800 || insn & 0xffe00c00 == 0x38200800 || insn & 0xffe00c00 == 0x78200800 || insn & 0xffe00c00 == 0xb8200800 {
+                        // STR/B/H (register): option in bits
+                        // 15:13, S (shift) in bit 12.
+                        let rm = ((insn >> 16) & 0x1f) as usize;
+                        let option = (insn >> 13) & 7;
+                        let s = (insn >> 12) & 1;
+                        let size_log = match insn & 0xff000000 {
+                            0xf8000000 => 3u32,
+                            0xb8000000 => 2,
+                            0x78000000 => 1,
+                            _ => 0,
+                        };
+                        let raw = vreg(rm);
+                        let ext = match option {
+                            0b010 => (raw as u32) as u64,
+                            0b110 => (raw as u32 as i32) as i64 as u64,
+                            0b111 => raw,
+                            _ => raw,
+                        };
+                        let off = ext << if s == 1 { size_log } else { 0 };
+                        let target = base.wrapping_add(off);
+                        match size_log {
+                            3 => *(target as *mut u64) = vreg(rt),
+                            2 => *(target as *mut u32) = vreg(rt) as u32,
+                            1 => *(target as *mut u16) = vreg(rt) as u16,
+                            _ => *(target as *mut u8) = vreg(rt) as u8,
+                        }
+                        done = true;
+                    } else if insn & 0xfffffc00 == 0xc89f7c00 {
+                        *(base as *mut u64) = vreg(rt);
+                        done = true;
+                    } else if insn & 0xff800000 == 0x29000000 || insn & 0xff800000 == 0x29800000 || insn & 0xff800000 == 0x28800000 {
+                        // STP W pair.
+                        let rt2 = ((insn >> 10) & 0x1f) as usize;
+                        let imm7 = (((insn >> 15) & 0x7f) as i64) << 57 >> 57;
+                        let off = imm7 * 4;
+                        let post = insn & 0xff800000 == 0x28800000;
+                        let pre = insn & 0xff800000 == 0x29800000;
+                        let target = if post { base } else { (base as i64 + off) as u64 };
+                        *(target as *mut u32) = vreg(rt) as u32;
+                        *((target + 4) as *mut u32) = vreg(rt2) as u32;
+                        if pre || post {
+                            let nb = (base as i64 + off) as u64;
+                            if rn == 31 {
+                                *(mctx.add(32 * 8) as *mut u64) = nb;
+                            } else {
+                                *(mctx.add((rn + 1) * 8) as *mut u64) = nb;
+                            }
+                        }
+                        done = true;
+                    } else if insn & 0xff800000 == 0x6d000000 || insn & 0xff800000 == 0x6d800000 || insn & 0xff800000 == 0x6c800000 || insn & 0xff800000 == 0x2d000000 || insn & 0xff800000 == 0x2d800000 || insn & 0xff800000 == 0x2c800000 {
+                        // STP D/S pair (SIMD).
+                        let rt2 = ((insn >> 10) & 0x1f) as usize;
+                        let imm7 = (((insn >> 15) & 0x7f) as i64) << 57 >> 57;
+                        let is_d = insn & 0x40000000 != 0;
+                        let scale = if is_d { 8 } else { 4 };
+                        let off = imm7 * scale;
+                        let post = insn & 0x00800000 == 0 && insn & 0xff800000 != 0x6d000000 && insn & 0xff800000 != 0x2d000000;
+                        let pre = insn & 0xff800000 == 0x6d800000 || insn & 0xff800000 == 0x2d800000;
+                        let target = if post { base } else { (base as i64 + off) as u64 };
+                        for (k, r) in [rt, rt2].iter().enumerate() {
+                            let vbase = mctx.add(272 + 16 + r * 16);
+                            if is_d {
+                                *((target + k as u64 * 8) as *mut u64) = *(vbase as *const u64);
+                            } else {
+                                *((target + k as u64 * 4) as *mut u32) = *(vbase as *const u32);
+                            }
+                        }
+                        if pre || post {
+                            let nb = (base as i64 + off) as u64;
+                            if rn == 31 {
+                                *(mctx.add(32 * 8) as *mut u64) = nb;
+                            } else {
+                                *(mctx.add((rn + 1) * 8) as *mut u64) = nb;
+                            }
+                        }
+                        done = true;
+                    } else if insn & 0xff800000 == 0xad000000 || insn & 0xff800000 == 0xad800000 || insn & 0xff800000 == 0xac800000 {
+                        // STP Q pair (SIMD).
+                        let rt2 = ((insn >> 10) & 0x1f) as usize;
+                        let imm7 = (((insn >> 15) & 0x7f) as i64) << 57 >> 57;
+                        let off = imm7 * 16;
+                        let post = insn & 0xff800000 == 0xac800000;
+                        let pre = insn & 0xff800000 == 0xad800000;
+                        let target = if post { base } else { (base as i64 + off) as u64 };
+                        for (k, r) in [rt, rt2].iter().enumerate() {
+                            let vbase = mctx.add(272 + 16 + r * 16);
+                            let lo = *(vbase as *const u64);
+                            let hi = *(vbase.add(8) as *const u64);
+                            *((target + k as u64 * 16) as *mut u64) = lo;
+                            *((target + k as u64 * 16 + 8) as *mut u64) = hi;
+                        }
+                        if pre || post {
+                            let nb = (base as i64 + off) as u64;
+                            if rn == 31 {
+                                *(mctx.add(32 * 8) as *mut u64) = nb;
+                            } else {
+                                *(mctx.add((rn + 1) * 8) as *mut u64) = nb;
+                            }
+                        }
+                        done = true;
+                    } else if insn & 0xffc00000 == 0xfd000000 {
+                        let imm = ((insn >> 10) & 0xfff) as u64 * 8;
+                        let vbase = mctx.add(272 + 16 + rt * 16);
+                        *((base + imm) as *mut u64) = *(vbase as *const u64);
+                        done = true;
+                    } else if insn & 0xffc00000 == 0xbd000000 {
+                        let imm = ((insn >> 10) & 0xfff) as u64 * 4;
+                        let vbase = mctx.add(272 + 16 + rt * 16);
+                        *((base + imm) as *mut u32) = *(vbase as *const u32);
+                        done = true;
+                    } else if insn & 0xffc00000 == 0x3d800000 {
+                        // STR Q (unsigned imm): vregs live in
+                        // the fpsimd context after pstate:
+                        // magic(4) size(4) fpsr(4) fpcr(4)
+                        // then 32 x 16-byte regs at +272+16.
+                        let imm = ((insn >> 10) & 0xfff) as u64 * 16;
+                        let vbase = mctx.add(272 + 16 + rt * 16);
+                        let lo = *(vbase as *const u64);
+                        let hi = *(vbase.add(8) as *const u64);
+                        *((base + imm) as *mut u64) = lo;
+                        *((base + imm + 8) as *mut u64) = hi;
+                        done = true;
+                    }
+                    mprotect(0xf10000000, 0x1000, 1);
+                    if done {
+                        *(mctx.add(33 * 8) as *mut u64) = pc + 4;
+                        return;
+                    }
+                    let mut buf = [0u8; 512];
+                    let mut n = 0usize;
+                    put_str(&mut buf, &mut n, b"WATCH-UNDECODED addr=");
+                    put_hex(&mut buf, &mut n, addr);
+                    put_str(&mut buf, &mut n, b" pc=");
+                    put_hex(&mut buf, &mut n, pc);
+                    put_str(&mut buf, &mut n, b" insn=");
+                    put_hex(&mut buf, &mut n, insn as u64);
+                    buf[n] = b'\n';
+                    n += 1;
+                    write(2, buf.as_ptr(), n);
+                    exit(141);
+                }
+                {
+                    let mut buf = [0u8; 512];
+                    let mut n = 0usize;
+                    put_str(&mut buf, &mut n, b"  mctx:");
+                    for i in 0..36usize {
+                        buf[n] = b' ';
+                        n += 1;
+                        put_hex(&mut buf, &mut n, reg(i));
+                        if n > 440 {
+                            write(2, buf.as_ptr(), n);
+                            n = 0;
+                        }
+                    }
+                    buf[n] = b'\n';
+                    n += 1;
+                    write(2, buf.as_ptr(), n);
+                }
+                let mut buf = [0u8; 512];
+                let mut n = 0usize;
+                put_str(&mut buf, &mut n, b"SEGV addr=");
+                put_hex(&mut buf, &mut n, addr);
+                put_str(&mut buf, &mut n, b" pc=");
+                put_hex(&mut buf, &mut n, pc);
+                put_str(&mut buf, &mut n, b" lr=");
+                put_hex(&mut buf, &mut n, xreg(30));
+                put_str(&mut buf, &mut n, b" sp=");
+                put_hex(&mut buf, &mut n, sp);
+                for i in 0..29usize {
+                    put_str(&mut buf, &mut n, b" x");
+                    if i >= 10 {
+                        buf[n] = b'0' + (i / 10) as u8;
+                        n += 1;
+                    }
+                    buf[n] = b'0' + (i % 10) as u8;
+                    n += 1;
+                    buf[n] = b'=';
+                    n += 1;
+                    put_hex(&mut buf, &mut n, xreg(i));
+                    if n > 440 {
+                        write(2, buf.as_ptr(), n);
+                        n = 0;
+                    }
+                }
+                buf[n] = b'\n';
+                n += 1;
+                write(2, buf.as_ptr(), n);
+                // Dump instruction words around pc and a few
+                // candidate object pointers for symbolization.
+                let mut buf = [0u8; 512];
+                let mut n = 0usize;
+                put_str(&mut buf, &mut n, b"  code@pc-64:");
+                for i in 0..24u64 {
+                    let w = *((pc - 64 + i * 4) as *const u32);
+                    buf[n] = b' ';
+                    n += 1;
+                    put_hex(&mut buf, &mut n, w as u64);
+                    if n > 440 {
+                        write(2, buf.as_ptr(), n);
+                        n = 0;
+                    }
+                }
+                buf[n] = b'\n';
+                n += 1;
+                write(2, buf.as_ptr(), n);
+                for (name, base) in [(b"x0" as &[u8], xreg(0)), (b"x1", xreg(1)), (b"node840", 0xf10000840u64), (b"node5c0", 0xf100005c0u64), (b"sp", sp), (b"iagtable", 0x6a09a8528u64)] {
+                    let mut buf = [0u8; 512];
+                    let mut n = 0usize;
+                    put_str(&mut buf, &mut n, b"  mem@");
+                    put_str(&mut buf, &mut n, name);
+                    put_str(&mut buf, &mut n, b"=");
+                    put_hex(&mut buf, &mut n, base);
+                    put_str(&mut buf, &mut n, b":");
+                    if (0xf00000000..0xf20000000).contains(&base) || (0x6a0000000..0x6b0000000).contains(&base) || (0xf08000000..0xf09000000).contains(&base) {
+                        for i in 0..8u64 {
+                            let w = *((base + i * 8) as *const u64);
+                            buf[n] = b' ';
+                            n += 1;
+                            put_hex(&mut buf, &mut n, w);
+                        }
+                    }
+                    buf[n] = b'\n';
+                    n += 1;
+                    write(2, buf.as_ptr(), n);
+                }
+                let mut fp = xreg(29);
+                for _ in 0..24 {
+                    if fp == 0 || fp & 7 != 0 {
+                        break;
+                    }
+                    let next = *(fp as *const u64);
+                    let ret = *((fp + 8) as *const u64);
+                    let mut buf = [0u8; 512];
+                    let mut n = 0usize;
+                    put_str(&mut buf, &mut n, b"  frame fp=");
+                    put_hex(&mut buf, &mut n, fp);
+                    put_str(&mut buf, &mut n, b" ret=");
+                    put_hex(&mut buf, &mut n, ret);
+                    buf[n] = b'\n';
+                    n += 1;
+                    write(2, buf.as_ptr(), n);
+                    if next <= fp {
+                        break;
+                    }
+                    fp = next;
+                }
+                exit(139);
+            }
+        }
+        extern "C" {
+            fn sigaction(sig: i32, act: *const u64, old: *mut u64) -> i32;
+            fn sigaltstack(ss: *const u64, old: *mut u64) -> i32;
+        }
+        // Raw syscalls: libc write/exit interposition in
+        // this binary cannot be trusted from a signal
+        // handler (the handler ran but produced no output).
+        unsafe fn write(fd: i32, buf: *const u8, len: usize) -> isize {
+            let ret: isize;
+            core::arch::asm!(
+                "svc #0",
+                in("x8") 64u64,
+                in("x0") fd as u64,
+                in("x1") buf as u64,
+                in("x2") len as u64,
+                lateout("x0") ret,
+            );
+            ret
+        }
+        unsafe fn exit(code: i32) -> ! {
+            core::arch::asm!(
+                "svc #0",
+                in("x8") 94u64,
+                in("x0") code as u64,
+                options(noreturn)
+            );
+        }
+        // Alternate stack so a stack-overflow SIGSEGV can
+        // still report instead of double-faulting silently.
+        static mut ALT_STACK: [u8; 65536] = [0; 65536];
+        let alt: [u64; 3] = [
+            core::ptr::addr_of_mut!(ALT_STACK) as u64,
+            0,
+            65536,
+        ];
+        let alt_rc = sigaltstack(alt.as_ptr(), core::ptr::null_mut());
+        // Bionic LP64 struct sigaction: int sa_flags first,
+        // then the handler pointer, mask, restorer.
+        let mut action: [u64; 32] = [0; 32];
+        action[0] = 4 | 0x0800_0000; // SA_SIGINFO | SA_ONSTACK
+        action[1] = handler as usize as u64;
+        let rc = sigaction(11, action.as_ptr(), core::ptr::null_mut());
+        let mut old: [u64; 32] = [0; 32];
+        let rc2 = sigaction(11, core::ptr::null(), old.as_mut_ptr());
+        eprintln!(
+            "segv reporter: sigaltstack rc={alt_rc} sigaction rc={rc} readback rc={rc2} handler={:#x} flags={:#x}",
+            old[1], old[0]
+        );
+    }
+}
+
 fn fixture_path() -> PathBuf {
     std::env::var_os("SWIFT_FIXTURE_IPA")
         .map(PathBuf::from)
@@ -194,6 +688,14 @@ fn merged_root() -> Option<PathBuf> {
 
 #[test]
 fn swiftui_fixture_runs_on_guest_components() {
+    install_segv_reporter();
+    if std::env::var_os("SEGV_SELFTEST").is_some() {
+        eprintln!("segv selftest: dereferencing unmapped");
+        unsafe {
+            let p = 0xdead_0000usize as *const u64;
+            eprintln!("selftest read {}", core::ptr::read_volatile(p));
+        }
+    }
     let Some(root) = merged_root() else {
         return;
     };
@@ -299,9 +801,26 @@ fn swiftui_fixture_runs_on_guest_components() {
         assert_eq!(session.window_size(), (390.0, 844.0));
         assert!(session.unknown_dispatches().is_empty(), "0 unknown dispatches");
 
-        for _ in 0..4 {
+        // Write-watch the IAG node page (see handler).
+        if std::env::var_os("WATCH_NODE_PAGE").is_some() {
+            unsafe {
+                core::arch::asm!(
+                    "svc #0",
+                    in("x8") 226u64,
+                    in("x0") 0xf10000000u64,
+                    in("x1") 0x1000u64,
+                    in("x2") 1u64,
+                    lateout("x0") _,
+                );
+            }
+            eprintln!("phase: node page write-watched");
+        }
+
+        for i in 0..4 {
+            eprintln!("phase: tick {i}");
             session.tick(100).expect("tick");
         }
+        eprintln!("phase: ticks done");
         let stats = session.ui_stats();
         eprintln!("labels: {:?}", stats.label_texts);
         eprintln!("buttons: {}", stats.buttons);

@@ -491,8 +491,9 @@ pub mod libsys_fn {
     pub const BRIDGE_DICT_FROM_OBJC_OPT: u32 = 1116;
     pub const BRIDGE_STRING_FROM_OBJC_OPT: u32 = 1117;
     pub const DEMANGLE_SYMBOLIC_NAME_REF: u32 = 1118;
+    pub const OS_SYSTEM_VERSION_GET_CURRENT_VERSION: u32 = 1119;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1118;
+    pub const LAST: u32 = 1119;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -867,6 +868,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_dispatch_get_context" => f::DISPATCH_GET_CONTEXT,
         "_dispatch_source_set_event_handler_f" => f::DISPATCH_SOURCE_SET_EVENT_HANDLER_F,
         "_dispatch_assert_queue$V2" => f::NOOP_ZERO,
+        "_os_system_version_get_current_version" => f::OS_SYSTEM_VERSION_GET_CURRENT_VERSION,
         "__os_log_impl" | "__os_log_error_impl" | "__os_log_fault_impl" | "__os_log_debug_impl"
         | "__os_log_info_impl" => f::OS_LOG_IMPL,
         "__CFRuntimeRegisterClass" => f::CF_RUNTIME_REGISTER,
@@ -2625,15 +2627,20 @@ fn cf_create_instance(
     Ok(addr)
 }
 
-fn cf_retain_instance(cell: &Rc<RefCell<HleState>>, core: &BridgeCore, addr: u64) -> Option<u64> {
-    let mut state = cell.borrow_mut();
-    let inst = state.libsys.cf_instances.get_mut(&addr)?;
-    if inst.rc != u32::MAX {
-        inst.rc = inst.rc.saturating_add(1);
+fn cf_retain_instance(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, addr: u64) -> Option<u64> {
+    let type_id = {
+        let state = cell.borrow();
+        state.libsys.cf_instances.get(&addr)?.type_id
+    };
+    core.retain(addr);
+    let rc = core.refcount(addr).max(0) as u32;
+    {
+        let mut state = cell.borrow_mut();
+        if let Some(inst) = state.libsys.cf_instances.get_mut(&addr) {
+            inst.rc = rc;
+        }
     }
-    let info = cf_info(inst.type_id, inst.rc);
-    drop(state);
-    core.write_u64(addr + 8, info);
+    core.write_u64(addr + 8, cf_info(type_id, rc));
     Some(addr)
 }
 
@@ -2642,47 +2649,71 @@ fn cf_release_instance(
     core: &mut BridgeCore,
     addr: u64,
 ) -> Result<bool, BridgeError> {
-    let (class, dead) = {
-        let mut state = cell.borrow_mut();
-        let Some(inst) = state.libsys.cf_instances.get_mut(&addr) else {
+    let type_id = {
+        let state = cell.borrow();
+        let Some(inst) = state.libsys.cf_instances.get(&addr) else {
             return Ok(false);
         };
         if inst.rc == u32::MAX {
             return Ok(true);
         }
-        inst.rc = inst.rc.saturating_sub(1);
-        let dead = inst.rc == 0;
-        let info = cf_info(inst.type_id, inst.rc);
-        let type_id = inst.type_id;
-        if dead {
-            state.libsys.cf_instances.remove(&addr);
-        }
-        let class = state
-            .libsys
-            .cf_classes
-            .get((type_id - 1) as usize)
-            .cloned();
-        drop(state);
-        if !dead {
-            core.write_u64(addr + 8, info);
-        }
-        (class, dead)
+        inst.type_id
     };
-    if dead {
-        core.unmark_cf_live(addr);
-        if let Some(class) = class {
-            if class.finalize != 0 {
-                core.call_guest_fn(class.finalize, &[addr], &[])?;
-            }
-            if class.reclaim != 0 {
-                core.call_guest_fn(class.reclaim, &[addr], &[])?;
-                return Ok(true);
-            }
+    // One shared refcount (BridgeCore) serves objc_retain,
+    // swift_retain via objc_retain, and CFRetain/CFRelease:
+    // a Swift reference retained through objc_retain keeps
+    // the CF instance alive against CFRelease.
+    match core.release(addr) {
+        Some((class, _)) if class == "__cf__" => {
+            cf_finalize_instance(cell, core, addr)?;
         }
-        let mut state = cell.borrow_mut();
-        state.libsys.heap_free_block(addr);
+        _ => {
+            let rc = core.refcount(addr).max(0) as u32;
+            {
+                let mut state = cell.borrow_mut();
+                if let Some(inst) = state.libsys.cf_instances.get_mut(&addr) {
+                    inst.rc = rc;
+                }
+            }
+            core.write_u64(addr + 8, cf_info(type_id, rc));
+        }
     }
     Ok(true)
+}
+
+/// Run a CFRuntime instance's finalize/reclaim and free
+/// its block. Called when the shared refcount reaches
+/// zero, from CFRelease and from the dispatcher's dealloc
+/// hook (objc_release path).
+pub fn cf_finalize_instance(
+    cell: &Rc<RefCell<HleState>>,
+    core: &mut BridgeCore,
+    addr: u64,
+) -> Result<(), BridgeError> {
+    let class = {
+        let mut state = cell.borrow_mut();
+        let Some(inst) = state.libsys.cf_instances.remove(&addr) else {
+            return Ok(());
+        };
+        state
+            .libsys
+            .cf_classes
+            .get((inst.type_id - 1) as usize)
+            .cloned()
+    };
+    core.unmark_cf_live(addr);
+    if let Some(class) = class {
+        if class.finalize != 0 {
+            core.call_guest_fn(class.finalize, &[addr], &[])?;
+        }
+        if class.reclaim != 0 {
+            core.call_guest_fn(class.reclaim, &[addr], &[])?;
+            return Ok(());
+        }
+    }
+    let mut state = cell.borrow_mut();
+    state.libsys.heap_free_block(addr);
+    Ok(())
 }
 
 fn cf_instance_type(cell: &Rc<RefCell<HleState>>, addr: u64) -> Option<u64> {
@@ -7337,6 +7368,20 @@ fn call_libsys_fn_census(
                 core.write_u64(x[0], u64::MAX);
             }
             ret(gate, 0);
+        }
+        f::OS_SYSTEM_VERSION_GET_CURRENT_VERSION => {
+            // os_system_version_t { u32 major, minor, patch }.
+            // Report the guest components' deployment target
+            // so availability checks in guest Swift code take
+            // their modern paths. The Swift runtime calls
+            // this unconditionally through a weak import
+            // slot; leaving it bound to 0 branches to null.
+            if x[0] != 0 {
+                core.write_u32(x[0], 18);
+                core.write_u32(x[0] + 4, 0);
+                core.write_u32(x[0] + 8, 0);
+            }
+            ret(gate, 1);
         }
         f::DISPATCH_ASYNC_F | f::DISPATCH_SYNC_F => {
             core.call_guest_fn(x[2], &[x[1]], &[])?;

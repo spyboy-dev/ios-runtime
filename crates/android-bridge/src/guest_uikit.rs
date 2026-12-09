@@ -29,6 +29,7 @@ use crate::hle_dispatch::{
 /// Bridge C function indices, appended after the existing
 /// table (last assigned: UI_GRAPHICS_PUSH_CONTEXT = 274).
 pub mod guest_fn {
+    pub const VIEW_SET_NEEDS_LAYOUT: u32 = 274;
     pub const VIEW_CREATED: u32 = 275;
     pub const VIEW_SET_FRAME: u32 = 276;
     pub const VIEW_ADD_SUBVIEW: u32 = 277;
@@ -166,6 +167,7 @@ pub fn guest_fn_for_symbol(symbol: &str) -> Option<u32> {
         "_IOSGuestViewSetHidden" => guest_fn::VIEW_SET_HIDDEN,
         "_IOSGuestViewSetTag" => guest_fn::VIEW_SET_TAG,
         "_IOSGuestViewSetNeedsDisplay" => guest_fn::VIEW_SET_NEEDS_DISPLAY,
+        "_IOSGuestViewSetNeedsLayout" => guest_fn::VIEW_SET_NEEDS_LAYOUT,
         "_IOSGuestLabelSetText" => guest_fn::LABEL_SET_TEXT,
         "_IOSGuestLabelSetFont" => guest_fn::LABEL_SET_FONT,
         "_IOSGuestLabelSetTextColor" => guest_fn::LABEL_SET_TEXT_COLOR,
@@ -1088,6 +1090,11 @@ pub fn call_guest_fn(
         guest_fn::VIEW_SET_NEEDS_DISPLAY => {
             if let Some((handle, class)) = mirror(&mut state, core, x[0]) {
                 dispatch(&mut state, class, "setNeedsDisplay", handle, &[]);
+            }
+        }
+        guest_fn::VIEW_SET_NEEDS_LAYOUT => {
+            if let Some((handle, class)) = mirror(&mut state, core, x[0]) {
+                dispatch(&mut state, class, "setNeedsLayout", handle, &[]);
             }
         }
         guest_fn::LABEL_SET_TEXT => {
