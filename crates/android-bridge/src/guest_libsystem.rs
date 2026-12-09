@@ -2640,6 +2640,7 @@ fn cf_retain_instance(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, addr:
     };
     core.retain(addr);
     let rc = core.refcount(addr).max(0) as u32;
+    eprintln!("CFRETAIN addr={addr:#x} type={type_id} rc={rc}");
     {
         let mut state = cell.borrow_mut();
         if let Some(inst) = state.libsys.cf_instances.get_mut(&addr) {
@@ -2669,8 +2670,10 @@ fn cf_release_instance(
     // swift_retain via objc_retain, and CFRetain/CFRelease:
     // a Swift reference retained through objc_retain keeps
     // the CF instance alive against CFRelease.
+    eprintln!("CFRELEASE addr={addr:#x} type={type_id} rc_before={}", core.refcount(addr));
     match core.release(addr) {
         Some((class, _)) if class == "__cf__" => {
+            eprintln!("CFFINALIZE addr={addr:#x} type={type_id}");
             cf_finalize_instance(cell, core, addr)?;
         }
         _ => {

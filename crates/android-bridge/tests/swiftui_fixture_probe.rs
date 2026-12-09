@@ -565,7 +565,7 @@ fn install_segv_reporter() {
                 buf[n] = b'\n';
                 n += 1;
                 write(2, buf.as_ptr(), n);
-                for (name, base) in [(b"x0" as &[u8], xreg(0)), (b"x1", xreg(1)), (b"node840", 0xf10000840u64), (b"node5c0", 0xf100005c0u64), (b"sp", sp), (b"iagtable", 0x6a09a8528u64)] {
+                for (name, base) in [(b"x0" as &[u8], xreg(0)), (b"x1", xreg(1)), (b"node840", 0xf10000840u64), (b"node8e4", 0xf100008e4u64), (b"node818", 0xf10000818u64), (b"node5c0", 0xf100005c0u64), (b"sp", sp), (b"graph180", 0xf10100c70u64 + 0x180), (b"graphf0", 0xf10100c70u64 + 0xf0), (b"iagtable", 0x6a09a8528u64)] {
                     let mut buf = [0u8; 512];
                     let mut n = 0usize;
                     put_str(&mut buf, &mut n, b"  mem@");
@@ -1001,23 +1001,25 @@ fn swiftui_fixture_runs_on_guest_components() {
                 let w: Vec<String> = (0..8).map(|i| format!("{:#x}", unsafe { *((sg + i * 8) as *const u64) })).collect();
                 eprintln!("phase: subgraph@{sg:#x} {}", w.join(" "));
             }
-            let table = unsafe { *(0x6a09a8528u64 as *const u64) };
+            let table = 0x6a09a8528u64;
             let bitmap = unsafe { *((table + 0x40) as *const u64) };
             let seeds = unsafe { *((table + 0x50) as *const u64) };
             eprintln!("phase: table={table:#x} bitmap={bitmap:#x} bitmap0={:#x} seeds={seeds:#x} seeds0={:#x}", unsafe { *(bitmap as *const u64) }, unsafe { *(seeds as *const u64) });
-            BITMAP_WATCH_ADDR.store(bitmap, std::sync::atomic::Ordering::Relaxed);
-            BITMAP_WATCH_PAGE.store(bitmap & !0xfff, std::sync::atomic::Ordering::Relaxed);
-            unsafe {
-                core::arch::asm!(
-                    "svc #0",
-                    in("x8") 226u64,
-                    in("x0") bitmap & !0xfff,
-                    in("x1") 0x1000u64,
-                    in("x2") 1u64,
-                    lateout("x0") _,
-                );
+            if std::env::var_os("WATCH_BITMAP").is_some() {
+                BITMAP_WATCH_ADDR.store(bitmap, std::sync::atomic::Ordering::Relaxed);
+                BITMAP_WATCH_PAGE.store(bitmap & !0xfff, std::sync::atomic::Ordering::Relaxed);
+                unsafe {
+                    core::arch::asm!(
+                        "svc #0",
+                        in("x8") 226u64,
+                        in("x0") bitmap & !0xfff,
+                        in("x1") 0x1000u64,
+                        in("x2") 1u64,
+                        lateout("x0") _,
+                    );
+                }
+                eprintln!("phase: bitmap page write-watched");
             }
-            eprintln!("phase: bitmap page write-watched");
             // Watch the DynamicViewContainer.Value VWT size
             // field: metadata at 0xf1011a828 in the watch2
             // run (deterministic layout); VWT ptr at meta-8.
