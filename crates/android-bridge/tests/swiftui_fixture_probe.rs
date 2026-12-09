@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 static VWT_WATCH_PAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static VWT_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BITMAP_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BITMAP_WATCH_PAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Diagnostic only: report the faulting guest PC/LR and the
 /// frame chain on SIGSEGV so a guest crash names its site
@@ -81,7 +83,8 @@ fn install_segv_reporter() {
                 // and execution resumes, except a store to
                 // node 0xa40's header, which names its writer.
                 let vwt_page = VWT_WATCH_PAGE.load(std::sync::atomic::Ordering::Relaxed);
-                if (0xf10000000..0xf10001000).contains(&addr) || (vwt_page != 0 && (vwt_page..vwt_page + 0x1000).contains(&addr)) {
+                let bitmap_page = BITMAP_WATCH_PAGE.load(std::sync::atomic::Ordering::Relaxed);
+                if (0xf10000000..0xf10001000).contains(&addr) || (vwt_page != 0 && (vwt_page..vwt_page + 0x1000).contains(&addr)) || (bitmap_page != 0 && (bitmap_page..bitmap_page + 0x1000).contains(&addr)) {
                     unsafe fn mprotect(addr: u64, len: u64, prot: u64) {
                         core::arch::asm!(
                             "svc #0",
@@ -144,6 +147,35 @@ fn install_segv_reporter() {
                             n += 1;
                             write(2, buf.as_ptr(), n);
                         }
+                    }
+                    let bitmap_addr = BITMAP_WATCH_ADDR.load(std::sync::atomic::Ordering::Relaxed);
+                    if bitmap_addr != 0 && addr >= bitmap_addr && addr < bitmap_addr + 0x40 {
+                        let mut buf = [0u8; 512];
+                        let mut n = 0usize;
+                        put_str(&mut buf, &mut n, b"BITMAPWRITE addr=");
+                        put_hex(&mut buf, &mut n, addr);
+                        put_str(&mut buf, &mut n, b" pc=");
+                        put_hex(&mut buf, &mut n, pc);
+                        put_str(&mut buf, &mut n, b" val=");
+                        put_hex(&mut buf, &mut n, wval);
+                        put_str(&mut buf, &mut n, b" x0=");
+                        put_hex(&mut buf, &mut n, xreg(0));
+                        put_str(&mut buf, &mut n, b" x1=");
+                        put_hex(&mut buf, &mut n, xreg(1));
+                        put_str(&mut buf, &mut n, b" frames=");
+                        let mut fp = xreg(29);
+                        for _ in 0..10 {
+                            if !(0xf00000000..0xf20000000).contains(&fp) && !(0x7000000000..0x8000000000).contains(&fp) {
+                                break;
+                            }
+                            let ret = unsafe { *((fp + 8) as *const u64) };
+                            put_hex(&mut buf, &mut n, ret);
+                            put_str(&mut buf, &mut n, b",");
+                            fp = unsafe { *(fp as *const u64) };
+                        }
+                        buf[n] = b'\n';
+                        n += 1;
+                        write(2, buf.as_ptr(), n);
                     }
                     let vwt_addr = VWT_WATCH_ADDR.load(std::sync::atomic::Ordering::Relaxed);
                     if vwt_addr != 0 && addr < vwt_addr + 0x58 && addr + store_size > vwt_addr + 0x40 {
@@ -934,6 +966,58 @@ fn swiftui_fixture_runs_on_guest_components() {
                 let w: Vec<String> = (0..6).map(|i| format!("{:#x}", unsafe { *((a + i * 8) as *const u64) })).collect();
                 eprintln!("phase: mem@{a:#x} {}", w.join(" "));
             }
+            let graph = 0xf10100c70u64;
+            let types = unsafe { *((graph + 0x80) as *const u64) };
+            let type_count = unsafe { *((graph + 0x88) as *const u32) };
+            eprintln!("phase: graph types={types:#x} count={type_count}");
+            for idx in [1u64, 2, 3, 40] {
+                if idx >= type_count as u64 { continue; }
+                let t = unsafe { *((types + idx * 8) as *const u64) };
+                let meta = unsafe { *(t as *const u64) };
+                let desc = unsafe { *((meta + 8) as *const u64) };
+                let rel = unsafe { *((desc + 8) as *const u32) } as i32 as i64;
+                let name_addr = (desc + 8).wrapping_add(rel as u64);
+                let mut name = String::new();
+                for i in 0..40u64 {
+                    let b = unsafe { *((name_addr + i) as *const u8) };
+                    if b == 0 { break; }
+                    name.push(b as char);
+                }
+                let vmeta = unsafe { *((t + 8) as *const u64) };
+                let vdesc = unsafe { *((vmeta + 8) as *const u64) };
+                let vrel = unsafe { *((vdesc + 8) as *const u32) } as i32 as i64;
+                let vname_addr = (vdesc + 8).wrapping_add(vrel as u64);
+                let mut vname = String::new();
+                if (0x6a0000000..0x6b0000000).contains(&vname_addr) {
+                    for i in 0..40u64 {
+                        let b = unsafe { *((vname_addr + i) as *const u8) };
+                        if b == 0 { break; }
+                        vname.push(b as char);
+                    }
+                }
+                eprintln!("phase: type{idx} t={t:#x} meta={meta:#x} name={name} vmeta={vmeta:#x} vname={vname}");
+            }
+            for sg in [0xf10102e40u64, 0xf10103840, 0xf10108ec0] {
+                let w: Vec<String> = (0..8).map(|i| format!("{:#x}", unsafe { *((sg + i * 8) as *const u64) })).collect();
+                eprintln!("phase: subgraph@{sg:#x} {}", w.join(" "));
+            }
+            let table = unsafe { *(0x6a09a8528u64 as *const u64) };
+            let bitmap = unsafe { *((table + 0x40) as *const u64) };
+            let seeds = unsafe { *((table + 0x50) as *const u64) };
+            eprintln!("phase: table={table:#x} bitmap={bitmap:#x} bitmap0={:#x} seeds={seeds:#x} seeds0={:#x}", unsafe { *(bitmap as *const u64) }, unsafe { *(seeds as *const u64) });
+            BITMAP_WATCH_ADDR.store(bitmap, std::sync::atomic::Ordering::Relaxed);
+            BITMAP_WATCH_PAGE.store(bitmap & !0xfff, std::sync::atomic::Ordering::Relaxed);
+            unsafe {
+                core::arch::asm!(
+                    "svc #0",
+                    in("x8") 226u64,
+                    in("x0") bitmap & !0xfff,
+                    in("x1") 0x1000u64,
+                    in("x2") 1u64,
+                    lateout("x0") _,
+                );
+            }
+            eprintln!("phase: bitmap page write-watched");
             // Watch the DynamicViewContainer.Value VWT size
             // field: metadata at 0xf1011a828 in the watch2
             // run (deterministic layout); VWT ptr at meta-8.
@@ -961,7 +1045,8 @@ fn swiftui_fixture_runs_on_guest_components() {
             }
         }
 
-        for i in 0..4 {
+        let tick_count: u32 = std::env::var("SWIFTUI_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+        for i in 0..tick_count {
             eprintln!("phase: tick {i}");
             session.tick(100).expect("tick");
         }
