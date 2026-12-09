@@ -1604,6 +1604,9 @@ impl LibSysState {
                 let entry = self.heap_used.get_mut(&aligned).unwrap();
                 entry.2 += tail;
             }
+            if (0xf10102f00..0xf10103000).contains(&aligned) || (aligned < 0xf10103000 && aligned + size > 0xf10102f00) {
+                eprintln!("HEAPALLOC size={size:#x} align={align:#x} -> {aligned:#x} from_free=({addr:#x},{block_size:#x})");
+            }
             zero(aligned);
             return aligned;
         }
@@ -1615,11 +1618,17 @@ impl LibSysState {
         self.heap_next = total.div_ceil(16) * 16;
         let addr = core.heap_base + offset;
         self.heap_used.insert(addr, (size, addr, size));
+        if (0xf10102f00..0xf10103000).contains(&addr) || (addr < 0xf10103000 && addr + size > 0xf10102f00) {
+            eprintln!("HEAPALLOC-BUMP size={size:#x} align={align:#x} -> {addr:#x}");
+        }
         zero(addr);
         addr
     }
 
     fn heap_free_block(&mut self, addr: u64) {
+        if (0xf10102f00..0xf10103000).contains(&addr) {
+            eprintln!("HEAPFREE addr={addr:#x} entry={:?}", self.heap_used.get(&addr));
+        }
         if let Some((_, base, total)) = self.heap_used.remove(&addr) {
             self.heap_free.push((base, total));
             self.heap_free.sort();
@@ -2699,6 +2708,7 @@ pub fn cf_finalize_instance(
     core: &mut BridgeCore,
     addr: u64,
 ) -> Result<(), BridgeError> {
+    eprintln!("CFFINALIZE-ENTRY addr={addr:#x}");
     let class = {
         let mut state = cell.borrow_mut();
         let Some(inst) = state.libsys.cf_instances.remove(&addr) else {
@@ -2947,6 +2957,9 @@ pub fn call_libsys_fn(
         f::REALLOC => {
             let mut state = cell.borrow_mut();
             let (ptr, size) = (x[0], x[1]);
+            if (0xf10102f00..0xf10103000).contains(&ptr) {
+                eprintln!("HEAPREALLOC ptr={ptr:#x} size={size:#x} old={:#x}", state.libsys.heap_size_of(ptr));
+            }
             if ptr == 0 {
                 let addr = state.libsys.heap_alloc(core, size, 16);
                 ret(gate, addr);
@@ -2959,12 +2972,18 @@ pub fn call_libsys_fn(
             }
             let old_size = state.libsys.heap_size_of(ptr);
             if size <= old_size {
-                // Shrink in place; free a large tail.
+                // Shrink in place; free a large tail. The
+                // tail runs from ptr+size to the block end
+                // (base+total); entry.2 includes any front
+                // alignment padding, so measuring the tail
+                // as total-size would overshoot into the
+                // next block.
                 if let Some(entry) = state.libsys.heap_used.get_mut(&ptr) {
-                    let tail = entry.2 - size;
+                    let block_end = entry.1 + entry.2;
+                    let tail = block_end - (ptr + size);
                     entry.0 = size;
                     if tail >= 32 {
-                        entry.2 = size;
+                        entry.2 = ptr + size - entry.1;
                         state.libsys.heap_free.push((ptr + size, tail));
                     }
                 }

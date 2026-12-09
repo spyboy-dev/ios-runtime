@@ -18750,7 +18750,16 @@ pub fn launch_real_ipa_session_with_system(
                 .map(|code| (code, state_ref.libsys.exit_skip_atexit))
         };
         if let Some((code, skip_atexit)) = exit {
-            if executed && !skip_atexit {
+            // An app that called UIApplicationMain is still
+            // alive: the session keeps driving it after launch
+            // (ticks, layout, render). Its exit() here is an
+            // artifact of UIApplicationMain returning into
+            // main; running static destructors now would tear
+            // down live framework state (the IAG table frees
+            // its page bitmap) under the running app. Keep
+            // the handlers registered and skip the drain.
+            let app_alive = state.borrow().main_record.is_some();
+            if executed && !skip_atexit && !app_alive {
                 let handlers = state.borrow_mut().libsys.take_atexit();
                 for (handler, arg) in handlers {
                     if handler != 0 {

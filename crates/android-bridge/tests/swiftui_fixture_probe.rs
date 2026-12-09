@@ -84,7 +84,42 @@ fn install_segv_reporter() {
                 // node 0xa40's header, which names its writer.
                 let vwt_page = VWT_WATCH_PAGE.load(std::sync::atomic::Ordering::Relaxed);
                 let bitmap_page = BITMAP_WATCH_PAGE.load(std::sync::atomic::Ordering::Relaxed);
-                if (0xf10000000..0xf10001000).contains(&addr) || (vwt_page != 0 && (vwt_page..vwt_page + 0x1000).contains(&addr)) || (bitmap_page != 0 && (bitmap_page..bitmap_page + 0x1000).contains(&addr)) {
+                if (0xf10000000..0xf10001000).contains(&addr) || (0xf10100000..0xf10101000).contains(&addr) || (0xf10102000..0xf10103000).contains(&addr) || (0xf10108000..0xf10109000).contains(&addr) || (vwt_page != 0 && (vwt_page..vwt_page + 0x1000).contains(&addr)) || (bitmap_page != 0 && (bitmap_page..bitmap_page + 0x1000).contains(&addr)) {
+                    if (0xf10100000..0xf10101000).contains(&addr) || (0xf10102000..0xf10103000).contains(&addr) || (0xf10108000..0xf10109000).contains(&addr) {
+                        static INVFAULTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                        let c = INVFAULTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let _ = c;
+                        if (0xf10102f00..0xf10103000).contains(&addr) || (0xf10100c00..0xf10100e00).contains(&addr) || (0xf10108e00..0xf10108f80).contains(&addr) {
+                            let mut buf = [0u8; 512];
+                            let mut n = 0usize;
+                            put_str(&mut buf, &mut n, b"INVFAULT addr=");
+                            put_hex(&mut buf, &mut n, addr);
+                            put_str(&mut buf, &mut n, b" pc=");
+                            put_hex(&mut buf, &mut n, pc);
+                            put_str(&mut buf, &mut n, b" insn=");
+                            put_hex(&mut buf, &mut n, *(pc as *const u32) as u64);
+                            put_str(&mut buf, &mut n, b" x0=");
+                            put_hex(&mut buf, &mut n, xreg(0));
+                            put_str(&mut buf, &mut n, b" x1=");
+                            put_hex(&mut buf, &mut n, xreg(1));
+                            put_str(&mut buf, &mut n, b" bmp0=");
+                            put_hex(&mut buf, &mut n, *(0xf10102f60u64 as *const u64));
+                            put_str(&mut buf, &mut n, b" frames=");
+                            let mut fp = xreg(29);
+                            for _ in 0..8 {
+                                if !(0xf00000000..0xf20000000).contains(&fp) && !(0x7000000000..0x8000000000).contains(&fp) {
+                                    break;
+                                }
+                                let ret = unsafe { *((fp + 8) as *const u64) };
+                                put_hex(&mut buf, &mut n, ret);
+                                put_str(&mut buf, &mut n, b",");
+                                fp = unsafe { *(fp as *const u64) };
+                            }
+                            buf[n] = b'\n';
+                            n += 1;
+                            write(2, buf.as_ptr(), n);
+                        }
+                    }
                     unsafe fn mprotect(addr: u64, len: u64, prot: u64) {
                         core::arch::asm!(
                             "svc #0",
@@ -96,7 +131,7 @@ fn install_segv_reporter() {
                         );
                     }
                     let insn0 = *(pc as *const u32);
-                    let store_size: u64 = if insn0 & 0xffc00000 == 0xf9000000 || insn0 & 0xffe00000 == 0xf8000000 || insn0 & 0xffe00c00 == 0xf8200800 || insn0 & 0xffc00000 == 0xfd000000 {
+                    let store_size: u64 = if insn0 & 0xffc00000 == 0xf9000000 || insn0 & 0xffe00000 == 0xf8000000 || insn0 & 0xffe00c00 == 0xf8200800 || insn0 & 0xffc00000 == 0xfd000000 || insn0 & 0xff600c00 == 0xf8200000 || insn0 & 0xff207c00 == 0xc8207c00 || insn0 & 0xff800000 == 0xc8000000 {
                         8
                     } else if insn0 & 0xff800000 == 0xa9000000 || insn0 & 0xff800000 == 0xa9800000 || insn0 & 0xff800000 == 0xa8800000 || insn0 & 0xffc00000 == 0x3d800000 || insn0 & 0xff800000 == 0x6d000000 {
                         16
@@ -132,6 +167,8 @@ fn install_segv_reporter() {
                             put_hex(&mut buf, &mut n, xreg(24));
                             put_str(&mut buf, &mut n, b" x25=");
                             put_hex(&mut buf, &mut n, xreg(25));
+                            put_str(&mut buf, &mut n, b" bmp0=");
+                            put_hex(&mut buf, &mut n, *(0xf10102f60u64 as *const u64));
                             put_str(&mut buf, &mut n, b" frames=");
                             let mut fp = xreg(29);
                             for _ in 0..10 {
@@ -165,6 +202,37 @@ fn install_segv_reporter() {
                         put_str(&mut buf, &mut n, b" frames=");
                         let mut fp = xreg(29);
                         for _ in 0..10 {
+                            if !(0xf00000000..0xf20000000).contains(&fp) && !(0x7000000000..0x8000000000).contains(&fp) {
+                                break;
+                            }
+                            let ret = unsafe { *((fp + 8) as *const u64) };
+                            put_hex(&mut buf, &mut n, ret);
+                            put_str(&mut buf, &mut n, b",");
+                            fp = unsafe { *(fp as *const u64) };
+                        }
+                        buf[n] = b'\n';
+                        n += 1;
+                        write(2, buf.as_ptr(), n);
+                    }
+                    let inv_hit = [0xf10100de8u64, 0xf10100d60, 0xf10108f28, 0xf10108ee0, 0xf10100520, 0xf10100df0, 0xf10108ed0, 0xf10108ed8, 0xf10102f60, 0xf10102f70, 0xf10100d88, 0xf10100dd0, 0xf10100de0].iter().any(|&a| addr < a + 8 && addr + store_size > a);
+                    if inv_hit {
+                        let mut buf = [0u8; 512];
+                        let mut n = 0usize;
+                        put_str(&mut buf, &mut n, b"INVWRITE addr=");
+                        put_hex(&mut buf, &mut n, addr);
+                        put_str(&mut buf, &mut n, b" pc=");
+                        put_hex(&mut buf, &mut n, pc);
+                        put_str(&mut buf, &mut n, b" lr=");
+                        put_hex(&mut buf, &mut n, xreg(30));
+                        put_str(&mut buf, &mut n, b" val=");
+                        put_hex(&mut buf, &mut n, wval);
+                        put_str(&mut buf, &mut n, b" x0=");
+                        put_hex(&mut buf, &mut n, xreg(0));
+                        put_str(&mut buf, &mut n, b" x1=");
+                        put_hex(&mut buf, &mut n, xreg(1));
+                        put_str(&mut buf, &mut n, b" frames=");
+                        let mut fp = xreg(29);
+                        for _ in 0..12 {
                             if !(0xf00000000..0xf20000000).contains(&fp) && !(0x7000000000..0x8000000000).contains(&fp) {
                                 break;
                             }
@@ -231,6 +299,31 @@ fn install_segv_reporter() {
                         buf[n] = b'\n';
                         n += 1;
                         write(2, buf.as_ptr(), n);
+                        {
+                            let tbl = 0x6a09a8528u64;
+                            let bmp = *((tbl + 0x40) as *const u64);
+                            let sds = *((tbl + 0x50) as *const u64);
+                            n = 0;
+                            put_str(&mut buf, &mut n, b"  table used=");
+                            put_hex(&mut buf, &mut n, *((tbl + 0x1c) as *const u32) as u64);
+                            put_str(&mut buf, &mut n, b" cursor=");
+                            put_hex(&mut buf, &mut n, *((tbl + 0x24) as *const u32) as u64);
+                            put_str(&mut buf, &mut n, b" bmp=");
+                            put_hex(&mut buf, &mut n, bmp);
+                            put_str(&mut buf, &mut n, b" bmp0=");
+                            put_hex(&mut buf, &mut n, if bmp != 0 { *(bmp as *const u64) } else { 0 });
+                            put_str(&mut buf, &mut n, b" bmpcnt=");
+                            put_hex(&mut buf, &mut n, *((tbl + 0x48) as *const u64));
+                            put_str(&mut buf, &mut n, b" sds=");
+                            put_hex(&mut buf, &mut n, sds);
+                            put_str(&mut buf, &mut n, b" sds0=");
+                            put_hex(&mut buf, &mut n, if sds != 0 { *(sds as *const u64) } else { 0 });
+                            put_str(&mut buf, &mut n, b" oldbmp0=");
+                            put_hex(&mut buf, &mut n, *(0xf10102f60u64 as *const u64));
+                            buf[n] = b'\n';
+                            n += 1;
+                            write(2, buf.as_ptr(), n);
+                        }
                         for (tag, meta) in [(b"  meta@x2:" as &[u8], xreg(2)), (b"  meta@x6:", xreg(6)), (b"  meta@x7:", xreg(7)), (b"  meta@x21:", xreg(21)), (b"  type@x25:", xreg(25)), (b"  tmeta0:", if xreg(25) != 0 { *(xreg(25) as *const u64) } else { 0 }), (b"  tmeta8:", if xreg(25) != 0 { *((xreg(25) + 8) as *const u64) } else { 0 })] {
                             n = 0;
                             put_str(&mut buf, &mut n, tag);
@@ -309,7 +402,80 @@ fn install_segv_reporter() {
                     let base = xreg(rn);
                     let mut done = false;
                     mprotect(addr & !0xfff, 0x1000, 3);
-                    if insn & 0xffc00000 == 0xf9000000 {
+                    let rs = ((insn >> 16) & 0x1f) as usize;
+                    let set_reg = |r: usize, v: u64| {
+                        if r != 31 {
+                            unsafe { *(mctx.add((r + 1) * 8) as *mut u64) = v };
+                        }
+                    };
+                    if insn & 0xff600c00 == 0xf8200000 || insn & 0xff600c00 == 0xb8200000 {
+                        // LDADD/LDCLR/LDSET/SWP family (Rt=31 is STADD etc.)
+                        let wide = insn & 0xff600c00 == 0xf8200000;
+                        let sub = (insn >> 12) & 0xf;
+                        if wide {
+                            let old = *(base as *const u64);
+                            let s = vreg(rs);
+                            let newv = match sub {
+                                0 => old.wrapping_add(s),
+                                1 => old & !s,
+                                2 => old ^ s,
+                                3 => old | s,
+                                8 => s,
+                                _ => old,
+                            };
+                            *(base as *mut u64) = newv;
+                            set_reg(rt, old);
+                        } else {
+                            let old = *(base as *const u32) as u64;
+                            let s = vreg(rs) & 0xffffffff;
+                            let newv = match sub {
+                                0 => old.wrapping_add(s),
+                                1 => old & !s,
+                                2 => old ^ s,
+                                3 => old | s,
+                                8 => s,
+                                _ => old,
+                            } & 0xffffffff;
+                            *(base as *mut u32) = newv as u32;
+                            set_reg(rt, old);
+                        }
+                        done = true;
+                    } else if insn & 0xff207c00 == 0xc8207c00 || insn & 0xff207c00 == 0x88207c00 {
+                        // CAS: Rs=expected, Rt=new; Rs := old
+                        let wide = insn & 0xff207c00 == 0xc8207c00;
+                        if wide {
+                            let old = *(base as *const u64);
+                            if old == vreg(rs) {
+                                *(base as *mut u64) = vreg(rt);
+                            }
+                            set_reg(rs, old);
+                        } else {
+                            let old = *(base as *const u32) as u64;
+                            if old == vreg(rs) & 0xffffffff {
+                                *(base as *mut u32) = vreg(rt) as u32;
+                            }
+                            set_reg(rs, old);
+                        }
+                        done = true;
+                    } else if insn & 0xff800000 == 0xc8000000 || insn & 0xff800000 == 0x88000000 {
+                        // STXR: Rs=status, Rt=value
+                        if insn & 0xff800000 == 0xc8000000 {
+                            *(base as *mut u64) = vreg(rt);
+                        } else {
+                            *(base as *mut u32) = vreg(rt) as u32;
+                        }
+                        set_reg(rs, 0);
+                        done = true;
+                    } else if insn & 0xfffffc00 == 0x089ffc00 || insn & 0xfffffc00 == 0x489ffc00 || insn & 0xfffffc00 == 0x889ffc00 || insn & 0xfffffc00 == 0xc89ffc00 {
+                        // STLR family
+                        match insn >> 30 {
+                            0 => *(base as *mut u8) = vreg(rt) as u8,
+                            1 => *(base as *mut u16) = vreg(rt) as u16,
+                            2 => *(base as *mut u32) = vreg(rt) as u32,
+                            _ => *(base as *mut u64) = vreg(rt),
+                        }
+                        done = true;
+                    } else if insn & 0xffc00000 == 0xf9000000 {
                         let imm = ((insn >> 10) & 0xfff) as u64 * 8;
                         *((base + imm) as *mut u64) = vreg(rt);
                         done = true;
@@ -325,7 +491,7 @@ fn install_segv_reporter() {
                         let imm = ((insn >> 10) & 0xfff) as u64 * 4;
                         *((base + imm) as *mut u32) = vreg(rt) as u32;
                         done = true;
-                    } else if insn & 0xff800000 == 0xa8000000 || insn & 0xff800000 == 0xa8800000 || insn & 0xff800000 == 0xa9000000 {
+                    } else if insn & 0xff800000 == 0xa9800000 || insn & 0xff800000 == 0xa8800000 || insn & 0xff800000 == 0xa9000000 {
                         let rt2 = ((insn >> 10) & 0x1f) as usize;
                         let imm7 = (((insn >> 15) & 0x7f) as i64) << 57 >> 57;
                         let off = imm7 * 8;
@@ -469,6 +635,53 @@ fn install_segv_reporter() {
                         let imm = ((insn >> 10) & 0xfff) as u64 * 4;
                         let vbase = mctx.add(272 + 16 + rt * 16);
                         *((base + imm) as *mut u32) = *(vbase as *const u32);
+                        done = true;
+                    } else if insn & 0xffe00000 == 0x3c800000 || insn & 0xffe00000 == 0xfc000000 || insn & 0xffe00000 == 0xbc000000 || insn & 0xffe00000 == 0x7c000000 || insn & 0xffe00000 == 0x3c000000 {
+                        // STUR (SIMD) unscaled imm9.
+                        let imm9 = (((insn >> 12) & 0x1ff) as i64) << 55 >> 55;
+                        let target = (base as i64 + imm9) as u64;
+                        let vbase = mctx.add(272 + 16 + rt * 16);
+                        match insn & 0xffe00000 {
+                            0x3c800000 => {
+                                *(target as *mut u64) = *(vbase as *const u64);
+                                *((target + 8) as *mut u64) = *(vbase.add(8) as *const u64);
+                            }
+                            0xfc000000 => *(target as *mut u64) = *(vbase as *const u64),
+                            0xbc000000 => *(target as *mut u32) = *(vbase as *const u32),
+                            0x7c000000 => *(target as *mut u16) = *(vbase as *const u16),
+                            _ => *(target as *mut u8) = *(vbase as *const u8),
+                        }
+                        done = true;
+                    } else if insn & 0xffe00c00 == 0x3ca00800 || insn & 0xffe00c00 == 0xfca00800 || insn & 0xffe00c00 == 0xbca00800 || insn & 0xffe00c00 == 0x7ca00800 || insn & 0xffe00c00 == 0x3ca00000 {
+                        // STR (SIMD, register offset).
+                        let rm = ((insn >> 16) & 0x1f) as usize;
+                        let option = (insn >> 13) & 7;
+                        let s = (insn >> 12) & 1;
+                        let size_log = match insn & 0xffe00c00 {
+                            0x3ca00800 => 4u32,
+                            0xfca00800 => 3,
+                            0xbca00800 => 2,
+                            0x7ca00800 => 1,
+                            _ => 0,
+                        };
+                        let raw = vreg(rm);
+                        let ext = match option {
+                            0b010 => (raw as u32) as u64,
+                            0b110 => (raw as u32 as i32) as i64 as u64,
+                            _ => raw,
+                        };
+                        let target = base.wrapping_add(ext << if s == 1 { size_log } else { 0 });
+                        let vbase = mctx.add(272 + 16 + rt * 16);
+                        match size_log {
+                            4 => {
+                                *(target as *mut u64) = *(vbase as *const u64);
+                                *((target + 8) as *mut u64) = *(vbase.add(8) as *const u64);
+                            }
+                            3 => *(target as *mut u64) = *(vbase as *const u64),
+                            2 => *(target as *mut u32) = *(vbase as *const u32),
+                            1 => *(target as *mut u16) = *(vbase as *const u16),
+                            _ => *(target as *mut u8) = *(vbase as *const u8),
+                        }
                         done = true;
                     } else if insn & 0xffc00000 == 0x3d800000 {
                         // STR Q (unsigned imm): vregs live in
@@ -970,7 +1183,7 @@ fn swiftui_fixture_runs_on_guest_components() {
             let types = unsafe { *((graph + 0x80) as *const u64) };
             let type_count = unsafe { *((graph + 0x88) as *const u32) };
             eprintln!("phase: graph types={types:#x} count={type_count}");
-            for idx in [1u64, 2, 3, 40] {
+            for idx in [1u64, 2, 3, 10, 40] {
                 if idx >= type_count as u64 { continue; }
                 let t = unsafe { *((types + idx * 8) as *const u64) };
                 let meta = unsafe { *(t as *const u64) };
@@ -995,16 +1208,33 @@ fn swiftui_fixture_runs_on_guest_components() {
                         vname.push(b as char);
                     }
                 }
-                eprintln!("phase: type{idx} t={t:#x} meta={meta:#x} name={name} vmeta={vmeta:#x} vname={vname}");
+                let upd = unsafe { *((t + 0x10) as *const u64) };
+                eprintln!("phase: type{idx} t={t:#x} meta={meta:#x} name={name} vmeta={vmeta:#x} vname={vname} upd={upd:#x}");
             }
             for sg in [0xf10102e40u64, 0xf10103840, 0xf10108ec0] {
                 let w: Vec<String> = (0..8).map(|i| format!("{:#x}", unsafe { *((sg + i * 8) as *const u64) })).collect();
                 eprintln!("phase: subgraph@{sg:#x} {}", w.join(" "));
             }
+            let data_meta = unsafe { *(0x6a0919100u64 as *const u64) };
+            if data_meta != 0 {
+                let w: Vec<String> = (0..20).map(|i| format!("{:#x}", unsafe { *((data_meta + i * 8) as *const u64) })).collect();
+                eprintln!("phase: Data meta={data_meta:#x} {}", w.join(" "));
+                let wit = unsafe { *((data_meta - 8) as *const u64) };
+                eprintln!("phase: Data wit={wit:#x} size={:#x} stride={:#x} flags={:#x}", unsafe { *((wit + 0x40) as *const u64) }, unsafe { *((wit + 0x48) as *const u64) }, unsafe { *((wit + 0x50) as *const u64) });
+                let offs: Vec<String> = (0..24).map(|i| format!("{}", unsafe { *((data_meta + 16 + i * 4) as *const u32) })).collect();
+                eprintln!("phase: Data field offsets {}", offs.join(" "));
+            }
+            let gh_meta = unsafe { *(0x6a0918f90u64 as *const u64) };
+            eprintln!("phase: GraphHost meta={gh_meta:#x} data_off_global={:#x}", unsafe { *(0x6a09a8868u64 as *const u64) });
+            if gh_meta != 0 {
+                let w: Vec<String> = (0..40).map(|i| format!("{:#x}", unsafe { *((gh_meta + i * 8) as *const u64) })).collect();
+                eprintln!("phase: GraphHost meta words {}", w.join(" "));
+            }
             let table = 0x6a09a8528u64;
             let bitmap = unsafe { *((table + 0x40) as *const u64) };
             let seeds = unsafe { *((table + 0x50) as *const u64) };
             eprintln!("phase: table={table:#x} bitmap={bitmap:#x} bitmap0={:#x} seeds={seeds:#x} seeds0={:#x}", unsafe { *(bitmap as *const u64) }, unsafe { *(seeds as *const u64) });
+            eprintln!("phase: table used={} cursor={} bmpcnt={:#x} sdscnt={:#x}", unsafe { *((table + 0x1c) as *const u32) }, unsafe { *((table + 0x24) as *const u32) }, unsafe { *((table + 0x48) as *const u64) }, unsafe { *((table + 0x58) as *const u64) });
             if std::env::var_os("WATCH_BITMAP").is_some() {
                 BITMAP_WATCH_ADDR.store(bitmap, std::sync::atomic::Ordering::Relaxed);
                 BITMAP_WATCH_PAGE.store(bitmap & !0xfff, std::sync::atomic::Ordering::Relaxed);
@@ -1020,6 +1250,24 @@ fn swiftui_fixture_runs_on_guest_components() {
                 }
                 eprintln!("phase: bitmap page write-watched");
             }
+            for page in [0xf10100000u64, 0xf10102000, 0xf10108000] {
+                let rc: u64;
+                unsafe {
+                    core::arch::asm!(
+                        "svc #0",
+                        in("x8") 226u64,
+                        in("x0") page,
+                        in("x1") 0x1000u64,
+                        in("x2") 1u64,
+                        lateout("x0") rc,
+                    );
+                }
+                eprintln!("phase: inv mprotect {page:#x} rc={rc:#x}");
+            }
+            eprintln!("phase: inv pages write-watched graph180={:#x} graph178={:#x} sg68={:#x} sg20={:#x} st10={:#x}", unsafe { *(0xf10100df0u64 as *const u64) }, unsafe { *(0xf10100de8u64 as *const u64) }, unsafe { *(0xf10108f28u64 as *const u64) }, unsafe { *(0xf10108ee0u64 as *const u64) }, unsafe { *(0xf10100520u64 as *const u64) });
+            eprintln!("phase: bitmap selftest store");
+            unsafe { *(0xf10102f60u64 as *mut u64) = 0x3f };
+            eprintln!("phase: bitmap selftest done bmp0={:#x}", unsafe { *(0xf10102f60u64 as *const u64) });
             // Watch the DynamicViewContainer.Value VWT size
             // field: metadata at 0xf1011a828 in the watch2
             // run (deterministic layout); VWT ptr at meta-8.
@@ -1053,6 +1301,13 @@ fn swiftui_fixture_runs_on_guest_components() {
             session.tick(100).expect("tick");
         }
         eprintln!("phase: ticks done");
+        eprintln!("post-tick dispatches={} guest_imp={} unknown={:?}", session.dispatch_count(), session.guest_imp_calls(), session.unknown_dispatches());
+        let mut traps = session.trap_dispatches();
+        traps.sort_by(|a, b| b.2.cmp(&a.2));
+        eprintln!("post-tick trap dispatches top-30:");
+        for (class, sel, count) in traps.iter().take(30) {
+            eprintln!("  {count} {class} {sel}");
+        }
         let stats = session.ui_stats();
         eprintln!("labels: {:?}", stats.label_texts);
         eprintln!("buttons: {}", stats.buttons);
