@@ -492,8 +492,11 @@ pub mod libsys_fn {
     pub const BRIDGE_STRING_FROM_OBJC_OPT: u32 = 1117;
     pub const DEMANGLE_SYMBOLIC_NAME_REF: u32 = 1118;
     pub const OS_SYSTEM_VERSION_GET_CURRENT_VERSION: u32 = 1119;
+    pub const INIT_STRUCT_METADATA: u32 = 1120;
+    pub const GET_GENERIC_METADATA: u32 = 1121;
+    pub const CHECK_METADATA_STATE: u32 = 1122;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1119;
+    pub const LAST: u32 = 1122;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1088,6 +1091,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___udivti3" => f::UDIVTI3,
         "___umodti3" => f::UMODTI3,
         "_swift_once" => f::SWIFT_ONCE,
+        "_swift_initStructMetadata" => f::INIT_STRUCT_METADATA,
+        "_swift_getGenericMetadata" => f::GET_GENERIC_METADATA,
+        "_swift_checkMetadataState" => f::CHECK_METADATA_STATE,
         // OpenSwiftUI imports the libswiftDemangle spelling;
         // the guest libswiftCore only carries the __runtime
         // spelling as a local symbol, so the import used to
@@ -8674,6 +8680,72 @@ fn call_libsys_fn_census(
                 core.write_u64(x[0], u64::MAX);
             }
             ret(gate, 0);
+        }
+        f::INIT_STRUCT_METADATA | f::GET_GENERIC_METADATA | f::CHECK_METADATA_STATE => {
+            // Logging forwarders for the Swift metadata
+            // completion hunt: resolve the real libswiftCore
+            // entry, log descriptor + witness size before and
+            // after, then forward.
+            let (sym, nargs): (&str, usize) = match index {
+                f::INIT_STRUCT_METADATA => ("_swift_initStructMetadata", 5),
+                f::GET_GENERIC_METADATA => ("_swift_getGenericMetadata", 2),
+                _ => ("_swift_checkMetadataState", 2),
+            };
+            let real = {
+                let state = cell.borrow();
+                state.libsys.dl_flat.get(sym).copied().unwrap_or(0)
+            };
+            let meta_of = |core: &BridgeCore, m: u64| -> (u64, u64, String) {
+                if m == 0 {
+                    return (0, 0, String::new());
+                }
+                let wit = core.read_u64(m.wrapping_sub(8)).unwrap_or(0);
+                let (size, flags) = if wit != 0 {
+                    (
+                        core.read_u64(wit + 0x40).unwrap_or(0),
+                        core.read_u64(wit + 0x50).unwrap_or(0),
+                    )
+                } else {
+                    (0, 0)
+                };
+                let desc = core.read_u64(m + 8).unwrap_or(0);
+                let mut name = String::new();
+                if desc != 0 {
+                    if let Ok(rel) = core.read_u64(desc + 8) {
+                        let rel32 = (rel & 0xffff_ffff) as u32 as i32 as i64;
+                        let name_addr = (desc + 8).wrapping_add(rel32 as u64);
+                        if let Ok(bytes) = core.read_bytes(name_addr, 48) {
+                            let end = bytes.iter().position(|b| *b == 0).unwrap_or(0);
+                            if end > 0 && bytes[..end].iter().all(|b| (0x20..0x7f).contains(b)) {
+                                name = String::from_utf8_lossy(&bytes[..end]).into_owned();
+                            }
+                        }
+                    }
+                }
+                (size, flags, name)
+            };
+            let trace = std::env::var_os("IOS_RUNTIME_META_TRACE").is_some();
+            if real == 0 {
+                ret(gate, 0);
+                return Ok(());
+            }
+            let args: Vec<u64> = x[..nargs].to_vec();
+            let watch_meta = if index == f::GET_GENERIC_METADATA { 0 } else { x[0] };
+            let (pre_size, pre_flags, pre_name) = meta_of(core, watch_meta);
+            let result = core.call_guest_fn(real, &args, &[])?;
+            let post_meta = if index == f::GET_GENERIC_METADATA { result } else { watch_meta };
+            let (post_size, post_flags, post_name) = meta_of(core, post_meta);
+            if trace
+                || pre_size != post_size
+                || post_name.contains("DynamicView")
+                || post_name.contains("Time")
+            {
+                eprintln!(
+                    "metatrace: {} meta={:#x} name={} size {:#x}->{:#x} flags {:#x}->{:#x} lr={:#x}",
+                    sym, post_meta, post_name, pre_size, post_size, pre_flags, post_flags, gate.lr
+                );
+            }
+            ret(gate, result);
         }
         f::DEMANGLE_SYMBOLIC_NAME_REF => {
             // makeSymbolicMangledNameStringRef(const char *)

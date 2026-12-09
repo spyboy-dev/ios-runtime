@@ -19,6 +19,9 @@
 
 use std::path::{Path, PathBuf};
 
+static VWT_WATCH_PAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static VWT_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Diagnostic only: report the faulting guest PC/LR and the
 /// frame chain on SIGSEGV so a guest crash names its site
 /// instead of dying inside qemu with no context.
@@ -77,7 +80,8 @@ fn install_segv_reporter() {
                 // store faulting here is performed by hand
                 // and execution resumes, except a store to
                 // node 0xa40's header, which names its writer.
-                if (0xf10000000..0xf10001000).contains(&addr) {
+                let vwt_page = VWT_WATCH_PAGE.load(std::sync::atomic::Ordering::Relaxed);
+                if (0xf10000000..0xf10001000).contains(&addr) || (vwt_page != 0 && (vwt_page..vwt_page + 0x1000).contains(&addr)) {
                     unsafe fn mprotect(addr: u64, len: u64, prot: u64) {
                         core::arch::asm!(
                             "svc #0",
@@ -100,10 +104,64 @@ fn install_segv_reporter() {
                     } else {
                         1
                     };
-                    if (addr < 0xf10000850 && addr + store_size > 0xf10000840) || (addr < 0xf100005d0 && addr + store_size > 0xf100005c0) || (addr < 0xf1000081c && addr + store_size > 0xf10000819) {
+                    let rt0 = (insn0 & 0x1f) as usize;
+                    let wval = vreg(rt0);
+                    if (0xf10000800..0xf100008c0).contains(&addr) {
+                        static RANGE_LOG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                        if RANGE_LOG.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 300 {
+                            let mut buf = [0u8; 512];
+                            let mut n = 0usize;
+                            put_str(&mut buf, &mut n, b"RANGEWRITE addr=");
+                            put_hex(&mut buf, &mut n, addr);
+                            put_str(&mut buf, &mut n, b" pc=");
+                            put_hex(&mut buf, &mut n, pc);
+                            put_str(&mut buf, &mut n, b" lr=");
+                            put_hex(&mut buf, &mut n, xreg(30));
+                            put_str(&mut buf, &mut n, b" val=");
+                            put_hex(&mut buf, &mut n, wval);
+                            put_str(&mut buf, &mut n, b" size=");
+                            put_hex(&mut buf, &mut n, store_size);
+                            put_str(&mut buf, &mut n, b" x0=");
+                            put_hex(&mut buf, &mut n, xreg(0));
+                            put_str(&mut buf, &mut n, b" x1=");
+                            put_hex(&mut buf, &mut n, xreg(1));
+                            put_str(&mut buf, &mut n, b" x24=");
+                            put_hex(&mut buf, &mut n, xreg(24));
+                            put_str(&mut buf, &mut n, b" x25=");
+                            put_hex(&mut buf, &mut n, xreg(25));
+                            buf[n] = b'\n';
+                            n += 1;
+                            write(2, buf.as_ptr(), n);
+                        }
+                    }
+                    let vwt_addr = VWT_WATCH_ADDR.load(std::sync::atomic::Ordering::Relaxed);
+                    if vwt_addr != 0 && addr < vwt_addr + 0x58 && addr + store_size > vwt_addr + 0x40 {
                         let mut buf = [0u8; 512];
                         let mut n = 0usize;
-                        put_str(&mut buf, &mut n, b"WRITE840 addr=");
+                        put_str(&mut buf, &mut n, b"VWTWRITE addr=");
+                        put_hex(&mut buf, &mut n, addr);
+                        put_str(&mut buf, &mut n, b" pc=");
+                        put_hex(&mut buf, &mut n, pc);
+                        put_str(&mut buf, &mut n, b" lr=");
+                        put_hex(&mut buf, &mut n, xreg(30));
+                        put_str(&mut buf, &mut n, b" val=");
+                        put_hex(&mut buf, &mut n, wval);
+                        put_str(&mut buf, &mut n, b" x0=");
+                        put_hex(&mut buf, &mut n, xreg(0));
+                        put_str(&mut buf, &mut n, b" x1=");
+                        put_hex(&mut buf, &mut n, xreg(1));
+                        put_str(&mut buf, &mut n, b" x2=");
+                        put_hex(&mut buf, &mut n, xreg(2));
+                        buf[n] = b'\n';
+                        n += 1;
+                        write(2, buf.as_ptr(), n);
+                    }
+                    let corrupt = addr >= 0xf10000840 && addr < 0xf10000850 && store_size >= 8 && (0xf00000000..0xf20000000).contains(&wval);
+                    let nodewrite = (addr < 0xf10000850 && addr + store_size > 0xf10000840) || (addr < 0xf100005d0 && addr + store_size > 0xf100005c0) || (addr < 0xf1000081c && addr + store_size > 0xf10000819);
+                    if corrupt || nodewrite {
+                        let mut buf = [0u8; 512];
+                        let mut n = 0usize;
+                        put_str(&mut buf, &mut n, if corrupt { b"WRITE840 addr=" } else { b"NODEWRITE addr=" });
                         put_hex(&mut buf, &mut n, addr);
                         put_str(&mut buf, &mut n, b" pc=");
                         put_hex(&mut buf, &mut n, pc);
@@ -117,7 +175,7 @@ fn install_segv_reporter() {
                             n += 1;
                             put_hex(&mut buf, &mut n, xreg(i));
                         }
-                        for i in [19usize, 20, 21, 23] {
+                        for i in [19usize, 20, 21, 23, 24, 25, 26] {
                             put_str(&mut buf, &mut n, b" x");
                             buf[n] = b'0' + (i / 10) as u8;
                             n += 1;
@@ -130,38 +188,84 @@ fn install_segv_reporter() {
                         buf[n] = b'\n';
                         n += 1;
                         write(2, buf.as_ptr(), n);
-                        n = 0;
-                        put_str(&mut buf, &mut n, b"  meta@x21:");
-                        let meta = 0x7c04f2540u64;
-                        if (0xf00000000..0xf20000000).contains(&meta) || (0x6a0000000..0x6b0000000).contains(&meta) || (0x7c0000000..0x7d0000000).contains(&meta) {
-                            for i in 0..12u64 {
-                                buf[n] = b' ';
-                                n += 1;
-                                put_hex(&mut buf, &mut n, *((meta + i * 8) as *const u64));
+                        for (tag, meta) in [(b"  meta@x2:" as &[u8], xreg(2)), (b"  meta@x6:", xreg(6)), (b"  meta@x7:", xreg(7)), (b"  meta@x21:", xreg(21)), (b"  type@x25:", xreg(25)), (b"  tmeta0:", if xreg(25) != 0 { *(xreg(25) as *const u64) } else { 0 }), (b"  tmeta8:", if xreg(25) != 0 { *((xreg(25) + 8) as *const u64) } else { 0 })] {
+                            n = 0;
+                            put_str(&mut buf, &mut n, tag);
+                            put_hex(&mut buf, &mut n, meta);
+                            if (0xf00000000..0xf20000000).contains(&meta) || (0x6a0000000..0x6b0000000).contains(&meta) || (0x7c0000000..0x7d0000000).contains(&meta) {
+                                for i in 0..6u64 {
+                                    buf[n] = b' ';
+                                    n += 1;
+                                    put_hex(&mut buf, &mut n, *((meta + i * 8) as *const u64));
+                                }
+                                let wit = *((meta - 8) as *const u64);
+                                put_str(&mut buf, &mut n, b" wit=");
+                                put_hex(&mut buf, &mut n, wit);
+                                if (0xf00000000..0xf20000000).contains(&wit) || (0x6a0000000..0x6b0000000).contains(&wit) || (0x7c0000000..0x7d0000000).contains(&wit) {
+                                    put_str(&mut buf, &mut n, b" size=");
+                                    put_hex(&mut buf, &mut n, *((wit + 0x40) as *const u64));
+                                    put_str(&mut buf, &mut n, b" stride=");
+                                    put_hex(&mut buf, &mut n, *((wit + 0x48) as *const u64));
+                                    put_str(&mut buf, &mut n, b" flags=");
+                                    put_hex(&mut buf, &mut n, *((wit + 0x50) as *const u64));
+                                }
+                                let desc = *((meta + 8) as *const u64);
+                                if (0x6a0000000..0x6b0000000).contains(&desc) || (0x7c0000000..0x7d0000000).contains(&desc) {
+                                    let rel = *((desc + 8) as *const u32) as i32 as i64;
+                                    let name_addr = (desc + 8).wrapping_add(rel as u64);
+                                    if !((0x6a0000000..0x6b0000000).contains(&name_addr) || (0x7c0000000..0x7d0000000).contains(&name_addr)) {
+                                        buf[n] = b'\n';
+                                        n += 1;
+                                        write(2, buf.as_ptr(), n);
+                                        continue;
+                                    }
+                                    put_str(&mut buf, &mut n, b" name=");
+                                    for i in 0..24u64 {
+                                        let c = *((name_addr + i) as *const u8);
+                                        if c == 0 {
+                                            break;
+                                        }
+                                        buf[n] = c;
+                                        n += 1;
+                                    }
+                                }
                             }
-                            let wit = *((meta - 8) as *const u64);
-                            put_str(&mut buf, &mut n, b" wit=");
-                            put_hex(&mut buf, &mut n, wit);
-                            if (0xf00000000..0xf20000000).contains(&wit) || (0x6a0000000..0x6b0000000).contains(&wit) || (0x7c0000000..0x7d0000000).contains(&wit) {
-                                put_str(&mut buf, &mut n, b" size=");
-                                put_hex(&mut buf, &mut n, *((wit + 0x40) as *const u64));
-                                put_str(&mut buf, &mut n, b" stride=");
-                                put_hex(&mut buf, &mut n, *((wit + 0x48) as *const u64));
-                                put_str(&mut buf, &mut n, b" flags=");
-                                put_hex(&mut buf, &mut n, *((wit + 0x50) as *const u64));
+                            buf[n] = b'\n';
+                            n += 1;
+                            write(2, buf.as_ptr(), n);
+                        }
+                        if VWT_WATCH_ADDR.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+                            let meta = 0xf1011a828u64;
+                            if *(meta as *const u64) == 0x200 {
+                                let wit = *((meta - 8) as *const u64);
+                                if (0xf00000000..0xf20000000).contains(&wit) {
+                                    VWT_WATCH_ADDR.store(wit, std::sync::atomic::Ordering::Relaxed);
+                                    VWT_WATCH_PAGE.store(wit & !0xfff, std::sync::atomic::Ordering::Relaxed);
+                                    mprotect(wit & !0xfff, 0x1000, 1);
+                                    let mut buf = [0u8; 512];
+                                    let mut n = 0usize;
+                                    put_str(&mut buf, &mut n, b"VWTARM wit=");
+                                    put_hex(&mut buf, &mut n, wit);
+                                    put_str(&mut buf, &mut n, b" size=");
+                                    put_hex(&mut buf, &mut n, *((wit + 0x40) as *const u64));
+                                    put_str(&mut buf, &mut n, b" flags=");
+                                    put_hex(&mut buf, &mut n, *((wit + 0x50) as *const u64));
+                                    buf[n] = b'\n';
+                                    n += 1;
+                                    write(2, buf.as_ptr(), n);
+                                }
                             }
                         }
-                        buf[n] = b'\n';
-                        n += 1;
-                        write(2, buf.as_ptr(), n);
-                        exit(140);
+                        if corrupt {
+                            exit(140);
+                        }
                     }
                     let insn = *(pc as *const u32);
                     let rt = (insn & 0x1f) as usize;
                     let rn = ((insn >> 5) & 0x1f) as usize;
                     let base = xreg(rn);
                     let mut done = false;
-                    mprotect(0xf10000000, 0x1000, 3);
+                    mprotect(addr & !0xfff, 0x1000, 3);
                     if insn & 0xffc00000 == 0xf9000000 {
                         let imm = ((insn >> 10) & 0xfff) as u64 * 8;
                         *((base + imm) as *mut u64) = vreg(rt);
@@ -336,7 +440,7 @@ fn install_segv_reporter() {
                         *((base + imm + 8) as *mut u64) = hi;
                         done = true;
                     }
-                    mprotect(0xf10000000, 0x1000, 1);
+                    mprotect(addr & !0xfff, 0x1000, 1);
                     if done {
                         *(mctx.add(33 * 8) as *mut u64) = pc + 4;
                         return;
@@ -814,6 +918,31 @@ fn swiftui_fixture_runs_on_guest_components() {
                 );
             }
             eprintln!("phase: node page write-watched");
+            // Watch the DynamicViewContainer.Value VWT size
+            // field: metadata at 0xf1011a828 in the watch2
+            // run (deterministic layout); VWT ptr at meta-8.
+            let meta = 0xf1011a828u64;
+            let kind = unsafe { *(meta as *const u64) };
+            eprintln!("phase: value meta kind={kind:#x}");
+            let wit = if kind == 0x200 { unsafe { *((meta - 8) as *const u64) } } else { 0 };
+            if wit != 0 {
+                eprintln!("phase: value meta wit={wit:#x} size={:#x}", unsafe { *((wit + 0x40) as *const u64) });
+            }
+            if (0xf00000000..0xf20000000).contains(&wit) {
+                VWT_WATCH_ADDR.store(wit, std::sync::atomic::Ordering::Relaxed);
+                VWT_WATCH_PAGE.store(wit & !0xfff, std::sync::atomic::Ordering::Relaxed);
+                unsafe {
+                    core::arch::asm!(
+                        "svc #0",
+                        in("x8") 226u64,
+                        in("x0") wit & !0xfff,
+                        in("x1") 0x1000u64,
+                        in("x2") 1u64,
+                        lateout("x0") _,
+                    );
+                }
+                eprintln!("phase: vwt page write-watched");
+            }
         }
 
         for i in 0..4 {
