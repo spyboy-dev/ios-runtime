@@ -4047,6 +4047,7 @@ pub fn call_libsys_fn(
             state.libsys.next_pthread_key += 1;
             state.libsys.pthread_keys.insert(key, x[1]);
             core.write_u64(x[0], key);
+            eprintln!("PTHREAD_KEY_CREATE key={key} slot={:#x} lr={:#x}", x[0], gate.lr);
             ret(gate, 0);
         }
         f::PTHREAD_KEY_DELETE => {
@@ -4057,9 +4058,16 @@ pub fn call_libsys_fn(
         }
         f::PTHREAD_GETSPECIFIC => {
             let state = cell.borrow();
-            ret(gate, state.libsys.pthread_values.get(&x[0]).copied().unwrap_or(0));
+            let v = state.libsys.pthread_values.get(&x[0]).copied().unwrap_or(0);
+            if (0xf10000000..0xf10200000).contains(&v) {
+                eprintln!("PTHREAD_GETSPECIFIC key={} val={v:#x} lr={:#x}", x[0], gate.lr);
+            }
+            ret(gate, v);
         }
         f::PTHREAD_SETSPECIFIC => {
+            if (0xf10000000..0xf10200000).contains(&x[1]) || x[1] == 0 {
+                eprintln!("PTHREAD_SETSPECIFIC key={} val={:#x} lr={:#x}", x[0], x[1], gate.lr);
+            }
             let mut state = cell.borrow_mut();
             if x[1] == 0 {
                 state.libsys.pthread_values.remove(&x[0]);

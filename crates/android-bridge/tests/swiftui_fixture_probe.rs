@@ -129,6 +129,17 @@ fn install_segv_reporter() {
                             put_hex(&mut buf, &mut n, xreg(24));
                             put_str(&mut buf, &mut n, b" x25=");
                             put_hex(&mut buf, &mut n, xreg(25));
+                            put_str(&mut buf, &mut n, b" frames=");
+                            let mut fp = xreg(29);
+                            for _ in 0..10 {
+                                if !(0xf00000000..0xf20000000).contains(&fp) && !(0x7000000000..0x8000000000).contains(&fp) {
+                                    break;
+                                }
+                                let ret = unsafe { *((fp + 8) as *const u64) };
+                                put_hex(&mut buf, &mut n, ret);
+                                put_str(&mut buf, &mut n, b",");
+                                fp = unsafe { *(fp as *const u64) };
+                            }
                             buf[n] = b'\n';
                             n += 1;
                             write(2, buf.as_ptr(), n);
@@ -918,6 +929,11 @@ fn swiftui_fixture_runs_on_guest_components() {
                 );
             }
             eprintln!("phase: node page write-watched");
+            for off in [0x800u64, 0x818, 0x840] {
+                let a = 0xf10000000 + off;
+                let w: Vec<String> = (0..6).map(|i| format!("{:#x}", unsafe { *((a + i * 8) as *const u64) })).collect();
+                eprintln!("phase: mem@{a:#x} {}", w.join(" "));
+            }
             // Watch the DynamicViewContainer.Value VWT size
             // field: metadata at 0xf1011a828 in the watch2
             // run (deterministic layout); VWT ptr at meta-8.
