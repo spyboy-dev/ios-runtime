@@ -2118,6 +2118,16 @@ impl BridgeCore {
         if let Some(name) = self.class_by_addr.get(&addr) {
             return Some(name.clone());
         }
+        // ObjCClassWrapper metadata (kind 0x305) wraps the
+        // ObjC class pointer at +8; Swift super calls pass
+        // the wrapper for ObjC superclasses.
+        if self.read_u64(addr).unwrap_or(0) == 0x305 {
+            if let Ok(class_addr) = self.read_u64(addr + 8) {
+                if class_addr != 0 {
+                    return self.resolve_class_name(class_addr);
+                }
+            }
+        }
         let resolved = self.name_from_class_struct(addr).ok();
         if resolved.is_none() {
             eprintln!(
