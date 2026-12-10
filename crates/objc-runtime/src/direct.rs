@@ -1319,7 +1319,13 @@ impl BridgeCore {
         self.write_u64(descriptor + 4, parent_rel as u32 as u64);
         let name_rel = (name_addr as i64 - (descriptor as i64 + 8)) as i32;
         self.write_u64(descriptor + 8, name_rel as u32 as u64);
-        self.write_u64(descriptor + 12, 0);
+        // Access function: a dedicated bulk-trap stub whose
+        // handler returns this fabricated metadata. Type
+        // lookup by mangled name reaches metadata only
+        // through the descriptor's access function.
+        let accessor = self.bulk_stub_addr(&format!("__stub_access_{name}"));
+        let access_rel = (accessor as i64 - (descriptor as i64 + 12)) as i32;
+        self.write_u64(descriptor + 12, access_rel as u32 as u64);
         self.write_u64(descriptor + 16, 0);
         self.write_u64(descriptor + 20, 0);
         self.write_u64(descriptor + 24, 0);
@@ -4456,7 +4462,10 @@ impl DirectBridge {
                 // metadata-state checks. Return fabricated
                 // placeholder metadata (Ma) or its descriptor
                 // (Mn).
-                if name.ends_with("Ma") {
+                if let Some(orig) = name.strip_prefix("__stub_access_") {
+                    let (metadata, _) = self.core.stub_metadata_for(orig);
+                    gate.x[0] = metadata;
+                } else if name.ends_with("Ma") {
                     let (metadata, _) = self.core.stub_metadata_for(&name);
                     gate.x[0] = metadata;
                 } else if name.ends_with("Mn") {
