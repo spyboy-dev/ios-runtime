@@ -4268,7 +4268,10 @@ impl BridgeCore {
             self.write_u64(addr, if metaclass != 0 { metaclass } else { class_addr });
             self.write_u64(addr + 8, 0x0000_0001_0000_0001);
             if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-                eprintln!("trace: swift refcount init @{addr:#x} class {class_addr:#x}");
+                eprintln!(
+                    "trace: swift refcount init @{addr:#x} class {class_addr:#x} isa {:#x}",
+                    if metaclass != 0 { metaclass } else { class_addr }
+                );
             }
         } else {
             self.write_u64(addr, class_addr);
