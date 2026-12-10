@@ -2419,9 +2419,11 @@ fn alloc_native_array_inner(
 ) -> (u64, u64) {
     // _ContiguousArrayStorage is generic: its metadata
     // accessor takes the element metadata.
+    eprintln!("ALLOCARR-ACCESSOR meta={metadata:#x}");
     let storage_meta = dl_export(cell, "_$ss23_ContiguousArrayStorageCMa")
         .and_then(|addr| core.call_guest_fn(addr, &[metadata], &[]).ok())
         .unwrap_or(0);
+    eprintln!("ALLOCARR-STORAGEMETA {storage_meta:#x}");
     let alloc_object = dl_export(cell, "_swift_allocObject").unwrap_or(0);
     if storage_meta == 0 || alloc_object == 0 || metadata == 0 {
         return (0, 0);
@@ -8930,6 +8932,7 @@ fn call_libsys_fn_census(
             // -> (buffer, elementsPtr). Bulk-trapping this
             // returned a null buffer and every contiguous
             // copy wrote through it.
+            eprintln!("ALLOCARR-ENTER count={} meta={:#x}", x[0], x[1]);
             let (buf, ptr) = alloc_native_array(core, cell, x[0], x[1]);
             eprintln!(
                 "ALLOCARR count={} meta={:#x} buf={buf:#x}",
