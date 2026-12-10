@@ -19382,6 +19382,9 @@ pub fn launch_real_ipa_session_with_system(
                             if section.name == *wanted && section.size > 0 {
                                 let start = section.addr + img_slide;
                                 let end = start + section.size;
+                                eprintln!(
+                                    "LAUNCH-REGISTER-CALL fn={fn_addr:#x} section={wanted} {start:#x}..{end:#x}"
+                                );
                                 let _ = core.call_guest_fn(*fn_addr, &[start, end], &[]);
                             }
                         }
@@ -19389,8 +19392,10 @@ pub fn launch_real_ipa_session_with_system(
                 }
             };
             for shipped in &all_images {
+                eprintln!("LAUNCH-REGISTER image slide={:#x}", shipped.slide);
                 register_image(&mut bridge.core, &shipped.image, shipped.slide);
             }
+            eprintln!("LAUNCH-REGISTER main image");
             register_image(&mut bridge.core, image, slide);
         }
     }
@@ -19398,6 +19403,7 @@ pub fn launch_real_ipa_session_with_system(
     let mut initializers_run = 0usize;
     let mut executed = true;
     for &init in &initializers {
+        eprintln!("LAUNCH-INIT {init:#x} run={initializers_run}");
         match bridge
             .core
             .call_guest_fn(init, &[argc, argv_ptr, envp_ptr, apple_ptr], &[])
