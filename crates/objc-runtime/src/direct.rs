@@ -1395,6 +1395,92 @@ impl BridgeCore {
         addr
     }
 
+    /// Fabricated Swift descriptor data for a bulk-bound
+    /// descriptor symbol (Mn nominal type descriptor, Mp
+    /// protocol descriptor, Mc protocol conformance).
+    /// Symbolic references resolve GOT slots directly to
+    /// descriptor pointers, so these symbols must bind to
+    /// descriptor-shaped data, never to trap-stub code.
+    /// Returns None for non-descriptor symbols.
+    pub fn stub_descriptor_addr(&mut self, name: &str) -> Option<u64> {
+        if !(name.starts_with("_$s") || name.starts_with("_$S")) {
+            return None;
+        }
+        if name.ends_with("Mn") {
+            let (_, descriptor) = self.stub_metadata_for(name);
+            return Some(descriptor);
+        }
+        if name.ends_with("Mp") {
+            return Some(self.stub_protocol_descriptor(name));
+        }
+        if name.ends_with("Mc") {
+            return Some(self.stub_conformance_descriptor(name));
+        }
+        None
+    }
+
+    fn stub_protocol_descriptor(&mut self, name: &str) -> u64 {
+        if let Some(addr) = self.bulk_data_slots.get(name) {
+            return *addr;
+        }
+        let base = self.data_alloc(0x100, 16);
+        let module = base + 0x80;
+        let module_name = base + 0xc0;
+        let proto_name = base + 0xe0;
+        self.write_u64(module, 0);
+        self.write_u64(module + 4, 0);
+        let mn_rel = (module_name as i64 - (module as i64 + 8)) as i32;
+        self.write_u64(module + 8, mn_rel as u32 as u64);
+        self.write_bytes(module_name, b"StubModule\0").expect("data region write");
+        // Protocol descriptor: flags (kind Protocol = 3),
+        // parent rel ptr, name rel ptr, numRequirementsIn
+        // Signature, numRequirements, associatedTypeNames
+        // rel ptr, requirementSignature rel ptr,
+        // requirements rel ptr.
+        self.write_u64(base, 3);
+        let parent_rel = (module as i64 - (base as i64 + 4)) as i32;
+        self.write_u64(base + 4, parent_rel as u32 as u64);
+        let name_rel = (proto_name as i64 - (base as i64 + 8)) as i32;
+        self.write_u64(base + 8, name_rel as u32 as u64);
+        self.write_u64(base + 12, 0);
+        self.write_u64(base + 16, 0);
+        self.write_u64(base + 20, 0);
+        self.write_u64(base + 24, 0);
+        self.write_u64(base + 28, 0);
+        self.write_bytes(proto_name, b"StubProtocol\0").expect("data region write");
+        self.bulk_data_slots.insert(name.to_string(), base);
+        base
+    }
+
+    fn stub_conformance_descriptor(&mut self, name: &str) -> u64 {
+        if let Some(addr) = self.bulk_data_slots.get(name) {
+            return *addr;
+        }
+        let base = self.data_alloc(0x100, 16);
+        let protocol = self.stub_protocol_descriptor(&format!("{name}Mp"));
+        let (_, type_descriptor) = self.stub_metadata_for(name);
+        let pattern = base + 0x40;
+        // Generic witness table pattern: size 0 words,
+        // private size 0, instantiator rel ptr to the
+        // identity ret stub, private data rel ptr null.
+        self.write_u64(pattern, 0);
+        let inst_rel = (self.identity_stub as i64 - (pattern as i64 + 4)) as i32;
+        self.write_u64(pattern + 4, inst_rel as u32 as u64);
+        self.write_u64(pattern + 8, 0);
+        // Conformance descriptor: protocol rel ptr, type
+        // ref rel ptr (direct type descriptor), witness
+        // table pattern rel ptr, flags.
+        let proto_rel = (protocol as i64 - base as i64) as i32;
+        self.write_u64(base, proto_rel as u32 as u64);
+        let type_rel = (type_descriptor as i64 - (base as i64 + 4)) as i32;
+        self.write_u64(base + 4, type_rel as u32 as u64);
+        let pattern_rel = (pattern as i64 - (base as i64 + 8)) as i32;
+        self.write_u64(base + 8, pattern_rel as u32 as u64);
+        self.write_u64(base + 12, 0);
+        self.bulk_data_slots.insert(name.to_string(), base);
+        base
+    }
+
     /// Point the entry shim at `target` and return
     /// (shim address, abort address). The launch code enters
     /// the guest at the shim address; fatal errors redirect the

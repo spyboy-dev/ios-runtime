@@ -936,8 +936,13 @@ fn dispatch_call(
                 || call.selector.contains("viewDidLoad")))
     {
         eprintln!(
-            "trace: dispatch {} {} addr={:#x} class_method={}",
-            call.class, call.selector, call.object_addr, call.is_class_method
+            "trace: dispatch {} {} addr={:#x} class_method={} super={:?} bridge_recv={}",
+            call.class,
+            call.selector,
+            call.object_addr,
+            call.is_class_method,
+            call.super_class,
+            !call.is_class_method && core.lookup_object(call.object_addr).is_some()
         );
     }
     // alloc and new allocate the receiver class; they are not
@@ -1051,6 +1056,9 @@ fn dispatch_call(
                 .guest_imp_in_class(&class, &call.selector, call.is_class_method)
                 .map(|m| (m.imp, m.types.clone()))
             {
+                if call.class.contains("HostingView") && std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!("trace: dispatch {} {} -> guest IMP {imp:#x} in {class}", call.class, call.selector);
+                }
                 if cell.borrow().stub_classes.contains(&class) {
                     core.trap_dispatches
                         .push((call.class.clone(), call.selector.clone()));
@@ -10286,6 +10294,46 @@ mod c_fn {
     pub const CG_FONT_GET_GLYPH_COUNT: u32 = 154;
     pub const CG_FONT_GET_UNITS_PER_EM: u32 = 155;
     pub const CG_FONT_GET_X_HEIGHT: u32 = 156;
+    pub const CT_FONT_CREATE_WITH_NAME: u32 = 1200;
+    pub const CT_FONT_CREATE_WITH_FONT_DESCRIPTOR: u32 = 1201;
+    pub const CT_FONT_COPY_FONT_DESCRIPTOR: u32 = 1202;
+    pub const CT_FONT_COPY_GRAPHICS_FONT: u32 = 1203;
+    pub const CT_FONT_GET_SIZE: u32 = 1204;
+    pub const CT_FONT_GET_ASCENT: u32 = 1205;
+    pub const CT_FONT_GET_DESCENT: u32 = 1206;
+    pub const CT_FONT_GET_LEADING: u32 = 1207;
+    pub const CT_FONT_GET_CAP_HEIGHT: u32 = 1208;
+    pub const CT_FONT_GET_X_HEIGHT: u32 = 1209;
+    pub const CT_FONT_GET_SYMBOLIC_TRAITS: u32 = 1210;
+    pub const CT_FONT_GET_WEIGHT: u32 = 1211;
+    pub const CT_FONT_IS_SYSTEM_UI_FONT: u32 = 1212;
+    pub const CT_FONT_GET_TYPE_ID: u32 = 1213;
+    pub const CT_FONT_GET_GLYPHS_FOR_CHARACTERS: u32 = 1214;
+    pub const CT_FONT_GET_ADVANCES_FOR_GLYPHS: u32 = 1215;
+    pub const CT_FONT_GET_BOUNDING_RECTS_FOR_GLYPHS: u32 = 1216;
+    pub const CT_FONT_GET_CLIPPING_METRICS: u32 = 1217;
+    pub const CT_FONT_GET_LANGUAGE_AWARE_OUTSETS: u32 = 1218;
+    pub const CT_FONT_COPY_SYSTEM_UI_FONT_EXCESSIVE_LINE_HEIGHT_CHARACTER_SET: u32 = 1219;
+    pub const CT_FONT_COPY_TALLEST_TEXT_STYLE_LANGUAGE_FOR_STRING: u32 = 1220;
+    pub const CT_FONT_GET_ACCESSIBILITY_BOLD_WEIGHT_OF_WEIGHT: u32 = 1221;
+    pub const CT_FONT_DESCRIPTOR_CREATE_WITH_NAME_AND_SIZE: u32 = 1222;
+    pub const CT_FONT_DESCRIPTOR_CREATE_FOR_UI_TYPE: u32 = 1223;
+    pub const CT_FONT_DESCRIPTOR_CREATE_WITH_TEXT_STYLE_AND_ATTRIBUTES: u32 = 1224;
+    pub const CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES: u32 = 1225;
+    pub const CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES_AND_OPTIONS: u32 = 1226;
+    pub const CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_ATTRIBUTES: u32 = 1227;
+    pub const CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_SYMBOLIC_TRAITS: u32 = 1228;
+    pub const CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_FEATURE: u32 = 1229;
+    pub const CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_VARIATION: u32 = 1230;
+    pub const CT_FONT_DESCRIPTOR_COPY_ATTRIBUTE: u32 = 1231;
+    pub const CT_FONT_DESCRIPTOR_COPY_ATTRIBUTES: u32 = 1232;
+    pub const CT_FONT_DESCRIPTOR_GET_SYMBOLIC_TRAITS: u32 = 1233;
+    pub const CT_FONT_DESCRIPTOR_GET_WEIGHT: u32 = 1234;
+    pub const CT_FONT_DESCRIPTOR_GET_TEXT_STYLE_SIZE: u32 = 1235;
+    pub const CT_FONT_DESCRIPTOR_IS_SYSTEM_UI_FONT: u32 = 1236;
+    pub const CT_GLYPH_INFO_GET_TYPE_ID: u32 = 1237;
+    pub const CT_PARAGRAPH_STYLE_GET_COMPOSITION_LANGUAGE_FOR_LANGUAGE: u32 = 1238;
+    pub const CG_CONTEXT_SHOW_GLYPHS_AT_POSITIONS: u32 = 1239;
     pub const CG_GET_TYPE_ID: u32 = 157;
     pub const CG_GRADIENT_CREATE_WITH_COLORS: u32 = 158;
     pub const CG_GRADIENT_CREATE_WITH_COLOR_COMPONENTS: u32 = 159;
@@ -10570,6 +10618,46 @@ fn c_fn_for_symbol(name: &str) -> Option<u32> {
         "_CGFontGetGlyphCount" => c_fn::CG_FONT_GET_GLYPH_COUNT,
         "_CGFontGetUnitsPerEm" => c_fn::CG_FONT_GET_UNITS_PER_EM,
         "_CGFontGetXHeight" => c_fn::CG_FONT_GET_X_HEIGHT,
+        "_CGContextShowGlyphsAtPositions" => c_fn::CG_CONTEXT_SHOW_GLYPHS_AT_POSITIONS,
+        "_CTFontCreateWithName" => c_fn::CT_FONT_CREATE_WITH_NAME,
+        "_CTFontCreateWithFontDescriptor" => c_fn::CT_FONT_CREATE_WITH_FONT_DESCRIPTOR,
+        "_CTFontCopyFontDescriptor" => c_fn::CT_FONT_COPY_FONT_DESCRIPTOR,
+        "_CTFontCopyGraphicsFont" => c_fn::CT_FONT_COPY_GRAPHICS_FONT,
+        "_CTFontGetSize" => c_fn::CT_FONT_GET_SIZE,
+        "_CTFontGetAscent" => c_fn::CT_FONT_GET_ASCENT,
+        "_CTFontGetDescent" => c_fn::CT_FONT_GET_DESCENT,
+        "_CTFontGetLeading" => c_fn::CT_FONT_GET_LEADING,
+        "_CTFontGetCapHeight" => c_fn::CT_FONT_GET_CAP_HEIGHT,
+        "_CTFontGetXHeight" => c_fn::CT_FONT_GET_X_HEIGHT,
+        "_CTFontGetSymbolicTraits" => c_fn::CT_FONT_GET_SYMBOLIC_TRAITS,
+        "_CTFontGetWeight" => c_fn::CT_FONT_GET_WEIGHT,
+        "_CTFontIsSystemUIFont" => c_fn::CT_FONT_IS_SYSTEM_UI_FONT,
+        "_CTFontGetTypeID" => c_fn::CT_FONT_GET_TYPE_ID,
+        "_CTFontGetGlyphsForCharacters" => c_fn::CT_FONT_GET_GLYPHS_FOR_CHARACTERS,
+        "_CTFontGetAdvancesForGlyphs" => c_fn::CT_FONT_GET_ADVANCES_FOR_GLYPHS,
+        "_CTFontGetBoundingRectsForGlyphs" => c_fn::CT_FONT_GET_BOUNDING_RECTS_FOR_GLYPHS,
+        "_CTFontGetClippingMetrics" => c_fn::CT_FONT_GET_CLIPPING_METRICS,
+        "_CTFontGetLanguageAwareOutsets" => c_fn::CT_FONT_GET_LANGUAGE_AWARE_OUTSETS,
+        "_CTFontCopySystemUIFontExcessiveLineHeightCharacterSet" => c_fn::CT_FONT_COPY_SYSTEM_UI_FONT_EXCESSIVE_LINE_HEIGHT_CHARACTER_SET,
+        "_CTFontCopyTallestTextStyleLanguageForString" => c_fn::CT_FONT_COPY_TALLEST_TEXT_STYLE_LANGUAGE_FOR_STRING,
+        "_CTFontGetAccessibilityBoldWeightOfWeight" => c_fn::CT_FONT_GET_ACCESSIBILITY_BOLD_WEIGHT_OF_WEIGHT,
+        "_CTFontDescriptorCreateWithNameAndSize" => c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_NAME_AND_SIZE,
+        "_CTFontDescriptorCreateForUIType" => c_fn::CT_FONT_DESCRIPTOR_CREATE_FOR_UI_TYPE,
+        "_CTFontDescriptorCreateWithTextStyleAndAttributes" => c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_TEXT_STYLE_AND_ATTRIBUTES,
+        "_CTFontDescriptorCreateWithAttributes" => c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES,
+        "_CTFontDescriptorCreateWithAttributesAndOptions" => c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES_AND_OPTIONS,
+        "_CTFontDescriptorCreateCopyWithAttributes" => c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_ATTRIBUTES,
+        "_CTFontDescriptorCreateCopyWithSymbolicTraits" => c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_SYMBOLIC_TRAITS,
+        "_CTFontDescriptorCreateCopyWithFeature" => c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_FEATURE,
+        "_CTFontDescriptorCreateCopyWithVariation" => c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_VARIATION,
+        "_CTFontDescriptorCopyAttribute" => c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTE,
+        "_CTFontDescriptorCopyAttributes" => c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTES,
+        "_CTFontDescriptorGetSymbolicTraits" => c_fn::CT_FONT_DESCRIPTOR_GET_SYMBOLIC_TRAITS,
+        "_CTFontDescriptorGetWeight" => c_fn::CT_FONT_DESCRIPTOR_GET_WEIGHT,
+        "_CTFontDescriptorGetTextStyleSize" => c_fn::CT_FONT_DESCRIPTOR_GET_TEXT_STYLE_SIZE,
+        "_CTFontDescriptorIsSystemUIFont" => c_fn::CT_FONT_DESCRIPTOR_IS_SYSTEM_UI_FONT,
+        "_CTGlyphInfoGetTypeID" => c_fn::CT_GLYPH_INFO_GET_TYPE_ID,
+        "_CTParagraphStyleGetCompositionLanguageForLanguage" => c_fn::CT_PARAGRAPH_STYLE_GET_COMPOSITION_LANGUAGE_FOR_LANGUAGE,
         "_CGGradientCreateWithColors" => c_fn::CG_GRADIENT_CREATE_WITH_COLORS,
         "_CGGradientCreateWithColorComponents" => c_fn::CG_GRADIENT_CREATE_WITH_COLOR_COMPONENTS,
         "_CGImageCreate" => c_fn::CG_IMAGE_CREATE,
@@ -11071,6 +11159,14 @@ fn call_c_fn(
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {
     let x = gate.x;
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+        && ((80..=170).contains(&index) || (1200..=1245).contains(&index))
+    {
+        eprintln!(
+            "trace: c_fn {index} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x}",
+            x[0], x[1], x[2], x[3], gate.lr
+        );
+    }
     // Guest bridge ranges dispatch before libSystem: the
     // guest UIKit table (275..=395) predates the libSystem
     // table, and the QuartzCore table sits after it.
@@ -11334,6 +11430,71 @@ fn write_transform(core: &BridgeCore, dest: u64, values: [f64; 6]) {
 
 fn gate_double(gate: &DirectGate, index: usize) -> f64 {
     f64::from_bits(gate.v[index] as u64)
+}
+
+/// The font behind a CTFont/CTFontDescriptor handle (both
+/// ride the UIFont registry), or the system font at 17pt.
+fn ct_font_of(state: &HleState, handle: u64) -> coregraphics::CGFont {
+    state
+        .uikit
+        .fonts
+        .get(&handle)
+        .cloned()
+        .unwrap_or_else(|| coregraphics::CGFont::new("System", 17.0))
+}
+
+fn ct_symbolic_traits(font: &coregraphics::CGFont) -> u32 {
+    let mut traits = 0u32;
+    if font.italic {
+        traits |= 1 << 0;
+    }
+    if font.weight >= 0.3 {
+        traits |= 1 << 1;
+    }
+    if font.mono {
+        traits |= 1 << 10;
+    }
+    traits
+}
+
+/// (size, weight, mono) for a CTFontUIFontType value.
+fn ct_ui_type_style(ui_type: u32) -> (f32, f32, bool) {
+    match ui_type {
+        1 | 5 => (17.0, 0.4, false),
+        2 => (13.0, 0.0, false),
+        3 => (13.0, 0.4, false),
+        4 => (12.0, 0.0, false),
+        6 => (13.0, 0.0, true),
+        9 | 20 => (34.0, 0.0, false),
+        10 => (28.0, 0.0, false),
+        11 => (22.0, 0.0, false),
+        12 => (20.0, 0.0, false),
+        13 => (17.0, 0.4, false),
+        14 => (15.0, 0.0, false),
+        16 => (16.0, 0.0, false),
+        17 => (13.0, 0.0, false),
+        18 => (12.0, 0.0, false),
+        19 => (11.0, 0.0, false),
+        _ => (17.0, 0.0, false),
+    }
+}
+
+/// (size, weight) for a UICTFontTextStyle name.
+fn ct_text_style(style: &str) -> (f32, f32) {
+    let s = style.rsplit("TextStyle").next().unwrap_or(style);
+    match s {
+        "LargeTitle" | "Title0" => (34.0, 0.0),
+        "Title1" => (28.0, 0.0),
+        "Title2" => (22.0, 0.0),
+        "Title3" => (20.0, 0.0),
+        "Headline" => (17.0, 0.4),
+        "Subheadline" => (15.0, 0.0),
+        "Callout" => (16.0, 0.0),
+        "Footnote" => (13.0, 0.0),
+        "Caption1" => (12.0, 0.0),
+        "Caption2" => (11.0, 0.0),
+        _ => (17.0, 0.0),
+    }
 }
 
 fn gate_rect(gate: &DirectGate) -> CGRect {
@@ -11628,6 +11789,19 @@ fn cg_c_fn(
     gate: &mut DirectGate,
 ) -> Result<bool, BridgeError> {
     let x = gate.x;
+    if std::env::var_os("IOS_RUNTIME_CGTRACE").is_some() {
+        use std::collections::HashSet;
+        use std::sync::Mutex;
+        static SEEN: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+        let mut seen = SEEN.lock().unwrap();
+        let seen = seen.get_or_insert_with(HashSet::new);
+        if seen.insert(index) {
+            eprintln!(
+                "cgfn index={index} x0={:#x} x1={:#x} x2={:#x} x3={:#x}",
+                x[0], x[1], x[2], x[3]
+            );
+        }
+    }
     macro_rules! done {
         () => {
             return Ok(true)
@@ -12799,6 +12973,260 @@ fn cg_c_fn(
                 })
                 .unwrap_or(0);
             gate.x[0] = value as u64;
+        }
+        c_fn::CT_FONT_CREATE_WITH_NAME | c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_NAME_AND_SIZE => {
+            let name = state.nsstring_value_of(core, x[0]).unwrap_or_default();
+            let size = gate_double(gate, 0) as f32;
+            gate.x[0] = state.uikit.register_font(coregraphics::CGFont::new(
+                if name.is_empty() { "System" } else { &name },
+                if size > 0.0 { size } else { 17.0 },
+            ));
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_FOR_UI_TYPE => {
+            let (size, weight, mono) = ct_ui_type_style(x[0] as u32);
+            let requested = gate_double(gate, 0) as f32;
+            gate.x[0] = state.uikit.register_font(coregraphics::CGFont::styled(
+                "System",
+                if requested > 0.0 { requested } else { size },
+                weight,
+                false,
+                mono,
+                false,
+            ));
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_TEXT_STYLE_AND_ATTRIBUTES => {
+            let style = state.nsstring_value_of(core, x[0]).unwrap_or_default();
+            let (size, weight) = ct_text_style(&style);
+            let requested = gate_double(gate, 0) as f32;
+            gate.x[0] = state.uikit.register_font(coregraphics::CGFont::styled(
+                "System",
+                if requested > 0.0 { requested } else { size },
+                weight,
+                false,
+                false,
+                false,
+            ));
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES
+        | c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES_AND_OPTIONS => {
+            gate.x[0] = state
+                .uikit
+                .register_font(coregraphics::CGFont::new("System", 17.0));
+        }
+        c_fn::CT_FONT_CREATE_WITH_FONT_DESCRIPTOR => {
+            let base = ct_font_of(state, x[0]);
+            let requested = gate_double(gate, 0) as f32;
+            gate.x[0] = state.uikit.register_font(base.with_size(if requested > 0.0 {
+                requested
+            } else {
+                base.size
+            }));
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_ATTRIBUTES
+        | c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_FEATURE
+        | c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_VARIATION
+        | c_fn::CT_FONT_COPY_FONT_DESCRIPTOR
+        | c_fn::CT_FONT_COPY_GRAPHICS_FONT => {
+            let base = ct_font_of(state, x[0]);
+            gate.x[0] = state.uikit.register_font(base);
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_SYMBOLIC_TRAITS => {
+            let base = ct_font_of(state, x[0]);
+            let traits = x[1] as u32;
+            let mask = x[2] as u32;
+            let mut weight = base.weight;
+            let mut italic = base.italic;
+            let mut mono = base.mono;
+            if mask & (1 << 1) != 0 {
+                weight = if traits & (1 << 1) != 0 { 0.4 } else { 0.0 };
+            }
+            if mask & (1 << 0) != 0 {
+                italic = traits & (1 << 0) != 0;
+            }
+            if mask & (1 << 10) != 0 {
+                mono = traits & (1 << 10) != 0;
+            }
+            gate.x[0] = state
+                .uikit
+                .register_font(base.with_traits(weight, italic, mono));
+        }
+        c_fn::CT_FONT_GET_SIZE => {
+            gate.v[0] = (ct_font_of(state, x[0]).size as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_ASCENT => {
+            gate.v[0] = (ct_font_of(state, x[0]).ascent() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_DESCENT => {
+            gate.v[0] = (ct_font_of(state, x[0]).descent() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_LEADING => {
+            gate.v[0] = (ct_font_of(state, x[0]).leading() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_CAP_HEIGHT => {
+            gate.v[0] = (ct_font_of(state, x[0]).cap_height() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_X_HEIGHT => {
+            gate.v[0] = (ct_font_of(state, x[0]).x_height() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_SYMBOLIC_TRAITS | c_fn::CT_FONT_DESCRIPTOR_GET_SYMBOLIC_TRAITS => {
+            gate.x[0] = ct_symbolic_traits(&ct_font_of(state, x[0])) as u64;
+        }
+        c_fn::CT_FONT_GET_WEIGHT | c_fn::CT_FONT_DESCRIPTOR_GET_WEIGHT => {
+            gate.v[0] = (ct_font_of(state, x[0]).weight as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_DESCRIPTOR_GET_TEXT_STYLE_SIZE => {
+            gate.v[0] = (ct_font_of(state, x[0]).size as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_IS_SYSTEM_UI_FONT | c_fn::CT_FONT_DESCRIPTOR_IS_SYSTEM_UI_FONT => {
+            gate.x[0] = 1;
+        }
+        c_fn::CT_FONT_GET_TYPE_ID | c_fn::CT_GLYPH_INFO_GET_TYPE_ID => {
+            gate.x[0] = 1;
+        }
+        c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTE => {
+            let id = state.foundation.nsstring(&ct_font_of(state, x[0]).name);
+            gate.x[0] = state.addr_of(core, id);
+        }
+        c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTES => {
+            let id = foundation_alloc(state, "NSDictionary");
+            gate.x[0] = state.addr_of(core, id);
+        }
+        c_fn::CT_FONT_COPY_SYSTEM_UI_FONT_EXCESSIVE_LINE_HEIGHT_CHARACTER_SET => {
+            let id = foundation_alloc(state, "NSCharacterSet");
+            gate.x[0] = state.addr_of(core, id);
+        }
+        c_fn::CT_FONT_COPY_TALLEST_TEXT_STYLE_LANGUAGE_FOR_STRING => {
+            let id = state.foundation.nsstring("en");
+            gate.x[0] = state.addr_of(core, id);
+        }
+        c_fn::CT_PARAGRAPH_STYLE_GET_COMPOSITION_LANGUAGE_FOR_LANGUAGE => {
+            gate.x[0] = x[0];
+        }
+        c_fn::CT_FONT_GET_ACCESSIBILITY_BOLD_WEIGHT_OF_WEIGHT => {
+            gate.v[0] = (gate_double(gate, 0) + 0.3).clamp(-1.0, 1.0).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_GLYPHS_FOR_CHARACTERS => {
+            let count = (x[3] as usize).min(65536);
+            let bytes = core.read_bytes(x[1], count * 2).unwrap_or_default();
+            let mut glyphs = Vec::with_capacity(count * 2);
+            for i in 0..count {
+                let ch = u16::from_le_bytes([
+                    bytes.get(i * 2).copied().unwrap_or(0),
+                    bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                ]);
+                let glyph: u16 = if ch < 256 { ch } else { b'?' as u16 };
+                glyphs.extend_from_slice(&glyph.to_le_bytes());
+            }
+            let _ = core.write_bytes(x[2], &glyphs);
+            gate.x[0] = 1;
+        }
+        c_fn::CT_FONT_GET_ADVANCES_FOR_GLYPHS => {
+            let font = ct_font_of(state, x[0]);
+            let count = (x[4] as usize).min(65536);
+            let bytes = core.read_bytes(x[2], count * 2).unwrap_or_default();
+            let mut total = 0.0f64;
+            if x[3] != 0 {
+                let mut out = Vec::with_capacity(count * 16);
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        bytes.get(i * 2).copied().unwrap_or(0),
+                        bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    let advance = font.advance_for_char(glyph as u8 as char) as f64;
+                    total += advance;
+                    out.extend_from_slice(&advance.to_le_bytes());
+                    out.extend_from_slice(&0.0f64.to_le_bytes());
+                }
+                let _ = core.write_bytes(x[3], &out);
+            } else {
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        bytes.get(i * 2).copied().unwrap_or(0),
+                        bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    total += font.advance_for_char(glyph as u8 as char) as f64;
+                }
+            }
+            gate.v[0] = total.to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_BOUNDING_RECTS_FOR_GLYPHS | c_fn::CT_FONT_GET_CLIPPING_METRICS => {
+            let font = ct_font_of(state, x[0]);
+            let (glyphs_ptr, rects_ptr, count) = if index == c_fn::CT_FONT_GET_BOUNDING_RECTS_FOR_GLYPHS {
+                (x[2], x[3], (x[4] as usize).min(65536))
+            } else {
+                (x[2], x[4], (x[3] as usize).min(65536))
+            };
+            let bytes = core.read_bytes(glyphs_ptr, count * 2).unwrap_or_default();
+            let height = (font.ascent() + font.descent()) as f64;
+            let mut total = 0.0f64;
+            if rects_ptr != 0 {
+                let mut out = Vec::with_capacity(count * 32);
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        bytes.get(i * 2).copied().unwrap_or(0),
+                        bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    let advance = font.advance_for_char(glyph as u8 as char) as f64;
+                    total += advance;
+                    for v in [0.0, -(font.descent() as f64), advance, height] {
+                        out.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+                let _ = core.write_bytes(rects_ptr, &out);
+            } else {
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        bytes.get(i * 2).copied().unwrap_or(0),
+                        bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    total += font.advance_for_char(glyph as u8 as char) as f64;
+                }
+            }
+            write_doubles_stret(core, gate, &[0.0, -(font.descent() as f64), total, height]);
+        }
+        c_fn::CT_FONT_GET_LANGUAGE_AWARE_OUTSETS => {
+            let _ = core.write_bytes(x[3], &[0u8; 32]);
+            gate.x[0] = 0;
+        }
+        c_fn::CG_CONTEXT_SHOW_GLYPHS_AT_POSITIONS => {
+            let count = (x[3] as usize).min(65536);
+            let glyph_bytes = core.read_bytes(x[1], count * 2).unwrap_or_default();
+            let pos_bytes = core.read_bytes(x[2], count * 16).unwrap_or_default();
+            let (font_handle, size) = state.cg_text.get(&x[0]).copied().unwrap_or((0, 12.0));
+            let font = state
+                .uikit
+                .fonts
+                .get(&font_handle)
+                .cloned()
+                .unwrap_or_else(|| coregraphics::CGFont::test_font(size))
+                .with_size(size);
+            let fill = state
+                .cg_colors
+                .get(&x[0])
+                .map(|colors| colors.0)
+                .unwrap_or_else(coregraphics::CGColor::black);
+            if let Some(context) = cg_context_mut(state, x[0]) {
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        glyph_bytes.get(i * 2).copied().unwrap_or(0),
+                        glyph_bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    let px = f64::from_le_bytes(
+                        pos_bytes[i * 16..i * 16 + 8].try_into().unwrap_or([0; 8]),
+                    ) as f32;
+                    let py = f64::from_le_bytes(
+                        pos_bytes[i * 16 + 8..i * 16 + 16].try_into().unwrap_or([0; 8]),
+                    ) as f32;
+                    let text = (glyph as u8 as char).to_string();
+                    context.draw_text(
+                        &text,
+                        coregraphics::CGPoint::new(px, py - font.ascent()),
+                        &font,
+                        fill,
+                    );
+                }
+            }
+            gate.x[0] = 0;
         }
         c_fn::CG_PATH_CREATE_MUTABLE => {
             gate.x[0] = uikit::wave2::misc::path_new(&mut state.uikit);
@@ -15672,9 +16100,12 @@ fn resolve_import(
         // traps for libSystem names (the libSystem stub's
         // _memcpy trap hashes its first argument as a name
         // string), which would shadow the bridge's working
-        // C functions.
+        // C functions. The same holds for every C function
+        // the bridge implements (CG/CT/CF surface): a survey
+        // trap returning zero must not shadow it.
         if stub_images.contains(&image)
-            && crate::guest_libsystem::libsys_fn_for_symbol(name).is_some()
+            && (crate::guest_libsystem::libsys_fn_for_symbol(name).is_some()
+                || c_fn_for_symbol(name).is_some())
         {
             if let Some(hle) = resolve_hle_symbol(core, state, name) {
                 return Some(hle);
@@ -15695,7 +16126,8 @@ fn resolve_import(
     // Fall back to a flat lookup before trapping.
     if let GraphResolution::Defined { address, image, .. } = graph.resolve_flat(name) {
         if stub_images.contains(&image)
-            && crate::guest_libsystem::libsys_fn_for_symbol(name).is_some()
+            && (crate::guest_libsystem::libsys_fn_for_symbol(name).is_some()
+                || c_fn_for_symbol(name).is_some())
         {
             if let Some(hle) = resolve_hle_symbol(core, state, name) {
                 return Some(hle);
@@ -15729,6 +16161,16 @@ fn resolve_import(
         // constant binds to a zeroed slot so guest reads
         // see a nil/empty value; a function (or an unknown
         // name) binds to a recording trap stub.
+        if name.contains("WP") || name.ends_with("Ma") || name.ends_with("Mc") {
+            eprintln!("trace: bulk bind data-like {name} ordinal {ordinal} from {self_name}");
+        }
+        // Swift descriptor symbols (Mn/Mp/Mc) are data:
+        // symbolic references resolve their GOT slots
+        // directly to descriptor pointers, so they bind to
+        // fabricated descriptor data, never trap code.
+        if let Some(addr) = core.stub_descriptor_addr(name) {
+            return Some(addr);
+        }
         match api_registry::symbol_kind(name) {
             Some(api_registry::ApiKind::Constant) => Some(core.bulk_data_addr(name)),
             _ => Some(core.bulk_stub_addr(name)),
@@ -18702,6 +19144,47 @@ pub fn launch_real_ipa_session_with_system(
     entry_state.pc = shim;
 
     let _guard = bridge.activate();
+
+    // Register Swift metadata sections with the guest Swift
+    // runtime, the way dyld does for every loaded image:
+    // dynamic conformance lookup (swift_getWitnessTable and
+    // friends) scans only registered sections, so without
+    // this every dynamic conformance lookup misses.
+    {
+        let register_fns: Vec<(u64, &str)> = [
+            ("_swift_registerTypeMetadataRecords", "__swift5_types"),
+            ("_swift_registerProtocols", "__swift5_protos"),
+            ("_swift_registerProtocolConformances", "__swift5_proto"),
+        ]
+        .into_iter()
+        .filter_map(|(symbol, section)| match graph.resolve_flat(symbol) {
+            GraphResolution::Defined { address, .. } => Some((address, section)),
+            _ => None,
+        })
+        .collect();
+        if !register_fns.is_empty() {
+            let register_image = |core: &mut BridgeCore,
+                                  img: &macho_parser::MachOImage,
+                                  img_slide: u64| {
+                for segment in &img.segments {
+                    for section in &segment.sections {
+                        for (fn_addr, wanted) in &register_fns {
+                            if section.name == *wanted && section.size > 0 {
+                                let start = section.addr + img_slide;
+                                let end = start + section.size;
+                                let _ = core.call_guest_fn(*fn_addr, &[start, end], &[]);
+                            }
+                        }
+                    }
+                }
+            };
+            for shipped in &all_images {
+                register_image(&mut bridge.core, &shipped.image, shipped.slide);
+            }
+            register_image(&mut bridge.core, image, slide);
+        }
+    }
+
     let mut initializers_run = 0usize;
     let mut executed = true;
     for &init in &initializers {
@@ -19624,6 +20107,12 @@ fn deliver_wave2_event(
         }
         E::LayoutSubviews { view } => {
             let addr = view_addr(cell, core, view);
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!(
+                    "trace: LayoutSubviews view={view:?} addr={addr:#x} implements={}",
+                    object_implements(cell, core, addr, "layoutSubviews")
+                );
+            }
             if object_implements(cell, core, addr, "layoutSubviews") {
                 let _ = guest_call_full(cell, core, addr, "layoutSubviews", &[], &[]);
             }
@@ -20648,6 +21137,19 @@ impl RealAppSession {
     /// Selectors no class implemented, live.
     pub fn unknown_dispatches(&self) -> Vec<(String, String)> {
         self.bridge.core.unknown_dispatches.clone()
+    }
+
+    /// Bulk-trap C function hits so far, live, most-used first.
+    pub fn bulk_trap_hits(&self) -> Vec<(String, u64)> {
+        let mut out: Vec<(String, u64)> = self
+            .bridge
+            .core
+            .bulk_trap_hits
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out
     }
 
     /// P3 census: dispatches served by guest IMPs so far,
