@@ -2407,6 +2407,18 @@ impl BridgeCore {
                 break;
             }
         }
+        // Publish superclass sizes into Swift subclasses'
+        // ro instanceStart before the guest runtime lays
+        // out their fields: host-registered classlist
+        // classes never pass through objc_readClassPair,
+        // so without this the runtime lays fields from the
+        // SDK placeholder (0 for resilient superclasses)
+        // and the first field lands on the refcount word.
+        for &class_addr in &class_addrs {
+            if self.is_swift_class_metadata(class_addr) {
+                self.fix_swift_field_offsets(class_addr);
+            }
+        }
         Ok(registered)
     }
 
@@ -4229,7 +4241,7 @@ impl BridgeCore {
             .get(class)
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
-        self.flush_field_repair_chain(class_addr);
+        self.fix_swift_field_offsets(class_addr);
         let guest = self
             .guest_classes
             .get(class)
@@ -4254,7 +4266,7 @@ impl BridgeCore {
             .get(class)
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
-        self.flush_field_repair_chain(class_addr);
+        self.fix_swift_field_offsets(class_addr);
         let guest = self
             .guest_classes
             .get(class)
