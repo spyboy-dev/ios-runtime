@@ -4190,8 +4190,33 @@ impl BridgeCore {
         // dispatch resolves superclasses through it. Only
         // the refcount word needs Swift initialization.
         self.write_u64(addr, class_addr);
-        if self.metadata_type_name(class_addr).is_some() {
+        if self.is_swift_class_metadata(class_addr) {
             self.write_u64(addr + 8, 0x0000_0001_0000_0001);
+        }
+    }
+
+    /// Swift class metadata carries its type descriptor at
+    /// +64 (after isa, superclass, cache, ro data, and the
+    /// size/flags words); ObjC class structs have no such
+    /// descriptor. The descriptor name must parse.
+    fn is_swift_class_metadata(&self, class_addr: u64) -> bool {
+        let Ok(desc) = self.read_u64(class_addr + 64) else {
+            return false;
+        };
+        if desc == 0 {
+            return false;
+        }
+        let Ok(name_rel) = self.read_u64(desc + 8) else {
+            return false;
+        };
+        let name_rel = name_rel as u32 as i32 as i64;
+        let name_addr = (desc as i64 + 8 + name_rel) as u64;
+        match self.read_cstr(name_addr) {
+            Ok(name) => {
+                !name.is_empty()
+                    && name.bytes().all(|b| (0x20..0x7f).contains(&b))
+            }
+            Err(_) => false,
         }
     }
     pub fn alloc_guest_object_sized(
