@@ -2109,6 +2109,18 @@ impl BridgeCore {
         self.class_by_addr.get(&addr).map(|s| s.as_str())
     }
 
+    /// Class name for an address that may be a runtime
+    /// class pair address (superclass fields in Swift
+    /// super calls carry runtime metadata addresses, not
+    /// always the registered class struct): map lookup
+    /// first, then the class struct's own name.
+    pub fn resolve_class_name(&self, addr: u64) -> Option<String> {
+        if let Some(name) = self.class_by_addr.get(&addr) {
+            return Some(name.clone());
+        }
+        self.name_from_class_struct(addr).ok()
+    }
+
     pub fn is_metaclass(&self, addr: u64) -> bool {
         self.metaclass_addrs.contains(&addr)
     }
@@ -4211,16 +4223,20 @@ impl BridgeCore {
     /// a live refcount word (strong 1, unowned 1), without
     /// which guest swift_retain takes the side-table slow
     /// path on a zeroed word and faults.
-    fn init_guest_instance_header(&mut self, addr: u64, class_addr: u64, _metaclass_addr: u64) {
-        // Keep the class metadata as isa: host super
-        // dispatch resolves superclasses through it. Only
-        // the refcount word needs Swift initialization.
-        self.write_u64(addr, class_addr);
+    fn init_guest_instance_header(&mut self, addr: u64, class_addr: u64, metaclass_addr: u64) {
+        // Swift instances carry the metaclass metadata as
+        // isa: the guest runtime's retain path reads it to
+        // decide between inline Swift refcounting and ObjC
+        // refcounting for ObjC-ancestry classes (whose +8
+        // word is superclass ivar storage, not a refcount).
         if self.is_swift_class_metadata(class_addr) {
+            self.write_u64(addr, metaclass_addr);
             self.write_u64(addr + 8, 0x0000_0001_0000_0001);
             if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
                 eprintln!("trace: swift refcount init @{addr:#x} class {class_addr:#x}");
             }
+        } else {
+            self.write_u64(addr, class_addr);
         }
     }
 
@@ -5217,9 +5233,8 @@ impl DirectBridge {
             let start = if super_class_addr == 0 {
                 None
             } else {
-                match self.core.class_name(super_class_addr) {
+                match self.core.resolve_class_name(super_class_addr) {
                     Some(name) => {
-                        let name = name.to_string();
                         if super2 {
                             self.core.superclass_name(&name).map(|s| s.to_string())
                         } else {
