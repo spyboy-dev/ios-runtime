@@ -4257,7 +4257,15 @@ impl BridgeCore {
         // refcounting for ObjC-ancestry classes (whose +8
         // word is superclass ivar storage, not a refcount).
         if self.is_swift_class_metadata(class_addr) {
-            self.write_u64(addr, metaclass_addr);
+            // Read the metaclass fresh: the recorded value
+            // can predate metadata completion (runtime
+            // class pairs register with a zero isa word).
+            let metaclass = self
+                .read_u64(class_addr)
+                .ok()
+                .filter(|m| *m != 0)
+                .unwrap_or(metaclass_addr);
+            self.write_u64(addr, if metaclass != 0 { metaclass } else { class_addr });
             self.write_u64(addr + 8, 0x0000_0001_0000_0001);
             if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
                 eprintln!("trace: swift refcount init @{addr:#x} class {class_addr:#x}");
