@@ -741,6 +741,16 @@ pub struct BridgeCore {
     /// symbol name. A data import must read as zeros, never
     /// as stub code bytes.
     bulk_data_slots: HashMap<String, u64>,
+    /// Fabricated placeholder Swift metadata for bulk-bound
+    /// metadata accessors (Ma/Mn), by symbol name: returns
+    /// (metadata, descriptor). A null metadata crashes the
+    /// Swift runtime's metadata-state checks; a minimal
+    /// struct metadata keeps type-identity queries working
+    /// for types the guest image does not provide.
+    stub_metadata: HashMap<String, (u64, u64)>,
+    /// Guest address of a bare `ret` stub used as the
+    /// placeholder value-witness function.
+    identity_stub: u64,
     /// Guest heap region backing the libSystem malloc bridge.
     #[allow(dead_code)]
     heap: RealMapping,
@@ -904,6 +914,10 @@ impl BridgeCore {
             stub_bytes.extend_from_slice(&w.to_le_bytes());
         }
         stub_bytes.extend_from_slice(&shim_slot.to_le_bytes());
+        // Bare `ret`: placeholder value-witness function for
+        // fabricated stub metadata (returns x0 unchanged).
+        let identity_stub_off = stub_bytes.len() as u64;
+        stub_bytes.extend_from_slice(&enc_ret().to_le_bytes());
         debug_assert!(
             stub_bytes.len() <= STUB_REGION_BYTES,
             "stub region overflow: {} > {}",
@@ -992,6 +1006,8 @@ impl BridgeCore {
             next_host_block: 0,
             bulk_trap_hits: HashMap::new(),
             bulk_data_slots: HashMap::new(),
+            stub_metadata: HashMap::new(),
+            identity_stub: stub_base + identity_stub_off,
             heap,
             heap_base,
             protocols: HashMap::new(),
@@ -1255,6 +1271,54 @@ impl BridgeCore {
         let addr = self.data_alloc(bytes.len(), 8);
         self.write_bytes(addr, bytes).expect("data region write");
         addr
+    }
+
+    /// Fabricated placeholder Swift struct metadata for a
+    /// bulk-bound metadata accessor symbol. Returns
+    /// (metadata, descriptor), cached per symbol. The
+    /// metadata passes swift_checkMetadataState and carries
+    /// a trivial value witness table (16-byte POD), so
+    /// type-identity queries on types the guest image does
+    /// not provide stop crashing the Swift runtime.
+    pub fn stub_metadata_for(&mut self, name: &str) -> (u64, u64) {
+        if let Some(pair) = self.stub_metadata.get(name) {
+            return *pair;
+        }
+        let base = self.data_alloc(0x200, 16);
+        let vwt = base;
+        let descriptor = base + 0x80;
+        let metadata = base + 0x100;
+        let name_addr = base + 0x180;
+        // Value witness table: 8 function slots (identity
+        // ret), size, stride, flags (align 8, POD), extra
+        // inhabitants.
+        for i in 0..8u64 {
+            self.write_u64(vwt + i * 8, self.identity_stub);
+        }
+        self.write_u64(vwt + 0x40, 16);
+        self.write_u64(vwt + 0x48, 16);
+        self.write_u64(vwt + 0x50, 7);
+        self.write_u64(vwt + 0x58, 0);
+        // Struct descriptor: flags (kind Struct = 1), parent
+        // rel ptr (null), name rel ptr, access function rel
+        // ptr (null), field descriptor rel ptr (null),
+        // numFields, fieldOffsetVectorOffset.
+        self.write_u64(descriptor, 1);
+        self.write_u64(descriptor + 4, 0);
+        let name_rel = (name_addr as i64 - (descriptor as i64 + 8)) as i32;
+        self.write_u64(descriptor + 8, name_rel as u32 as u64);
+        self.write_u64(descriptor + 12, 0);
+        self.write_u64(descriptor + 16, 0);
+        self.write_u64(descriptor + 20, 0);
+        self.write_u64(descriptor + 24, 0);
+        self.write_bytes(name_addr, b"StubType\0").expect("data region write");
+        // Metadata: VWT pointer at -8, kind (Struct = 0x200),
+        // descriptor.
+        self.write_u64(metadata - 8, vwt);
+        self.write_u64(metadata, 0x200);
+        self.write_u64(metadata + 8, descriptor);
+        self.stub_metadata.insert(name.to_string(), (metadata, descriptor));
+        (metadata, descriptor)
     }
 
     /// Address of the stub for (kind, index).
@@ -1898,7 +1962,7 @@ impl BridgeCore {
             self.realize_swift_class_depth(superclass_addr, depth + 1).ok()
         };
         if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-            eprintln!("trace: realize swift class {name} @{class_addr:#x}");
+            eprintln!("trace: realize swift class {name} @{class_addr:#x} super {superclass_name:?} super_addr {superclass_addr:#x}");
         }
         let instance_size = match self.realize_ivars(class_addr, superclass_name.as_deref()) {
             Ok(size) => size,
@@ -1930,6 +1994,10 @@ impl BridgeCore {
                 instance_size,
             },
         );
+        if name.contains("HostingView") && std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            let names: Vec<&str> = instance_methods.iter().map(|m| m.name.as_str()).collect();
+            eprintln!("trace: swift class {name} methods {names:?}");
+        }
         self.guest_classes.insert(
             name.clone(),
             GuestClass {
@@ -2614,6 +2682,14 @@ impl BridgeCore {
         selector: &str,
         is_class_method: bool,
     ) -> Option<&GuestMethod> {
+        if class.contains("HostingView") && std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            let entry = self.guest_classes.get(class);
+            eprintln!(
+                "trace: guest_imp_in_class {class} {selector} class_method={is_class_method} entry={} methods={}",
+                entry.is_some(),
+                entry.map(|g| g.instance_methods.len()).unwrap_or(0)
+            );
+        }
         if let Some(guest) = self.guest_classes.get(class) {
             let methods = if is_class_method {
                 &guest.class_methods
@@ -2645,9 +2721,21 @@ impl BridgeCore {
         selector: &str,
         is_class_method: bool,
     ) -> Option<&GuestMethod> {
+        let trace_gu = selector.starts_with("gu_") && std::env::var_os("IOS_RUNTIME_TRACE").is_some();
         let mut current = Some(class.to_string());
         for _ in 0..64 {
             let name = current?;
+            if trace_gu {
+                let in_guest = self.guest_classes.get(&name).map(|g| g.instance_methods.len());
+                let in_cat = self.category_methods.get(&name).map(|c| c.0.len());
+                eprintln!("trace: guest_imp {selector} walk {name} guest_methods={in_guest:?} cat_methods={in_cat:?}");
+                if name == "CALayer" {
+                    if let Some(g) = self.guest_classes.get(&name) {
+                        let gu: Vec<&str> = g.instance_methods.iter().map(|m| m.name.as_str()).filter(|n| n.starts_with("gu_")).collect();
+                        eprintln!("trace: CALayer gu_ methods {gu:?}");
+                    }
+                }
+            }
             if let Some(method) = self.guest_imp_in_class(&name, selector, is_class_method) {
                 return Some(method);
             }
@@ -4250,18 +4338,45 @@ impl DirectBridge {
                     .to_string();
                 let hits = self.core.bulk_trap_hits.entry(name.clone()).or_insert(0);
                 *hits += 1;
-                if *hits == 1 && std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-                    eprintln!("trace: bulk trap {name}");
+                if *hits == 1
+                    && (std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                        || name.ends_with("Ma")
+                        || name.ends_with("Mc")
+                        || name.contains("bridgeToObjectiveC"))
+                {
+                    eprintln!(
+                        "trace: bulk trap {name} x8={:#x} lr={:#x}",
+                        gate.x[8], gate.lr
+                    );
                 }
                 let dest = gate.x[8];
                 gate.x[0] = 0;
                 gate.x[1] = 0;
                 gate.v = [0; 8];
-                if dest != 0 && self.core.is_stret_buffer(dest) {
-                    // x8 is a struct-return buffer only for
-                    // stret calls; for other calls it holds
-                    // whatever the caller left there. Zero
-                    // only a plausible buffer.
+                // Metadata accessors must not return null: the
+                // Swift runtime dereferences the result in
+                // metadata-state checks. Return fabricated
+                // placeholder metadata (Ma) or its descriptor
+                // (Mn).
+                if name.ends_with("Ma") {
+                    let (metadata, _) = self.core.stub_metadata_for(&name);
+                    gate.x[0] = metadata;
+                } else if name.ends_with("Mn") {
+                    let (_, descriptor) = self.core.stub_metadata_for(&name);
+                    gate.x[0] = descriptor;
+                }
+                // x8 is a struct-return buffer only for stret
+                // calls; for other calls it holds whatever the
+                // caller left there (often a live buffer or
+                // container pointer). Zeroing it corrupts guest
+                // memory, so only zero a buffer inside the
+                // caller's stack frame zone, where stret
+                // buffers live.
+                if dest != 0
+                    && dest >= gate.sp
+                    && dest < gate.sp + 0x2000
+                    && self.core.is_stret_buffer(dest)
+                {
                     let room = self.core.writable_room(dest).min(48);
                     if room > 0 {
                         let _ = self.core.write_bytes(dest, &vec![0u8; room]);
@@ -5239,9 +5354,57 @@ extern "C" fn hle_direct_entry(gate: *mut DirectGate) {
         return;
     }
     let bridge = unsafe { &mut *ptr };
+    // Diagnostic: the stub's saved-register area (frame bytes
+    // 240..392: x19-x28, x29, x9-x15) must survive the host
+    // handler untouched; the stub restores guest registers
+    // from it. Snapshot and compare to catch clobbers.
+    let saved_before: [u64; 19] = unsafe {
+        let base = gate as *const DirectGate as *const u8;
+        let mut words = [0u64; 19];
+        for (i, w) in words.iter_mut().enumerate() {
+            *w = std::ptr::read_unaligned(base.add(240 + i * 8) as *const u64);
+        }
+        words
+    };
+    let (kind0, index0) = (gate.kind, gate.index);
+    let (saved_lr, saved_sp) = (gate.lr, gate.sp);
+    if std::env::var_os("IOS_RUNTIME_X19WATCH").is_some() {
+        let x19s = saved_before[0];
+        let x20s = saved_before[1];
+        if (0x6A029_F000..0x6A029_FC00).contains(&gate.lr)
+            || (0x6A044_3400..0x6A044_3600).contains(&gate.lr)
+            || (0x9E000_0000..0x9E001_0000).contains(&gate.lr)
+            || x19s == 0xF1010_87E0
+            || x20s == 0xF1010_87E0
+            || matches!(index0, 888 | 889 | 1035 | 699 | 717)
+            || (0xF08FF_0000..0xF0900_0000).contains(&x19s)
+            || (0xF08FF_0000..0xF0900_0000).contains(&x20s)
+        {
+            eprintln!("X19WATCH kind={kind0} index={index0} x19={x19s:#x} x20={x20s:#x} lr={:#x}", gate.lr);
+        }
+    }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bridge.handle(gate);
     }));
+    if gate.lr != saved_lr || gate.sp != saved_sp {
+        eprintln!(
+            "LRSPCLOBBER kind={kind0} index={index0} lr {saved_lr:#x}->{:#x} sp {saved_sp:#x}->{:#x}",
+            gate.lr, gate.sp
+        );
+    }
+    {
+        let base = gate as *const DirectGate as *const u8;
+        for (i, before) in saved_before.iter().enumerate() {
+            let after = unsafe { std::ptr::read_unaligned(base.add(240 + i * 8) as *const u64) };
+            if after != *before {
+                eprintln!(
+                    "SAVEDCLOBBER kind={kind0} index={index0} slot={} off={} before={before:#x} after={after:#x}",
+                    i,
+                    240 + i * 8
+                );
+            }
+        }
+    }
     if let Err(payload) = result {
         let detail = payload
             .downcast_ref::<&str>()
