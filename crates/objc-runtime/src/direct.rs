@@ -4178,6 +4178,21 @@ impl BridgeCore {
             .unwrap_or(0)
     }
 
+
+    /// Write the instance header for a host-allocated guest
+    /// object: ObjC classes take the class struct as isa;
+    /// Swift classes take the metaclass metadata as isa and
+    /// a live refcount word (strong 1, unowned 1), without
+    /// which guest swift_retain takes the side-table slow
+    /// path on a zeroed word and faults.
+    fn init_guest_instance_header(&mut self, addr: u64, class_addr: u64, metaclass_addr: u64) {
+        if self.metadata_type_name(class_addr).is_some() {
+            self.write_u64(addr, metaclass_addr);
+            self.write_u64(addr + 8, 0x0000_0001_0000_0001);
+        } else {
+            self.write_u64(addr, class_addr);
+        }
+    }
     pub fn alloc_guest_object_sized(
         &mut self,
         class: &str,
@@ -4201,7 +4216,7 @@ impl BridgeCore {
         self.guest_object_next = aligned + size;
         let addr = self.guest_object_base + aligned as u64;
         self.write_bytes(addr, &vec![0u8; size])?;
-        self.write_u64(addr, class_addr);
+        self.init_guest_instance_header(addr, guest.class_addr, guest.metaclass_addr);
         self.guest_object_addrs.insert(addr);
         self.refcounts.insert(addr, 1);
         Ok(addr)
@@ -4226,7 +4241,7 @@ impl BridgeCore {
         self.guest_object_next = aligned + size;
         let addr = self.guest_object_base + aligned as u64;
         let _ = self.write_bytes(addr, &vec![0u8; size]);
-        self.write_u64(addr, class_addr);
+        self.init_guest_instance_header(addr, guest.class_addr, guest.metaclass_addr);
         self.guest_object_addrs.insert(addr);
         self.refcounts.insert(addr, 1);
         if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
