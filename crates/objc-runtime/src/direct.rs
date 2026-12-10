@@ -1299,12 +1299,24 @@ impl BridgeCore {
         self.write_u64(vwt + 0x48, 16);
         self.write_u64(vwt + 0x50, 7);
         self.write_u64(vwt + 0x58, 0);
+        // Module context descriptor (kind Module = 0) as the
+        // struct's parent: demangler parent walks must
+        // terminate at a module, not at a null parent.
+        let module = base + 0x140;
+        let module_name = base + 0x190;
+        self.write_u64(module, 0);
+        self.write_u64(module + 4, 0);
+        let module_name_rel = (module_name as i64 - (module as i64 + 8)) as i32;
+        self.write_u64(module + 8, module_name_rel as u32 as u64);
+        self.write_bytes(module_name, b"StubModule\0").expect("data region write");
         // Struct descriptor: flags (ContextDescriptorKind
-        // Struct = 17), parent rel ptr (null), name rel ptr,
-        // access function rel ptr (null), field descriptor
-        // rel ptr (null), numFields, fieldOffsetVectorOffset.
+        // Struct = 17), parent rel ptr (module), name rel
+        // ptr, access function rel ptr (null), field
+        // descriptor rel ptr (null), numFields,
+        // fieldOffsetVectorOffset.
         self.write_u64(descriptor, 17);
-        self.write_u64(descriptor + 4, 0);
+        let parent_rel = (module as i64 - (descriptor as i64 + 4)) as i32;
+        self.write_u64(descriptor + 4, parent_rel as u32 as u64);
         let name_rel = (name_addr as i64 - (descriptor as i64 + 8)) as i32;
         self.write_u64(descriptor + 8, name_rel as u32 as u64);
         self.write_u64(descriptor + 12, 0);
