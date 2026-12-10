@@ -2395,8 +2395,10 @@ fn alloc_native_array(
     count: u64,
     metadata: u64,
 ) -> (u64, u64) {
+    // _ContiguousArrayStorage is generic: its metadata
+    // accessor takes the element metadata.
     let storage_meta = dl_export(cell, "_$ss23_ContiguousArrayStorageCMa")
-        .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+        .and_then(|addr| core.call_guest_fn(addr, &[metadata], &[]).ok())
         .unwrap_or(0);
     let alloc_object = dl_export(cell, "_swift_allocObject").unwrap_or(0);
     if storage_meta == 0 || alloc_object == 0 || metadata == 0 {
@@ -8691,6 +8693,12 @@ fn call_libsys_fn_census(
                         // ObjectiveC (slot at pwt+40) instead.
                         let (elem_meta, elem_pwt) = (x[1], x[2]);
                         let count = guest_send(core, source, "count", &[]);
+                        eprintln!(
+                            "BRARRN source={source:#x} class={:?} count={count} elem={:?}",
+                            core.object_class_name(source),
+                            core.metadata_type_name(elem_meta)
+                        );
+                        let count = if count > 1_000_000 { 0 } else { count };
                         let (buf, elems) =
                             alloc_native_array(core, cell, count, elem_meta);
                         if buf == 0 {
