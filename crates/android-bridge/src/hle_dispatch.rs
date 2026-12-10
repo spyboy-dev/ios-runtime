@@ -459,6 +459,31 @@ impl HleState {
             self.cf_ids.insert(addr, id);
             return Some(id);
         }
+        // Guest-defined Foundation objects (guest NSString /
+        // NSDictionary from guest dylib IMPs) materialize
+        // into host Foundation objects so host dispatch can
+        // read their contents.
+        if let Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) =
+            core.resolve_receiver(addr)
+        {
+            if let Some(&id) = self.cf_ids.get(&addr) {
+                return Some(id);
+            }
+            let materialized = match class.as_str() {
+                "NSString" | "NSMutableString" => guest_string_value(core, addr)
+                    .map(|value| self.foundation.nsstring(&value)),
+                "NSDictionary" | "NSMutableDictionary" => {
+                    self.materialize_guest_dictionary(core, addr)
+                }
+                "NSArray" | "NSMutableArray" => self.materialize_guest_array(core, addr),
+                "NSNumber" => self.materialize_guest_number(core, addr),
+                _ => None,
+            };
+            if let Some(id) = materialized {
+                self.cf_ids.insert(addr, id);
+                return Some(id);
+            }
+        }
         let (class, handle) = core.lookup_object(addr)?;
         if self.is_foundation_class(&class) {
             return Some(ObjectId(handle));
@@ -474,6 +499,84 @@ impl HleState {
             return Some(ObjectId(handle));
         }
         None
+    }
+
+    /// Materialize a guest NSDictionary into a host
+    /// Foundation dictionary (keys/values materialized
+    /// recursively through foundation_id_of).
+    fn materialize_guest_dictionary(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let keys_imp = core.guest_imp("NSDictionary", "allKeys", false)?.imp;
+        let keys_sel = core.intern_selector("allKeys");
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let keys_array = core
+            .call_guest_method(keys_imp, addr, keys_sel, &empty, 0)
+            .ok()?
+            .x0;
+        if keys_array == 0 {
+            return None;
+        }
+        let keys = guest_array_elements(core, keys_array)?;
+        let get_imp = core.guest_imp("NSDictionary", "objectForKey:", false)?.imp;
+        let get_sel = core.intern_selector("objectForKey:");
+        let mut entries: Vec<(ObjectId, ObjectId)> = Vec::new();
+        for key_addr in keys {
+            let mut args = empty.clone();
+            args.ints[0] = key_addr;
+            let value_addr = core
+                .call_guest_method(get_imp, addr, get_sel, &args, 0)
+                .ok()?
+                .x0;
+            let key_id = self.foundation_id_or_external(core, key_addr)?;
+            let value_id = if value_addr == 0 {
+                self.foundation.external_object(0, "NSNull")
+            } else {
+                self.foundation_id_or_external(core, value_addr)?
+            };
+            entries.push((key_id, value_id));
+        }
+        self.foundation.nsdictionary(&entries).ok()
+    }
+
+    /// Materialize a guest NSArray into a host Foundation
+    /// array.
+    fn materialize_guest_array(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let elements = guest_array_elements(core, addr)?;
+        let mut ids = Vec::new();
+        for elem in elements {
+            ids.push(self.foundation_id_or_external(core, elem)?);
+        }
+        Some(self.foundation.nsarray(&ids))
+    }
+
+    /// Materialize a guest NSNumber into a host Foundation
+    /// number (doubleValue is enough for attribute values).
+    fn materialize_guest_number(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let imp = core.guest_imp("NSNumber", "doubleValue", false)?.imp;
+        let sel = core.intern_selector("doubleValue");
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let ret = core.call_guest_method(imp, addr, sel, &empty, 0).ok()?;
+        let value = f64::from_bits(ret.v[0] as u64);
+        Some(self.foundation.nsnumber_double(value))
     }
 
     /// The Foundation id for any guest object address: bridge
