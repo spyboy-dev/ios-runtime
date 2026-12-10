@@ -4218,6 +4218,9 @@ impl BridgeCore {
         self.write_u64(addr, class_addr);
         if self.is_swift_class_metadata(class_addr) {
             self.write_u64(addr + 8, 0x0000_0001_0000_0001);
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!("trace: swift refcount init @{addr:#x} class {class_addr:#x}");
+            }
         }
     }
 
