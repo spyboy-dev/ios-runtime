@@ -8776,8 +8776,13 @@ fn call_libsys_fn_census(
                             // Any _ObjectiveCBridgeable witness
                             // table is a placeholder whose slots
                             // are not callable.
+                            // _$sypN symbol addr is the word
+                            // before the Any metadata (its VWT
+                            // slot); callers pass symbol+8.
                             let any_meta = dl_export(cell, "_$sypN").unwrap_or(0);
-                            let bridge_anything = if elem_meta == any_meta {
+                            let bridge_anything = if elem_meta == any_meta
+                                || elem_meta == any_meta + 8
+                            {
                                 dl_export(
                                     cell,
                                     "_$ss24_bridgeAnythingFromObjectiveCyypXlF",
