@@ -2407,18 +2407,6 @@ impl BridgeCore {
                 break;
             }
         }
-        // Publish superclass sizes into Swift subclasses'
-        // ro instanceStart before the guest runtime lays
-        // out their fields: host-registered classlist
-        // classes never pass through objc_readClassPair,
-        // so without this the runtime lays fields from the
-        // SDK placeholder (0 for resilient superclasses)
-        // and the first field lands on the refcount word.
-        for &class_addr in &class_addrs {
-            if self.is_swift_class_metadata(class_addr) {
-                self.fix_swift_field_offsets(class_addr);
-            }
-        }
         Ok(registered)
     }
 
@@ -2899,6 +2887,27 @@ impl BridgeCore {
     /// metadata initialization has finished, so resolving
     /// their field types cannot cycle back). This class's own
     /// repair runs at the next alloc or dispatch.
+    /// Publish superclass sizes into every guest Swift
+    /// class's ro instanceStart and repair field offsets.
+    /// Host-registered classlist classes never pass
+    /// through objc_readClassPair, so without this the
+    /// guest runtime lays their fields from the SDK
+    /// placeholder (0 for resilient superclasses) and the
+    /// first field lands on the refcount word. Call after
+    /// Swift metadata records are registered with the
+    /// guest runtime (field-type resolution needs it).
+    pub fn fix_all_swift_field_offsets(&mut self) {
+        let addrs: Vec<u64> = self
+            .guest_classes
+            .values()
+            .map(|g| g.class_addr)
+            .filter(|addr| self.is_swift_class_metadata(*addr))
+            .collect();
+        for addr in addrs {
+            self.fix_swift_field_offsets(addr);
+        }
+    }
+
     pub fn fix_swift_field_offsets(&mut self, meta: u64) {
         if meta == 0 {
             return;
@@ -2927,9 +2936,14 @@ impl BridgeCore {
         if !self.pending_field_repairs.contains(&meta) {
             self.pending_field_repairs.push(meta);
         }
+        // Fix the superclass first (publishes its own ro
+        // instanceStart and repairs its vector) so this
+        // class's layout reads the corrected superclass
+        // size; a plain chain flush only runs repairs
+        // already pending.
         if let Ok(superclass) = self.read_u64(meta + 8) {
-            if superclass != 0 {
-                self.flush_field_repair_chain(superclass);
+            if superclass != 0 && !self.field_repairs_in_progress.contains(&superclass) {
+                self.fix_swift_field_offsets(superclass);
             }
         }
         // Repair now, before the generated singleton
