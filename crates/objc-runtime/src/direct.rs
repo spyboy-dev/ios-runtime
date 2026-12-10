@@ -2118,7 +2118,22 @@ impl BridgeCore {
         if let Some(name) = self.class_by_addr.get(&addr) {
             return Some(name.clone());
         }
-        self.name_from_class_struct(addr).ok()
+        let resolved = self.name_from_class_struct(addr).ok();
+        if resolved.is_none() {
+            eprintln!(
+                "RESOLVE-CLASS-FAIL addr={addr:#x} words: {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x}",
+                self.read_u64(addr).unwrap_or(0),
+                self.read_u64(addr + 8).unwrap_or(0),
+                self.read_u64(addr + 16).unwrap_or(0),
+                self.read_u64(addr + 24).unwrap_or(0),
+                self.read_u64(addr + 32).unwrap_or(0),
+                self.read_u64(addr + 40).unwrap_or(0),
+                self.read_u64(addr + 48).unwrap_or(0),
+                self.read_u64(addr + 56).unwrap_or(0),
+                self.read_u64(addr + 64).unwrap_or(0)
+            );
+        }
+        resolved
     }
 
     pub fn is_metaclass(&self, addr: u64) -> bool {
