@@ -8572,8 +8572,12 @@ fn call_libsys_fn_census(
                             ret(gate, empty);
                         }
                         _ => {
+                            // Empty small string: (0, 0xE000...)
+                            // is the valid empty String value;
+                            // (0, 0) dereferences null storage
+                            // in getSharedUTF8Start.
                             ret(gate, 0);
-                            gate.x[1] = 0;
+                            gate.x[1] = 0xE000_0000_0000_0000;
                         }
                     }
                 }
