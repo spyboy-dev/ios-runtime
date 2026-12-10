@@ -2146,13 +2146,15 @@ impl BridgeCore {
     /// Read a class name out of a class struct's class_ro_t (works
     /// for HLE and guest structs alike).
     pub fn name_from_class_struct(&self, class_addr: u64) -> Result<String, BridgeError> {
-        let data = self.read_u64(class_addr + 32)?;
-        let ro = data & !7;
-        let name_ptr = self.read_u64(ro + 24)?;
-        if name_ptr != 0 {
-            if let Ok(name) = self.read_cstr(name_ptr) {
-                if !name.is_empty() {
-                    return Ok(name);
+        if let Ok(data) = self.read_u64(class_addr + 32) {
+            let ro = data & !7;
+            if let Ok(name_ptr) = self.read_u64(ro + 24) {
+                if name_ptr != 0 {
+                    if let Ok(name) = self.read_cstr(name_ptr) {
+                        if !name.is_empty() {
+                            return Ok(name);
+                        }
+                    }
                 }
             }
         }
