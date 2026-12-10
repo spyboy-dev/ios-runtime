@@ -2436,7 +2436,7 @@ fn guest_send(
     };
     let imp = found.imp;
     let sel = core.intern_selector(selector);
-    let mut args = objc_runtime::direct::MsgSendArgs {
+    let mut args = objc_runtime::bridge::MsgSendArgs {
         ints: [0; 6],
         floats: [0; 8],
         stack: [0; 8],
