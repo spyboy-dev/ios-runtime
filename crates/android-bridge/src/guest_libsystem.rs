@@ -495,8 +495,9 @@ pub mod libsys_fn {
     pub const INIT_STRUCT_METADATA: u32 = 1120;
     pub const GET_GENERIC_METADATA: u32 = 1121;
     pub const CHECK_METADATA_STATE: u32 = 1122;
+    pub const TLV_GET_ADDR: u32 = 1123;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1122;
+    pub const LAST: u32 = 1123;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1094,6 +1095,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_swift_initStructMetadata" => f::INIT_STRUCT_METADATA,
         "_swift_getGenericMetadata" => f::GET_GENERIC_METADATA,
         "_swift_checkMetadataState" => f::CHECK_METADATA_STATE,
+        "__tlv_get_addr" | "_tlv_get_addr" => f::TLV_GET_ADDR,
         // OpenSwiftUI imports the libswiftDemangle spelling;
         // the guest libswiftCore only carries the __runtime
         // spelling as a local symbol, so the import used to
@@ -8707,6 +8709,10 @@ fn call_libsys_fn_census(
         f::PTHREAD_MAIN_THREAD_NP => ret(gate, 1),
         f::KDEBUG_IS_ENABLED => ret(gate, 0),
         f::KDEBUG_TRACE => ret(gate, 0),
+        f::TLV_GET_ADDR => {
+            let addr = core.tlv_get_addr(x[0]);
+            ret(gate, addr);
+        }
         f::SWIFT_ONCE => {
             // swift_once(token, initFunction, context): token
             // 0 = not run, -1 = complete. The init function

@@ -681,6 +681,11 @@ pub struct BridgeCore {
     /// without borrowing the state cell (nested dispatch
     /// re-enters while an outer handler holds the borrow).
     pub stub_classes: HashSet<String>,
+    /// Per-image thread-local storage layout for __tlv_get_addr:
+    /// (vars_start, vars_end, data_addr, data_size, bss_size,
+    /// allocated block). One guest thread, so one block per
+    /// image, allocated on first use with __thread_data copied.
+    tlv_images: Vec<(u64, u64, u64, u64, u64, u64)>,
     class_by_addr: HashMap<u64, String>,
     metaclass_addrs: HashSet<u64>,
     guest_classes: HashMap<String, GuestClass>,
@@ -975,6 +980,7 @@ impl BridgeCore {
             writable_ranges: Vec::new(),
             classes: HashMap::new(),
             stub_classes: HashSet::new(),
+            tlv_images: Vec::new(),
             class_by_addr: HashMap::new(),
             metaclass_addrs: HashSet::new(),
             guest_classes: HashMap::new(),
@@ -2167,11 +2173,63 @@ impl BridgeCore {
     /// size, and methods from the guest method lists. Returns
     /// the number of classes registered. Categories merge
     /// through `register_guest_categories`.
+    /// __tlv_get_addr: resolve a thread-local descriptor
+    /// ({thunk, key, offset} in __thread_vars) to its
+    /// variable address. The image's block is allocated on
+    /// first use with __thread_data copied in.
+    pub fn tlv_get_addr(&mut self, descriptor: u64) -> u64 {
+        let offset = self.read_u64(descriptor + 16).unwrap_or(0);
+        let found = self
+            .tlv_images
+            .iter()
+            .position(|e| descriptor >= e.0 && descriptor < e.1);
+        if let Some(i) = found {
+            if self.tlv_images[i].5 == 0 {
+                let (data_addr, data_size, bss_size) = {
+                    let e = &self.tlv_images[i];
+                    (e.2, e.3, e.4)
+                };
+                let total = (data_size + bss_size) as usize;
+                let block = self.data_alloc(total.max(8), 16);
+                if data_size > 0 {
+                    if let Ok(bytes) = self.read_bytes(data_addr, data_size as usize) {
+                        let _ = self.write_bytes(block, &bytes);
+                    }
+                }
+                self.tlv_images[i].5 = block;
+            }
+            return self.tlv_images[i].5 + offset;
+        }
+        // Unknown descriptor: hand back a zeroed slot so the
+        // caller reads a nil/zero variable instead of
+        // dereferencing null.
+        self.data_alloc(8, 8)
+    }
+
     pub fn register_guest_classes(
         &mut self,
         image: &MachOImage,
         slide: u64,
     ) -> Result<usize, BridgeError> {
+        // Record thread-local layout for __tlv_get_addr.
+        {
+            let (mut vars, mut data, mut bss) = ((0u64, 0u64), (0u64, 0u64), 0u64);
+            for segment in &image.segments {
+                for section in &segment.sections {
+                    match section.name.as_str() {
+                        "__thread_vars" => {
+                            vars = (section.addr + slide, section.addr + slide + section.size)
+                        }
+                        "__thread_data" => data = (section.addr + slide, section.size),
+                        "__thread_bss" => bss = section.size,
+                        _ => {}
+                    }
+                }
+            }
+            if vars.0 != 0 && !self.tlv_images.iter().any(|e| e.0 == vars.0) {
+                self.tlv_images.push((vars.0, vars.1, data.0, data.1, bss, 0));
+            }
+        }
         let mut class_addrs: Vec<u64> = Vec::new();
         for segment in &image.segments {
             for section in &segment.sections {
