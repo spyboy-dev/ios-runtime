@@ -2417,11 +2417,21 @@ fn alloc_native_array_inner(
     count: u64,
     metadata: u64,
 ) -> (u64, u64) {
-    // _ContiguousArrayStorage is generic: its metadata
-    // accessor takes the element metadata.
+    // Allocate with the non-generic storage base metadata:
+    // completing _ContiguousArrayStorage<Element> metadata
+    // faults in the guest runtime's generic-argument state
+    // check (null generic argument metadata). The base isa
+    // keeps header/count/capacity semantics; element
+    // destruction on deinit is skipped (leak only).
     eprintln!("ALLOCARR-ACCESSOR meta={metadata:#x}");
-    let storage_meta = dl_export(cell, "_$ss23_ContiguousArrayStorageCMa")
-        .and_then(|addr| core.call_guest_fn(addr, &[metadata], &[]).ok())
+    let storage_meta = dl_export(cell, "_$ss28__ContiguousArrayStorageBaseCMa")
+        .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+        .filter(|m| *m != 0)
+        .or_else(|| {
+            dl_export(cell, "_$ss18_emptyArrayStorages07__EmptybC0Cvg")
+                .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+                .and_then(|empty| core.read_u64(empty).ok())
+        })
         .unwrap_or(0);
     eprintln!("ALLOCARR-STORAGEMETA {storage_meta:#x}");
     let alloc_object = dl_export(cell, "_swift_allocObject").unwrap_or(0);
