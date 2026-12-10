@@ -16183,6 +16183,23 @@ fn resolve_import(
         {
             return Some(core.bulk_data_addr(name));
         }
+        // C data constants the registry does not know
+        // (NSString* attribute/notification names, CF/CT
+        // constants) bind to zeroed data slots: guest code
+        // dereferences these GOT slots as variable
+        // addresses, and trap code bytes read as values
+        // crash NSString bridging.
+        if !name.starts_with("_$s")
+            && !name.starts_with("_$S")
+            && (name.starts_with("_kCF")
+                || name.starts_with("_kCT")
+                || name.starts_with("_kCA")
+                || name.ends_with("AttributeName")
+                || name.ends_with("Notification")
+                || name.ends_with("DidChangeNotification"))
+        {
+            return Some(core.bulk_data_addr(name));
+        }
         match api_registry::symbol_kind(name) {
             Some(api_registry::ApiKind::Constant) => Some(core.bulk_data_addr(name)),
             _ => Some(core.bulk_stub_addr(name)),
