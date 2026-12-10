@@ -22,9 +22,85 @@
 //! guest handler runs with the button as sender and its
 //! updates flow back through HLE.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// Re-entrant state cell. Guest execution is single-threaded
+/// and dispatch re-enters itself through guest calls (a
+/// handler holding the state borrow calls a guest IMP, which
+/// sends messages back into dispatch). A plain RefCell
+/// panics on that re-entry; this cell hands out references
+/// through the raw pointer with a depth counter instead.
+/// Soundness follows the BridgeCore model: the outer
+/// reference is never used while a nested dispatch runs,
+/// because control only returns to it after the guest call
+/// that re-entered has completed.
+pub struct StateCell<T> {
+    inner: UnsafeCell<T>,
+    depth: Cell<usize>,
+}
+
+pub struct StateRef<'a, T> {
+    cell: &'a StateCell<T>,
+}
+
+pub struct StateRefMut<'a, T> {
+    cell: &'a StateCell<T>,
+}
+
+impl<T> StateCell<T> {
+    pub fn new(value: T) -> Self {
+        Self {
+            inner: UnsafeCell::new(value),
+            depth: Cell::new(0),
+        }
+    }
+
+    pub fn borrow(&self) -> StateRef<'_, T> {
+        self.depth.set(self.depth.get() + 1);
+        StateRef { cell: self }
+    }
+
+    pub fn borrow_mut(&self) -> StateRefMut<'_, T> {
+        self.depth.set(self.depth.get() + 1);
+        StateRefMut { cell: self }
+    }
+}
+
+impl<T> std::ops::Deref for StateRef<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        unsafe { &*self.cell.inner.get() }
+    }
+}
+
+impl<T> Drop for StateRef<'_, T> {
+    fn drop(&mut self) {
+        self.cell.depth.set(self.cell.depth.get() - 1);
+    }
+}
+
+impl<T> std::ops::Deref for StateRefMut<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        unsafe { &*self.cell.inner.get() }
+    }
+}
+
+impl<T> std::ops::DerefMut for StateRefMut<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        unsafe { &mut *self.cell.inner.get() }
+    }
+}
+
+impl<T> Drop for StateRefMut<'_, T> {
+    fn drop(&mut self) {
+        self.cell.depth.set(self.cell.depth.get() - 1);
+    }
+}
+
+pub type HleCell = Rc<StateCell<HleState>>;
 
 use app_environment::{ApplicationState, UIApplication};
 use coregraphics::CGRect;
@@ -991,7 +1067,7 @@ fn foundation_extra(class: &str, selector: &str) -> bool {
 }
 
 pub struct HleDispatcher {
-    state: Rc<RefCell<HleState>>,
+    state: HleCell,
 }
 
 impl DirectDispatcher for HleDispatcher {
@@ -1023,7 +1099,7 @@ impl DirectDispatcher for HleDispatcher {
 /// categories), then HLE routing; the NSObject basics run at
 /// the NSObject step so guest overrides win.
 fn dispatch_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -1162,7 +1238,7 @@ fn dispatch_call(
                 if call.class.contains("HostingView") && std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
                     eprintln!("trace: dispatch {} {} -> guest IMP {imp:#x} in {class}", call.class, call.selector);
                 }
-                if cell.borrow().stub_classes.contains(&class) {
+                if core.stub_classes.contains(&class) {
                     core.trap_dispatches
                         .push((call.class.clone(), call.selector.clone()));
                 }
@@ -1205,7 +1281,7 @@ fn dispatch_call(
                 .guest_imp_in_class(&class, &call.selector, call.is_class_method)
                 .map(|m| (m.imp, m.types.clone()))
             {
-                if cell.borrow().stub_classes.contains(&class) {
+                if core.stub_classes.contains(&class) {
                     core.trap_dispatches
                         .push((call.class.clone(), call.selector.clone()));
                 }
@@ -1241,7 +1317,7 @@ fn object_of_result(result: &MsgSendResult) -> Option<u64> {
 
 /// Allocate an instance of the receiver class.
 fn alloc_dispatch(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -1250,7 +1326,7 @@ fn alloc_dispatch(
     // behavior (windows, views, strings) needs a host object
     // behind the receiver. Real guest classes allocate in
     // guest memory as before.
-    let is_stub = cell.borrow().stub_classes.contains(&call.class);
+    let is_stub = core.stub_classes.contains(&call.class);
     if core.is_guest_class(&call.class) && !is_stub {
         return Ok(MsgSendResult::Value(core.alloc_guest_object(&call.class)?));
     }
@@ -1381,7 +1457,7 @@ pub(crate) fn guest_controller_addr(state: &HleState, handle: u64) -> Option<u64
 /// The UIKit controller handle hosting a guest view
 /// controller, created on first use.
 pub(crate) fn guest_controller_handle(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
 ) -> u64 {
@@ -1412,7 +1488,7 @@ pub(crate) fn guest_controller_handle(
 /// access from inside loadView/viewDidLoad returns at once
 /// (the loading set guards it).
 pub(crate) fn drive_guest_view_load(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
 ) -> Result<(), BridgeError> {
@@ -1443,7 +1519,7 @@ pub(crate) fn drive_guest_view_load(
         let sel = core.intern_selector("loadView");
         core.call_guest_method(imp, addr, sel, &empty, 0)?;
     }
-    if core.is_guest_class("UIView") && !cell.borrow().stub_classes.contains("UIView") {
+    if core.is_guest_class("UIView") && !core.stub_classes.contains("UIView") {
         // Guest UIKit dylib: the view lives in guest code.
         // loadView's guest IMP sets it through the bridge;
         // create a default guest view through dispatch when
@@ -1555,7 +1631,7 @@ pub(crate) fn drive_guest_view_load(
 /// result converts back to a guest or bridge address.
 /// `None` falls through to the guest IMP (nil ancestry).
 fn guest_container_ancestor(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Option<MsgSendResult> {
@@ -1582,7 +1658,7 @@ fn guest_container_ancestor(
 /// load its view in guest code, and root it. Returns `None`
 /// for the ordinary bridge-object path.
 fn set_root_view_controller(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<Option<MsgSendResult>, BridgeError> {
@@ -1614,7 +1690,7 @@ fn set_root_view_controller(
 /// when needed, make the window key and visible, then run the
 /// guest appearance methods.
 fn make_key_and_visible(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -1648,7 +1724,7 @@ fn self_result(call: &MsgCall) -> MsgSendResult {
 /// `new` never reach here: dispatch handles them before the
 /// walk.
 fn basics(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -1919,7 +1995,7 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
 }
 
 fn try_class(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -4401,7 +4477,7 @@ fn write_error_out(
 }
 
 fn foundation_dispatch(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -6421,7 +6497,7 @@ fn fast_enumeration(
 /// Interceptions that call guest code (blocks, guest KVC,
 /// delegate callbacks). Run with the state borrow released.
 fn foundation_guest_interception(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -6556,12 +6632,12 @@ fn foundation_guest_interception(
     block_enumeration(cell, core, class, call)
 }
 
-fn addr_of_id(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, id: ObjectId) -> u64 {
+fn addr_of_id(cell: &HleCell, core: &mut BridgeCore, id: ObjectId) -> u64 {
     cell.borrow_mut().addr_of(core, id)
 }
 
 fn guest_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
@@ -6621,7 +6697,7 @@ impl StopFlag {
 }
 
 fn collection_items(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -6641,7 +6717,7 @@ fn collection_items(
 }
 
 fn block_enumeration(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -7259,7 +7335,7 @@ fn block_enumeration(
 }
 
 fn enumerate_substrings(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7424,7 +7500,7 @@ fn is_word_unit(unit: u16) -> bool {
 }
 
 fn enumerate_attributes(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     _class: &str,
     call: &MsgCall,
@@ -7497,7 +7573,7 @@ fn enumerate_attributes(
 }
 
 fn enumerate_tags(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7566,7 +7642,7 @@ fn enumerate_tags(
 }
 
 fn enumerate_matches(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7620,7 +7696,7 @@ fn enumerate_matches(
 }
 
 fn enumerate_dates(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7668,7 +7744,7 @@ fn enumerate_dates(
 }
 
 fn difference_transform(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7717,7 +7793,7 @@ fn difference_transform(
 // --- Guest-receiver KVC ---
 
 fn kvc_guest(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7784,7 +7860,7 @@ fn capitalized(key: &str) -> String {
 }
 
 fn kvc_value_for_key(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     key: &str,
@@ -7853,7 +7929,7 @@ fn dummy_call(addr: u64) -> MsgCall {
 }
 
 fn kvc_value_for_key_path(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     path: &str,
@@ -7907,7 +7983,7 @@ fn kvc_value_for_key_path(
 }
 
 fn kvc_set_value_for_key(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     value_addr: u64,
@@ -7963,7 +8039,7 @@ fn kvc_set_value_for_key(
 // --- Invocation guest invoke ---
 
 fn invocation_guest_invoke(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Option<Result<MsgSendResult, BridgeError>> {
@@ -8182,7 +8258,7 @@ fn url_error_id(state: &mut HleState, code: i64, description: &str) -> ObjectId 
 }
 
 fn stream_task_read(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -8274,7 +8350,7 @@ fn stream_task_read(
 }
 
 fn stream_task_write(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -8320,7 +8396,7 @@ fn stream_task_write(
 }
 
 fn ws_send(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -8394,7 +8470,7 @@ fn ws_send(
 }
 
 fn ws_receive(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -8484,7 +8560,7 @@ fn ws_receive(
 /// Run guest encodeWithCoder: for every guest object in the
 /// archive graph that has not been harvested yet, recording
 /// the encoded fields for the archiver.
-fn harvest_encodes(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, root: ObjectId) {
+fn harvest_encodes(cell: &HleCell, core: &mut BridgeCore, root: ObjectId) {
     for _ in 0..10_000 {
         let candidates = {
             let mut state = cell.borrow_mut();
@@ -8549,7 +8625,7 @@ impl DrainBatch {
 /// Deliver queued Foundation work to guest code: unarchived
 /// objects, KVO, performs, notifications, timers, XML parser
 /// events, and completion blocks.
-fn drain_foundation_pending(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) {
+fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
     for _ in 0..100_000 {
         let batch = {
             let mut state = cell.borrow_mut();
@@ -8591,7 +8667,7 @@ fn drain_foundation_pending(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore)
 }
 
 fn deliver_unarchive(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     placeholder: ObjectId,
     fields: Vec<(String, foundation::wave1::ArchivedField)>,
@@ -8631,7 +8707,7 @@ fn deliver_unarchive(
 }
 
 fn deliver_kvo(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingKvo,
 ) {
@@ -8685,7 +8761,7 @@ fn deliver_kvo(
 }
 
 fn deliver_perform(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingPerform,
 ) {
@@ -8721,7 +8797,7 @@ fn deliver_perform(
 }
 
 fn deliver_notification(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingNotification,
 ) {
@@ -8758,7 +8834,7 @@ fn deliver_notification(
 }
 
 fn deliver_timer(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingTimer,
 ) {
@@ -8795,7 +8871,7 @@ fn deliver_timer(
 }
 
 fn deliver_xml_event(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingXmlEvent,
 ) {
@@ -8805,7 +8881,7 @@ fn deliver_xml_event(
         let state = cell.borrow_mut();
         state.foundation.external_addr(item.delegate)
     };
-    let string_addr = |cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, text: &str| -> u64 {
+    let string_addr = |cell: &HleCell, core: &mut BridgeCore, text: &str| -> u64 {
         let mut state = cell.borrow_mut();
         let id = state.foundation.nsstring(text);
         state.addr_of(core, id)
@@ -8922,7 +8998,7 @@ fn deliver_xml_event(
 }
 
 fn deliver_block(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingBlock,
 ) {
@@ -8966,7 +9042,7 @@ fn delegate_responds(core: &mut BridgeCore, addr: u64, selector: &str) -> bool {
 }
 
 fn delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
@@ -9004,7 +9080,7 @@ fn delegate_call(
 }
 
 fn task_delegate(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     session: Option<ObjectId>,
@@ -9022,7 +9098,7 @@ fn task_delegate(
 }
 
 fn session_addr_of(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
 ) -> u64 {
@@ -9038,7 +9114,7 @@ fn session_addr_of(
 
 /// Execute a resumed NSURLSessionTask over the networking
 /// crate and deliver delegate callbacks.
-fn execute_task(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, call: &MsgCall) {
+fn execute_task(cell: &HleCell, core: &mut BridgeCore, call: &MsgCall) {
     let task_addr = call.object_addr;
     let (task_id, info) = {
         let mut state = cell.borrow_mut();
@@ -9110,7 +9186,7 @@ fn execute_task(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, call: &MsgC
 }
 
 fn complete_task_with_error(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9128,7 +9204,7 @@ fn complete_task_with_error(
 }
 
 fn notify_task_complete(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9272,7 +9348,7 @@ fn base64_encode(data: &[u8]) -> String {
 }
 
 fn execute_http_task(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9457,7 +9533,7 @@ fn execute_http_task(
 }
 
 fn make_response_id(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     url: &str,
     response: &networking::UrlResponse,
@@ -9474,7 +9550,7 @@ fn make_response_id(
 }
 
 fn cached_response_for_task(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     info: &foundation::wave1::TaskRequestInfo,
@@ -9532,7 +9608,7 @@ fn cached_response_for_task(
 }
 
 fn cookie_header_for_task(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     info: &foundation::wave1::TaskRequestInfo,
@@ -9602,7 +9678,7 @@ fn cookie_header_for_task(
 }
 
 fn store_response_cookies_and_cache(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     info: &foundation::wave1::TaskRequestInfo,
@@ -9697,7 +9773,7 @@ fn store_response_cookies_and_cache(
 }
 
 fn deliver_response(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9779,7 +9855,7 @@ enum RedirectOutcome {
 }
 
 fn redirect_delegate_hook(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9942,7 +10018,7 @@ enum AuthOutcome {
 }
 
 fn auth_challenge_hook(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -10072,7 +10148,7 @@ fn auth_challenge_hook(
 }
 
 fn stored_credential(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     info: &foundation::wave1::TaskRequestInfo,
     host: &str,
@@ -10151,7 +10227,7 @@ fn parse_url_authority(url: &str) -> (String, i64, String) {
 }
 
 fn foundation_post_dispatch(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -10919,7 +10995,7 @@ fn c_fn_for_symbol(name: &str) -> Option<u32> {
 }
 
 pub struct HleCFns {
-    state: Rc<RefCell<HleState>>,
+    state: HleCell,
 }
 
 impl CFnHandler for HleCFns {
@@ -10984,7 +11060,7 @@ fn call_delegate_method_ret(
 /// foreground/active). SwiftUI's AppDelegate only builds
 /// its window through this path.
 fn connect_scene(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     delegate_class: &str,
     delegate: u64,
@@ -11102,7 +11178,7 @@ fn connect_scene(
 /// didBecomeActive). Without a guest delegate the host launch
 /// sequence runs alone, as in R1.
 fn ui_application_main(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {
@@ -11256,7 +11332,7 @@ fn ui_application_main(
 }
 
 fn call_c_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -16324,7 +16400,7 @@ fn apply_image_fixups(
     deps: &[String],
     self_name: &str,
     core_cell: &RefCell<&mut BridgeCore>,
-    state: &Rc<RefCell<HleState>>,
+    state: &HleCell,
     bulk_cell: &RefCell<&mut Vec<String>>,
     shipped_cell: &RefCell<&mut HashSet<String>>,
     system_cell: &RefCell<&mut HashSet<String>>,
@@ -16545,7 +16621,7 @@ fn gesture_cancels_control(state: &HleState, chain: &[uikit::ViewId]) -> bool {
 /// deliver touchesBegan/Moved/Ended/Cancelled to the first
 /// guest responder that implements it.
 fn deliver_touch_responder(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     chain: &[uikit::ViewId],
     selector: &str,
@@ -16669,7 +16745,7 @@ fn deliver_touch_responder(
 /// Delegate gate: true when the delegate does not implement
 /// the selector or returns nonzero.
 fn delegate_gate(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     delegate_raw: u64,
     selector: &str,
@@ -16701,7 +16777,7 @@ fn delegate_gate(
     }
 }
 
-fn view_addr(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) -> u64 {
+fn view_addr(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) -> u64 {
     let state = cell.borrow();
     addr_for_handle(&state, core, view.0 as u64)
 }
@@ -16709,7 +16785,7 @@ fn view_addr(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::V
 /// Make a text field or text view first responder with
 /// delegate gates. Returns true when editing began.
 fn focus_text_input(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
 ) -> bool {
@@ -16777,7 +16853,7 @@ fn focus_text_input(
     true
 }
 
-fn resign_text_input(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) {
+fn resign_text_input(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) {
     let _ = core;
     let mut state = cell.borrow_mut();
     let is_field = state.uikit.wave2.text_field_ext.contains_key(&view);
@@ -16809,7 +16885,7 @@ fn guest_addr_for_view(state: &HleState, view: uikit::ViewId) -> Option<u64> {
 /// and tick pipelines own live control state; the guest
 /// object is the app's source of truth, so every fired
 /// action and delegate callback syncs first.
-fn sync_guest_view_state(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) {
+fn sync_guest_view_state(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) {
     let guest_addr = {
         let state = cell.borrow();
         match guest_addr_for_view(&state, view) {
@@ -16973,7 +17049,7 @@ fn event_view(event: &uikit::wave2::Wave2Event) -> Option<uikit::ViewId> {
 /// host focus path (delegate gates, keyboard) and sync the
 /// guest editing state.
 pub(crate) fn guest_text_focus(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     guest_addr: u64,
 ) -> bool {
@@ -16993,7 +17069,7 @@ pub(crate) fn guest_text_focus(
 /// Guest `resignFirstResponder` on a text input: apply the
 /// shouldEnd gate, resign, and sync the guest state.
 pub(crate) fn guest_text_resign(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     guest_addr: u64,
 ) -> bool {
@@ -17100,7 +17176,7 @@ fn bar_tap_of(state: &HleState, view: uikit::ViewId, point: (f32, f32)) -> Optio
 }
 
 fn deliver_bar_item(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     bar: uikit::ViewId,
     handle: u64,
@@ -17178,7 +17254,7 @@ fn stepper_step(state: &mut HleState, view: uikit::ViewId, direction: i32) {
 /// chain. Returns the number of TouchUpInside deliveries
 /// that reached a handler.
 fn bridge_touch(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     window_handle: u64,
     phase: crate::touch::TouchPhase,
@@ -18091,7 +18167,7 @@ fn bridge_touch(
 /// Table/collection cell tap: delegate gate, host selection,
 /// didSelect event.
 fn select_cell_tap(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     table: uikit::ViewId,
     s: usize,
@@ -18203,7 +18279,7 @@ fn select_cell_tap(
 /// Advance time: gesture timers, stepper auto-repeat, scroll
 /// deceleration. Returns TouchUpInside deliveries.
 fn bridge_tick(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     ms: u64,
 ) -> Result<usize, BridgeError> {
@@ -18287,7 +18363,7 @@ fn bridge_tick(
 /// Keyboard text insertion into the first responder, with
 /// the shouldChange delegate gate.
 fn bridge_keyboard_insert(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     text: &str,
 ) -> Result<(), BridgeError> {
@@ -18360,7 +18436,7 @@ fn bridge_keyboard_insert(
 }
 
 fn bridge_keyboard_delete(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
 ) -> Result<(), BridgeError> {
     let Some(view) = cell.borrow().uikit.first_responder else {
@@ -18436,7 +18512,7 @@ fn bridge_keyboard_delete(
 }
 
 fn bridge_keyboard_return(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
 ) -> Result<(), BridgeError> {
     let Some(view) = cell.borrow().uikit.first_responder else {
@@ -18485,7 +18561,7 @@ fn bridge_keyboard_return(
 /// hosting view lays out its view graph and marks itself
 /// needing display, which can dirty layout again).
 fn run_layout_cycle(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     window_handle: u64,
 ) {
@@ -18514,7 +18590,7 @@ fn run_layout_cycle(
 }
 
 fn prepare_guest_draw(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     window_handle: u64,
 ) {
@@ -18708,7 +18784,7 @@ pub fn launch_real_ipa_session_with_system(
     let image = &parsed.executable_parsed;
     let file = &parsed.executable;
 
-    let state = Rc::new(RefCell::new(HleState::new()));
+    let state = Rc::new(StateCell::new(HleState::new()));
     let mut bridge = DirectBridge::new(
         Box::new(HleDispatcher {
             state: state.clone(),
@@ -19003,7 +19079,8 @@ pub fn launch_real_ipa_session_with_system(
             let mut state_ref = state.borrow_mut();
             for name in bridge.core.class_names() {
                 if bridge.core.is_guest_class(&name) && !before.contains(&name) {
-                    state_ref.stub_classes.insert(name);
+                    state_ref.stub_classes.insert(name.clone());
+                    bridge.core.stub_classes.insert(name);
                 }
             }
         }
@@ -19016,6 +19093,7 @@ pub fn launch_real_ipa_session_with_system(
         for name in &stub_file_names {
             if bridge.core.is_guest_class(name) {
                 state_ref.stub_classes.insert(name.clone());
+                bridge.core.stub_classes.insert(name.clone());
             }
         }
     }
@@ -19514,7 +19592,7 @@ pub fn launch_real_ipa_session_with_system(
 /// float arguments through the full dispatch chain. Missing
 /// optional delegate methods resolve to a zero result.
 pub(crate) fn guest_call_full(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
@@ -19566,7 +19644,7 @@ pub(crate) fn guest_call_full(
 /// Whether the object at `addr` implements a selector (guest
 /// IMP, or a routed host class declaring it).
 fn object_implements(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
@@ -19603,7 +19681,7 @@ fn object_implements(
 /// responder implementing the action wins; the app delegate
 /// is the last stop). Returns whether a handler ran.
 fn deliver_action(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     sender: uikit::ViewId,
     target: u64,
@@ -19649,7 +19727,7 @@ fn deliver_action(
 /// as delivered; an unimplemented action records a census
 /// miss and delivers nothing.
 fn deliver_action_to(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     target_addr: u64,
     action: &str,
@@ -19714,7 +19792,7 @@ fn run_guest_block(core: &mut BridgeCore, block: u64, arg: Option<u64>) -> Resul
 /// guest code. Returns how many TouchUpInside deliveries
 /// reached a handler. Reentrant drains return at once; the
 /// outer loop runs until the queues stay empty.
-pub(crate) fn drain_uikit_pending(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) -> usize {
+pub(crate) fn drain_uikit_pending(cell: &HleCell, core: &mut BridgeCore) -> usize {
     {
         let mut state = cell.borrow_mut();
         if state.uikit_draining {
@@ -19755,21 +19833,21 @@ pub(crate) fn drain_uikit_pending(cell: &Rc<RefCell<HleState>>, core: &mut Bridg
 
 /// Deliver one UIKit event to guest code.
 fn deliver_wave2_event(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     event: uikit::wave2::Wave2Event,
 ) {
     use uikit::wave2::Wave2Event as E;
-    let view_addr = |cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId| {
+    let view_addr = |cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId| {
         let state = cell.borrow();
         addr_for_handle(&state, core, view.0 as u64)
     };
     let controller_addr =
-        |cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, cid: uikit::ControllerId| {
+        |cell: &HleCell, core: &mut BridgeCore, cid: uikit::ControllerId| {
             let state = cell.borrow();
             addr_for_handle(&state, core, cid.0 as u64)
         };
-    let delegate_addr = |cell: &Rc<RefCell<HleState>>,
+    let delegate_addr = |cell: &HleCell,
                          core: &mut BridgeCore,
                          reference: uikit::wave2::ObjRef| {
         let state = cell.borrow();
@@ -20317,7 +20395,7 @@ fn deliver_wave2_event(
 }
 
 fn scroll_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
     selector: &str,
@@ -20342,7 +20420,7 @@ fn scroll_delegate_call(
 }
 
 fn table_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
     selector: &str,
@@ -20385,7 +20463,7 @@ fn table_delegate_call(
 }
 
 fn collection_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
     selector: &str,
@@ -20428,7 +20506,7 @@ fn collection_delegate_call(
 }
 
 fn search_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     bar: uikit::ViewId,
     selector: &str,
@@ -20479,7 +20557,7 @@ fn search_delegate_call(
 }
 
 fn text_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
     selector: &str,
@@ -20509,7 +20587,7 @@ fn text_delegate_call(
 
 /// An index-path guest address for data-source calls.
 fn indexpath_addr(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     section: usize,
     row: usize,
@@ -20532,7 +20610,7 @@ fn guest_int_result(result: &Result<MsgSendResult, BridgeError>) -> Option<i64> 
 /// Re-query a table's data source in guest code: counts,
 /// titles, heights, then a cell per row (guest cells keep
 /// their guest identity).
-fn refresh_table_data_source(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) {
+fn refresh_table_data_source(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) {
     let (ds_addr, table_addr) = {
         let state = cell.borrow();
         let ds = state
@@ -20727,7 +20805,7 @@ fn refresh_table_data_source(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore
 
 /// Re-query a collection's data source in guest code.
 fn refresh_collection_data_source(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
 ) {
@@ -20925,7 +21003,7 @@ fn refresh_collection_data_source(
 }
 
 /// Re-query a picker's data source in guest code.
-fn refresh_picker_data_source(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) {
+fn refresh_picker_data_source(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) {
     let (ds_addr, picker_addr) = {
         let state = cell.borrow();
         let ds = state
@@ -21013,7 +21091,7 @@ fn refresh_picker_data_source(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCor
 /// whether at least one reached a handler.
 #[cfg(test)]
 fn deliver_fired_actions(
-    state: &Rc<RefCell<HleState>>,
+    state: &HleCell,
     core: &mut BridgeCore,
     fired: &[uikit::FiredAction],
 ) -> Result<bool, String> {
@@ -21043,7 +21121,7 @@ const TOUCH_UP_INSIDE: u64 = 1 << 6;
 /// A launched real app, kept alive for rendering and touch.
 pub struct RealAppSession {
     bridge: DirectBridge,
-    state: Rc<RefCell<HleState>>,
+    state: HleCell,
     _stack: RealMapping,
     _image: macho_loader::RealImage,
     /// Materialized shipped images; kept so their mappings
@@ -21449,12 +21527,12 @@ impl RealAppSession {
 /// drift from bind behavior.
 pub struct CoverageProbe {
     bridge: DirectBridge,
-    state: Rc<RefCell<HleState>>,
+    state: HleCell,
 }
 
 impl CoverageProbe {
     pub fn new() -> Result<Self, BridgeError> {
-        let state = Rc::new(RefCell::new(HleState::new()));
+        let state = Rc::new(StateCell::new(HleState::new()));
         let mut bridge = DirectBridge::new(
             Box::new(HleDispatcher {
                 state: state.clone(),
@@ -21703,8 +21781,8 @@ mod tests {
     use super::*;
     use objc_runtime::bridge::MsgSendArgs;
 
-    fn test_bridge() -> (DirectBridge, Rc<RefCell<HleState>>) {
-        let state = Rc::new(RefCell::new(HleState::new()));
+    fn test_bridge() -> (DirectBridge, HleCell) {
+        let state = Rc::new(StateCell::new(HleState::new()));
         let mut bridge = DirectBridge::new(
             Box::new(HleDispatcher {
                 state: state.clone(),
@@ -22683,10 +22761,10 @@ mod tests {
     fn dispatch_routes_split_guest_from_host() {
         let mut bridge = DirectBridge::new(
             Box::new(HleDispatcher {
-                state: Rc::new(RefCell::new(HleState::new())),
+                state: Rc::new(StateCell::new(HleState::new())),
             }),
             Box::new(HleCFns {
-                state: Rc::new(RefCell::new(HleState::new())),
+                state: Rc::new(StateCell::new(HleState::new())),
             }),
         )
         .expect("bridge");

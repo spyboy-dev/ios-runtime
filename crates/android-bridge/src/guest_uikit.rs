@@ -23,7 +23,7 @@ use uikit::{DispatchArg, DispatchValue};
 
 use crate::hle_dispatch::{
     drain_uikit_pending, drive_guest_view_load, guest_controller_handle, guest_view_handle,
-    HleState,
+    HleCell, HleState,
 };
 
 /// Bridge C function indices, appended after the existing
@@ -599,7 +599,7 @@ fn sync_nav_bar_title(state: &mut HleState, vc_handle: u64) {
 /// (window rooting, presentation) take the state borrow only
 /// in short scopes, never across guest entry.
 pub fn call_guest_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,

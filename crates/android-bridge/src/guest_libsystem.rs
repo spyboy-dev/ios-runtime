@@ -19,7 +19,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use objc_runtime::bridge::BridgeError;
 use objc_runtime::direct::{BridgeCore, DirectGate};
 
-use crate::hle_dispatch::HleState;
+use crate::hle_dispatch::{HleCell, HleState, StateCell};
 
 pub mod libsys_fn {
     pub const MALLOC: u32 = 396;
@@ -2542,7 +2542,7 @@ fn cf_info(type_id: u64, rc: u32) -> u64 {
     ((rc as u64) << 32) | (type_id << 16)
 }
 
-fn cf_register_class(cell: &Rc<RefCell<HleState>>, core: &BridgeCore, class_ptr: u64) -> u64 {
+fn cf_register_class(cell: &HleCell, core: &BridgeCore, class_ptr: u64) -> u64 {
     if class_ptr == 0 {
         return 0;
     }
@@ -2588,7 +2588,7 @@ fn cf_register_class(cell: &Rc<RefCell<HleState>>, core: &BridgeCore, class_ptr:
     id
 }
 
-fn cf_class_by_id(cell: &Rc<RefCell<HleState>>, type_id: u64) -> Option<CfClass> {
+fn cf_class_by_id(cell: &HleCell, type_id: u64) -> Option<CfClass> {
     if type_id == 0 {
         return None;
     }
@@ -2601,7 +2601,7 @@ fn cf_class_by_id(cell: &Rc<RefCell<HleState>>, type_id: u64) -> Option<CfClass>
 }
 
 fn cf_create_instance(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     type_id: u64,
     extra: u64,
@@ -2642,7 +2642,7 @@ fn cf_create_instance(
     Ok(addr)
 }
 
-fn cf_retain_instance(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, addr: u64) -> Option<u64> {
+fn cf_retain_instance(cell: &HleCell, core: &mut BridgeCore, addr: u64) -> Option<u64> {
     let type_id = {
         let state = cell.borrow();
         state.libsys.cf_instances.get(&addr)?.type_id
@@ -2661,7 +2661,7 @@ fn cf_retain_instance(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, addr:
 }
 
 fn cf_release_instance(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
 ) -> Result<bool, BridgeError> {
@@ -2704,7 +2704,7 @@ fn cf_release_instance(
 /// zero, from CFRelease and from the dispatcher's dealloc
 /// hook (objc_release path).
 pub fn cf_finalize_instance(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
 ) -> Result<(), BridgeError> {
@@ -2735,12 +2735,12 @@ pub fn cf_finalize_instance(
     Ok(())
 }
 
-fn cf_instance_type(cell: &Rc<RefCell<HleState>>, addr: u64) -> Option<u64> {
+fn cf_instance_type(cell: &HleCell, addr: u64) -> Option<u64> {
     let state = cell.borrow();
     state.libsys.cf_instances.get(&addr).map(|i| i.type_id)
 }
 
-fn cf_string_type_id(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) -> u64 {
+fn cf_string_type_id(cell: &HleCell, core: &mut BridgeCore) -> u64 {
     {
         let state = cell.borrow();
         if state.libsys.cf_string_type_id != 0 {
@@ -2773,7 +2773,7 @@ fn cf_string_type_id(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) -> u64
 }
 
 fn cf_make_string(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     text: &str,
 ) -> Result<u64, BridgeError> {
@@ -2788,7 +2788,7 @@ fn cf_make_string(
     Ok(addr)
 }
 
-fn cf_string_bytes(cell: &Rc<RefCell<HleState>>, core: &BridgeCore, addr: u64) -> Option<Vec<u8>> {
+fn cf_string_bytes(cell: &HleCell, core: &BridgeCore, addr: u64) -> Option<Vec<u8>> {
     let type_id = cf_instance_type(cell, addr)?;
     let string_id = {
         let state = cell.borrow();
@@ -2802,7 +2802,7 @@ fn cf_string_bytes(cell: &Rc<RefCell<HleState>>, core: &BridgeCore, addr: u64) -
 }
 
 pub fn call_libsys_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -4900,7 +4900,7 @@ fn parse_float_prefix(text: &str) -> (f64, usize) {
 }
 
 fn call_libsys_fn_rest(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -5628,7 +5628,7 @@ fn write_cmtime_range(core: &mut BridgeCore, addr: u64, start: CmTime, duration:
 }
 
 fn call_libsys_fn_tail(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -7252,7 +7252,7 @@ fn frexp(x: f64) -> (f64, i32) {
 }
 
 fn fire_source_event(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     source: u64,
     handler: u64,
@@ -7389,7 +7389,7 @@ fn fill_statfs(core: &mut BridgeCore, addr: u64) {
 }
 
 fn call_libsys_fn_census(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,

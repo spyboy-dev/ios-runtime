@@ -676,6 +676,11 @@ pub struct BridgeCore {
     /// spans fail instead of faulting on a read-only mapping.
     writable_ranges: Vec<(u64, u64)>,
     classes: HashMap<String, ClassInfo>,
+    /// Survey-stub class names, mirrored from the bridge
+    /// state at load time so dispatch can test membership
+    /// without borrowing the state cell (nested dispatch
+    /// re-enters while an outer handler holds the borrow).
+    pub stub_classes: HashSet<String>,
     class_by_addr: HashMap<u64, String>,
     metaclass_addrs: HashSet<u64>,
     guest_classes: HashMap<String, GuestClass>,
@@ -969,6 +974,7 @@ impl BridgeCore {
             ranges: Vec::new(),
             writable_ranges: Vec::new(),
             classes: HashMap::new(),
+            stub_classes: HashSet::new(),
             class_by_addr: HashMap::new(),
             metaclass_addrs: HashSet::new(),
             guest_classes: HashMap::new(),

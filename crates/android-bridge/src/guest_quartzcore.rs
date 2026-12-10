@@ -21,7 +21,7 @@ use objc_runtime::bridge::BridgeError;
 use objc_runtime::direct::{BridgeCore, DirectGate};
 
 use crate::guest_uikit::{cstr, double_at, guest_addr_array, image_handle};
-use crate::hle_dispatch::{guest_call_full, guest_view_handle, HleState};
+use crate::hle_dispatch::{guest_call_full, guest_view_handle, HleCell, HleState};
 
 pub mod layer_fn {
     pub const CREATED: u32 = 990;
@@ -180,7 +180,7 @@ fn gravity_name(gravity: u64) -> &'static str {
 }
 
 pub fn call_layer_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -238,6 +238,9 @@ pub fn call_layer_fn(
         _ => {}
     }
     let mut state = cell.borrow_mut();
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: layer_fn {index} layer={:#x} x1={:#x} x2={:#x}", x[0], x[1], x[2]);
+    }
     match index {
         layer_fn::CREATED => {
             let id = state.uikit.alloc_guest_layer(kind_name(x[1]));
@@ -296,6 +299,9 @@ pub fn call_layer_fn(
         }
         layer_fn::SET_BOUNDS => {
             let bounds = rect_at(gate, 0);
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!("trace: layer set_bounds {:#x} {:?}", x[0], bounds);
+            }
             if let Some(layer) = host_layer(&mut state, x[0]) {
                 layer.set_bounds(bounds);
             }
@@ -637,7 +643,7 @@ fn filter_of(value: u64) -> coreanimation::LayerFilter {
 /// Fire every registered, unpaused guest display link
 /// once. Runs before each frame render so link callbacks
 /// mutate layer state ahead of the draw.
-pub(crate) fn tick_display_links(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) {
+pub(crate) fn tick_display_links(cell: &HleCell, core: &mut BridgeCore) {
     let (links, timestamp) = {
         let state = cell.borrow();
         if state.display_links.is_empty() {
