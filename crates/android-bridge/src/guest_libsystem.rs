@@ -2395,6 +2395,28 @@ fn alloc_native_array(
     count: u64,
     metadata: u64,
 ) -> (u64, u64) {
+    // The storage metadata accessor can re-enter array
+    // allocation through generic metadata completion; a
+    // nested call falls back instead of recursing.
+    thread_local! {
+        static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    let depth = DEPTH.with(|d| d.get());
+    if depth > 0 {
+        return (0, 0);
+    }
+    DEPTH.with(|d| d.set(depth + 1));
+    let result = alloc_native_array_inner(core, cell, count, metadata);
+    DEPTH.with(|d| d.set(depth));
+    result
+}
+
+fn alloc_native_array_inner(
+    core: &mut BridgeCore,
+    cell: &HleCell,
+    count: u64,
+    metadata: u64,
+) -> (u64, u64) {
     // _ContiguousArrayStorage is generic: its metadata
     // accessor takes the element metadata.
     let storage_meta = dl_export(cell, "_$ss23_ContiguousArrayStorageCMa")
@@ -8909,6 +8931,10 @@ fn call_libsys_fn_census(
             // returned a null buffer and every contiguous
             // copy wrote through it.
             let (buf, ptr) = alloc_native_array(core, cell, x[0], x[1]);
+            eprintln!(
+                "ALLOCARR count={} meta={:#x} buf={buf:#x}",
+                x[0], x[1]
+            );
             if buf == 0 {
                 let empty = dl_export(
                     cell,
