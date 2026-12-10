@@ -8762,6 +8762,30 @@ fn call_libsys_fn_census(
                             };
                             let witness =
                                 core.read_u64(elem_pwt + 40).unwrap_or(0);
+                            eprintln!(
+                                "BRARRW pwt={elem_pwt:#x} words: {:#x} {:#x} {:#x} {:#x} {:#x} {:#x}",
+                                core.read_u64(elem_pwt).unwrap_or(0),
+                                core.read_u64(elem_pwt + 8).unwrap_or(0),
+                                core.read_u64(elem_pwt + 16).unwrap_or(0),
+                                core.read_u64(elem_pwt + 24).unwrap_or(0),
+                                core.read_u64(elem_pwt + 32).unwrap_or(0),
+                                witness
+                            );
+                            // Any elements convert through
+                            // _bridgeAnythingFromObjectiveC; the
+                            // Any _ObjectiveCBridgeable witness
+                            // table is a placeholder whose slots
+                            // are not callable.
+                            let any_meta = dl_export(cell, "_$sypN").unwrap_or(0);
+                            let bridge_anything = if elem_meta == any_meta {
+                                dl_export(
+                                    cell,
+                                    "_$ss24_bridgeAnythingFromObjectiveCyypXlF",
+                                )
+                                .unwrap_or(0)
+                            } else {
+                                0
+                            };
                             for i in 0..count {
                                 let slot = elems + i * stride;
                                 let obj = guest_send(
@@ -8770,7 +8794,13 @@ fn call_libsys_fn_census(
                                     "objectAtIndex:",
                                     &[i],
                                 );
-                                if witness != 0 {
+                                if bridge_anything != 0 {
+                                    let _ = core.call_guest_fn_sret(
+                                        bridge_anything,
+                                        &[obj],
+                                        slot,
+                                    );
+                                } else if witness != 0 {
                                     if size > 16 {
                                         let _ = core.call_guest_fn_sret(
                                             witness,
