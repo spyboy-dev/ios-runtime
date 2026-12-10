@@ -1,0 +1,23 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: '/System/Library/Frameworks/Foundation.framework/Foundation'
+exports:
+  - targets: [ arm64-ios ]
+    symbols: [
+      _NSCalendarIdentifierGregorian,
+      _OBJC_CLASS_$_NSArray, _OBJC_METACLASS_$_NSArray,
+      _OBJC_CLASS_$_NSCalendar, _OBJC_METACLASS_$_NSCalendar,
+      _OBJC_CLASS_$_NSCharacterSet, _OBJC_METACLASS_$_NSCharacterSet,
+      _OBJC_CLASS_$_NSDate, _OBJC_METACLASS_$_NSDate,
+      _OBJC_CLASS_$_NSDateComponents, _OBJC_METACLASS_$_NSDateComponents,
+      _OBJC_CLASS_$_NSDateFormatter, _OBJC_METACLASS_$_NSDateFormatter,
+      _OBJC_CLASS_$_NSDictionary, _OBJC_METACLASS_$_NSDictionary,
+      _OBJC_CLASS_$_NSLocale, _OBJC_METACLASS_$_NSLocale,
+      _OBJC_CLASS_$_NSNumber, _OBJC_METACLASS_$_NSNumber,
+      _OBJC_CLASS_$_NSNumberFormatter, _OBJC_METACLASS_$_NSNumberFormatter,
+      _OBJC_CLASS_$_NSString, _OBJC_METACLASS_$_NSString,
+      _OBJC_CLASS_$_NSTimeZone, _OBJC_METACLASS_$_NSTimeZone,
+      _OBJC_CLASS_$_NSURL, _OBJC_METACLASS_$_NSURL,
+    ]
+...
