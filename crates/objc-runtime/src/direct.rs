@@ -2466,7 +2466,11 @@ impl BridgeCore {
         // ivar offsets are already absolute, so the shift
         // base is the compiled instanceStart, not 8.
         let superclass_size = match superclass_name {
-            None => (self.read_u64(ro)? >> 32) as u32 as u64,
+            // Reserve the Swift refcount word at +8 in every
+            // ObjC-rooted layout: Swift subclasses of ObjC
+            // classes carry their inline refcount there, and
+            // ObjC ivars starting at +8 would clobber it.
+            None => ((self.read_u64(ro)? >> 32) as u32 as u64).max(16),
             Some(super_name) => self
                 .classes
                 .get(super_name)
@@ -4256,25 +4260,18 @@ impl BridgeCore {
         // decide between inline Swift refcounting and ObjC
         // refcounting for ObjC-ancestry classes (whose +8
         // word is superclass ivar storage, not a refcount).
+        // Keep the class metadata as isa: the guest
+        // runtime's cast machinery derives type metadata
+        // from it directly, while the static ObjC
+        // metaclass struct breaks conformance lookup. The
+        // refcount word at +8 is reserved by ivar layout
+        // (root classes start ivars at +16).
+        self.write_u64(addr, class_addr);
         if self.is_swift_class_metadata(class_addr) {
-            // Read the metaclass fresh: the recorded value
-            // can predate metadata completion (runtime
-            // class pairs register with a zero isa word).
-            let metaclass = self
-                .read_u64(class_addr)
-                .ok()
-                .filter(|m| *m != 0)
-                .unwrap_or(metaclass_addr);
-            self.write_u64(addr, if metaclass != 0 { metaclass } else { class_addr });
             self.write_u64(addr + 8, 0x0000_0001_0000_0001);
             if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-                eprintln!(
-                    "trace: swift refcount init @{addr:#x} class {class_addr:#x} isa {:#x}",
-                    if metaclass != 0 { metaclass } else { class_addr }
-                );
+                eprintln!("trace: swift refcount init @{addr:#x} class {class_addr:#x}");
             }
-        } else {
-            self.write_u64(addr, class_addr);
         }
     }
 
