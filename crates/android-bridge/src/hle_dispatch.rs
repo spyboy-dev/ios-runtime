@@ -16171,6 +16171,18 @@ fn resolve_import(
         if let Some(addr) = core.stub_descriptor_addr(name) {
             return Some(addr);
         }
+        // Other Swift data symbols (variable storage,
+        // witness tables, requirement descriptors, field
+        // offset vectors) bind to zeroed data slots: guest
+        // code loads values from these addresses, and trap
+        // code bytes read as values corrupt execution.
+        if (name.starts_with("_$s") || name.starts_with("_$S"))
+            && ["TL", "Tn", "Tb", "WP", "vp", "ML", "Mf", "Tq", "vpMV"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        {
+            return Some(core.bulk_data_addr(name));
+        }
         match api_registry::symbol_kind(name) {
             Some(api_registry::ApiKind::Constant) => Some(core.bulk_data_addr(name)),
             _ => Some(core.bulk_stub_addr(name)),

@@ -1514,6 +1514,20 @@ impl BridgeCore {
     pub fn bridge_dictionary_to_objc(&mut self, x: &[u64; 9]) -> u64 {
         let storage = x[0] & !0x7;
         let (key_meta, value_meta, key_pwt, value_pwt) = (x[1], x[2], x[4], x[5]);
+        eprintln!(
+            "BRDICT storage={:#x} key={:?} value={:?} pwts={:#x},{:#x},{:#x} count={}",
+            x[0],
+            self.metadata_type_name(key_meta),
+            self.metadata_type_name(value_meta),
+            x[3],
+            x[4],
+            x[5],
+            if storage != 0 {
+                self.read_u64(storage + 16).unwrap_or(0)
+            } else {
+                0
+            }
+        );
         let mut pairs: Vec<(u64, u64)> = Vec::new();
         if storage != 0 && x[0] & 0x1 == 0 {
             // Native dictionary buffer: heap header (16),
@@ -1551,6 +1565,7 @@ impl BridgeCore {
                             value_meta,
                             value_pwt,
                         );
+                        eprintln!("BRDICT pair k={k:#x} v={v:#x}");
                         if k != 0 {
                             pairs.push((k, v));
                         }
@@ -4789,6 +4804,7 @@ impl DirectBridge {
     }
 
     fn fatal(&mut self, gate: &mut DirectGate, message: String) {
+        eprintln!("fatal: {message}");
         self.core.traps.push(message.clone());
         self.core.fatal = Some(message);
         gate.x[0] = 0xf17a1;
@@ -4854,19 +4870,30 @@ impl DirectBridge {
                 if let Some(orig) = name.strip_prefix("__stub_access_") {
                     let (metadata, _) = self.core.stub_metadata_for(orig);
                     gate.x[0] = metadata;
+                } else if name.ends_with("vau") {
+                    // Variable addressor: return the variable's
+                    // zeroed data slot.
+                    gate.x[0] = self.core.bulk_data_addr(&name);
                 } else if name == "_$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF" {
                     // String._bridgeToObjectiveC() -> NSString
+                    let (sx0, sx1) = (gate.x[0], gate.x[1]);
                     let bytes = self
                         .core
-                        .decode_swift_string(gate.x[0], gate.x[1])
+                        .decode_swift_string(sx0, sx1)
                         .unwrap_or_default();
                     gate.x[0] = self.core.make_guest_nsstring(&bytes);
+                    eprintln!(
+                        "BRSTR to nsstring={:#x} x0={sx0:#x} x1={sx1:#x} bytes={:?}",
+                        gate.x[0],
+                        String::from_utf8_lossy(&bytes)
+                    );
                 } else if name
                     == "_$sSS10FoundationE37_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ"
                 {
                     // String._unconditionallyBridgeFromObjectiveC(
                     // NSString?) -> String (bridged form).
                     let source = gate.x[0];
+                    eprintln!("BRSTR from source={source:#x} lr={:#x}", gate.lr);
                     if source == 0 {
                         gate.x[0] = 0;
                         gate.x[1] = 0xE000_0000_0000_0000;
