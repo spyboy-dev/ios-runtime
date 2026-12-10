@@ -19397,7 +19397,6 @@ pub fn launch_real_ipa_session_with_system(
             }
             eprintln!("LAUNCH-REGISTER main image");
             register_image(&mut bridge.core, image, slide);
-            bridge.core.fix_all_swift_field_offsets();
         }
     }
 
