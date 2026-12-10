@@ -4594,6 +4594,37 @@ impl BridgeCore {
         result.map_err(BridgeError::from)
     }
 
+    /// Like `call_guest_fn`, with x8 set to an indirect
+    /// result (sret) buffer for large Swift value returns.
+    pub fn call_guest_fn_sret(
+        &mut self,
+        addr: u64,
+        int_args: &[u64],
+        sret: u64,
+    ) -> Result<u64, BridgeError> {
+        let stack_top = self
+            .callback_slice()
+            .ok_or_else(|| BridgeError::InvalidState("callback stack exhausted".into()))?;
+        let mut state = GuestState {
+            pc: addr,
+            sp: stack_top,
+            ..Default::default()
+        };
+        for (i, arg) in int_args.iter().enumerate().take(8) {
+            state.set_x(i, *arg);
+        }
+        state.set_x(8, sret);
+        let result = enter_guest(&mut state);
+        self.callback_release();
+        result.map_err(BridgeError::from)
+    }
+
+    /// Class name of a guest object from its isa word.
+    pub fn object_class_name(&self, obj: u64) -> Option<String> {
+        let isa = self.read_u64(obj).ok()? & !7;
+        self.class_by_addr.get(&isa).cloned()
+    }
+
     /// Like `call_guest_fn`, but returns both x0 and x1 for
     /// two-word Swift value returns (String guts, etc.).
     pub fn call_guest_fn2(

@@ -496,8 +496,9 @@ pub mod libsys_fn {
     pub const GET_GENERIC_METADATA: u32 = 1121;
     pub const CHECK_METADATA_STATE: u32 = 1122;
     pub const TLV_GET_ADDR: u32 = 1123;
+    pub const ALLOCATE_UNINITIALIZED_ARRAY: u32 = 1124;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1123;
+    pub const LAST: u32 = 1124;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1096,6 +1097,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_swift_getGenericMetadata" => f::GET_GENERIC_METADATA,
         "_swift_checkMetadataState" => f::CHECK_METADATA_STATE,
         "__tlv_get_addr" | "_tlv_get_addr" | "__tlv_bootstrap" => f::TLV_GET_ADDR,
+        "_$ss27_allocateUninitializedArrayySayxG_BptBwlF"
+        | "_$ss27_allocateUninitializedArrayySayxG_BptBwlFyp_Tg5" => {
+            f::ALLOCATE_UNINITIALIZED_ARRAY
+        }
         // OpenSwiftUI imports the libswiftDemangle spelling;
         // the guest libswiftCore only carries the __runtime
         // spelling as a local symbol, so the import used to
@@ -2367,6 +2372,81 @@ impl LibSysState {
         let mut handlers = std::mem::take(&mut self.atexit_handlers);
         handlers.reverse();
         handlers
+    }
+}
+
+/// Guest export lookup by symbol name.
+fn dl_export(cell: &HleCell, name: &str) -> Option<u64> {
+    let state = cell.borrow();
+    state
+        .libsys
+        .dl_flat
+        .get(name)
+        .copied()
+        .or_else(|| state.libsys.dl_flat.get(&format!("_{name}")).copied())
+}
+
+/// Allocate a native _ContiguousArrayStorage buffer for
+/// `count` elements of `metadata`: returns (buffer,
+/// elementsPtr). Header: isa, refcount, count, capacity.
+fn alloc_native_array(
+    core: &mut BridgeCore,
+    cell: &HleCell,
+    count: u64,
+    metadata: u64,
+) -> (u64, u64) {
+    let storage_meta = dl_export(cell, "_$ss23_ContiguousArrayStorageCMa")
+        .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+        .unwrap_or(0);
+    let alloc_object = dl_export(cell, "_swift_allocObject").unwrap_or(0);
+    if storage_meta == 0 || alloc_object == 0 || metadata == 0 {
+        return (0, 0);
+    }
+    let vwt = core.read_u64(metadata - 8).unwrap_or(0);
+    let stride = if vwt != 0 {
+        core.read_u64(vwt + 0x48).unwrap_or(8).max(1)
+    } else {
+        8
+    };
+    let size = 32 + count * stride;
+    let buf = core
+        .call_guest_fn(alloc_object, &[storage_meta, size, 15], &[])
+        .unwrap_or(0);
+    if buf == 0 {
+        return (0, 0);
+    }
+    core.write_u64(buf + 16, count);
+    core.write_u64(buf + 24, count);
+    (buf, buf + 32)
+}
+
+/// Send a guest ObjC message to a guest object through its
+/// class IMP table. Returns x0.
+fn guest_send(
+    core: &mut BridgeCore,
+    obj: u64,
+    selector: &str,
+    int_args: &[u64],
+) -> u64 {
+    let Some(class) = core.object_class_name(obj) else {
+        return 0;
+    };
+    let Some(found) = core.guest_imp(&class, selector, false) else {
+        return 0;
+    };
+    let imp = found.imp;
+    let sel = core.intern_selector(selector);
+    let mut args = objc_runtime::direct::MsgSendArgs {
+        ints: [0; 6],
+        floats: [0; 8],
+        stack: [0; 8],
+    };
+    for (i, a) in int_args.iter().enumerate().take(6) {
+        args.ints[i] = *a;
+    }
+    match core.call_guest_method(imp, obj, sel, &args, 0) {
+        Ok(ret) => ret.x0,
+        Err(_) => 0,
     }
 }
 
@@ -8600,25 +8680,108 @@ fn call_libsys_fn_census(
                         ret(gate, set);
                     }
                     f::BRIDGE_ARRAY_FROM_OBJC | f::BRIDGE_ARRAY_FROM_OBJC_OPT => {
-                        // _bridgeCocoaArray takes the element
-                        // metadata and its _ObjectiveCBridgeable
-                        // witness table; dropping the witness
-                        // builds a buffer whose element copy
-                        // path dereferences a null witness.
-                        let array = export("_$ss17_bridgeCocoaArrayySayxGyXllF")
+                        // Build a native contiguous buffer:
+                        // _bridgeCocoaArray returns bridged
+                        // storage pointing at the source object,
+                        // and the stdlib contiguous-copy path
+                        // then reads elements inline from the
+                        // source object's header words. Convert
+                        // each element through the witness
+                        // table's _unconditionallyBridgeFrom-
+                        // ObjectiveC (slot at pwt+40) instead.
+                        let (elem_meta, elem_pwt) = (x[1], x[2]);
+                        let count = guest_send(core, source, "count", &[]);
+                        let (buf, elems) =
+                            alloc_native_array(core, cell, count, elem_meta);
+                        if buf == 0 {
+                            let empty = export(
+                                "_$ss18_emptyArrayStorages07__EmptybC0Cvg",
+                            )
                             .and_then(|addr| {
-                                core.call_guest_fn(addr, &[source, x[1], x[2]], &[])
-                                    .ok()
-                            })
-                            .filter(|a| *a != 0)
-                            .or_else(|| {
-                                export("_$ss18_emptyArrayStorages07__EmptybC0Cvg")
-                                    .and_then(|addr| {
-                                        core.call_guest_fn(addr, &[], &[]).ok()
-                                    })
+                                core.call_guest_fn(addr, &[], &[]).ok()
                             })
                             .unwrap_or(0);
-                        ret(gate, array);
+                            ret(gate, empty);
+                        } else {
+                            let vwt = core.read_u64(elem_meta - 8).unwrap_or(0);
+                            let (size, stride) = if vwt != 0 {
+                                (
+                                    core.read_u64(vwt + 0x40).unwrap_or(8),
+                                    core.read_u64(vwt + 0x48).unwrap_or(8).max(1),
+                                )
+                            } else {
+                                (8, 8)
+                            };
+                            let witness =
+                                core.read_u64(elem_pwt + 40).unwrap_or(0);
+                            for i in 0..count {
+                                let slot = elems + i * stride;
+                                let obj = guest_send(
+                                    core,
+                                    source,
+                                    "objectAtIndex:",
+                                    &[i],
+                                );
+                                if witness != 0 {
+                                    if size > 16 {
+                                        let _ = core.call_guest_fn_sret(
+                                            witness,
+                                            &[obj, elem_meta, elem_pwt],
+                                            slot,
+                                        );
+                                    } else if size > 8 {
+                                        if let Ok((a, b)) = core.call_guest_fn2(
+                                            witness,
+                                            &[obj, elem_meta, elem_pwt],
+                                            &[],
+                                        ) {
+                                            core.write_u64(slot, a);
+                                            core.write_u64(slot + 8, b);
+                                        }
+                                    } else {
+                                        let a = core
+                                            .call_guest_fn(
+                                                witness,
+                                                &[obj, elem_meta, elem_pwt],
+                                                &[],
+                                            )
+                                            .unwrap_or(0);
+                                        core.write_u64(slot, a);
+                                    }
+                                } else if let Some((module, name)) =
+                                    core.metadata_type_name(elem_meta)
+                                {
+                                    // No real witness (Foundation
+                                    // overlay conformance): convert
+                                    // stdlib scalars directly.
+                                    if module == "Swift" && name == "String" {
+                                        let (g0, g1) = export(
+                                            "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF",
+                                        )
+                                        .and_then(|addr| {
+                                            core.call_guest_fn2(
+                                                addr,
+                                                &[obj],
+                                                &[],
+                                            )
+                                            .ok()
+                                        })
+                                        .unwrap_or((0, 0));
+                                        core.write_u64(slot, g0);
+                                        core.write_u64(slot + 8, g1);
+                                    } else if module == "Swift" {
+                                        let v = guest_send(
+                                            core,
+                                            obj,
+                                            "longLongValue",
+                                            &[],
+                                        );
+                                        core.write_u64(slot, v);
+                                    }
+                                }
+                            }
+                            ret(gate, buf);
+                        }
                     }
                     f::BRIDGE_DICT_FROM_OBJC | f::BRIDGE_DICT_FROM_OBJC_OPT => {
                         let cocoa = export("_$ss17__CocoaDictionaryVyAByXlncfC")
@@ -8725,6 +8888,15 @@ fn call_libsys_fn_census(
         f::TLV_GET_ADDR => {
             let addr = core.tlv_get_addr(x[0]);
             ret(gate, addr);
+        }
+        f::ALLOCATE_UNINITIALIZED_ARRAY => {
+            // _allocateUninitializedArray(count, elementType)
+            // -> (buffer, elementsPtr). Bulk-trapping this
+            // returned a null buffer and every contiguous
+            // copy wrote through it.
+            let (buf, ptr) = alloc_native_array(core, cell, x[0], x[1]);
+            ret(gate, buf);
+            gate.x[1] = ptr;
         }
         f::SWIFT_ONCE => {
             // swift_once(token, initFunction, context): token
