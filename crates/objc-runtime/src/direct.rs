@@ -1490,6 +1490,12 @@ impl BridgeCore {
         } else {
             0
         };
+        eprintln!(
+            "BRELEM meta={:?} pwt={pwt:#x} witness={witness:#x} size={size} elem0={:#x} elem8={:#x}",
+            self.metadata_type_name(metadata),
+            self.read_u64(elem).unwrap_or(0),
+            self.read_u64(elem + 8).unwrap_or(0)
+        );
         let args: Vec<u64> = if size == 0 {
             vec![metadata, pwt]
         } else if size <= 8 {
@@ -1621,6 +1627,17 @@ impl BridgeCore {
     /// capacity, then elements. Bridged (NSArray-backed)
     /// storage has the low bridge bit set on x0.
     pub fn bridge_array_to_objc(&mut self, x: &[u64; 9]) -> u64 {
+        eprintln!(
+            "BRARR storage={:#x} elem={:?} pwt={:#x} count={}",
+            x[0],
+            self.metadata_type_name(x[1]),
+            x[2],
+            if x[0] & !0x7 != 0 {
+                self.read_u64((x[0] & !0x7) + 16).unwrap_or(0)
+            } else {
+                0
+            }
+        );
         if x[0] & 0x1 != 0 {
             return x[0] & !0x7;
         }
@@ -1693,11 +1710,24 @@ impl BridgeCore {
         let descriptor = base + 0x80;
         let metadata = base + 0x100;
         let name_addr = base + 0x180;
-        // Value witness table: 8 function slots (identity
-        // ret), size, stride, flags (align 8, POD), extra
-        // inhabitants.
+        // Value witness table: copy witnesses perform a
+        // real memcpy of the VWT size (identity witnesses
+        // would leave copied values uninitialized), destroy
+        // and enum-tag witnesses are no-ops. Size, stride,
+        // flags (align 8, POD), extra inhabitants follow.
+        let copy_witness = self.bulk_stub_addr("__stub_vwt_copy");
+        let noop_witness = self.bulk_stub_addr("__stub_vwt_noop");
+        // Slots: 0 initializeBufferWithCopyOfBuffer,
+        // 1 destroy, 2 initializeWithCopy, 3 assignWithCopy,
+        // 4 initializeWithTake, 5 assignWithTake,
+        // 6 getEnumTagSinglePayload, 7 storeEnumTagSinglePayload.
         for i in 0..8u64 {
-            self.write_u64(vwt + i * 8, self.identity_stub);
+            let witness = if matches!(i, 0 | 2 | 3 | 4 | 5) {
+                copy_witness
+            } else {
+                noop_witness
+            };
+            self.write_u64(vwt + i * 8, witness);
         }
         self.write_u64(vwt + 0x40, 16);
         self.write_u64(vwt + 0x48, 16);
@@ -4477,6 +4507,10 @@ impl BridgeCore {
         int_args: &[u64],
         float_args: &[f64],
     ) -> Result<u64, BridgeError> {
+        if addr == 0x7c0189374 {
+            eprintln!("CGF-BRIDGECOCOA args={int_args:x?}");
+            eprintln!("{}", std::backtrace::Backtrace::force_capture());
+        }
         let stack_top = self
             .callback_slice()
             .ok_or_else(|| BridgeError::InvalidState("callback stack exhausted".into()))?;
@@ -4870,6 +4904,29 @@ impl DirectBridge {
                 if let Some(orig) = name.strip_prefix("__stub_access_") {
                     let (metadata, _) = self.core.stub_metadata_for(orig);
                     gate.x[0] = metadata;
+                } else if name == "__stub_vwt_copy" {
+                    // Value witness copy: memcpy VWT size
+                    // bytes from src (x1) to dest (x0),
+                    // metadata in x2; return dest.
+                    let (dest, src, metadata) = (gate.x[0], gate.x[1], gate.x[2]);
+                    let size = if metadata != 0 {
+                        let vwt = self.core.read_u64(metadata - 8).unwrap_or(0);
+                        if vwt != 0 {
+                            self.core.read_u64(vwt + 0x40).unwrap_or(0)
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
+                    if dest != 0 && src != 0 && size > 0 && size <= 65536 {
+                        if let Ok(bytes) = self.core.read_bytes(src, size as usize) {
+                            let _ = self.core.write_bytes(dest, &bytes);
+                        }
+                    }
+                    gate.x[0] = dest;
+                } else if name == "__stub_vwt_noop" {
+                    gate.x[0] = 0;
                 } else if name.ends_with("vau") {
                     // Variable addressor: return the variable's
                     // zeroed data slot.

@@ -8527,6 +8527,10 @@ fn call_libsys_fn_census(
                     | f::BRIDGE_STRING_FROM_OBJC_OPT
             );
             let source = x[0];
+            eprintln!(
+                "BRFROM index={index} source={source:#x} lr={:#x} x1={:#x} x2={:#x}",
+                gate.lr, x[1], x[2]
+            );
             let export = |name: &str| -> Option<u64> {
                 let state = cell.borrow();
                 state
