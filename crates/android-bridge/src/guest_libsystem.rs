@@ -1095,7 +1095,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_swift_initStructMetadata" => f::INIT_STRUCT_METADATA,
         "_swift_getGenericMetadata" => f::GET_GENERIC_METADATA,
         "_swift_checkMetadataState" => f::CHECK_METADATA_STATE,
-        "__tlv_get_addr" | "_tlv_get_addr" => f::TLV_GET_ADDR,
+        "__tlv_get_addr" | "_tlv_get_addr" | "__tlv_bootstrap" => f::TLV_GET_ADDR,
         // OpenSwiftUI imports the libswiftDemangle spelling;
         // the guest libswiftCore only carries the __runtime
         // spelling as a local symbol, so the import used to
