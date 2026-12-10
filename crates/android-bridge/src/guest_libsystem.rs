@@ -8805,6 +8805,34 @@ fn call_libsys_fn_census(
                                         &[obj],
                                         slot,
                                     );
+                                } else if elem_meta == any_meta
+                                    || elem_meta == any_meta + 8
+                                {
+                                    // _bridgeAnythingFromObjectiveC
+                                    // is not exported by the guest
+                                    // Foundation: build the Any
+                                    // existential directly (class
+                                    // instance + its class
+                                    // metadata, retained).
+                                    let meta = core
+                                        .object_class_name(obj)
+                                        .and_then(|n| core.guest_class_addr(&n))
+                                        .unwrap_or(0);
+                                    if meta != 0 {
+                                        if let Some(retain) =
+                                            dl_export(cell, "_swift_retain")
+                                        {
+                                            let _ = core.call_guest_fn(
+                                                retain,
+                                                &[obj],
+                                                &[],
+                                            );
+                                        }
+                                        core.write_u64(slot, obj);
+                                        core.write_u64(slot + 8, 0);
+                                        core.write_u64(slot + 16, 0);
+                                        core.write_u64(slot + 24, meta);
+                                    }
                                 } else if witness != 0 {
                                     if size > 16 {
                                         let _ = core.call_guest_fn_sret(
