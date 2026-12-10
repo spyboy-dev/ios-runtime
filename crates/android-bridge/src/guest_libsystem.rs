@@ -2410,6 +2410,12 @@ fn alloc_native_array(
     } else {
         8
     };
+    // Placeholder stub metadata can carry a garbage stride;
+    // refuse absurd allocations instead of spinning the
+    // guest allocator.
+    if stride > 4096 || count > 1_000_000 || count * stride > 64 * 1024 * 1024 {
+        return (0, 0);
+    }
     let size = 32 + count * stride;
     let buf = core
         .call_guest_fn(alloc_object, &[storage_meta, size, 15], &[])
@@ -8903,8 +8909,19 @@ fn call_libsys_fn_census(
             // returned a null buffer and every contiguous
             // copy wrote through it.
             let (buf, ptr) = alloc_native_array(core, cell, x[0], x[1]);
-            ret(gate, buf);
-            gate.x[1] = ptr;
+            if buf == 0 {
+                let empty = dl_export(
+                    cell,
+                    "_$ss18_emptyArrayStorages07__EmptybC0Cvg",
+                )
+                .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+                .unwrap_or(0);
+                ret(gate, empty);
+                gate.x[1] = empty + 32;
+            } else {
+                ret(gate, buf);
+                gate.x[1] = ptr;
+            }
         }
         f::SWIFT_ONCE => {
             // swift_once(token, initFunction, context): token
