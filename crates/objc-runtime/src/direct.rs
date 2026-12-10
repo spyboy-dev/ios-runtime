@@ -1273,6 +1273,395 @@ impl BridgeCore {
         addr
     }
 
+    /// Guest class object address for a guest-defined
+    /// class name, if registered.
+    pub fn guest_class_addr(&self, name: &str) -> Option<u64> {
+        self.guest_classes.get(name).map(|g| g.class_addr)
+    }
+
+    /// Decode a Swift String value (x0 = object word,
+    /// x1 = count/flags word) to its UTF-8 bytes. Handles
+    /// small (inline) and native storage forms.
+    pub fn decode_swift_string(&mut self, x0: u64, x1: u64) -> Option<Vec<u8>> {
+        let discriminator = x1 >> 60;
+        if discriminator == 0xE {
+            // Small string: count in bits 56..60, bytes in
+            // x0 (0..8) then x1 low bytes (8..15).
+            let count = ((x1 >> 56) & 0xF) as usize;
+            if count > 15 {
+                return None;
+            }
+            let mut bytes = Vec::with_capacity(count);
+            bytes.extend_from_slice(&x0.to_le_bytes());
+            bytes.extend_from_slice(&x1.to_le_bytes()[..7]);
+            bytes.truncate(count);
+            return Some(bytes);
+        }
+        // Native storage: x0 is a bridge object pointer to
+        // _StringStorage (heap header 16 bytes, capacity at
+        // +16, count at +24, UTF-8 bytes at +32). Shared
+        // (ObjC-bridged) storage has the NSString pointer
+        // in x0 with the low bridge bit set and count in
+        // x1 low bits; route those through UTF8String.
+        let count = (x1 & 0x0000_FFFF_FFFF_FFFF) as usize;
+        if count > 1 << 24 {
+            return None;
+        }
+        let storage = x0 & !0x7;
+        if storage == 0 {
+            return Some(Vec::new());
+        }
+        if x0 & 0x1 != 0 {
+            // Bridged NSString storage: read via UTF8String.
+            let imp = self.guest_imp("NSString", "UTF8String", false)?.imp;
+            let sel = self.intern_selector("UTF8String");
+            let args = MsgSendArgs {
+                ints: [0; 6],
+                floats: [0; 8],
+                stack: [0; 8],
+            };
+            let ret = self.call_guest_method(imp, storage, sel, &args, 0).ok()?;
+            if ret.x0 == 0 {
+                return Some(Vec::new());
+            }
+            return self.read_bytes(ret.x0, count).ok();
+        }
+        self.read_bytes(storage + 32, count).ok()
+    }
+
+    /// Create a guest NSString holding `bytes` through the
+    /// guest Foundation +[NSString stringWithUTF8String:].
+    pub fn make_guest_nsstring(&mut self, bytes: &[u8]) -> u64 {
+        let mut buf = bytes.to_vec();
+        buf.push(0);
+        let cstr = self.data_slot(&buf);
+        let Some(found) = self.guest_imp("NSString", "stringWithUTF8String:", true) else {
+            return 0;
+        };
+        let imp = found.imp;
+        let Some(class_addr) = self.guest_class_addr("NSString") else {
+            return 0;
+        };
+        let sel = self.intern_selector("stringWithUTF8String:");
+        let mut args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        args.ints[0] = cstr;
+        match self.call_guest_method(imp, class_addr, sel, &args, 0) {
+            Ok(ret) => ret.x0,
+            Err(_) => 0,
+        }
+    }
+
+    /// Bridge one element through its _ObjectiveCBridgeable
+    /// witness table: calls _bridgeToObjectiveC (witness
+    /// slot 2: conformance descriptor, associated-type
+    /// metadata, then requirement witnesses in order).
+    /// `elem` points at the element value in guest memory.
+    /// (module, name) of a Swift metadata's descriptor,
+    /// for recognizing stdlib types in bridging fallbacks.
+    pub fn metadata_type_name(&self, metadata: u64) -> Option<(String, String)> {
+        let descriptor = self.read_u64(metadata + 8).ok()?;
+        if descriptor == 0 {
+            return None;
+        }
+        let name_rel = self.read_u64(descriptor + 8).ok()? as u32 as i32 as i64;
+        let name_addr = (descriptor as i64 + 8 + name_rel) as u64;
+        let name = self.read_cstr(name_addr).ok()?;
+        let parent_rel = self.read_u64(descriptor + 4).ok()? as u32 as i32 as i64;
+        let module = if parent_rel != 0 {
+            let parent = (descriptor as i64 + 4 + parent_rel) as u64;
+            let mname_rel = self.read_u64(parent + 8).ok()? as u32 as i32 as i64;
+            self.read_cstr((parent as i64 + 8 + mname_rel) as u64)
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        Some((module, name))
+    }
+
+    /// Bridge a stdlib scalar element (String, Int, UInt,
+    /// Double, Float, Bool) to its ObjC counterpart when
+    /// no real _ObjectiveCBridgeable witness exists.
+    pub fn bridge_stdlib_scalar(&mut self, elem: u64, metadata: u64) -> u64 {
+        let Some((module, name)) = self.metadata_type_name(metadata) else {
+            return 0;
+        };
+        if module != "Swift" {
+            return 0;
+        }
+        match name.as_str() {
+            "String" => {
+                let x0 = self.read_u64(elem).unwrap_or(0);
+                let x1 = self.read_u64(elem + 8).unwrap_or(0);
+                match self.decode_swift_string(x0, x1) {
+                    Some(bytes) => self.make_guest_nsstring(&bytes),
+                    None => 0,
+                }
+            }
+            "Int" | "Int64" | "Int32" | "Int16" | "Int8" => {
+                let v = self.read_u64(elem).unwrap_or(0);
+                self.make_guest_nsnumber_int(v)
+            }
+            "UInt" | "UInt64" | "UInt32" | "UInt16" | "UInt8" => {
+                let v = self.read_u64(elem).unwrap_or(0);
+                self.make_guest_nsnumber_uint(v)
+            }
+            "Double" => {
+                let bits = self.read_u64(elem).unwrap_or(0);
+                self.make_guest_nsnumber_double(f64::from_bits(bits))
+            }
+            "Float" => {
+                let bits = self.read_u64(elem).unwrap_or(0) as u32;
+                self.make_guest_nsnumber_double(f32::from_bits(bits) as f64)
+            }
+            "Bool" => {
+                let v = self.read_u64(elem).unwrap_or(0) & 1;
+                self.make_guest_nsnumber_bool(v != 0)
+            }
+            _ => 0,
+        }
+    }
+
+    fn make_guest_nsnumber(&mut self, selector: &str, arg: u64, float_arg: Option<f64>) -> u64 {
+        let Some(found) = self.guest_imp("NSNumber", selector, true) else {
+            return 0;
+        };
+        let imp = found.imp;
+        let Some(class_addr) = self.guest_class_addr("NSNumber") else {
+            return 0;
+        };
+        let sel = self.intern_selector(selector);
+        let mut args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        args.ints[0] = arg;
+        if let Some(f) = float_arg {
+            args.floats[0] = f.to_bits() as u128;
+        }
+        match self.call_guest_method(imp, class_addr, sel, &args, 0) {
+            Ok(ret) => ret.x0,
+            Err(_) => 0,
+        }
+    }
+
+    pub fn make_guest_nsnumber_int(&mut self, v: u64) -> u64 {
+        self.make_guest_nsnumber("numberWithLongLong:", v, None)
+    }
+
+    pub fn make_guest_nsnumber_uint(&mut self, v: u64) -> u64 {
+        self.make_guest_nsnumber("numberWithUnsignedLongLong:", v, None)
+    }
+
+    pub fn make_guest_nsnumber_double(&mut self, v: f64) -> u64 {
+        self.make_guest_nsnumber("numberWithDouble:", 0, Some(v))
+    }
+
+    pub fn make_guest_nsnumber_bool(&mut self, v: bool) -> u64 {
+        self.make_guest_nsnumber("numberWithBool:", v as u64, None)
+    }
+
+    pub fn bridge_element_to_objc(
+        &mut self,
+        elem: u64,
+        metadata: u64,
+        pwt: u64,
+    ) -> u64 {
+        if pwt == 0 || metadata == 0 {
+            return 0;
+        }
+        let witness = self.read_u64(pwt + 16).unwrap_or(0);
+        if witness == 0 || witness == self.identity_stub {
+            // Foundation-overlay conformances are not in the
+            // guest image; bridge stdlib scalars directly.
+            return self.bridge_stdlib_scalar(elem, metadata);
+        }
+        // Value size from the metadata's VWT (at metadata-8,
+        // size at VWT+0x40). Values up to 16 bytes pass in
+        // registers; larger values pass indirectly (x0 =
+        // pointer to value).
+        let vwt = self.read_u64(metadata - 8).unwrap_or(0);
+        let size = if vwt != 0 {
+            self.read_u64(vwt + 0x40).unwrap_or(0)
+        } else {
+            0
+        };
+        let args: Vec<u64> = if size == 0 {
+            vec![metadata, pwt]
+        } else if size <= 8 {
+            vec![self.read_u64(elem).unwrap_or(0), metadata, pwt]
+        } else if size <= 16 {
+            vec![
+                self.read_u64(elem).unwrap_or(0),
+                self.read_u64(elem + 8).unwrap_or(0),
+                metadata,
+                pwt,
+            ]
+        } else {
+            vec![elem, metadata, pwt]
+        };
+        self.call_guest_fn(witness, &args, &[]).unwrap_or(0)
+    }
+
+    /// Dictionary._bridgeToObjectiveC: x0 = storage,
+    /// x1 = Key metadata, x2 = Value metadata, x3 = Key
+    /// Hashable PWT, x4 = Key _ObjectiveCBridgeable PWT,
+    /// x5 = Value _ObjectiveCBridgeable PWT.
+    pub fn bridge_dictionary_to_objc(&mut self, x: &[u64; 9]) -> u64 {
+        let storage = x[0] & !0x7;
+        let (key_meta, value_meta, key_pwt, value_pwt) = (x[1], x[2], x[4], x[5]);
+        let mut pairs: Vec<(u64, u64)> = Vec::new();
+        if storage != 0 && x[0] & 0x1 == 0 {
+            // Native dictionary buffer: heap header (16),
+            // count, capacity, scale, seed, rawCapacity,
+            // hash table (rawCapacity bytes, padded), then
+            // keys and values arrays.
+            let count = self.read_u64(storage + 16).unwrap_or(0);
+            let capacity = self.read_u64(storage + 24).unwrap_or(0);
+            let raw_capacity = self.read_u64(storage + 48).unwrap_or(0);
+            if count > 0 && count <= 65536 && capacity >= count {
+                let kvwt = self.read_u64(key_meta - 8).unwrap_or(0);
+                let vvwt = self.read_u64(value_meta - 8).unwrap_or(0);
+                let kstride = if kvwt != 0 {
+                    self.read_u64(kvwt + 0x48).unwrap_or(0)
+                } else {
+                    0
+                };
+                let vstride = if vvwt != 0 {
+                    self.read_u64(vvwt + 0x48).unwrap_or(0)
+                } else {
+                    0
+                };
+                if kstride > 0 && vstride > 0 {
+                    let hash_bytes = (raw_capacity + 15) & !15;
+                    let keys = storage + 56 + hash_bytes;
+                    let values = keys + capacity * kstride;
+                    for i in 0..count {
+                        let k = self.bridge_element_to_objc(
+                            keys + i * kstride,
+                            key_meta,
+                            key_pwt,
+                        );
+                        let v = self.bridge_element_to_objc(
+                            values + i * vstride,
+                            value_meta,
+                            value_pwt,
+                        );
+                        if k != 0 {
+                            pairs.push((k, v));
+                        }
+                    }
+                }
+            }
+        }
+        self.make_guest_nsdictionary(&pairs)
+    }
+
+    /// Create a guest NSDictionary from bridged pairs via
+    /// +[NSDictionary dictionaryWithObjects:forKeys:count:].
+    pub fn make_guest_nsdictionary(&mut self, pairs: &[(u64, u64)]) -> u64 {
+        let Some(found) =
+            self.guest_imp("NSDictionary", "dictionaryWithObjects:forKeys:count:", true)
+        else {
+            return 0;
+        };
+        let imp = found.imp;
+        let Some(class_addr) = self.guest_class_addr("NSDictionary") else {
+            return 0;
+        };
+        let mut objects = Vec::new();
+        let mut keys = Vec::new();
+        for (k, v) in pairs {
+            keys.extend_from_slice(&k.to_le_bytes());
+            objects.extend_from_slice(&v.to_le_bytes());
+        }
+        if objects.is_empty() {
+            objects.extend_from_slice(&0u64.to_le_bytes());
+            keys.extend_from_slice(&0u64.to_le_bytes());
+        }
+        let objects_addr = self.data_slot(&objects);
+        let keys_addr = self.data_slot(&keys);
+        let sel = self.intern_selector("dictionaryWithObjects:forKeys:count:");
+        let mut args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        args.ints[0] = objects_addr;
+        args.ints[1] = keys_addr;
+        args.ints[2] = pairs.len() as u64;
+        match self.call_guest_method(imp, class_addr, sel, &args, 0) {
+            Ok(ret) => ret.x0,
+            Err(_) => 0,
+        }
+    }
+
+    /// Array._bridgeToObjectiveC: x0 = storage, x1 =
+    /// Element metadata, x2 = Element _ObjectiveCBridgeable
+    /// PWT. Contiguous storage: heap header (16), count,
+    /// capacity, then elements. Bridged (NSArray-backed)
+    /// storage has the low bridge bit set on x0.
+    pub fn bridge_array_to_objc(&mut self, x: &[u64; 9]) -> u64 {
+        if x[0] & 0x1 != 0 {
+            return x[0] & !0x7;
+        }
+        let storage = x[0] & !0x7;
+        let (elem_meta, elem_pwt) = (x[1], x[2]);
+        let mut objects: Vec<u64> = Vec::new();
+        if storage != 0 {
+            let count = self.read_u64(storage + 16).unwrap_or(0);
+            if count > 0 && count <= 65536 {
+                let vwt = self.read_u64(elem_meta - 8).unwrap_or(0);
+                let stride = if vwt != 0 {
+                    self.read_u64(vwt + 0x48).unwrap_or(0)
+                } else {
+                    0
+                };
+                if stride > 0 {
+                    for i in 0..count {
+                        let o = self.bridge_element_to_objc(
+                            storage + 32 + i * stride,
+                            elem_meta,
+                            elem_pwt,
+                        );
+                        objects.push(o);
+                    }
+                }
+            }
+        }
+        let Some(found) = self.guest_imp("NSArray", "arrayWithObjects:count:", true) else {
+            return 0;
+        };
+        let imp = found.imp;
+        let Some(class_addr) = self.guest_class_addr("NSArray") else {
+            return 0;
+        };
+        let mut buf = Vec::new();
+        for o in &objects {
+            buf.extend_from_slice(&o.to_le_bytes());
+        }
+        if buf.is_empty() {
+            buf.extend_from_slice(&0u64.to_le_bytes());
+        }
+        let objects_addr = self.data_slot(&buf);
+        let sel = self.intern_selector("arrayWithObjects:count:");
+        let mut args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        args.ints[0] = objects_addr;
+        args.ints[1] = objects.len() as u64;
+        match self.call_guest_method(imp, class_addr, sel, &args, 0) {
+            Ok(ret) => ret.x0,
+            Err(_) => 0,
+        }
+    }
+
     /// Fabricated placeholder Swift struct metadata for a
     /// bulk-bound metadata accessor symbol. Returns
     /// (metadata, descriptor), cached per symbol. The
@@ -4465,6 +4854,55 @@ impl DirectBridge {
                 if let Some(orig) = name.strip_prefix("__stub_access_") {
                     let (metadata, _) = self.core.stub_metadata_for(orig);
                     gate.x[0] = metadata;
+                } else if name == "_$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF" {
+                    // String._bridgeToObjectiveC() -> NSString
+                    let bytes = self
+                        .core
+                        .decode_swift_string(gate.x[0], gate.x[1])
+                        .unwrap_or_default();
+                    gate.x[0] = self.core.make_guest_nsstring(&bytes);
+                } else if name
+                    == "_$sSS10FoundationE37_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ"
+                {
+                    // String._unconditionallyBridgeFromObjectiveC(
+                    // NSString?) -> String (bridged form).
+                    let source = gate.x[0];
+                    if source == 0 {
+                        gate.x[0] = 0;
+                        gate.x[1] = 0xE000_0000_0000_0000;
+                    } else {
+                        let mut count = 0u64;
+                        if let Some(found) =
+                            self.core.guest_imp("NSString", "UTF8String", false)
+                        {
+                            let imp = found.imp;
+                            let sel = self.core.intern_selector("UTF8String");
+                            let args = MsgSendArgs {
+                                ints: [0; 6],
+                                floats: [0; 8],
+                                stack: [0; 8],
+                            };
+                            if let Ok(ret) =
+                                self.core.call_guest_method(imp, source, sel, &args, 0)
+                            {
+                                if ret.x0 != 0 {
+                                    count = self
+                                        .core
+                                        .read_cstr(ret.x0)
+                                        .map(|s| s.len() as u64)
+                                        .unwrap_or(0);
+                                }
+                            }
+                        }
+                        gate.x[0] = source;
+                        gate.x[1] = count;
+                    }
+                } else if name == "_$sSD10FoundationE19_bridgeToObjectiveCSo12NSDictionaryCyF" {
+                    let x = gate.x;
+                    gate.x[0] = self.core.bridge_dictionary_to_objc(&x);
+                } else if name == "_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF" {
+                    let x = gate.x;
+                    gate.x[0] = self.core.bridge_array_to_objc(&x);
                 } else if name.ends_with("Ma") {
                     let (metadata, _) = self.core.stub_metadata_for(&name);
                     gate.x[0] = metadata;
