@@ -1299,11 +1299,11 @@ impl BridgeCore {
         self.write_u64(vwt + 0x48, 16);
         self.write_u64(vwt + 0x50, 7);
         self.write_u64(vwt + 0x58, 0);
-        // Struct descriptor: flags (kind Struct = 1), parent
-        // rel ptr (null), name rel ptr, access function rel
-        // ptr (null), field descriptor rel ptr (null),
-        // numFields, fieldOffsetVectorOffset.
-        self.write_u64(descriptor, 1);
+        // Struct descriptor: flags (ContextDescriptorKind
+        // Struct = 17), parent rel ptr (null), name rel ptr,
+        // access function rel ptr (null), field descriptor
+        // rel ptr (null), numFields, fieldOffsetVectorOffset.
+        self.write_u64(descriptor, 17);
         self.write_u64(descriptor + 4, 0);
         let name_rel = (name_addr as i64 - (descriptor as i64 + 8)) as i32;
         self.write_u64(descriptor + 8, name_rel as u32 as u64);
