@@ -8600,9 +8600,22 @@ fn call_libsys_fn_census(
                         ret(gate, set);
                     }
                     f::BRIDGE_ARRAY_FROM_OBJC | f::BRIDGE_ARRAY_FROM_OBJC_OPT => {
+                        // _bridgeCocoaArray takes the element
+                        // metadata and its _ObjectiveCBridgeable
+                        // witness table; dropping the witness
+                        // builds a buffer whose element copy
+                        // path dereferences a null witness.
                         let array = export("_$ss17_bridgeCocoaArrayySayxGyXllF")
                             .and_then(|addr| {
-                                core.call_guest_fn(addr, &[source, x[1]], &[]).ok()
+                                core.call_guest_fn(addr, &[source, x[1], x[2]], &[])
+                                    .ok()
+                            })
+                            .filter(|a| *a != 0)
+                            .or_else(|| {
+                                export("_$ss18_emptyArrayStorages07__EmptybC0Cvg")
+                                    .and_then(|addr| {
+                                        core.call_guest_fn(addr, &[], &[]).ok()
+                                    })
                             })
                             .unwrap_or(0);
                         ret(gate, array);
