@@ -2846,7 +2846,10 @@ impl BridgeCore {
                     let ro_flags = u32::from_le_bytes(
                         data_bytes[offset - 24..offset - 20].try_into().unwrap(),
                     );
-                    if ro_flags & 0x80 != 0 {
+                    // RO_IS_SWIFT without RO_META: the
+                    // metaclass ro shares the class name and
+                    // must not shadow the class ro.
+                    if ro_flags & 0x81 == 0x80 {
                         if let Ok(name) = self.read_cstr(value) {
                             if !name.is_empty() && name.len() < 256 {
                                 let ro_addr = data_addr + (offset as u64) - 24;
@@ -2923,6 +2926,13 @@ impl BridgeCore {
                 );
             }
             if let Some(ro) = ro_found {
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                    && class_name.contains("UIGraphicsView")
+                {
+                    eprintln!(
+                        "trace: ro patch write {class_name} super {super_name} size {super_size} ro {ro:#x}"
+                    );
+                }
                 self.write_u32(ro + 4, super_size as u32);
                 if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
                     eprintln!(
