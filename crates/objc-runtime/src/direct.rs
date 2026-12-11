@@ -3005,6 +3005,16 @@ impl BridgeCore {
     /// Swift metadata records are registered with the
     /// guest runtime (field-type resolution needs it).
     pub fn fix_all_swift_field_offsets(&mut self) {
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            if let Some(addr) = self.class_object("_TtC7SwiftUI15_UIGraphicsView") {
+                let header_size = self.read_u32(addr + 0x30).unwrap_or(0);
+                let data = self.read_u64(addr + 32).unwrap_or(0);
+                let ro_start = self.read_u32((data & !7) + 4).unwrap_or(0);
+                eprintln!(
+                    "trace: fix_all entry UIGraphicsView header_size {header_size} ro_start {ro_start}"
+                );
+            }
+        }
         let addrs: Vec<u64> = self
             .guest_classes
             .values()
@@ -4364,6 +4374,36 @@ impl BridgeCore {
             Err(_) => false,
         }
     }
+    /// Run the guest Swift runtime's singleton metadata
+    /// initialization for a class (its descriptor access
+    /// function), the step swift_allocObject performs
+    /// before allocating. Host-side allocation bypasses it,
+    /// leaving the field-offset globals at their compiled
+    /// values: for a Swift class over a resilient ObjC
+    /// superclass those assume the SDK superclass size, so
+    /// the first field lands on the refcount word.
+    fn ensure_swift_metadata_initialized(&mut self, class_addr: u64) {
+        let Ok(descriptor) = self.read_u64(class_addr + 0x40) else {
+            return;
+        };
+        if descriptor == 0 {
+            return;
+        }
+        let Ok(access_rel) = self.read_i32(descriptor + 12) else {
+            return;
+        };
+        if access_rel == 0 {
+            return;
+        }
+        let accessor = descriptor
+            .wrapping_add(12)
+            .wrapping_add(access_rel as u64);
+        if accessor == 0 {
+            return;
+        }
+        let _ = self.call_guest_fn(accessor, &[], &[]);
+    }
+
     pub fn alloc_guest_object_sized(
         &mut self,
         class: &str,
@@ -4375,6 +4415,7 @@ impl BridgeCore {
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
         self.fix_swift_field_offsets(class_addr);
+        self.ensure_swift_metadata_initialized(class_addr);
         let guest = self
             .guest_classes
             .get(class)
@@ -4400,6 +4441,7 @@ impl BridgeCore {
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
         self.fix_swift_field_offsets(class_addr);
+        self.ensure_swift_metadata_initialized(class_addr);
         let guest = self
             .guest_classes
             .get(class)
