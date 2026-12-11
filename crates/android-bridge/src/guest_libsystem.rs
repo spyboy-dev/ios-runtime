@@ -497,8 +497,12 @@ pub mod libsys_fn {
     pub const CHECK_METADATA_STATE: u32 = 1122;
     pub const TLV_GET_ADDR: u32 = 1123;
     pub const ALLOCATE_UNINITIALIZED_ARRAY: u32 = 1124;
+    pub const BRIDGE_STRING_TO_OBJC: u32 = 1125;
+    pub const BRIDGE_DICT_TO_OBJC: u32 = 1126;
+    pub const BRIDGE_ARRAY_TO_OBJC: u32 = 1127;
+    pub const BRIDGE_SET_TO_OBJC: u32 = 1128;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1124;
+    pub const LAST: u32 = 1128;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -938,6 +942,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_$sSS10FoundationE21_bridgeFromObjectiveCySSSgSo8NSStringCSgFZ" => {
             f::BRIDGE_STRING_FROM_OBJC_OPT
         }
+        "_$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF" => f::BRIDGE_STRING_TO_OBJC,
+        "_$sSD10FoundationE19_bridgeToObjectiveCSo12NSDictionaryCyF" => f::BRIDGE_DICT_TO_OBJC,
+        "_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF" => f::BRIDGE_ARRAY_TO_OBJC,
+        "_$sSh10FoundationE19_bridgeToObjectiveCSo5NSSetCyF" => f::BRIDGE_SET_TO_OBJC,
         "_os_log_type_enabled" => f::OS_LOG_TYPE_ENABLED,
         "_os_signpost_enabled" | "_os_signpost_id_generate" | "_os_signpost_id_make_with_pointer"
         | "__os_signpost_emit_with_name_impl" => f::OS_SIGNPOST,
@@ -2910,6 +2918,35 @@ fn cf_make_string(
     core.write_u64(addr + 16, bytes.len() as u64);
     put_bytes(core, addr + 24, bytes);
     Ok(addr)
+}
+
+/// Decode a Swift String value from its two guts words
+/// (small inline, native/shared storage, or NSString-backed).
+fn decode_swift_string(core: &BridgeCore, w0: u64, w1: u64) -> String {
+    match (w1 >> 60) & 0xf {
+        0xe => {
+            let count = ((w1 >> 56) & 0xf) as usize;
+            let mut bytes = Vec::with_capacity(count);
+            bytes.extend_from_slice(&w0.to_le_bytes());
+            bytes.extend_from_slice(&(w1 & 0x00ff_ffff_ffff_ffff).to_le_bytes()[..7]);
+            bytes.truncate(count);
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        0xa | 0xb => {
+            let count_flags = core.read_u64(w0 + 24).unwrap_or(0);
+            let count = (count_flags >> 1) as usize;
+            let start = if (w1 >> 60) & 0xf == 0xb {
+                core.read_u64(w0 + 32).unwrap_or(0) as usize
+            } else {
+                0
+            };
+            let bytes = core
+                .read_bytes(w0 + 32 + start as u64, count.min(1 << 20))
+                .unwrap_or_default();
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        _ => String::new(),
+    }
 }
 
 fn cf_string_bytes(cell: &HleCell, core: &BridgeCore, addr: u64) -> Option<Vec<u8>> {
@@ -8578,6 +8615,204 @@ fn call_libsys_fn_census(
             let addr = cf_make_string(cell, core, &text)?;
             ret(gate, addr);
         }
+        f::BRIDGE_DICT_TO_OBJC | f::BRIDGE_ARRAY_TO_OBJC | f::BRIDGE_SET_TO_OBJC => {
+            // Collection _bridgeToObjectiveC: returning nil
+            // corrupts downstream bridging. Hand back a real
+            // (currently empty) host collection; storage
+            // words are traced for the decode follow-up.
+            let storage = x[0];
+            let words: Vec<u64> = (0..24)
+                .map(|i| core.read_u64(storage + i * 8).unwrap_or(0))
+                .collect();
+            let pre: Vec<u64> = (0..4)
+                .map(|i| core.read_u64(storage - 32 + i * 8).unwrap_or(0))
+                .collect();
+            eprintln!("BRTOOBJC-COLL pre={pre:x?}");
+            let buf = |p: u64| -> Vec<u64> {
+                (0..8).map(|i| core.read_u64(p + i * 8).unwrap_or(0)).collect()
+            };
+            eprintln!(
+                "BRTOOBJC-COLL index={index} storage={storage:#x} words={words:x?} x1={:#x} ({:?}) x2={:#x} ({:?}) x3={:#x} x4={:#x} buf6={:x?} buf7={:x?}",
+                x[1],
+                core.metadata_type_name(x[1]),
+                x[2],
+                core.metadata_type_name(x[2]),
+                x[3],
+                x[4],
+                buf(words[6]),
+                buf(words[7])
+            );
+            let (class, selector) = match index {
+                f::BRIDGE_DICT_TO_OBJC => ("NSDictionary", "dictionary"),
+                f::BRIDGE_ARRAY_TO_OBJC => ("NSArray", "array"),
+                _ => ("NSSet", "set"),
+            };
+            let mut state = cell.borrow_mut();
+            let mut addr = match state.foundation.send_class_message(class, selector, &[]) {
+                Ok(foundation::FoundationValue::Object(id)) => {
+                    core.object_addr_for(class, id.0)
+                }
+                _ => 0,
+            };
+            // Dictionary decode: _DictionaryStorage header
+            // carries count at +0x10, occupancy bitmap at
+            // +0x20, keys buffer at +0x30, values at +0x38.
+            if index == f::BRIDGE_DICT_TO_OBJC && addr != 0 {
+                let count = core.read_u64(storage + 0x10).unwrap_or(0);
+                let bitmap = core.read_u64(storage + 0x20).unwrap_or(0);
+                let keys_ptr = core.read_u64(storage + 0x30).unwrap_or(0);
+                let values_ptr = core.read_u64(storage + 0x38).unwrap_or(0);
+                let stride_of = |core: &BridgeCore, meta: u64| -> u64 {
+                    let vwt = core.read_u64(meta.wrapping_sub(8)).unwrap_or(0);
+                    if vwt == 0 {
+                        8
+                    } else {
+                        core.read_u64(vwt + 0x48).unwrap_or(8).max(8)
+                    }
+                };
+                let key_stride = stride_of(core, x[1]);
+                let value_stride = stride_of(core, x[2]);
+                if let Ok(foundation::FoundationValue::Object(dict_id)) =
+                    state
+                        .foundation
+                        .send_class_message("NSMutableDictionary", "dictionary", &[])
+                {
+                    let mut placed = 0u64;
+                    for bucket in 0..64u64 {
+                        if bitmap & (1u64 << bucket) == 0 {
+                            continue;
+                        }
+                        if placed >= count {
+                            break;
+                        }
+                        let key_addr = keys_ptr + bucket * key_stride;
+                        let key_ptr = core.read_u64(key_addr).unwrap_or(0);
+                        if key_ptr == 0 {
+                            continue;
+                        }
+                        let key_text = cf_string_bytes(cell, core, key_ptr)
+                            .map(|b| String::from_utf8_lossy(&b).into_owned())
+                            .or_else(|| state.nsstring_value_of(core, key_ptr));
+                        let Some(key_text) = key_text else {
+                            continue;
+                        };
+                        let value_addr = values_ptr + bucket * value_stride;
+                        let value_id = {
+                            let meta = core.read_u64(value_addr + 24).unwrap_or(0);
+                            let payload = core.read_u64(value_addr).unwrap_or(0);
+                            let meta_name = core.metadata_type_name(meta);
+                            match meta_name.as_ref().map(|(m, n)| (m.as_str(), n.as_str())) {
+                                Some(("Swift", "String")) => {
+                                    let w1 = core.read_u64(value_addr + 8).unwrap_or(0);
+                                    let text = decode_swift_string(core, payload, w1);
+                                    Some(state.foundation.nsstring(&text))
+                                }
+                                _ => {
+                                    let is_class = meta != 0
+                                        && core.read_u64(meta + 0x40).unwrap_or(0) != 0
+                                        && core
+                                            .read_u32(
+                                                core.read_u64(meta + 32).unwrap_or(0)
+                                                    & !7,
+                                            )
+                                            .unwrap_or(0)
+                                            & 0x80
+                                            != 0;
+                                    if is_class && payload != 0 {
+                                        // The host dictionary retains
+                                        // its own model reference; the
+                                        // guest object needs a real
+                                        // retain or its CF/ObjC
+                                        // refcount reaches zero while
+                                        // the dictionary still points
+                                        // at it.
+                                        core.retain(payload);
+                                        state.foundation_id_or_external(core, payload)
+                                    } else {
+                                        match state.foundation.send_class_message(
+                                            "NSNumber",
+                                            "numberWithLongLong:",
+                                            &[foundation::FoundationValue::Int(
+                                                payload as i64,
+                                            )],
+                                        ) {
+                                            Ok(foundation::FoundationValue::Object(
+                                                id,
+                                            )) => Some(id),
+                                            _ => None,
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        let Some(value_id) = value_id else {
+                            continue;
+                        };
+                        let key_id = state.foundation.nsstring(&key_text);
+                        let _ = state.foundation.send_message(
+                            "NSMutableDictionary",
+                            "setObject:forKey:",
+                            dict_id,
+                            &[
+                                foundation::FoundationValue::Object(value_id),
+                                foundation::FoundationValue::Object(key_id),
+                            ],
+                        );
+                        placed += 1;
+                    }
+                    eprintln!("BRTOOBJC-DICT placed={placed}/{count}");
+                    addr = core.object_addr_for("NSMutableDictionary", dict_id.0);
+                }
+            }
+            ret(gate, addr);
+        }
+        f::BRIDGE_STRING_TO_OBJC => {
+            // String._bridgeToObjectiveC: decode the Swift
+            // String value in (x0, x1) and hand back a
+            // toll-free CFString.
+            let (w0, w1) = (x[0], x[1]);
+            let disc = (w1 >> 60) & 0xf;
+            let text = match disc {
+                0xe => {
+                    let count = ((w1 >> 56) & 0xf) as usize;
+                    let mut bytes = Vec::with_capacity(count);
+                    bytes.extend_from_slice(&w0.to_le_bytes());
+                    bytes.extend_from_slice(&(w1 & 0x00ff_ffff_ffff_ffff).to_le_bytes()[..7]);
+                    bytes.truncate(count);
+                    String::from_utf8_lossy(&bytes).into_owned()
+                }
+                0xa | 0xb => {
+                    // Native/shared storage: isa, refcount,
+                    // capacityAndFlags, countAndFlags, bytes.
+                    let count_flags = core.read_u64(w0 + 24).unwrap_or(0);
+                    let count = (count_flags >> 1) as usize;
+                    let start = if disc == 0xb {
+                        core.read_u64(w0 + 32).unwrap_or(0) as usize
+                    } else {
+                        0
+                    };
+                    let base = w0 + 32 + start as u64;
+                    let bytes = core.read_bytes(base, count.min(1 << 20)).unwrap_or_default();
+                    eprintln!(
+                        "BRTOOBJC disc={disc:#x} storage={w0:#x} count_flags={count_flags:#x} count={count} start={start} text={:?}",
+                        String::from_utf8_lossy(&bytes)
+                    );
+                    String::from_utf8_lossy(&bytes).into_owned()
+                }
+                0x8 => {
+                    let mut state = cell.borrow_mut();
+                    state
+                        .nsstring_value_of(core, w0)
+                        .unwrap_or_default()
+                }
+                _ => {
+                    eprintln!("BRTOOBJC unknown disc={disc:#x} w0={w0:#x} w1={w1:#x}");
+                    String::new()
+                }
+            };
+            let addr = cf_make_string(cell, core, &text)?;
+            ret(gate, addr);
+        }
         f::CFSTRING_CREATE_COPY => {
             if cf_string_bytes(cell, core, x[1]).is_some() {
                 let addr = cf_retain_instance(cell, core, x[1]).unwrap_or(0);
@@ -8921,11 +9156,48 @@ fn call_libsys_fn_census(
                         ret(gate, dict);
                     }
                     _ => {
-                        let (g0, g1) = export("_$ss18_bridgeCocoaStringys01_C4GutsVyXlF")
-                            .and_then(|addr| {
-                                core.call_guest_fn2(addr, &[source], &[]).ok()
-                            })
-                            .unwrap_or((0, 0));
+                        // __SwiftString sources carry the Swift
+                        // String storage inline at +8; the cocoa
+                        // constructor's copyWithZone: dispatch
+                        // cannot reach them (their class pair is
+                        // not name-registered), so decode the
+                        // storage directly like the stdlib fast
+                        // path.
+                        let swift_string_words = {
+                            let w0 = core.read_u64(source + 8).unwrap_or(0);
+                            let w1 = core.read_u64(source + 16).unwrap_or(0);
+                            let disc = (w1 >> 60) & 0xf;
+                            let class_name = core.object_class_name(source);
+                            let looks_swift_string = class_name
+                                .as_deref()
+                                .is_some_and(|n| n.contains("SwiftString"))
+                                || class_name.is_none();
+                            if looks_swift_string
+                                && matches!(disc, 0xe | 0xa | 0xb | 0x8)
+                            {
+                                Some((w0, w1))
+                            } else {
+                                None
+                            }
+                        };
+                        let (g0, g1) = match swift_string_words {
+                            Some((w0, w1)) => {
+                                if matches!((w1 >> 60) & 0xf, 0xa | 0xb) {
+                                    if let Some(retain) =
+                                        export("_swift_retain")
+                                    {
+                                        let _ = core
+                                            .call_guest_fn(retain, &[w0], &[]);
+                                    }
+                                }
+                                (w0, w1)
+                            }
+                            None => export("_$ss18_bridgeCocoaStringys01_C4GutsVyXlF")
+                                .and_then(|addr| {
+                                    core.call_guest_fn2(addr, &[source], &[]).ok()
+                                })
+                                .unwrap_or((0, 0)),
+                        };
                         ret(gate, g0);
                         gate.x[1] = g1;
                         if optional {

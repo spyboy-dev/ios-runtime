@@ -659,7 +659,7 @@ impl HleState {
     /// Foundation objects map to their handle; guest and UIKit
     /// objects become External stand-ins so Foundation code
     /// can hold and compare them. None only for nil.
-    fn foundation_id_or_external(
+    pub(crate) fn foundation_id_or_external(
         &mut self,
         core: &mut BridgeCore,
         addr: u64,
@@ -15590,6 +15590,16 @@ fn string_drawing_interception(
             // text does not need.
             let options = call.args.ints[0];
             let wraps = options & 1 != 0;
+            eprintln!(
+                "DRAWWITHRECT runs={} text={:?} rect=({},{},{},{}) ctx={}",
+                runs.len(),
+                runs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+                uikit::wave2::misc::graphics_current(&mut state.uikit).is_some()
+            );
             let lines = layout_draw_lines(
                 &runs,
                 &default_draw_font(),
