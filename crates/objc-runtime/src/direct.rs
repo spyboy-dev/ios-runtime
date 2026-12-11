@@ -3191,13 +3191,41 @@ impl BridgeCore {
         ) else {
             return true;
         };
-        if num_fields == 0 || num_fields > 512 || fovo == 0 {
+        if num_fields > 512 || (num_fields != 0 && fovo == 0) {
             return true;
         }
         let Ok(superclass) = self.read_u64(meta + 8) else {
             return true;
         };
         if superclass == 0 {
+            return true;
+        }
+        // A fieldless Swift class over a resilient superclass
+        // keeps its compiled placeholder header size: the
+        // runtime singleton init does not recompute it in
+        // this environment, and subclasses lay out from the
+        // header, so publish the actual superclass size as
+        // this class's instance size.
+        if num_fields == 0 {
+            if let Some((super_size, _)) = self.superclass_instance_layout(superclass) {
+                let current = self.read_u32(meta + 0x30).unwrap_or(0);
+                if u64::from(current) != super_size {
+                    self.write_u32(meta + 0x30, super_size as u32);
+                    if let Ok(data) = self.read_u64(meta + 32) {
+                        let ro = data & !7;
+                        self.write_u32(ro + 4, super_size as u32);
+                        self.write_u32(ro + 8, super_size as u32);
+                    }
+                    if let Some(name) = self.class_name(meta).map(|s| s.to_string()) {
+                        if let Some(guest) = self.guest_classes.get_mut(&name) {
+                            guest.instance_size = super_size;
+                        }
+                        if let Some(info) = self.classes.get_mut(&name) {
+                            info.instance_size = super_size;
+                        }
+                    }
+                }
+            }
             return true;
         }
         // Only ObjC superclasses need repair: their guest
