@@ -2771,6 +2771,31 @@ impl BridgeCore {
     /// the class. Runs at load, after guest class
     /// registration has sized the superclasses.
     pub fn patch_swift_ro_instance_starts(&mut self, image: &MachOImage, slide: u64) {
+        // Trailing component of a mangled class name
+        // (_TtC7SwiftUI15_UIGraphicsView -> _UIGraphicsView;
+        // private contexts carry a P<len> component).
+        let mangled_class_short_name = |name: &str| -> Option<String> {
+            let bytes = name.as_bytes();
+            let mut pos = if name.starts_with("_TtC") { 4 } else { return None };
+            let mut last: Option<String> = None;
+            while pos < bytes.len() {
+                if bytes[pos] == b'P' {
+                    pos += 1;
+                }
+                let mut len = 0usize;
+                let start_digits = pos;
+                while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+                    len = len * 10 + (bytes[pos] - b'0') as usize;
+                    pos += 1;
+                }
+                if pos == start_digits || len == 0 || pos + len > bytes.len() {
+                    return None;
+                }
+                last = Some(name[pos..pos + len].to_string());
+                pos += len;
+            }
+            last
+        };
         let mut types_range = None;
         let mut data_ranges: Vec<(u64, Vec<u8>)> = Vec::new();
         for segment in &image.segments {
@@ -2824,9 +2849,18 @@ impl BridgeCore {
                     if ro_flags & 0x80 != 0 {
                         if let Ok(name) = self.read_cstr(value) {
                             if !name.is_empty() && name.len() < 256 {
-                                ro_by_name
-                                    .entry(name)
-                                    .or_insert(data_addr + (offset as u64) - 24);
+                                let ro_addr = data_addr + (offset as u64) - 24;
+                                // The descriptor name is the plain
+                                // class name; the ro name is the
+                                // full mangled name
+                                // (_TtC7SwiftUI15_UIGraphicsView).
+                                // Index by the trailing mangled
+                                // component so the lookup below
+                                // finds it.
+                                if let Some(short) = mangled_class_short_name(&name) {
+                                    ro_by_name.entry(short).or_insert(ro_addr);
+                                }
+                                ro_by_name.entry(name).or_insert(ro_addr);
                             }
                         }
                     }
