@@ -4383,6 +4383,33 @@ impl BridgeCore {
     /// superclass those assume the SDK superclass size, so
     /// the first field lands on the refcount word.
     fn ensure_swift_metadata_initialized(&mut self, class_addr: u64) {
+        // Initialize Swift superclasses first: the runtime
+        // lays a subclass out from its superclass header
+        // without completing the superclass singleton init,
+        // so a superclass over a resilient ObjC class keeps
+        // its compiled placeholder size and the subclass
+        // fields land inside the superclass storage.
+        let mut chain: Vec<u64> = Vec::new();
+        let mut current = class_addr;
+        for _ in 0..32 {
+            let Ok(superclass) = self.read_u64(current + 8) else {
+                break;
+            };
+            if superclass == 0 {
+                break;
+            }
+            let Ok(super_data) = self.read_u64(superclass + 32) else {
+                break;
+            };
+            if self.read_u32(super_data & !7).unwrap_or(0) & 0x80 == 0 {
+                break;
+            }
+            chain.push(superclass);
+            current = superclass;
+        }
+        for superclass in chain.into_iter().rev() {
+            self.ensure_swift_metadata_initialized(superclass);
+        }
         let Ok(descriptor) = self.read_u64(class_addr + 0x40) else {
             return;
         };
@@ -4412,7 +4439,20 @@ impl BridgeCore {
         if accessor == 0 {
             return;
         }
-        let _ = self.call_guest_fn(accessor, &[], &[]);
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() && class_addr == 0x6a08f9e70 {
+            let ugro_start = self.read_u32(0x6a08fa270 + 4).unwrap_or(0);
+            let ug_header = self.read_u32(0x6a08fa2d0 + 0x30).unwrap_or(0);
+            eprintln!(
+                "trace: singleton init CGDrawingView pre ugro_start {ugro_start} ug_header {ug_header}"
+            );
+        }
+        let result = self.call_guest_fn(accessor, &[], &[]);
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            let header_size = self.read_u32(class_addr + 0x30).unwrap_or(0);
+            eprintln!(
+                "trace: singleton init class {class_addr:#x} accessor {accessor:#x} result {result:?} header_size {header_size}"
+            );
+        }
     }
 
     pub fn alloc_guest_object_sized(
