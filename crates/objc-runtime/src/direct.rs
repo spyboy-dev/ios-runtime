@@ -4654,6 +4654,35 @@ impl BridgeCore {
 
     /// Retain: bump the refcount. Nil, class objects, and CF
     /// constant strings are immortal and returned unchanged.
+    /// Whether a class chain reaches an ObjC class (and
+    /// therefore uses ObjC refcounting) rather than
+    /// SwiftObject (native Swift refcounting at +8).
+    pub fn has_objc_ancestry(&mut self, class_addr: u64) -> bool {
+        let mut current = class_addr;
+        for _ in 0..64 {
+            if current == 0 {
+                return false;
+            }
+            if self
+                .name_from_class_struct(current)
+                .is_ok_and(|name| name == "_TtCs12_SwiftObject")
+            {
+                return false;
+            }
+            let Ok(data) = self.read_u64(current + 32) else {
+                return true;
+            };
+            if self.read_u32(data & !7).unwrap_or(0) & 0x80 == 0 {
+                return true;
+            }
+            let Ok(superclass) = self.read_u64(current + 8) else {
+                return false;
+            };
+            current = superclass;
+        }
+        false
+    }
+
     pub fn retain(&mut self, addr: u64) -> u64 {
         if addr == 0 || self.is_immortal(addr) {
             return addr;

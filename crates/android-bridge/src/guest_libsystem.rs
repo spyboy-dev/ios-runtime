@@ -8819,7 +8819,14 @@ fn call_libsys_fn_census(
                                         .and_then(|n| core.guest_class_addr(&n))
                                         .unwrap_or(0);
                                     if meta != 0 {
-                                        if let Some(retain) =
+                                        // ObjC-ancestry objects carry
+                                        // no Swift refcount word at
+                                        // +8 (their first ivar lives
+                                        // there); retain them through
+                                        // the ObjC side table.
+                                        if core.has_objc_ancestry(meta) {
+                                            core.retain(obj);
+                                        } else if let Some(retain) =
                                             dl_export(cell, "_swift_retain")
                                         {
                                             let _ = core.call_guest_fn(
