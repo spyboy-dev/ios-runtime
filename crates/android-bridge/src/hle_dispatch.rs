@@ -15285,6 +15285,7 @@ fn string_drawing_interception(
             | "size"
             | "boundingRectWithSize:options:context:"
             | "drawWithRect:options:attributes:context:"
+            | "drawWithRect:options:context:"
     );
     if !drawing {
         return None;
@@ -15578,6 +15579,31 @@ fn string_drawing_interception(
                 rect.origin,
                 Some(rect.size.width),
                 alignment,
+                Some(rect.origin.y + rect.size.height),
+            );
+            MsgSendResult::Void
+        }
+        "drawWithRect:options:context:" => {
+            // NSAttributedString drawing: style comes from
+            // the runs themselves; the NSStringDrawingContext
+            // carries scale/line-height hints the fixture
+            // text does not need.
+            let options = call.args.ints[0];
+            let wraps = options & 1 != 0;
+            let lines = layout_draw_lines(
+                &runs,
+                &default_draw_font(),
+                coregraphics::CGColor::black(),
+                Some(rect.size.width),
+                !wraps,
+                0.0,
+            );
+            draw_lines_into(
+                state,
+                &lines,
+                rect.origin,
+                Some(rect.size.width),
+                0,
                 Some(rect.origin.y + rect.size.height),
             );
             MsgSendResult::Void
