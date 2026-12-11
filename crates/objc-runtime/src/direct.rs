@@ -4389,6 +4389,17 @@ impl BridgeCore {
         if descriptor == 0 {
             return;
         }
+        // Generic classes take generic arguments at their
+        // access function; calling with none builds metadata
+        // with null arguments and faults in the runtime's
+        // completeness check. Their specializations are
+        // initialized by guest code with real arguments.
+        let Ok(flags) = self.read_u32(descriptor) else {
+            return;
+        };
+        if flags & 0x80 != 0 {
+            return;
+        }
         let Ok(access_rel) = self.read_i32(descriptor + 12) else {
             return;
         };
