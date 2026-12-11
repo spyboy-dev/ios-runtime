@@ -2462,6 +2462,17 @@ impl BridgeCore {
     ) -> Result<u64, BridgeError> {
         let data = self.read_u64(class_addr + 32)?;
         let ro = data & !7;
+        // SwiftObject is realized by the Swift runtime
+        // itself; its ro lacks RO_IS_SWIFT, so the ObjC
+        // path below would rewrite its isa/refCounts ivar
+        // offset variables and publish a wrong instance
+        // size. Its layout is fixed: isa plus refcount.
+        if self
+            .name_from_class_struct(class_addr)
+            .is_ok_and(|name| name == "_TtCs12_SwiftObject")
+        {
+            return Ok(16);
+        }
         // Root classes have no superclass: their emitted
         // ivar offsets are already absolute, so the shift
         // base is the compiled instanceStart, not 8.
@@ -2666,6 +2677,16 @@ impl BridgeCore {
     /// our guest structs do not have).
     fn superclass_instance_layout(&self, superclass: u64) -> Option<(u64, u64)> {
         let data = self.read_u64(superclass + 32).ok()?;
+        // SwiftObject's ro carries only RO_ROOT (no
+        // RO_IS_SWIFT) and its registry size is polluted by
+        // the ObjC ivar path; its layout is fixed by the
+        // runtime: isa plus the refcount word.
+        if self
+            .name_from_class_struct(superclass)
+            .is_ok_and(|name| name == "_TtCs12_SwiftObject")
+        {
+            return Some((16, 7));
+        }
         // Swift superclasses (RO_IS_SWIFT in the ro flags)
         // carry a real metadata header; their
         // runtime-computed header size is the layout truth
