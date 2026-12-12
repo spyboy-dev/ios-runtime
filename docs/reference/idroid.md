@@ -1618,21 +1618,22 @@ Our state at audit (22ce741): no ADPF, no affinity or nice
 placement for display/render threads. Adoption:
 verify/adpf-hints.
 
-### logicOp and dualSrcBlend leave the GPU floor
+### Mali logicOp and dualSrcBlend are optional floor features
 
 iDroid 965e64a (#770, GPL-3.0, oracle only): Mali-G720 and
-Immortalis-G925 report neither logicOp nor dualSrcBlend, the
-floor refused the device, and iOS fell back to CPU rendering.
-Both features moved REQUIRED to OPTIONAL, still enabled where
-reported. Without logicOp, Copy and NoOp still translate and
-other logic ops are refused per pipeline; without
-dualSrcBlend, Source1 blend factors are refused per pipeline.
-Device proof on Dimensity 9400: 106-116 fps, 0 dropped, no
-logicOp/dualSrcBlend refusal hit.
+Immortalis-G925 report neither `logicOp` nor `dualSrcBlend`.
+Treating both as required refused the device and dropped iOS
+rendering to the CPU. The fix moves both to optional: still
+enabled where reported; without `logicOp`, Copy and NoOp logic
+operations still translate and other logic operations refuse
+per pipeline; without `dualSrcBlend`, Source1 blend factors
+refuse per pipeline. Their Dimensity 9400 proof ran
+106-116 fps after the change.
 
-Rules: a feature only the rare pipeline needs never gates the
-whole device; absence refuses the pipelines that use it,
-typed, and everything else renders on the GPU.
+Rules: absence of either feature never gates the device; the
+refusal is per pipeline and typed, naming the missing feature;
+enablement at device creation follows the reported feature
+exactly.
 
 Our state at audit: validate_blend13 knows the dual-source
 refusal, but nothing classifies device features into floor
@@ -1664,3 +1665,10 @@ Our state: the verify/adpf-hints session is single-tid, so
 the cap does not bite yet. Folded into that slice's
 expectations for when GPU service/submit/complete threads
 join the session. No separate slice.
+Our state at audit (5fc66c2): `validate_blend13` knew the
+dual-source refusal, but `DriverFeatures` carried neither
+feature, so nothing classified them in the floor model and
+device creation enabled neither. Adoption:
+verify/mali-feature-floor, as optional entries in the existing
+floor model (floor table, small tier, device-import split
+unchanged).

@@ -27,11 +27,23 @@
 //!   needs an absent optional feature is refused per
 //!   pipeline with a typed error naming the feature (see
 //!   [`PipelineRequirements`]). `VK_EXT_robustness2`
-//!   `nullDescriptor` stays required.
+//!   `nullDescriptor` stays required. `logicOp` and
+//!   `dualSrcBlend` are optional the same way: Mali-G720
+//!   and Immortalis-G925 report neither, and treating them
+//!   as required refused the device and dropped iOS
+//!   rendering to the CPU. Without `logicOp`, Copy and
+//!   NoOp color logic still translate (neither needs the
+//!   feature) and every other logic operation refuses per
+//!   pipeline; without `dualSrcBlend`, Source1 blend
+//!   factors refuse per pipeline. Both features are
+//!   enabled at creation exactly where the device reports
+//!   them. (iDroid 965e64a, #770, GPL-3.0 oracle only;
+//!   see `docs/reference/idroid.md`, round 49.)
 //! - Required-feature misses split by what gates what. The
 //!   full tier requires every required feature. The core
-//!   floor (`shaderInt64`, `largePoints`, workgroup limit
-//!   at or above [`KERNEL_WORKGROUP_SIZE`]) gates the GPU
+//!   floor (`shaderInt64`, `largePoints`, `nullDescriptor`,
+//!   workgroup limit at or above [`KERNEL_WORKGROUP_SIZE`])
+//!   gates the GPU
 //!   path itself; the layer and viewport-index outputs
 //!   gate only the draws that use them, so a device
 //!   missing just those (the Mali-G78 / Pixel 6 shape)
@@ -169,6 +181,16 @@ pub struct DriverFeatures {
     /// `VkPhysicalDeviceFeatures`
     /// `vertexPipelineStoresAndAtomics`. Optional.
     pub vertex_pipeline_stores_and_atomics: bool,
+    /// `VkPhysicalDeviceFeatures.logicOp`: color logic
+    /// operations beyond Copy/NoOp. Optional: Mali-G720
+    /// and Immortalis-G925 report it absent and still
+    /// render; only pipelines whose logic operation needs
+    /// it refuse (see [`ColorLogicOp`]).
+    pub logic_op: bool,
+    /// `VkPhysicalDeviceFeatures.dualSrcBlend`: Source1
+    /// blend factors. Optional, same Mali shape; only
+    /// pipelines using a Source1 factor refuse.
+    pub dual_src_blend: bool,
     /// `VK_EXT_rasterization_order_attachment_access`
     /// color attachment access. Not a floor feature either
     /// way; it drives the in-place attachment-read barrier
@@ -216,6 +238,8 @@ impl DriverFeatures {
             shader_tessellation_and_geometry_point_size: true,
             multi_viewport: true,
             vertex_pipeline_stores_and_atomics: true,
+            logic_op: true,
+            dual_src_blend: true,
             rasterization_order_color_attachment_access: false,
             max_compute_workgroup_invocations: MIN_WORKGROUP_INVOCATIONS,
             calibrated_timestamps: false,
@@ -291,6 +315,8 @@ pub enum OptionalFeature {
     ShaderTessellationAndGeometryPointSize,
     MultiViewport,
     VertexPipelineStoresAndAtomics,
+    LogicOp,
+    DualSrcBlend,
 }
 
 impl OptionalFeature {
@@ -305,6 +331,8 @@ impl OptionalFeature {
             }
             Self::MultiViewport => "multiViewport",
             Self::VertexPipelineStoresAndAtomics => "vertexPipelineStoresAndAtomics",
+            Self::LogicOp => "logicOp",
+            Self::DualSrcBlend => "dualSrcBlend",
         }
     }
 
@@ -317,6 +345,8 @@ impl OptionalFeature {
             }
             Self::MultiViewport => features.multi_viewport,
             Self::VertexPipelineStoresAndAtomics => features.vertex_pipeline_stores_and_atomics,
+            Self::LogicOp => features.logic_op,
+            Self::DualSrcBlend => features.dual_src_blend,
         }
     }
 }
@@ -382,12 +412,14 @@ impl CreationExtension {
 }
 
 /// The optional floor features, in report order.
-pub const OPTIONAL_FEATURES: [OptionalFeature; 5] = [
+pub const OPTIONAL_FEATURES: [OptionalFeature; 7] = [
     OptionalFeature::RobustImageAccess2,
     OptionalFeature::ShaderClipDistance,
     OptionalFeature::ShaderTessellationAndGeometryPointSize,
     OptionalFeature::MultiViewport,
     OptionalFeature::VertexPipelineStoresAndAtomics,
+    OptionalFeature::LogicOp,
+    OptionalFeature::DualSrcBlend,
 ];
 
 /// Every extension device creation may enable, in enable
@@ -650,8 +682,9 @@ pub struct FloorEvaluation {
 /// Which floor tier a driver clears.
 ///
 /// The floor splits in two. The core floor
-/// (`shaderInt64`, `largePoints`, workgroup limit at or
-/// above the kernel size) gates the GPU path itself: a
+/// (`shaderInt64`, `largePoints`, `nullDescriptor`,
+/// workgroup limit at or above the kernel size) gates
+/// the GPU path itself: a
 /// driver under it renders on the CPU. The layer and
 /// viewport-index outputs gate only the draws that use
 /// them: a driver missing just those renders everything
@@ -667,10 +700,10 @@ pub enum FloorTier {
     /// proceeds, draws needing a missing output refuse
     /// typed.
     Small,
-    /// Core floor missed (`shaderInt64` or `largePoints`
-    /// absent, or the workgroup limit under the kernel
-    /// size): no GPU rendering, the CPU rasterizer takes
-    /// over.
+    /// Core floor missed (`shaderInt64`, `largePoints`, or
+    /// `nullDescriptor` absent, or the workgroup limit
+    /// under the kernel size): no GPU rendering, the CPU
+    /// rasterizer takes over.
     BelowFloor,
 }
 
@@ -753,8 +786,9 @@ impl FloorEvaluation {
 /// timestamps and rasterization-order access never affect
 /// the outcome. Missing only the layer/viewport outputs
 /// lands on the small tier (per-draw refusals); missing a
-/// core feature (`shaderInt64`, `largePoints`) or a
-/// workgroup limit under the kernel size is below floor.
+/// core feature (`shaderInt64`, `largePoints`,
+/// `nullDescriptor`) or a workgroup limit under the
+/// kernel size is below floor.
 pub fn evaluate_floor(features: &DriverFeatures) -> FloorEvaluation {
     let missing_required: Vec<FloorFeature> = FLOOR_FEATURES
         .iter()
@@ -767,7 +801,12 @@ pub fn evaluate_floor(features: &DriverFeatures) -> FloorEvaluation {
         .filter(|f| !f.present(features))
         .collect();
     let workgroups_ok = features.max_compute_workgroup_invocations >= KERNEL_WORKGROUP_SIZE;
-    let core_ok = workgroups_ok && features.shader_int64 && features.large_points;
+    // nullDescriptor is core: the translation binds null
+    // descriptors for unbound resources on every draw, so
+    // its absence cannot degrade per draw the way the
+    // layer/viewport outputs do.
+    let core_ok =
+        workgroups_ok && features.shader_int64 && features.large_points && features.null_descriptor;
     let tier = if missing_required.is_empty() && workgroups_ok {
         FloorTier::Full
     } else if core_ok {
@@ -795,6 +834,12 @@ pub struct PipelineRequirements {
     pub shader_tessellation_and_geometry_point_size: bool,
     pub multi_viewport: bool,
     pub vertex_pipeline_stores_and_atomics: bool,
+    /// The color-blend state sets a logic operation other
+    /// than Copy/NoOp (see [`ColorLogicOp`]).
+    pub logic_op: bool,
+    /// A blend factor is a Source1 factor (guest
+    /// `MTLBlendFactor` codes 15-18).
+    pub dual_src_blend: bool,
 }
 
 impl PipelineRequirements {
@@ -814,6 +859,8 @@ impl PipelineRequirements {
                 OptionalFeature::VertexPipelineStoresAndAtomics => {
                     self.vertex_pipeline_stores_and_atomics
                 }
+                OptionalFeature::LogicOp => self.logic_op,
+                OptionalFeature::DualSrcBlend => self.dual_src_blend,
             })
             .collect()
     }
@@ -869,6 +916,159 @@ impl PipelineRequirements {
             requirements.vertex_pipeline_stores_and_atomics = true;
         }
         requirements
+    }
+}
+
+/// One color logic operation, numbered as `VkLogicOp`.
+/// Copy writes the source unchanged and NoOp keeps the
+/// destination, so both translate without the `logicOp`
+/// feature (Copy is plain replace, NoOp a zero write
+/// mask); every other operation reads both operands and
+/// needs the feature enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorLogicOp {
+    Clear,
+    And,
+    AndReverse,
+    Copy,
+    AndInverted,
+    NoOp,
+    Xor,
+    Or,
+    Nor,
+    Equivalent,
+    Invert,
+    OrReverse,
+    CopyInverted,
+    OrInverted,
+    Nand,
+    Set,
+}
+
+impl ColorLogicOp {
+    /// The `VkLogicOp` value.
+    pub fn vk_value(self) -> u32 {
+        self as u32
+    }
+
+    /// Decode a `VkLogicOp` value; values past `Set` are
+    /// not logic operations.
+    pub fn from_vk_value(value: u32) -> Option<Self> {
+        Some(match value {
+            0 => Self::Clear,
+            1 => Self::And,
+            2 => Self::AndReverse,
+            3 => Self::Copy,
+            4 => Self::AndInverted,
+            5 => Self::NoOp,
+            6 => Self::Xor,
+            7 => Self::Or,
+            8 => Self::Nor,
+            9 => Self::Equivalent,
+            10 => Self::Invert,
+            11 => Self::OrReverse,
+            12 => Self::CopyInverted,
+            13 => Self::OrInverted,
+            14 => Self::Nand,
+            15 => Self::Set,
+            _ => return None,
+        })
+    }
+
+    /// The operation name, as logs spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::And => "and",
+            Self::AndReverse => "andReverse",
+            Self::Copy => "copy",
+            Self::AndInverted => "andInverted",
+            Self::NoOp => "noOp",
+            Self::Xor => "xor",
+            Self::Or => "or",
+            Self::Nor => "nor",
+            Self::Equivalent => "equivalent",
+            Self::Invert => "invert",
+            Self::OrReverse => "orReverse",
+            Self::CopyInverted => "copyInverted",
+            Self::OrInverted => "orInverted",
+            Self::Nand => "nand",
+            Self::Set => "set",
+        }
+    }
+
+    /// True when translating this operation needs the
+    /// `logicOp` device feature: everything but Copy and
+    /// NoOp.
+    pub fn needs_logic_op_feature(self) -> bool {
+        !matches!(self, Self::Copy | Self::NoOp)
+    }
+}
+
+/// True when a guest `MTLBlendFactor` code is a Source1
+/// factor (`Source1Color`, `OneMinusSource1Color`,
+/// `Source1Alpha`, `OneMinusSource1Alpha`, codes 15-18),
+/// which needs the `dualSrcBlend` device feature.
+pub fn blend_factor_needs_dual_src_blend(code: u32) -> bool {
+    (15..=18).contains(&code)
+}
+
+impl PipelineRequirements {
+    /// Fold a color-blend state's logic operation into the
+    /// requirements: Copy and NoOp add nothing, every
+    /// other operation needs `logicOp`.
+    pub fn with_logic_op(mut self, op: ColorLogicOp) -> Self {
+        if op.needs_logic_op_feature() {
+            self.logic_op = true;
+        }
+        self
+    }
+
+    /// Fold guest `MTLBlendFactor` codes into the
+    /// requirements: any Source1 factor needs
+    /// `dualSrcBlend`.
+    pub fn with_blend_factor_codes(mut self, codes: &[u32]) -> Self {
+        if codes.iter().copied().any(blend_factor_needs_dual_src_blend) {
+            self.dual_src_blend = true;
+        }
+        self
+    }
+}
+
+/// The `VkPhysicalDeviceFeatures` fields device creation
+/// enables for a device reporting `features`: exactly the
+/// floor features the device reports, required and
+/// optional alike. Requesting an absent feature fails
+/// device creation, and shaders may only use what is
+/// enabled, so an absent optional feature (`logicOp` and
+/// `dualSrcBlend` on Mali-G720/Immortalis-G925) stays
+/// disabled and refuses only the pipelines that need it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CoreFeaturesToEnable {
+    pub shader_int64: bool,
+    pub large_points: bool,
+    pub shader_clip_distance: bool,
+    pub shader_tessellation_and_geometry_point_size: bool,
+    pub multi_viewport: bool,
+    pub vertex_pipeline_stores_and_atomics: bool,
+    pub logic_op: bool,
+    pub dual_src_blend: bool,
+}
+
+/// Derive the core feature enablement from the queried
+/// device features. Pure, so the enable-where-reported
+/// rule is testable without a device.
+pub fn core_features_to_enable(features: &DriverFeatures) -> CoreFeaturesToEnable {
+    CoreFeaturesToEnable {
+        shader_int64: features.shader_int64,
+        large_points: features.large_points,
+        shader_clip_distance: features.shader_clip_distance,
+        shader_tessellation_and_geometry_point_size: features
+            .shader_tessellation_and_geometry_point_size,
+        multi_viewport: features.multi_viewport,
+        vertex_pipeline_stores_and_atomics: features.vertex_pipeline_stores_and_atomics,
+        logic_op: features.logic_op,
+        dual_src_blend: features.dual_src_blend,
     }
 }
 
@@ -1820,7 +2020,7 @@ mod tests {
         assert!(evaluation.meets_floor());
         assert!(evaluation.missing_required.is_empty());
         assert_eq!(evaluation.missing_names(), "");
-        assert_eq!(evaluation.missing_optional, OPTIONAL_FEATURES.to_vec());
+        assert_eq!(evaluation.missing_optional, OPTIONAL_FEATURES[..5].to_vec());
         assert_eq!(
             evaluation.optional_missing_names(),
             "robustImageAccess2,shaderClipDistance,\
@@ -1865,6 +2065,20 @@ mod tests {
                 OptionalFeature::VertexPipelineStoresAndAtomics,
                 DriverFeatures {
                     vertex_pipeline_stores_and_atomics: false,
+                    ..full
+                },
+            ),
+            (
+                OptionalFeature::LogicOp,
+                DriverFeatures {
+                    logic_op: false,
+                    ..full
+                },
+            ),
+            (
+                OptionalFeature::DualSrcBlend,
+                DriverFeatures {
+                    dual_src_blend: false,
                     ..full
                 },
             ),
@@ -2209,10 +2423,7 @@ mod tests {
         let short_table = &FLOOR_TABLE[..FLOOR_TABLE.len() - 1];
         let check = check_floor_table(&CREATION_EXTENSIONS, short_table);
         assert!(!check.is_complete());
-        assert_eq!(
-            check.unplaced,
-            vec![CreationExtension::BufferDeviceAddressExt]
-        );
+        assert_eq!(check.unplaced, CREATION_EXTENSIONS[3..].to_vec());
         assert!(check.uncreated.is_empty());
 
         // The mirror drift: a placed extension creation no
@@ -2220,10 +2431,7 @@ mod tests {
         let short_creation = &CREATION_EXTENSIONS[..CREATION_EXTENSIONS.len() - 1];
         let check = check_floor_table(short_creation, &FLOOR_TABLE);
         assert!(!check.is_complete());
-        assert_eq!(
-            check.uncreated,
-            vec![CreationExtension::BufferDeviceAddressExt]
-        );
+        assert_eq!(check.uncreated, CREATION_EXTENSIONS[3..].to_vec());
         assert!(check.unplaced.is_empty());
 
         // Duplicates on either side are drift too.
@@ -2319,15 +2527,12 @@ mod tests {
         // Unplaced: a creation extension with no table row.
         let short_table = &FLOOR_TABLE[..FLOOR_TABLE.len() - 1];
         let drift = check_floor_table_sets(&CREATION_EXTENSIONS, short_table);
-        assert_eq!(drift.unplaced, vec![CreationExtension::BufferDeviceAddressExt]);
+        assert_eq!(drift.unplaced, CREATION_EXTENSIONS[3..].to_vec());
         assert!(drift.uncreated.is_empty() && drift.duplicates.is_empty());
 
         // Uncreated: a table row creation cannot enable.
-        let drift = check_floor_table_sets(
-            &CREATION_EXTENSIONS[..CREATION_EXTENSIONS.len() - 1],
-            &FLOOR_TABLE,
-        );
-        assert_eq!(drift.uncreated, vec![CreationExtension::BufferDeviceAddressExt]);
+        let drift = check_floor_table_sets(&CREATION_EXTENSIONS[..3], &FLOOR_TABLE);
+        assert_eq!(drift.uncreated, CREATION_EXTENSIONS[3..].to_vec());
 
         // Duplicates on either side.
         let mut dup_table = FLOOR_TABLE.to_vec();
