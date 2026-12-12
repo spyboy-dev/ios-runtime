@@ -1124,6 +1124,17 @@ fn dispatch_call(
             !call.is_class_method && core.lookup_object(call.object_addr).is_some()
         );
     }
+    if call.class.contains("AttributedString") {
+        eprintln!(
+            "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x}",
+            call.class,
+            call.selector,
+            call.object_addr,
+            call.is_class_method,
+            call.args.ints.first().copied().unwrap_or(0),
+            call.args.ints.get(1).copied().unwrap_or(0)
+        );
+    }
     // alloc and new allocate the receiver class; they are not
     // chain-dispatched. A guest alloc/new IMP still wins.
     if call.is_class_method && (call.selector == "alloc" || call.selector == "new") {
@@ -4242,6 +4253,25 @@ fn convert_arg(
             let addr = cursor.next_int(call);
             if enc == "@?" {
                 return FoundationValue::GuestAddr(addr);
+            }
+            // Guest string objects (__SwiftString and
+            // friends) materialize into host strings; an
+            // external wrapper would fail every host
+            // string read with a type mismatch.
+            let guest_class = match core.resolve_receiver(addr) {
+                Ok(objc_runtime::direct::ResolvedReceiver::GuestObject {
+                    class, ..
+                }) => Some(class),
+                _ => None,
+            };
+            if let Some(class) = guest_class {
+                if (class.contains("String") && !class.contains("AttributedString"))
+                    || class.contains("SwiftString")
+                {
+                    if let Some(text) = state.nsstring_value_of(core, addr) {
+                        return FoundationValue::Object(state.foundation.nsstring(&text));
+                    }
+                }
             }
             match state.foundation_id_or_external(core, addr) {
                 Some(id) => FoundationValue::Object(id),
