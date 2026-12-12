@@ -126,6 +126,11 @@ pub enum SocketError {
     InvalidDomain(i32),
     InvalidType(i32),
     AlreadyBound(u32),
+    AddressInUse(SocketAddress),
+    AddressFamilyMismatch {
+        socket_domain: i32,
+        address_family: i32,
+    },
     NotBound(u32),
     NotListening(u32),
     NoPeer(String),
@@ -141,6 +146,14 @@ impl fmt::Display for SocketError {
             Self::InvalidDomain(d) => write!(f, "invalid socket domain {d}"),
             Self::InvalidType(t) => write!(f, "invalid socket type {t}"),
             Self::AlreadyBound(fd) => write!(f, "socket {fd} is already bound"),
+            Self::AddressInUse(addr) => write!(f, "address {addr} is already in use"),
+            Self::AddressFamilyMismatch {
+                socket_domain,
+                address_family,
+            } => write!(
+                f,
+                "address family {address_family} does not match socket domain {socket_domain}"
+            ),
             Self::NotBound(fd) => write!(f, "socket {fd} is not bound"),
             Self::NotListening(fd) => write!(f, "socket {fd} is not listening"),
             Self::NoPeer(addr) => write!(f, "no listener at {addr}"),
@@ -171,13 +184,243 @@ impl SocketKind {
     }
 }
 
+/// Darwin socket domains the table accepts: AF_UNIX, AF_INET,
+/// and AF_INET6 (30 on Darwin, not the Linux value).
+pub const AF_UNIX: i32 = 1;
+pub const AF_INET: i32 = 2;
+pub const AF_INET6: i32 = 30;
+
+/// A typed socket address identity: family, address bytes,
+/// port, and (for IPv6) scope id, preserved exactly through
+/// bind, connect, and accept. Native 127.0.0.1, ::1,
+/// ::ffff:127.0.0.1, and a scoped ::1 are four distinct
+/// identities; none is normalized into another, so each can
+/// hold its own listener on the same port at the same time.
+/// The `Unix` variant carries a path, and is also where the
+/// legacy string API parks addresses it cannot parse as IP, so
+/// opaque names keep matching by exact string as before.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SocketAddress {
+    Unix(String),
+    Inet {
+        addr: [u8; 4],
+        port: u16,
+    },
+    Inet6 {
+        addr: [u8; 16],
+        port: u16,
+        scope_id: u32,
+    },
+}
+
+impl SocketAddress {
+    pub fn ipv4(addr: [u8; 4], port: u16) -> Self {
+        Self::Inet { addr, port }
+    }
+
+    pub fn ipv6(addr: [u8; 16], port: u16, scope_id: u32) -> Self {
+        Self::Inet6 {
+            addr,
+            port,
+            scope_id,
+        }
+    }
+
+    /// Native IPv4 loopback, 127.0.0.1.
+    pub fn loopback_v4(port: u16) -> Self {
+        Self::ipv4([127, 0, 0, 1], port)
+    }
+
+    /// Native IPv6 loopback, ::1, unscoped.
+    pub fn loopback_v6(port: u16) -> Self {
+        let mut addr = [0u8; 16];
+        addr[15] = 1;
+        Self::ipv6(addr, port, 0)
+    }
+
+    /// IPv6 loopback with a scope id, ::1%scope_id. Distinct
+    /// from the unscoped ::1 and from any other scope.
+    pub fn scoped_loopback_v6(port: u16, scope_id: u32) -> Self {
+        let mut addr = [0u8; 16];
+        addr[15] = 1;
+        Self::ipv6(addr, port, scope_id)
+    }
+
+    /// IPv4-mapped IPv6 loopback, ::ffff:127.0.0.1. Distinct
+    /// from native 127.0.0.1 and from ::1.
+    pub fn mapped_loopback_v4(port: u16) -> Self {
+        let mut addr = [0u8; 16];
+        addr[10] = 0xff;
+        addr[11] = 0xff;
+        addr[12..].copy_from_slice(&[127, 0, 0, 1]);
+        Self::ipv6(addr, port, 0)
+    }
+
+    pub fn family(&self) -> i32 {
+        match self {
+            Self::Unix(_) => AF_UNIX,
+            Self::Inet { .. } => AF_INET,
+            Self::Inet6 { .. } => AF_INET6,
+        }
+    }
+
+    pub fn port(&self) -> u16 {
+        match self {
+            Self::Unix(_) => 0,
+            Self::Inet { port, .. } | Self::Inet6 { port, .. } => *port,
+        }
+    }
+
+    /// The sin6_scope_id; 0 for non-IPv6 and unscoped IPv6.
+    pub fn scope_id(&self) -> u32 {
+        match self {
+            Self::Inet6 { scope_id, .. } => *scope_id,
+            _ => 0,
+        }
+    }
+
+    /// Raw address bytes: 4 for IPv4, 16 for IPv6, the path
+    /// bytes for Unix.
+    pub fn addr_bytes(&self) -> &[u8] {
+        match self {
+            Self::Unix(path) => path.as_bytes(),
+            Self::Inet { addr, .. } => addr,
+            Self::Inet6 { addr, .. } => addr,
+        }
+    }
+
+    /// Parse the legacy string form: "127.0.0.1:8080",
+    /// "[::1]:8080", "[::ffff:127.0.0.1]:8080",
+    /// "[::1%7]:8080" (scoped), a bare IP with port 0, or
+    /// anything else as an opaque Unix-style name. Parsing
+    /// never folds one identity into another: the mapped and
+    /// scoped forms keep their bytes and scope.
+    pub fn parse(text: &str) -> Self {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+        use std::str::FromStr;
+        if let Some(rest) = text.strip_prefix('[') {
+            if let Some((host, tail)) = rest.split_once(']') {
+                if let Some(port) = tail.strip_prefix(':').and_then(|p| p.parse::<u16>().ok()) {
+                    let (host, scope_id) = split_scope(host);
+                    if let Ok(addr) = Ipv6Addr::from_str(host) {
+                        return Self::ipv6(addr.octets(), port, scope_id);
+                    }
+                }
+            }
+            return Self::Unix(text.to_string());
+        }
+        if let Some((host, port)) = text.rsplit_once(':') {
+            if let (Ok(addr), Ok(port)) = (Ipv4Addr::from_str(host), port.parse::<u16>()) {
+                return Self::ipv4(addr.octets(), port);
+            }
+        }
+        if let Ok(addr) = Ipv4Addr::from_str(text) {
+            return Self::ipv4(addr.octets(), 0);
+        }
+        let (host, scope_id) = split_scope(text);
+        if let Ok(addr) = Ipv6Addr::from_str(host) {
+            return Self::ipv6(addr.octets(), 0, scope_id);
+        }
+        Self::Unix(text.to_string())
+    }
+
+    /// Flat encoding for snapshot persistence: family, port,
+    /// and scope as little-endian integers, then the address
+    /// bytes (path bytes for Unix). `decode` is its inverse
+    /// and rejects truncated or family-inconsistent input.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(10 + self.addr_bytes().len());
+        out.extend_from_slice(&self.family().to_le_bytes());
+        out.extend_from_slice(&self.port().to_le_bytes());
+        out.extend_from_slice(&self.scope_id().to_le_bytes());
+        out.extend_from_slice(self.addr_bytes());
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 10 {
+            return None;
+        }
+        let family = i32::from_le_bytes(bytes[0..4].try_into().ok()?);
+        let port = u16::from_le_bytes(bytes[4..6].try_into().ok()?);
+        let scope_id = u32::from_le_bytes(bytes[6..10].try_into().ok()?);
+        let addr = &bytes[10..];
+        match family {
+            AF_UNIX => {
+                if port != 0 || scope_id != 0 {
+                    return None;
+                }
+                Some(Self::Unix(String::from_utf8(addr.to_vec()).ok()?))
+            }
+            AF_INET => {
+                if scope_id != 0 {
+                    return None;
+                }
+                Some(Self::ipv4(addr.try_into().ok()?, port))
+            }
+            AF_INET6 => Some(Self::ipv6(addr.try_into().ok()?, port, scope_id)),
+            _ => None,
+        }
+    }
+}
+
+fn split_scope(host: &str) -> (&str, u32) {
+    match host.rsplit_once('%') {
+        Some((addr, scope)) => match scope.parse::<u32>() {
+            Ok(scope_id) => (addr, scope_id),
+            Err(_) => (host, 0),
+        },
+        None => (host, 0),
+    }
+}
+
+impl fmt::Display for SocketAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+        match self {
+            Self::Unix(path) => write!(f, "{path}"),
+            Self::Inet { addr, port } => {
+                write!(f, "{}:{port}", Ipv4Addr::from(*addr))
+            }
+            Self::Inet6 {
+                addr,
+                port,
+                scope_id,
+            } => {
+                if *scope_id == 0 {
+                    write!(f, "[{}]:{port}", Ipv6Addr::from(*addr))
+                } else {
+                    write!(f, "[{}%{scope_id}]:{port}", Ipv6Addr::from(*addr))
+                }
+            }
+        }
+    }
+}
+
+fn check_family(socket_domain: i32, addr: &SocketAddress) -> Result<(), SocketError> {
+    if addr.family() == socket_domain {
+        Ok(())
+    } else {
+        Err(SocketError::AddressFamilyMismatch {
+            socket_domain,
+            address_family: addr.family(),
+        })
+    }
+}
+
 #[derive(Debug)]
 struct MockSocket {
+    domain: i32,
     kind: SocketKind,
-    bound: Option<String>,
+    bound: Option<SocketAddress>,
     listening: bool,
     peer: Option<u32>,
-    pending: VecDeque<u32>,
+    /// The identity this socket connected to, for clients.
+    remote: Option<SocketAddress>,
+    /// The identity the accepted connection arrived on, set
+    /// on the peer when a listener accepts it.
+    arrived_on: Option<SocketAddress>,
+    pending: VecDeque<(u32, SocketAddress)>,
     recv_queue: VecDeque<Vec<u8>>,
     closed: bool,
     write_shutdown: bool,
@@ -186,9 +429,13 @@ struct MockSocket {
 /// An in-memory socket table. `socket` hands out fds starting
 /// at 100 so they never collide with the guest fd table.
 /// `socketpair` returns two connected stream sockets.
-/// `connect` pairs a socket with a listener bound to the same
-/// address; `send` on one side lands in the peer's receive
-/// queue, so a round trip is exact bytes, in order.
+/// `connect` pairs a socket with the listener bound to the
+/// exact same `SocketAddress` identity (family, bytes, port,
+/// scope); distinct identities never cross, so native,
+/// mapped, and scoped loopback listeners coexist on one port.
+/// `send` on one side lands in the peer's receive queue, so a
+/// round trip is exact bytes, in order. The string `bind` and
+/// `connect` are wrappers that parse into an identity first.
 #[derive(Debug, Default)]
 pub struct SocketTable {
     sockets: HashMap<u32, MockSocket>,
@@ -204,7 +451,7 @@ impl SocketTable {
     }
 
     pub fn socket(&mut self, domain: i32, type_: i32) -> Result<u32, SocketError> {
-        if domain != 1 && domain != 2 {
+        if domain != AF_UNIX && domain != AF_INET && domain != AF_INET6 {
             return Err(SocketError::InvalidDomain(domain));
         }
         let kind = SocketKind::from_type(type_)?;
@@ -213,10 +460,13 @@ impl SocketTable {
         self.sockets.insert(
             fd,
             MockSocket {
+                domain,
                 kind,
                 bound: None,
                 listening: false,
                 peer: None,
+                remote: None,
+                arrived_on: None,
                 pending: VecDeque::new(),
                 recv_queue: VecDeque::new(),
                 closed: false,
@@ -238,16 +488,49 @@ impl SocketTable {
         self.sockets.get(&fd).ok_or(SocketError::UnknownFd(fd))
     }
 
-    pub fn bind(&mut self, fd: u32, addr: &str) -> Result<(), SocketError> {
-        let sock = self.sockets.get_mut(&fd).ok_or(SocketError::UnknownFd(fd))?;
+    /// Bind to a typed identity. The same identity and port
+    /// already bound by another live socket is refused with
+    /// `AddressInUse`; a distinct identity on the same port
+    /// (native vs mapped vs scoped loopback) binds fine.
+    pub fn bind_addr(&mut self, fd: u32, addr: SocketAddress) -> Result<(), SocketError> {
+        self.bind_identity(fd, addr, true)
+    }
+
+    fn bind_identity(
+        &mut self,
+        fd: u32,
+        addr: SocketAddress,
+        enforce_family: bool,
+    ) -> Result<(), SocketError> {
+        let sock = self.get(fd)?;
         if sock.closed {
             return Err(SocketError::Closed(fd));
         }
         if sock.bound.is_some() {
             return Err(SocketError::AlreadyBound(fd));
         }
-        sock.bound = Some(addr.to_string());
+        if enforce_family {
+            check_family(sock.domain, &addr)?;
+        }
+        if self
+            .sockets
+            .iter()
+            .any(|(other, s)| *other != fd && !s.closed && s.bound.as_ref() == Some(&addr))
+        {
+            return Err(SocketError::AddressInUse(addr));
+        }
+        self.sockets.get_mut(&fd).unwrap().bound = Some(addr);
         Ok(())
+    }
+
+    /// Legacy string bind: parses into an identity (see
+    /// `SocketAddress::parse`) and binds that. An opaque name
+    /// on a non-Unix socket keeps its old exact-string
+    /// behavior instead of failing the family check.
+    pub fn bind(&mut self, fd: u32, addr: &str) -> Result<(), SocketError> {
+        let parsed = SocketAddress::parse(addr);
+        let enforce_family = !matches!(parsed, SocketAddress::Unix(_));
+        self.bind_identity(fd, parsed, enforce_family)
     }
 
     pub fn listen(&mut self, fd: u32, _backlog: i32) -> Result<(), SocketError> {
@@ -262,9 +545,38 @@ impl SocketTable {
         Ok(())
     }
 
-    /// Connect to a listener bound to `addr`. The listener gets
-    /// the new socket in its pending queue; `accept` returns it.
+    /// Connect to the listener bound to exactly this identity.
+    /// A listener on a distinct identity (mapped vs native,
+    /// scoped vs unscoped) is not reached. The listener gets
+    /// the new socket in its pending queue with the identity
+    /// it arrived on; `accept` returns it.
+    pub fn connect_addr(&mut self, fd: u32, addr: SocketAddress) -> Result<(), SocketError> {
+        self.connect_identity(fd, addr.clone(), true)
+            .map_err(|e| match e {
+                SocketError::NoPeer(_) => SocketError::NoPeer(addr.to_string()),
+                other => other,
+            })
+    }
+
+    /// Legacy string connect: parses into an identity and
+    /// connects to that, keeping the caller's exact string in
+    /// the `NoPeer` error.
     pub fn connect(&mut self, fd: u32, addr: &str) -> Result<(), SocketError> {
+        let parsed = SocketAddress::parse(addr);
+        let enforce_family = !matches!(parsed, SocketAddress::Unix(_));
+        self.connect_identity(fd, parsed, enforce_family)
+            .map_err(|e| match e {
+                SocketError::NoPeer(_) => SocketError::NoPeer(addr.to_string()),
+                other => other,
+            })
+    }
+
+    fn connect_identity(
+        &mut self,
+        fd: u32,
+        addr: SocketAddress,
+        enforce_family: bool,
+    ) -> Result<(), SocketError> {
         let sock = self.get(fd)?;
         if sock.closed {
             return Err(SocketError::Closed(fd));
@@ -272,24 +584,37 @@ impl SocketTable {
         if sock.peer.is_some() {
             return Ok(());
         }
+        if enforce_family {
+            check_family(sock.domain, &addr)?;
+        }
         let listener = self
             .sockets
-            .iter_mut()
-            .find(|(_, s)| s.listening && s.bound.as_deref() == Some(addr))
+            .iter()
+            .find(|(_, s)| s.listening && !s.closed && s.bound.as_ref() == Some(&addr))
             .map(|(fd, _)| *fd)
             .ok_or_else(|| SocketError::NoPeer(addr.to_string()))?;
-        self.sockets.get_mut(&fd).unwrap().peer = Some(listener);
+        let client = self.sockets.get_mut(&fd).unwrap();
+        client.peer = Some(listener);
+        client.remote = Some(addr.clone());
         self.sockets
             .get_mut(&listener)
             .unwrap()
             .pending
-            .push_back(fd);
+            .push_back((fd, addr));
         Ok(())
     }
 
     /// Take the next pending connection from a listening socket.
     /// The returned fd is the peer's fd; both sides are paired.
     pub fn accept(&mut self, fd: u32) -> Result<u32, SocketError> {
+        Ok(self.accept_with_address(fd)?.0)
+    }
+
+    /// Like `accept`, and also reports the identity the
+    /// connection arrived on: the exact bound identity of the
+    /// listener it connected to, scope and mapped form intact.
+    /// The same identity is kept on the peer for `arrived_on`.
+    pub fn accept_with_address(&mut self, fd: u32) -> Result<(u32, SocketAddress), SocketError> {
         let sock = self.get(fd)?;
         if sock.closed {
             return Err(SocketError::Closed(fd));
@@ -298,7 +623,12 @@ impl SocketTable {
             return Err(SocketError::NotListening(fd));
         }
         match self.sockets.get_mut(&fd).unwrap().pending.pop_front() {
-            Some(peer) => Ok(peer),
+            Some((peer, arrived)) => {
+                if let Some(peer_sock) = self.sockets.get_mut(&peer) {
+                    peer_sock.arrived_on = Some(arrived.clone());
+                }
+                Ok((peer, arrived))
+            }
             None => Err(SocketError::WouldBlock),
         }
     }
@@ -366,6 +696,26 @@ impl SocketTable {
 
     pub fn kind_of(&self, fd: u32) -> Option<SocketKind> {
         self.sockets.get(&fd).map(|s| s.kind)
+    }
+
+    pub fn domain_of(&self, fd: u32) -> Option<i32> {
+        self.sockets.get(&fd).map(|s| s.domain)
+    }
+
+    /// The identity this socket is bound to, if any.
+    pub fn bound_address(&self, fd: u32) -> Option<&SocketAddress> {
+        self.sockets.get(&fd).and_then(|s| s.bound.as_ref())
+    }
+
+    /// The identity this socket connected to, if any.
+    pub fn remote_address(&self, fd: u32) -> Option<&SocketAddress> {
+        self.sockets.get(&fd).and_then(|s| s.remote.as_ref())
+    }
+
+    /// The identity an accepted connection arrived on, once a
+    /// listener has accepted this socket.
+    pub fn arrived_on(&self, fd: u32) -> Option<&SocketAddress> {
+        self.sockets.get(&fd).and_then(|s| s.arrived_on.as_ref())
     }
 
     pub fn peer_of(&self, fd: u32) -> Option<u32> {
@@ -784,6 +1134,223 @@ mod tests {
         );
         table.close(fd).unwrap();
         assert_eq!(table.send(fd, b"x"), Err(SocketError::Closed(fd)));
+    }
+
+    #[test]
+    fn loopback_identities_hold_simultaneous_listeners() {
+        // Native, ::1, mapped, and scoped loopback on one port:
+        // four distinct identities, four live listeners.
+        let identities = [
+            (AF_INET, SocketAddress::loopback_v4(8080)),
+            (AF_INET6, SocketAddress::loopback_v6(8080)),
+            (AF_INET6, SocketAddress::mapped_loopback_v4(8080)),
+            (AF_INET6, SocketAddress::scoped_loopback_v6(8080, 7)),
+        ];
+        for (i, (_, a)) in identities.iter().enumerate() {
+            for (_, b) in &identities[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        let mut table = SocketTable::new();
+        let mut listeners = Vec::new();
+        for (domain, addr) in &identities {
+            let listener = table.socket(*domain, 1).unwrap();
+            assert_eq!(table.domain_of(listener), Some(*domain));
+            table.bind_addr(listener, addr.clone()).unwrap();
+            table.listen(listener, 5).unwrap();
+            assert_eq!(table.bound_address(listener), Some(addr));
+            listeners.push(listener);
+        }
+        // Connect to each identity: only its own listener gets
+        // the connection, and accept reports that identity.
+        for (i, (domain, addr)) in identities.iter().enumerate() {
+            let client = table.socket(*domain, 1).unwrap();
+            table.connect_addr(client, addr.clone()).unwrap();
+            assert_eq!(table.remote_address(client), Some(addr));
+            assert_eq!(table.peer_of(client), Some(listeners[i]));
+            let (accepted, arrived) = table.accept_with_address(listeners[i]).unwrap();
+            assert_eq!(accepted, client);
+            assert_eq!(&arrived, addr);
+            assert_eq!(table.arrived_on(client), Some(addr));
+            table.send(client, &[i as u8]).unwrap();
+            assert_eq!(table.recv(listeners[i], 8).unwrap(), Some(vec![i as u8]));
+            for (j, other) in listeners.iter().enumerate() {
+                if j != i {
+                    assert_eq!(table.recv(*other, 8).unwrap(), None);
+                    assert_eq!(table.accept(*other), Err(SocketError::WouldBlock));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_identity_bind_refused_distinct_scope_allowed() {
+        let mut table = SocketTable::new();
+        let first = table.socket(AF_INET6, 1).unwrap();
+        table
+            .bind_addr(first, SocketAddress::scoped_loopback_v6(9000, 7))
+            .unwrap();
+        // Same identity and port: refused even before listen.
+        let dup = table.socket(AF_INET6, 1).unwrap();
+        assert_eq!(
+            table.bind_addr(dup, SocketAddress::scoped_loopback_v6(9000, 7)),
+            Err(SocketError::AddressInUse(
+                SocketAddress::scoped_loopback_v6(9000, 7)
+            ))
+        );
+        // A different scope, the unscoped form, and a different
+        // port are all distinct binds.
+        for addr in [
+            SocketAddress::scoped_loopback_v6(9000, 8),
+            SocketAddress::loopback_v6(9000),
+            SocketAddress::scoped_loopback_v6(9001, 7),
+        ] {
+            let fd = table.socket(AF_INET6, 1).unwrap();
+            table.bind_addr(fd, addr).unwrap();
+        }
+        // After the first socket closes, its identity frees up.
+        table.close(first).unwrap();
+        let reuse = table.socket(AF_INET6, 1).unwrap();
+        table
+            .bind_addr(reuse, SocketAddress::scoped_loopback_v6(9000, 7))
+            .unwrap();
+    }
+
+    #[test]
+    fn connect_reaches_only_the_matching_identity() {
+        let mut table = SocketTable::new();
+        // Only the scoped listener exists: unscoped and mapped
+        // connects find no peer, the scoped one lands.
+        let listener = table.socket(AF_INET6, 1).unwrap();
+        table
+            .bind_addr(listener, SocketAddress::scoped_loopback_v6(7000, 3))
+            .unwrap();
+        table.listen(listener, 5).unwrap();
+        for addr in [
+            SocketAddress::loopback_v6(7000),
+            SocketAddress::mapped_loopback_v4(7000),
+            SocketAddress::scoped_loopback_v6(7000, 4),
+        ] {
+            let client = table.socket(AF_INET6, 1).unwrap();
+            assert_eq!(
+                table.connect_addr(client, addr.clone()),
+                Err(SocketError::NoPeer(addr.to_string()))
+            );
+        }
+        let client = table.socket(AF_INET6, 1).unwrap();
+        table
+            .connect_addr(client, SocketAddress::scoped_loopback_v6(7000, 3))
+            .unwrap();
+        assert_eq!(table.accept(listener).unwrap(), client);
+        // Only the native v4 listener exists: a mapped connect
+        // does not reach it.
+        let v4 = table.socket(AF_INET, 1).unwrap();
+        table
+            .bind_addr(v4, SocketAddress::loopback_v4(7001))
+            .unwrap();
+        table.listen(v4, 5).unwrap();
+        let mapped_client = table.socket(AF_INET6, 1).unwrap();
+        assert!(matches!(
+            table.connect_addr(mapped_client, SocketAddress::mapped_loopback_v4(7001)),
+            Err(SocketError::NoPeer(_))
+        ));
+    }
+
+    #[test]
+    fn inet6_domain_and_family_mismatch() {
+        let mut table = SocketTable::new();
+        let v6 = table.socket(AF_INET6, 1).unwrap();
+        assert_eq!(table.domain_of(v6), Some(AF_INET6));
+        // IPv4 identity on an AF_INET6 socket, and the reverse.
+        assert_eq!(
+            table.bind_addr(v6, SocketAddress::loopback_v4(80)),
+            Err(SocketError::AddressFamilyMismatch {
+                socket_domain: AF_INET6,
+                address_family: AF_INET,
+            })
+        );
+        let v4 = table.socket(AF_INET, 1).unwrap();
+        assert_eq!(
+            table.connect_addr(v4, SocketAddress::loopback_v6(80)),
+            Err(SocketError::AddressFamilyMismatch {
+                socket_domain: AF_INET,
+                address_family: AF_INET6,
+            })
+        );
+        assert_eq!(table.socket(31, 1), Err(SocketError::InvalidDomain(31)));
+    }
+
+    #[test]
+    fn string_api_parses_to_the_same_identity() {
+        assert_eq!(
+            SocketAddress::parse("127.0.0.1:8080"),
+            SocketAddress::loopback_v4(8080)
+        );
+        assert_eq!(
+            SocketAddress::parse("[::1]:8080"),
+            SocketAddress::loopback_v6(8080)
+        );
+        assert_eq!(
+            SocketAddress::parse("[::ffff:127.0.0.1]:8080"),
+            SocketAddress::mapped_loopback_v4(8080)
+        );
+        assert_eq!(
+            SocketAddress::parse("[::1%7]:8080"),
+            SocketAddress::scoped_loopback_v6(8080, 7)
+        );
+        assert_eq!(
+            SocketAddress::mapped_loopback_v4(8080).to_string(),
+            "[::ffff:127.0.0.1]:8080"
+        );
+        assert_eq!(
+            SocketAddress::scoped_loopback_v6(8080, 7).to_string(),
+            "[::1%7]:8080"
+        );
+        // A string-bound mapped listener is reached by a typed
+        // mapped connect, and not by a native ::1 connect.
+        let mut table = SocketTable::new();
+        let listener = table.socket(AF_INET6, 1).unwrap();
+        table.bind(listener, "[::ffff:127.0.0.1]:6000").unwrap();
+        table.listen(listener, 5).unwrap();
+        let wrong = table.socket(AF_INET6, 1).unwrap();
+        assert!(matches!(
+            table.connect_addr(wrong, SocketAddress::loopback_v6(6000)),
+            Err(SocketError::NoPeer(_))
+        ));
+        let client = table.socket(AF_INET6, 1).unwrap();
+        table
+            .connect_addr(client, SocketAddress::mapped_loopback_v4(6000))
+            .unwrap();
+        assert_eq!(table.accept(listener).unwrap(), client);
+        // Opaque legacy names still match by exact string.
+        let unix_listener = table.socket(AF_UNIX, 1).unwrap();
+        table.bind(unix_listener, "/tmp/guest.sock").unwrap();
+        table.listen(unix_listener, 5).unwrap();
+        let unix_client = table.socket(AF_UNIX, 1).unwrap();
+        table.connect(unix_client, "/tmp/guest.sock").unwrap();
+        assert_eq!(table.accept(unix_listener).unwrap(), unix_client);
+    }
+
+    #[test]
+    fn socket_address_encode_decode_round_trips_identity() {
+        for addr in [
+            SocketAddress::loopback_v4(8080),
+            SocketAddress::loopback_v6(8080),
+            SocketAddress::mapped_loopback_v4(8080),
+            SocketAddress::scoped_loopback_v6(8080, 7),
+            SocketAddress::Unix("/tmp/guest.sock".to_string()),
+        ] {
+            assert_eq!(SocketAddress::decode(&addr.encode()), Some(addr));
+        }
+        assert_eq!(SocketAddress::decode(&[]), None);
+        assert_eq!(SocketAddress::decode(&[30, 0, 0]), None);
+        // Truncated IPv6 bytes and an unknown family reject.
+        let mut truncated = SocketAddress::loopback_v6(1).encode();
+        truncated.truncate(12);
+        assert_eq!(SocketAddress::decode(&truncated), None);
+        let mut bad_family = SocketAddress::loopback_v4(1).encode();
+        bad_family[0] = 99;
+        assert_eq!(SocketAddress::decode(&bad_family), None);
     }
 
     #[test]
