@@ -199,11 +199,102 @@ struct NamedSem5 {
     named: bool,
 }
 
+/// Guest page size for POSIX shm backing: 16384, the arm64
+/// iOS page. Sparse accounting is in these pages, so one
+/// touched guest page is one resident page regardless of the
+/// host page size underneath.
+pub const SHM_PAGE_SIZE5: usize = 16384;
+
+/// A POSIX shm object with paged sparse backing. `len` is
+/// the reserved size set by `ftruncate`; it carries no
+/// allocation and no size cap, so sizing a large object is
+/// free. Only pages a write has touched exist in `pages`;
+/// every other byte of the object reads as zero. Resident
+/// pages therefore count touched pages once per object,
+/// however many fds alias it.
 #[derive(Debug, Clone)]
 struct NamedShm5 {
-    bytes: Vec<u8>,
+    len: usize,
+    pages: HashMap<usize, Box<[u8; SHM_PAGE_SIZE5]>>,
     refs: usize,
     named: bool,
+}
+
+impl NamedShm5 {
+    fn new() -> Self {
+        Self {
+            len: 0,
+            pages: HashMap::new(),
+            refs: 0,
+            named: true,
+        }
+    }
+
+    /// Reserve `len` bytes. Growing allocates nothing: the
+    /// new range has no pages and reads as zero. Shrinking
+    /// drops every page starting at or past the new end and
+    /// zeroes the tail of a partial last page, so a later
+    /// regrow reads zero in the whole regrown range instead
+    /// of resurrecting dropped bytes.
+    fn truncate(&mut self, len: usize) {
+        if len < self.len {
+            self.pages.retain(|page, _| page * SHM_PAGE_SIZE5 < len);
+            let tail = len % SHM_PAGE_SIZE5;
+            if tail != 0 {
+                if let Some(page) = self.pages.get_mut(&(len / SHM_PAGE_SIZE5)) {
+                    page[tail..].fill(0);
+                }
+            }
+        }
+        self.len = len;
+    }
+
+    /// Write `bytes` at `offset`, materializing only the
+    /// pages the write touches. The caller bounds-checks
+    /// against `len` first.
+    fn write(&mut self, offset: usize, bytes: &[u8]) {
+        let mut done = 0;
+        while done < bytes.len() {
+            let pos = offset + done;
+            let page = self
+                .pages
+                .entry(pos / SHM_PAGE_SIZE5)
+                .or_insert_with(|| Box::new([0; SHM_PAGE_SIZE5]));
+            let within = pos % SHM_PAGE_SIZE5;
+            let take = (SHM_PAGE_SIZE5 - within).min(bytes.len() - done);
+            page[within..within + take].copy_from_slice(&bytes[done..done + take]);
+            done += take;
+        }
+    }
+
+    /// Read `len` bytes at `offset`; untouched pages read as
+    /// zero and are not materialized by reading. The caller
+    /// bounds-checks against `len` first.
+    fn read(&self, offset: usize, len: usize) -> Vec<u8> {
+        let mut out = vec![0; len];
+        let mut done = 0;
+        while done < len {
+            let pos = offset + done;
+            let within = pos % SHM_PAGE_SIZE5;
+            let take = (SHM_PAGE_SIZE5 - within).min(len - done);
+            if let Some(page) = self.pages.get(&(pos / SHM_PAGE_SIZE5)) {
+                out[done..done + take].copy_from_slice(&page[within..within + take]);
+            }
+            done += take;
+        }
+        out
+    }
+
+    /// Pages actually backed: touched pages only.
+    fn resident_pages(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// Resident bytes: whole guest pages, the unit the
+    /// object is charged in.
+    fn resident_bytes(&self) -> usize {
+        self.pages.len() * SHM_PAGE_SIZE5
+    }
 }
 
 /// The shared named-semaphore namespace. Named semaphores
@@ -970,14 +1061,7 @@ impl IpcBatch5 {
                 }
                 let id = self.next_shm_obj;
                 self.next_shm_obj += 1;
-                self.named_shm.insert(
-                    id,
-                    NamedShm5 {
-                        bytes: Vec::new(),
-                        refs: 0,
-                        named: true,
-                    },
-                );
+                self.named_shm.insert(id, NamedShm5::new());
                 self.shm_names.insert(name.to_string(), id);
                 id
             }
@@ -1009,33 +1093,64 @@ impl IpcBatch5 {
     }
 
     /// Size a POSIX shm object through its fd (`ftruncate` on
-    /// a shm fd is how POSIX sizes the object).
+    /// a shm fd is how POSIX sizes the object). The backing
+    /// is sparse: growing reserves length without allocating
+    /// untouched pages, shrinking drops pages past the new
+    /// end.
     pub fn shm_truncate(&mut self, fd: i32, len: usize) -> Result<i64, DarwinError> {
         let id = self.shm_obj(fd, "shm_truncate")?;
         let shm = self.named_shm.get_mut(&id).ok_or(errno("shm_truncate", EINVAL))?;
-        shm.bytes.resize(len, 0);
+        shm.truncate(len);
         Ok(0)
     }
 
-    /// Write a POSIX shm object through its fd.
+    /// Write a POSIX shm object through its fd, materializing
+    /// only the pages the write touches.
     pub fn shm_fd_write(&mut self, fd: i32, offset: usize, bytes: &[u8]) -> Result<usize, DarwinError> {
         let id = self.shm_obj(fd, "shm_fd_write")?;
         let shm = self.named_shm.get_mut(&id).ok_or(errno("shm_fd_write", EINVAL))?;
-        if offset + bytes.len() > shm.bytes.len() {
+        if offset.checked_add(bytes.len()).is_none_or(|end| end > shm.len) {
             return Err(errno("shm_fd_write", EINVAL));
         }
-        shm.bytes[offset..offset + bytes.len()].copy_from_slice(bytes);
+        shm.write(offset, bytes);
         Ok(bytes.len())
     }
 
-    /// Read a POSIX shm object through its fd.
+    /// Read a POSIX shm object through its fd; untouched
+    /// pages read as zero.
     pub fn shm_fd_read(&self, fd: i32, offset: usize, len: usize) -> Result<Vec<u8>, DarwinError> {
         let id = self.shm_obj(fd, "shm_fd_read")?;
         let shm = self.named_shm.get(&id).ok_or(errno("shm_fd_read", EINVAL))?;
-        if offset + len > shm.bytes.len() {
+        if offset.checked_add(len).is_none_or(|end| end > shm.len) {
             return Err(errno("shm_fd_read", EINVAL));
         }
-        Ok(shm.bytes[offset..offset + len].to_vec())
+        Ok(shm.read(offset, len))
+    }
+
+    /// Reserved size of the shm object behind `fd`: the
+    /// length `ftruncate` set, independent of how many pages
+    /// are resident.
+    pub fn shm_len(&self, fd: i32) -> Result<usize, DarwinError> {
+        let id = self.shm_obj(fd, "shm_len")?;
+        let shm = self.named_shm.get(&id).ok_or(errno("shm_len", EINVAL))?;
+        Ok(shm.len)
+    }
+
+    /// Resident guest pages of the shm object behind `fd`:
+    /// touched pages only, counted once per object however
+    /// many fds alias it.
+    pub fn shm_resident_pages(&self, fd: i32) -> Result<usize, DarwinError> {
+        let id = self.shm_obj(fd, "shm_resident_pages")?;
+        let shm = self.named_shm.get(&id).ok_or(errno("shm_resident_pages", EINVAL))?;
+        Ok(shm.resident_pages())
+    }
+
+    /// Resident bytes of the shm object behind `fd`:
+    /// resident pages times `SHM_PAGE_SIZE5`.
+    pub fn shm_resident_bytes(&self, fd: i32) -> Result<usize, DarwinError> {
+        let id = self.shm_obj(fd, "shm_resident_bytes")?;
+        let shm = self.named_shm.get(&id).ok_or(errno("shm_resident_bytes", EINVAL))?;
+        Ok(shm.resident_bytes())
     }
 
     // ------------------------------------------------------- misc
@@ -2098,6 +2213,141 @@ mod tests {
             .dispatch(&mut table, 266, &IpcArgs5 { name: "/buf".into(), ..args() })
             .unwrap() as i32;
         assert_eq!(batch.shm_fd_read(fd2, 2, 4).unwrap(), b"data");
+    }
+
+    fn shm_open_call(
+        batch: &mut IpcBatch5,
+        table: &mut GuestFdTable,
+        name: &str,
+        flags: i32,
+    ) -> Result<i32, DarwinError> {
+        batch
+            .dispatch(table, 266, &IpcArgs5 { name: name.into(), flags, ..args() })
+            .map(|fd| fd as i32)
+    }
+
+    #[test]
+    fn sparse_shm_large_truncate_materializes_only_touched_pages() {
+        let mut batch = IpcBatch5::new();
+        let mut table = GuestFdTable::new();
+        let fd = shm_open_call(&mut batch, &mut table, "/sparse", O_CREAT).unwrap();
+        // 256 MiB reserved, nothing resident: sizing is free.
+        batch.shm_truncate(fd, 256 * 1024 * 1024).unwrap();
+        assert_eq!(batch.shm_len(fd).unwrap(), 256 * 1024 * 1024);
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 0);
+        assert_eq!(batch.shm_resident_bytes(fd).unwrap(), 0);
+        // One full guest page written deep in the object.
+        let page: Vec<u8> = (0..SHM_PAGE_SIZE5).map(|i| (i % 251) as u8).collect();
+        let at = 128 * 1024 * 1024;
+        assert_eq!(batch.shm_fd_write(fd, at, &page).unwrap(), SHM_PAGE_SIZE5);
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 1);
+        assert_eq!(batch.shm_resident_bytes(fd).unwrap(), SHM_PAGE_SIZE5);
+        // Exact bytes on the touched page, through a second
+        // alias fd; the alias does not double the count.
+        let fd2 = shm_open_call(&mut batch, &mut table, "/sparse", 0).unwrap();
+        assert_eq!(batch.shm_fd_read(fd2, at, SHM_PAGE_SIZE5).unwrap(), page);
+        assert_eq!(batch.shm_resident_pages(fd2).unwrap(), 1);
+        // Untouched ranges read as zero and stay untouched:
+        // start, just before and after the page, and the end.
+        let probes = [
+            0,
+            at - SHM_PAGE_SIZE5,
+            at + SHM_PAGE_SIZE5,
+            256 * 1024 * 1024 - SHM_PAGE_SIZE5,
+        ];
+        for probe in probes {
+            assert_eq!(
+                batch.shm_fd_read(fd, probe, SHM_PAGE_SIZE5).unwrap(),
+                vec![0; SHM_PAGE_SIZE5],
+                "probe at {probe}"
+            );
+        }
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 1);
+        // A write straddling a page boundary materializes
+        // both pages it touches.
+        batch.shm_fd_write(fd, SHM_PAGE_SIZE5 - 2, b"wxyz").unwrap();
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 3);
+        assert_eq!(batch.shm_fd_read(fd, SHM_PAGE_SIZE5 - 2, 4).unwrap(), b"wxyz");
+        // Bounds errors are unchanged.
+        assert!(matches!(
+            batch.shm_fd_write(fd, 256 * 1024 * 1024 - 2, b"toolong"),
+            Err(DarwinError::SystemCall { errno: EINVAL, .. })
+        ));
+        assert!(matches!(
+            batch.shm_fd_read(fd, 256 * 1024 * 1024, 1),
+            Err(DarwinError::SystemCall { errno: EINVAL, .. })
+        ));
+        assert!(matches!(
+            batch.shm_resident_pages(9999),
+            Err(DarwinError::SystemCall { errno: EINVAL, .. })
+        ));
+    }
+
+    #[test]
+    fn sparse_shm_shrink_drops_pages_and_regrow_reads_zero() {
+        let mut batch = IpcBatch5::new();
+        let mut table = GuestFdTable::new();
+        let fd = shm_open_call(&mut batch, &mut table, "/shrink", O_CREAT).unwrap();
+        batch.shm_truncate(fd, 3 * SHM_PAGE_SIZE5).unwrap();
+        batch.shm_fd_write(fd, 0, &[0xA1; 8]).unwrap();
+        batch.shm_fd_write(fd, SHM_PAGE_SIZE5, &[0xB2; 200]).unwrap();
+        batch.shm_fd_write(fd, 2 * SHM_PAGE_SIZE5, &[0xC3; 8]).unwrap();
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 3);
+        // Shrink into the middle of page 1: page 2 is
+        // dropped, page 1 keeps its head.
+        batch.shm_truncate(fd, SHM_PAGE_SIZE5 + 100).unwrap();
+        assert_eq!(batch.shm_len(fd).unwrap(), SHM_PAGE_SIZE5 + 100);
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 2);
+        assert_eq!(batch.shm_fd_read(fd, SHM_PAGE_SIZE5, 100).unwrap(), vec![0xB2; 100]);
+        assert!(batch.shm_fd_read(fd, SHM_PAGE_SIZE5 + 100, 1).is_err());
+        // Regrow to the old size: allocates nothing, and the
+        // whole regrown range reads zero, including the
+        // partial-page tail that held 0xB2 before the shrink.
+        batch.shm_truncate(fd, 3 * SHM_PAGE_SIZE5).unwrap();
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 2);
+        assert_eq!(
+            batch.shm_fd_read(fd, SHM_PAGE_SIZE5 + 100, 100).unwrap(),
+            vec![0; 100]
+        );
+        assert_eq!(
+            batch.shm_fd_read(fd, 2 * SHM_PAGE_SIZE5, SHM_PAGE_SIZE5).unwrap(),
+            vec![0; SHM_PAGE_SIZE5]
+        );
+        // Bytes before the shrink point survive both moves.
+        assert_eq!(batch.shm_fd_read(fd, 0, 8).unwrap(), vec![0xA1; 8]);
+        // Shrink to zero drops everything; regrow is zeros.
+        batch.shm_truncate(fd, 0).unwrap();
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 0);
+        batch.shm_truncate(fd, SHM_PAGE_SIZE5).unwrap();
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 0);
+        assert_eq!(batch.shm_fd_read(fd, 0, 8).unwrap(), vec![0; 8]);
+    }
+
+    #[test]
+    fn sparse_shm_unlink_with_open_fd_stays_readable() {
+        let mut batch = IpcBatch5::new();
+        let mut table = GuestFdTable::new();
+        let fd = shm_open_call(&mut batch, &mut table, "/gone", O_CREAT).unwrap();
+        batch.shm_truncate(fd, 4 * SHM_PAGE_SIZE5).unwrap();
+        batch.shm_fd_write(fd, 3 * SHM_PAGE_SIZE5, b"kept").unwrap();
+        batch
+            .dispatch(&mut table, 267, &IpcArgs5 { name: "/gone".into(), ..args() })
+            .unwrap();
+        // The open fd keeps the object: bytes and resident
+        // accounting still answer.
+        assert_eq!(batch.shm_fd_read(fd, 3 * SHM_PAGE_SIZE5, 4).unwrap(), b"kept");
+        assert_eq!(batch.shm_resident_pages(fd).unwrap(), 1);
+        assert_eq!(batch.shm_len(fd).unwrap(), 4 * SHM_PAGE_SIZE5);
+        // The name is gone for a plain open, and a fresh
+        // create is a new empty object, not the unlinked one.
+        assert!(matches!(
+            shm_open_call(&mut batch, &mut table, "/gone", 0),
+            Err(DarwinError::SystemCall { errno: ENOENT, .. })
+        ));
+        let fresh = shm_open_call(&mut batch, &mut table, "/gone", O_CREAT).unwrap();
+        assert_eq!(batch.shm_len(fresh).unwrap(), 0);
+        assert_eq!(batch.shm_resident_pages(fresh).unwrap(), 0);
+        assert_eq!(batch.shm_fd_read(fd, 3 * SHM_PAGE_SIZE5, 4).unwrap(), b"kept");
     }
 
     #[test]

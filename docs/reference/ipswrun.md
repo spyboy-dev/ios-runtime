@@ -166,3 +166,42 @@ a std descriptor number. Adoption: verify/setid-std-fds
 (spawn fills 0/1/2 with /dev/null-equivalent when set-ID,
 regular spawn unchanged; probe: closed-std set-ID spawn first
 open gets fd >= 3, non-set-ID keeps closed slots).
+
+## Round 56 update (2026-12-12): sparse POSIX shm, loopback identity
+
+MIT, oracle.
+
+Sparse POSIX shared memory (d1f4a1a): no size cap on shm
+objects; sparse backing is reserved up front and only touched
+pages materialize, touched pages survive snapshots, measured
+IPC permissions are applied, resident pages are counted once
+across aliases, and POSIX object lifetimes are tracked. Our
+state: NamedShm5 (darwin-kernel round5) is a dense Vec<u8> and
+shm_truncate zero-fills the whole object eagerly, so sizing a
+large guest shm allocates its full size immediately; there is
+no touched/resident accounting and shm_open ignores mode.
+Adoption: verify/sparse-shm (paged sparse backing; truncate
+reserves without allocating, writes materialize pages,
+untouched reads return zero, shrink drops pages past the new
+end, resident-page count exposed; probe: 256 MiB truncate with
+one touched page stays at 1 resident page).
+
+Mapped and scoped TCP loopback (653bb7c): a v4-mapped address
+(::ffff:127.0.0.1) and a scoped address (sin6_scope_id set) are
+distinct identities from native 127.0.0.1 and ::1, preserved
+through bind, connect, accept, and snapshot restore; family
+switches and simultaneous loopback listeners are exercised.
+Our state: SocketTable (darwin-kernel round2) binds and
+connects by opaque string address, accepts only domains 1/2
+(no AF_INET6), and matches listeners by string equality, so
+mapped/scoped/native loopback cannot be told apart. Adoption:
+verify/loopback-address-identity (typed address identity:
+family, bytes, scope; distinct identities hold simultaneous
+listeners; connect reaches only the matching listener; the
+string API stays as a wrapper).
+
+Directory ACLs (1431226) and the limits inventory refresh
+(1b2d5f3): add/delete rights enforced on create, remove,
+clone, and rename, with temporary backing modes restored
+through pinned directory descriptors. Our files.rs has no ACL
+surface; recorded for oracle-probes expectations, no slice.
