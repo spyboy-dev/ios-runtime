@@ -707,9 +707,11 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
 }
 
 - (void)setBounds:(CGRect)bounds {
+    BOOL clampedWidth = NO;
     if (bounds.size.width != bounds.size.width ||
         bounds.size.width > 100000.0 || bounds.size.width < -100000.0) {
         bounds.size.width = 390.0;
+        clampedWidth = YES;
     }
     if (bounds.size.height != bounds.size.height ||
         bounds.size.height > 100000.0 || bounds.size.height < -100000.0) {
@@ -722,6 +724,10 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
         _frame.size = bounds.size;
         _frame.origin = CGPointMake(center.x - bounds.size.width / 2,
                                     center.y - bounds.size.height / 2);
+        if (clampedWidth) {
+            _frame.origin.x = 0.0;
+            _frame.origin.y = gu_clamped_y(self);
+        }
         IOSGuestViewSetFrame(self, _frame.origin.x, _frame.origin.y,
                              _frame.size.width, _frame.size.height);
     }
