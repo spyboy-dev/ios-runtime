@@ -55,6 +55,14 @@ esac
 echo "== module rename OpenSwiftUI -> SwiftUI, OpenSwiftUICore -> SwiftUICore"
 python3 "$GC_DIR/scripts/rename-openswiftui.py" "$SRC/OpenSwiftUI"
 
+# LegacyPreviewProvider bridges OpenSwiftUI previews to Apple's real
+# SwiftUI (import SwiftUI). After the rename this module IS SwiftUI,
+# so the import is a self-import and PreviewContext conformances
+# collide (invalid redeclaration of subscript). Preview bridging to
+# the real framework is meaningless in the guest image; drop the file.
+rm -f "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/LegacyPreviewProvider.swift"
+echo "dropped LegacyPreviewProvider.swift (real-SwiftUI preview bridge)"
+
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_COMPUTE=1
 # Compute at OAG's default (0.4.1, swift-tools 6.3): the runner now
 # ships Xcode 26.6 / Swift 6.3.3. The old 0.3.0-bugfix.1 pin (tools
