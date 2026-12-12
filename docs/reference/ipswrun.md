@@ -134,3 +134,35 @@ only: no pid, no shared-object-plus-offset key. Adoption:
 verify/shared-ulock (op 3 accepted, queue key is shared
 object id plus offset, machine-wide sequence ordering across
 pids, per-process counts separate).
+
+## Round 53 update (2026-12-12): task introspection, set-ID std fds
+
+MIT, oracle.
+
+Task introspection (bddad6e + cc43e74): guest task enumeration
+grants flavor-specific rights, with port-space and
+purgeable-memory queries, ledger templates resolved from the
+kernelcache with process ceilings applied, and processor-set
+rights validated and preserved across snapshots (psetpriv
+probe measured on both 27.2.1 images). Our state: task_info
+returns fixed test values (darwin-kernel exceptions.rs/lib.rs),
+no processor-set rights surface, no port-space accounting,
+purgeable state exists in guest-memory with no task-level
+query. Helpers that introspect tasks/psets get
+plausible-but-wrong answers today. Adoption:
+verify/task-introspection (flavor rights on task enumeration,
+port-space counts, purgeable totals, pset rights validation;
+probe: enumerate two guest tasks, rights differ by flavor,
+port-space matches live ports).
+
+Set-ID exec std fds (f74b91d): a setuid/setgid image never
+starts with fd 0/1/2 closed; exec fills closed standard
+descriptors following XNU so the first open() cannot land on
+a std slot, with regular spawn and ownership behavior verified
+on both platforms. Our state: no set-ID exec path and no
+closed-std-fd fill in the spawn surface; a guest helper
+spawned with closed std fds would hand its first opened file
+a std descriptor number. Adoption: verify/setid-std-fds
+(spawn fills 0/1/2 with /dev/null-equivalent when set-ID,
+regular spawn unchanged; probe: closed-std set-ID spawn first
+open gets fd >= 3, non-set-ID keeps closed slots).
