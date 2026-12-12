@@ -665,19 +665,25 @@ pub fn apply_chained_fixups_with_policy(
         {
             return Err(DyldError::UnsupportedPointerFormat(pointer_format));
         }
-        // `next` is in 8-byte units for the arm64e formats
-        // (DYLD_CHAINED_PTR_ARM64E 1 and ARM64E_OFFSET 6);
-        // the 64-bit formats (64, 64_OFFSET 9) use 4-byte
-        // units, as the Swift runtime dylibs prove. The
-        // SwiftUI dylib (format 6) proves the arm64e stride:
-        // its objc_msgSend GOT slot only lands on the
-        // msgSend import with 8-byte units.
-        let stride: u64 = if pointer_format == arm64e::DYLD_CHAINED_PTR_ARM64E
-            || pointer_format == arm64e::DYLD_CHAINED_PTR_ARM64E_OFFSET
-        {
-            8
-        } else {
-            4
+        // Chain stride units: DYLD_CHAINED_PTR_ARM64E (1)
+        // steps in 8-byte units; the 64-bit formats (64,
+        // 64_OFFSET 9) step in 4-byte units, as the Swift
+        // runtime dylibs prove. ARM64E_OFFSET (6) mixes
+        // them: bind entries step in 8-byte units, rebase
+        // entries in 4-byte units (the SwiftUI dylib's
+        // objc_msgSend GOT slot only lands on the msgSend
+        // import with 8-byte bind steps, while
+        // libswiftObservation's rebase chains only stay in
+        // range with 4-byte rebase steps).
+        let stride_for = |kind: FixupKind| -> u64 {
+            match pointer_format {
+                arm64e::DYLD_CHAINED_PTR_ARM64E => 8,
+                arm64e::DYLD_CHAINED_PTR_ARM64E_OFFSET => match kind {
+                    FixupKind::Bind => 8,
+                    FixupKind::Rebase => 4,
+                },
+                _ => 4,
+            }
         };
         let segment_offset = read_u64_at(fixups_data, seg_base + 8, "segment_offset")?;
         let max_valid_pointer = read_u32_at(fixups_data, seg_base + 16, "max_valid_pointer")?;
@@ -878,7 +884,7 @@ pub fn apply_chained_fixups_with_policy(
                 if next == 0 {
                     break;
                 }
-                offset_in_seg = offset_in_seg.checked_add(next * stride).ok_or(
+                offset_in_seg = offset_in_seg.checked_add(next * stride_for(kind)).ok_or(
                     DyldError::InvalidFixups {
                         field: "chain next offset overflow",
                         offset: next as usize,
