@@ -244,6 +244,10 @@ pub struct HleState {
     pub(crate) guest_layers: HashMap<u64, u32>,
     /// Registered guest display links: address to paused.
     pub(crate) display_links: HashMap<u64, bool>,
+    /// NSStringDrawingContext values by object address:
+    /// (scaledLineHeight, baselineOffset, actualScaleFactor,
+    /// minimumScaleFactor, numberOfLineFragments).
+    pub(crate) drawing_contexts: HashMap<u64, (f64, f64, f64, f64, i64)>,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -410,6 +414,7 @@ impl HleState {
             guest_view_kinds: HashMap::new(),
             guest_layers: HashMap::new(),
             display_links: HashMap::new(),
+            drawing_contexts: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -2080,6 +2085,10 @@ fn try_class(
             drain_uikit_pending(cell, core);
         }
         return result;
+    }
+    if class == "NSStringDrawingContext" {
+        let mut state = cell.borrow_mut();
+        return drawing_context_dispatch(&mut state, call);
     }
     if matches!(
         class,
@@ -12133,6 +12142,7 @@ fn cg_c_fn(
             let size = gate_size(gate);
             let opaque = x[0] != 0;
             let scale = gate_double(gate, 2) as f32;
+            eprintln!("BEGINIMG size=({},{}) opaque={opaque} scale={scale}", size.width, size.height);
             uikit::wave2::misc::graphics_begin_image(&mut state.uikit, size, opaque, scale);
             gate.x[0] = 0;
         }
@@ -13439,6 +13449,7 @@ fn cg_c_fn(
             gate.v[0] = (ct_font_of(state, x[0]).size as f64).to_bits() as u128;
         }
         c_fn::CT_FONT_GET_ASCENT => {
+            eprintln!("CTASCENT handle={:#x} size={} ascent={}", x[0], ct_font_of(state, x[0]).size, ct_font_of(state, x[0]).ascent());
             gate.v[0] = (ct_font_of(state, x[0]).ascent() as f64).to_bits() as u128;
         }
         c_fn::CT_FONT_GET_DESCENT => {
@@ -15421,6 +15432,14 @@ fn draw_lines_into(
     let Some(context) = uikit::wave2::misc::graphics_current(&mut state.uikit) else {
         return;
     };
+    eprintln!(
+        "DRAWLINES canvas={}x{} origin=({},{}) lines={}",
+        context.width,
+        context.height,
+        origin.x,
+        origin.y,
+        lines.len()
+    );
     let mut y = origin.y;
     for line in lines {
         if let Some(bottom) = clip_bottom {
@@ -15500,6 +15519,46 @@ pub(crate) fn guest_measure_string(
 
 /// The UIKit drawing categories on NSString and
 /// NSAttributedString. Returns None for other selectors.
+/// NSStringDrawingContext: plain value storage. The
+/// drawing interception writes scaledLineHeight,
+/// baselineOffset, and actualScaleFactor after measuring;
+/// SwiftUI text layout reads them back for its height.
+fn drawing_context_dispatch(
+    state: &mut HleState,
+    call: &MsgCall,
+) -> Result<MsgSendResult, BridgeError> {
+    let entry = state
+        .drawing_contexts
+        .entry(call.object_addr)
+        .or_insert((0.0, 0.0, 1.0, 0.0, 0));
+    let result = match call.selector.as_str() {
+        "scaledLineHeight" => MsgSendResult::Double(entry.0),
+        "setScaledLineHeight:" => {
+            entry.0 = call.args.double(0);
+            MsgSendResult::Void
+        }
+        "baselineOffset" | "firstBaselineOffset" | "scaledBaselineOffset" => {
+            MsgSendResult::Double(entry.1)
+        }
+        "setScaledBaselineOffset:" => {
+            entry.1 = call.args.double(0);
+            MsgSendResult::Void
+        }
+        "actualScaleFactor" => MsgSendResult::Double(entry.2),
+        "minimumScaleFactor" => MsgSendResult::Double(entry.3),
+        "setMinimumScaleFactor:" => {
+            entry.3 = call.args.double(0);
+            MsgSendResult::Void
+        }
+        "numberOfLineFragments" => MsgSendResult::Value(entry.4 as u64),
+        "hasTruncatedRanges" | "wantsNumberOfLineFragments" => MsgSendResult::Value(0),
+        "layout" => MsgSendResult::Value(0),
+        _ if call.selector.starts_with("set") => MsgSendResult::Void,
+        _ => MsgSendResult::Value(0),
+    };
+    Ok(result)
+}
+
 fn string_drawing_interception(
     state: &mut HleState,
     core: &mut BridgeCore,
@@ -15613,6 +15672,7 @@ fn string_drawing_interception(
             };
             let lines = layout_draw_lines(&runs, &font, color, max_width, truncate, spacing);
             let (w, h) = measure_lines(&lines);
+            eprintln!("BOUNDBRECT size=({},{}) options={options:#x} -> ({w},{h})", size.width, size.height);
             MsgSendResult::Rect(0.0, 0.0, w, h)
         }
         "drawAtPoint:withFont:" => {
@@ -15792,6 +15852,17 @@ fn string_drawing_interception(
                 spacing,
             );
             let (w, h) = measure_lines(&lines);
+            let context_addr = call.args.ints.get(1).copied().unwrap_or(0);
+            if context_addr != 0 {
+                let entry = state
+                    .drawing_contexts
+                    .entry(context_addr)
+                    .or_insert((0.0, 0.0, 1.0, 0.0, 0));
+                entry.0 = h;
+                entry.1 = default_draw_font().ascent() as f64;
+                entry.2 = 1.0;
+                entry.4 = lines.len() as i64;
+            }
             MsgSendResult::Rect(0.0, 0.0, w, h)
         }
         "drawWithRect:options:attributes:context:" => {
