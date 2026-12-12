@@ -38,6 +38,7 @@ pub mod round14;
 pub mod round15;
 pub mod round16;
 pub mod sandbox;
+pub mod setid_std_fds;
 pub mod securityd;
 pub mod sources;
 pub mod sync;

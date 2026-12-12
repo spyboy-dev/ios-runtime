@@ -914,6 +914,12 @@ pub struct SpawnAttrs7 {
     pub pgroup: i32,
     pub sigmask: u64,
     pub sigdefault: u64,
+    /// File mode of the image being spawned. A setuid or
+    /// setgid image (`S_ISUID`/`S_ISGID` bits) never starts
+    /// with a standard descriptor closed: planning fills
+    /// closed 0/1/2 with `/dev/null` (see `setid_std_fds`).
+    /// Zero (the default) is a regular image.
+    pub image_mode: u32,
 }
 
 /// Where one child descriptor came from.
@@ -926,6 +932,9 @@ pub enum SpawnFdSource7 {
     Opened(String),
     /// Duplicated from another descriptor by a file action.
     DupOf(i32),
+    /// Filled with `/dev/null` at exec because the image is
+    /// set-ID and the standard slot was closed.
+    NullFill,
 }
 
 /// The validated result of a `posix_spawn` plan: the child's
@@ -941,6 +950,9 @@ pub struct SpawnOutcome7 {
     pub sigdefault: u64,
     pub suspended: bool,
     pub reset_ids: bool,
+    /// Standard slots filled with `/dev/null` for a set-ID
+    /// image, in slot order; empty for a regular image.
+    pub filled_std_fds: Vec<i32>,
 }
 
 /// Validate a `posix_spawn` plan against the parent's fd
@@ -1030,6 +1042,17 @@ pub fn plan_spawn7(
         }
     });
 
+    // Set-ID exec fill, after file actions and close-on-exec
+    // processing: a setuid/setgid image starts with every
+    // standard descriptor open, closed slots backed by
+    // /dev/null, so its first open() cannot land on stdio.
+    // A regular image keeps closed slots closed.
+    let open_fds: Vec<i32> = child.keys().copied().collect();
+    let filled_std_fds = crate::setid_std_fds::std_fds_to_fill(attrs.image_mode, &open_fds);
+    for fd in &filled_std_fds {
+        child.insert(*fd, SpawnFdSource7::NullFill);
+    }
+
     let mut fds: Vec<(i32, SpawnFdSource7)> = child.into_iter().collect();
     fds.sort_by_key(|(fd, _)| *fd);
 
@@ -1065,6 +1088,7 @@ pub fn plan_spawn7(
         sigdefault,
         suspended: attrs.flags & POSIX_SPAWN_START_SUSPENDED7 != 0,
         reset_ids: attrs.flags & POSIX_SPAWN_RESETIDS7 != 0,
+        filled_std_fds,
     })
 }
 
@@ -1123,6 +1147,7 @@ pub fn materialize_spawn7(
             .map(|(_, source)| source)
         {
             Some(SpawnFdSource7::Opened(path)) => path.clone(),
+            Some(SpawnFdSource7::NullFill) => "/dev/null".to_string(),
             _ => inherited_path(parent, *fd),
         };
         let got = child.open(&path, 0)?;
@@ -1144,6 +1169,15 @@ pub fn materialize_spawn7(
     for fd in &needed {
         child.close(scratch(*fd))?;
     }
+    // Standard slots the plan left closed stay closed in the
+    // child (regular spawn), so its first open() may take
+    // one; set-ID plans filled them above, so none remain.
+    for fd in crate::setid_std_fds::STD_FDS {
+        if !child.is_open(fd) {
+            child.mark_std_closed(fd);
+        }
+    }
+    child.rewind_allocator();
     Ok(child)
 }
 
@@ -1644,6 +1678,7 @@ mod tests {
             pgroup: 0,
             sigmask: 0b1010,
             sigdefault: 0,
+            ..Default::default()
         };
         let outcome = plan_spawn7(&parent, &[fb], 100, 0, 200, &actions, &attrs).unwrap();
         assert_eq!(outcome.pgid, 200);
