@@ -114,3 +114,23 @@ Source: ipswrun 27a6d68 + ee47b95 (MIT, oracle).
   cover service-bundle processes, not only extension jobs. No
   separate slice; the verify/extension-endpoints slice's guest MIG
   712/1009 dispatch wiring carries this case.
+
+## Round 52 update (2026-12-12): shared ulock ordering (c5a14ef)
+
+MIT, oracle. Shared ulock waiters (op 3,
+UL_COMPARE_AND_WAIT_SHARED) queue by backing shared memory
+plus byte offset, so mappings of the same shared lock at
+different addresses in different processes rendezvous. Wake
+selection uses a machine-wide wait sequence, kept separate
+from per-process wait accounting (getrusage); the sequence
+high-water mark is restored from saved threads so ordering
+survives snapshot restore. Their stated limit: machine-wide
+wait order, without XNU priority inheritance or adaptive
+spinning.
+
+Our state: Ulock6 (darwin-kernel round6) accepts only op 1/2
+(shared op 3 is EINVAL) and queues by raw address with tid
+only: no pid, no shared-object-plus-offset key. Adoption:
+verify/shared-ulock (op 3 accepted, queue key is shared
+object id plus offset, machine-wide sequence ordering across
+pids, per-process counts separate).

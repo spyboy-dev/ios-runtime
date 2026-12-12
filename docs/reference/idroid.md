@@ -1643,3 +1643,24 @@ already in the v0.145.0 merge (floor-table completeness,
 small-floor tiers, device-import-gpu core floor): logicOp and
 dualSrcBlend join as optional entries with per-pipeline typed
 refusals. Adoption: verify/mali-feature-floor.
+
+## Round 52 update (2026-12-12): ADPF thread cap (2340844, #817)
+
+GPL-3.0, oracle only. A hint session over every GPU-host
+thread was refused where the platform caps graphics-pipeline
+threads (MaxGraphicsPipelineThreadsCount 5 on Mali-G720 and
+Mali-G925, against 46+ process threads early in boot), and
+the retry every second was silent: the feature never existed
+on those devices. Fix: query
+APerformanceHint_getMaxGraphicsPipelineThreadsCount (API 36,
+dlsym-resolved so API 33-35 still loads), ask for at most the
+cap, frame-reporting and host threads before library
+workers. Where the platform has no cap call, a refused
+session is re-asked over half its threads down to one; no
+retry while the thread set stands, and a new host thread
+takes a library worker's place.
+
+Our state: the verify/adpf-hints session is single-tid, so
+the cap does not bite yet. Folded into that slice's
+expectations for when GPU service/submit/complete threads
+join the session. No separate slice.
