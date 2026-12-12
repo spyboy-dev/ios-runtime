@@ -42,6 +42,7 @@ pub mod securityd;
 pub mod sources;
 pub mod sync;
 pub mod syscalls;
+pub mod task_introspection;
 pub mod xpc;
 
 use guest_memory::{RealMapping, PROT_EXEC, PROT_READ, PROT_WRITE};
@@ -565,6 +566,9 @@ pub struct DarwinLayer {
     /// kqueues created by `kqueue()`, by id.
     kqueues: HashMap<u32, events::Kqueue>,
     next_kq: u32,
+    /// Guest task / processor-set introspection registry:
+    /// flavor rights, purgeable registrations, pset rights.
+    task_introspection: task_introspection::TaskIntrospection,
 }
 
 impl DarwinLayer {
@@ -615,6 +619,7 @@ impl DarwinLayer {
             madvise_log: Vec::new(),
             kqueues: HashMap::new(),
             next_kq: 1,
+            task_introspection: task_introspection::TaskIntrospection::new(),
         }
     }
 
@@ -1231,6 +1236,75 @@ impl DarwinLayer {
     /// single guest process, not read from the host.
     pub fn task_info(&self) -> exceptions::TaskInfo {
         exceptions::TaskInfo::test_values()
+    }
+
+    /// Register a guest task for introspection enumeration.
+    pub fn register_guest_task(
+        &mut self,
+        task: u32,
+        pid: i32,
+        name: impl Into<String>,
+    ) -> Result<(), task_introspection::TaskIntrospectionError> {
+        self.task_introspection.register_task(task, pid, name)
+    }
+
+    /// Enumerate guest tasks, granting the rights of `flavor`
+    /// (control/read/inspect/name grant different rights).
+    pub fn enumerate_guest_tasks(
+        &self,
+        flavor: task_introspection::TaskFlavor,
+    ) -> Vec<task_introspection::TaskSnapshot> {
+        self.task_introspection.enumerate(flavor)
+    }
+
+    /// Port-space counts over the live Mach port space. Derived
+    /// from the rights registry `mach_port_allocate` registers
+    /// into, so `live_ports` matches the ports actually held.
+    pub fn task_port_space(&self) -> task_introspection::PortSpaceCounts {
+        task_introspection::PortSpaceCounts::from_registry(&self.port_rights)
+    }
+
+    /// Register a purgeable region against a guest task.
+    pub fn register_task_purgeable(
+        &mut self,
+        task: u32,
+        region: u32,
+        bytes: u64,
+        volatile: bool,
+    ) -> Result<(), task_introspection::TaskIntrospectionError> {
+        self.task_introspection
+            .register_purgeable(task, region, bytes, volatile)
+    }
+
+    /// Purgeable-memory totals for one guest task.
+    pub fn task_purgeable_totals(
+        &self,
+        task: u32,
+    ) -> Result<
+        task_introspection::PurgeableTotals,
+        task_introspection::TaskIntrospectionError,
+    > {
+        self.task_introspection.purgeable_totals(task)
+    }
+
+    /// Register a processor set with the rights held on it.
+    pub fn register_processor_set(
+        &mut self,
+        pset: u32,
+        name: impl Into<String>,
+        held: &[task_introspection::PsetRight],
+    ) -> Result<(), task_introspection::TaskIntrospectionError> {
+        self.task_introspection.register_pset(pset, name, held)
+    }
+
+    /// Validate a processor-set right; a right not held is a
+    /// typed refusal naming the set and the right.
+    pub fn require_processor_set_right(
+        &self,
+        pset: u32,
+        right: task_introspection::PsetRight,
+    ) -> Result<(), task_introspection::TaskIntrospectionError> {
+        self.task_introspection.require_pset_right(pset, right)
     }
 
     // ------------------------------------------------------------ os_log

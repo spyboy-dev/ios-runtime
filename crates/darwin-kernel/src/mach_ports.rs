@@ -199,6 +199,15 @@ impl MachPortRegistry {
         self.ports.len()
     }
 
+    /// Every live port name in the space, sorted. Port-space
+    /// accounting (`task_introspection::PortSpaceCounts`) walks
+    /// this so its counts derive from the names actually held.
+    pub fn port_names(&self) -> Vec<u32> {
+        let mut names: Vec<u32> = self.ports.keys().copied().collect();
+        names.sort_unstable();
+        names
+    }
+
     /// Whether the port is registered.
     pub fn is_allocated(&self, port: u32) -> bool {
         self.ports.contains_key(&port)
