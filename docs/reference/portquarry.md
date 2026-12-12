@@ -329,3 +329,20 @@ mock only — accept returns the peer's own fd, nothing reaches
 host TCP, and there is no chunked large-read path. Adopted:
 verify/loopback-listen (real host TCP gated to loopback-bound
 stream sockets, typed refusals otherwise, chunked >1 MiB read).
+
+## Round 52 update (2026-12-12): CFFileDescriptor duplicates its fd (c0b689d)
+
+Apache-2.0. CFFileDescriptorCreate duplicates the descriptor it
+is given. Their dup knew only network sockets, so a game
+reading bundled asset bundles through a CFFileDescriptor got
+NULL and faulted once reading started.
+
+Our state: guest dup/dup2/F_DUPFD already clone regular files
+(guest_libsystem.rs, try_clone), but CFFileDescriptor itself
+is registry/stub only: no Create with its dup, no
+GetNativeDescriptor, no run-loop source, no callback
+enable/disable, no invalidate. Adoption:
+verify/cf-file-descriptor (create dups a regular-file fd so
+closing the original leaves the descriptor readable, native
+descriptor identity, callback and invalidate semantics,
+invalid fd refused).
