@@ -36,6 +36,7 @@ pub mod audit;
 pub mod frame;
 pub mod display_rate;
 pub mod frame_pacer;
+pub mod present_format;
 pub mod guest_image;
 pub mod prebind;
 pub mod crash_record;
