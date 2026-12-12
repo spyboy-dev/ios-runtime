@@ -132,6 +132,8 @@ Display-rate pacing policy (`crates/android-bridge/src/display_rate.rs`): the gu
 
 Shared ulock waits key on object plus offset with a machine-wide wake sequence, so waiters on shared mappings wake in order across processes.
 
+ADPF work-duration hints for the present thread (`crates/android-bridge/src/adpf.rs`): after >50 ms idle the governor drops clocks to the floor and the first swipe frames pay the DVFS ramp, so `render_frame` now reports each frame's actual work duration to an `APerformanceHint` session whose target is the pacer period (120 Hz / 8,333,333 ns when no rate is requested). The API is Android 13+ and every symbol is resolved at run time via `dlopen`/`dlsym` on `libandroid.so`, so the bridge still loads on Android 10 and reporting is a no-op where the API is absent; `IOS_RUNTIME_ADPF=0` disables it. On Android the present thread also pins to the performance clusters (inherited affinity mask intersected with the cpufreq top-frequency mask, never widening a cpuset) at nice -8. Shader-compile workers are excluded by role and never hinted or pinned. Verification: `adpf_probe` host test (absent-API fallback clean on x86_64 Linux, target math, mask intersect, compile-worker exclusion) plus `adpf` unit tests. Limits: only the display-link/present thread is wired; GPU service/submit/complete threads do not exist as separate host threads yet (Metal submit is inline), so their sessions land when those threads do; no on-device ADPF measurement yet. Oracle: iDroid e1cd913 (#513), GPL-3.0, semantics only (`docs/reference/idroid.md`, round 49).
+
 
 ## v0.144.0 (2026-12-11)
 
