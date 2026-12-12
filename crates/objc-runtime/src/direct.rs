@@ -5709,48 +5709,46 @@ impl DirectBridge {
                 gate.x[0] = self.core.object_addr_for(&class, handle);
             }
             MsgSendResult::Double(d) => {
+                gate.v[0] = d.to_bits() as u128;
                 if stret {
                     write_struct(&self.core, &[d]);
                     gate.x[0] = dest;
-                } else {
-                    gate.v[0] = d.to_bits() as u128;
                 }
             }
             MsgSendResult::Float(f) => {
+                gate.v[0] = f.to_bits() as u128;
                 if stret {
                     write_struct(&self.core, &[f64::from(f)]);
                     gate.x[0] = dest;
-                } else {
-                    gate.v[0] = f.to_bits() as u128;
                 }
             }
             MsgSendResult::Point(x, y) => {
+                gate.v[0] = x.to_bits() as u128;
+                gate.v[1] = y.to_bits() as u128;
                 if stret {
                     write_struct(&self.core, &[x, y]);
                     gate.x[0] = dest;
-                } else {
-                    gate.v[0] = x.to_bits() as u128;
-                    gate.v[1] = y.to_bits() as u128;
                 }
             }
             MsgSendResult::Size(width, height) => {
+                gate.v[0] = width.to_bits() as u128;
+                gate.v[1] = height.to_bits() as u128;
                 if stret {
                     write_struct(&self.core, &[width, height]);
                     gate.x[0] = dest;
-                } else {
-                    gate.v[0] = width.to_bits() as u128;
-                    gate.v[1] = height.to_bits() as u128;
                 }
             }
             MsgSendResult::Rect(x, y, width, height) => {
+                // HFA returns travel in v0-v3 even when the
+                // send used the stret entry point; fill both
+                // so either caller convention reads the rect.
+                gate.v[0] = x.to_bits() as u128;
+                gate.v[1] = y.to_bits() as u128;
+                gate.v[2] = width.to_bits() as u128;
+                gate.v[3] = height.to_bits() as u128;
                 if stret {
                     write_struct(&self.core, &[x, y, width, height]);
                     gate.x[0] = dest;
-                } else {
-                    gate.v[0] = x.to_bits() as u128;
-                    gate.v[1] = y.to_bits() as u128;
-                    gate.v[2] = width.to_bits() as u128;
-                    gate.v[3] = height.to_bits() as u128;
                 }
             }
         }

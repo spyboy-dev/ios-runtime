@@ -1447,7 +1447,13 @@ fn convert_guest_return(
     stret_dest: u64,
 ) -> MsgSendResult {
     let return_type = types.trim_start_matches(['r', 'n', 'N', 'o', 'O', 'R', 'V']);
-    let double_at = |index: usize| -> f64 {
+    // HFA returns (CGRect/CGPoint/CGSize/double) travel in
+    // v0-v3 even when the send used the stret entry point;
+    // only larger structs (CGAffineTransform) use the x8
+    // buffer. Reading the buffer for an HFA return yields
+    // whatever the caller left there.
+    let double_at = |index: usize| -> f64 { f64::from_bits(ret.v[index] as u64) };
+    let buffer_at = |index: usize| -> f64 {
         if stret_dest != 0 {
             core.read_f64(stret_dest + (index as u64) * 8)
                 .unwrap_or(0.0)
@@ -1471,12 +1477,12 @@ fn convert_guest_return(
                 "CGPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
                 "CGSize" => MsgSendResult::Size(double_at(0), double_at(1)),
                 "CGAffineTransform" => MsgSendResult::AffineTransform(
-                    double_at(0),
-                    double_at(1),
-                    double_at(2),
-                    double_at(3),
-                    double_at(4),
-                    double_at(5),
+                    buffer_at(0),
+                    buffer_at(1),
+                    buffer_at(2),
+                    buffer_at(3),
+                    buffer_at(4),
+                    buffer_at(5),
                 ),
                 "NSRange" | "_NSRange" => MsgSendResult::Pair(ret.x0, ret.x1),
                 _ if stret_dest != 0 => MsgSendResult::StructWritten,
