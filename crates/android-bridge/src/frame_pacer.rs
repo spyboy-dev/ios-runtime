@@ -210,10 +210,6 @@ impl FramePacer {
         }
     }
 
-    pub fn period_ns(&self) -> u64 {
-        self.period_ns
-    }
-
     /// Record a guest commit. Returns its sequence number.
     /// In CommitVsync mode a commit that overwrites an
     /// unconsumed one counts as dropped (coalesced away);
