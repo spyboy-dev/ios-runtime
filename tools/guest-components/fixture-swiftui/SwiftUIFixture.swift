@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Foundation
 
 // Guest SwiftUI fixture: a minimal list-style app compiled against the
 // guest SwiftUI (OpenSwiftUI renamed to module SwiftUI). Exercises App,
@@ -47,12 +48,23 @@ struct IncrementButton: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIButton {
+        // Direct calls to UIButton methods taking UIControl.State /
+        // UIControl.Event crash swiftc (signal 11 lowering the foreign
+        // signature against the guest UIKit overlay), so dispatch
+        // through objc_msgSend casts instead.
         let button = UIButton(type: .system)
-        button.setTitle("Increment", for: .normal)
-        button.addTarget(
+        typealias SetTitle = @convention(c) (AnyObject, Selector, NSString?, UInt) -> Void
+        typealias AddTarget = @convention(c) (AnyObject, Selector, AnyObject?, Selector, UInt) -> Void
+        let msgSend = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend")
+        unsafeBitCast(msgSend, to: SetTitle.self)(
+            button, Selector("setTitle:forState:"), "Increment", 0
+        )
+        unsafeBitCast(msgSend, to: AddTarget.self)(
+            button,
+            Selector("addTarget:action:forControlEvents:"),
             context.coordinator,
-            action: #selector(Coordinator.increment),
-            for: .touchUpInside
+            #selector(Coordinator.increment),
+            1 << 6 // .touchUpInside
         )
         return button
     }
