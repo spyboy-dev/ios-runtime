@@ -665,11 +665,16 @@ pub fn apply_chained_fixups_with_policy(
         {
             return Err(DyldError::UnsupportedPointerFormat(pointer_format));
         }
-        // `next` is in 8-byte units only for
-        // DYLD_CHAINED_PTR_ARM64E (1); the OFFSET formats
-        // (ARM64E_OFFSET 6, 64_OFFSET 9) and 64 use 4-byte
-        // units, as the Swift runtime dylibs prove.
-        let stride: u64 = if pointer_format == arm64e::DYLD_CHAINED_PTR_ARM64E {
+        // `next` is in 8-byte units for the arm64e formats
+        // (DYLD_CHAINED_PTR_ARM64E 1 and ARM64E_OFFSET 6);
+        // the 64-bit formats (64, 64_OFFSET 9) use 4-byte
+        // units, as the Swift runtime dylibs prove. The
+        // SwiftUI dylib (format 6) proves the arm64e stride:
+        // its objc_msgSend GOT slot only lands on the
+        // msgSend import with 8-byte units.
+        let stride: u64 = if pointer_format == arm64e::DYLD_CHAINED_PTR_ARM64E
+            || pointer_format == arm64e::DYLD_CHAINED_PTR_ARM64E_OFFSET
+        {
             8
         } else {
             4
@@ -859,6 +864,11 @@ pub fn apply_chained_fixups_with_policy(
                     };
                 image[image_off as usize..image_off as usize + 8]
                     .copy_from_slice(&value.to_le_bytes());
+                if image_off == 0x87bc90 {
+                    eprintln!(
+                        "GOTWATCH off={image_off:#x} kind={kind:?} value={value:#x}"
+                    );
+                }
                 applied.push(AppliedFixup {
                     offset: image_off,
                     kind,
