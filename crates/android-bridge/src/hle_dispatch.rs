@@ -15832,9 +15832,10 @@ fn string_drawing_interception(
             let options = call.args.ints[0];
             let wraps = options & 1 != 0;
             eprintln!(
-                "DRAWWITHRECT runs={} text={:?} rect=({},{},{},{}) ctx={}",
+                "DRAWWITHRECT runs={} text={:?} fontsize={:?} rect=({},{},{},{}) ctx={}",
                 runs.len(),
                 runs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+                runs.iter().map(|r| r.font.as_ref().map(|f| f.size)).collect::<Vec<_>>(),
                 rect.origin.x,
                 rect.origin.y,
                 rect.size.width,
@@ -15849,13 +15850,24 @@ fn string_drawing_interception(
                 !wraps,
                 0.0,
             );
+            // Guest text layers pass a rect height in
+            // display-scale units (1/3 pt at scale 3) and
+            // rely on the context transform; clipping to
+            // it would erase the glyphs. Only clip when
+            // the rect can hold the laid-out lines.
+            let lines_height: f32 = lines.iter().map(|l| l.height).sum();
+            let bottom = if rect.size.height >= lines_height {
+                Some(rect.origin.y + rect.size.height)
+            } else {
+                None
+            };
             draw_lines_into(
                 state,
                 &lines,
                 rect.origin,
                 Some(rect.size.width),
                 0,
-                Some(rect.origin.y + rect.size.height),
+                bottom,
             );
             MsgSendResult::Void
         }
