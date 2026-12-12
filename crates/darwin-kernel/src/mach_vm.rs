@@ -98,6 +98,24 @@ impl DarwinLayer {
 
     // ------------------------------------------------------------ IOKit
 
+    /// The IOKit registry root entry, distinct from every
+    /// registered device.
+    pub fn io_root_entry(&self) -> &super::iokit::IORegistryRootEntry {
+        self.io_registry.root_entry()
+    }
+
+    /// Direct read of a registry-root property; absent
+    /// keys answer `None`.
+    pub fn io_root_property(&self, key: &str) -> Option<&str> {
+        self.io_registry.root_property(key)
+    }
+
+    /// Provider write to the registry root. False for
+    /// device-only keys, which stay absent on the root.
+    pub fn io_set_root_property(&mut self, key: &str, value: &str) -> bool {
+        self.io_registry.set_root_property(key, value)
+    }
+
     /// Register an IOKit service in the device registry.
     pub fn io_register_service(&mut self, service: super::iokit::IOService) {
         self.io_registry.register(service);
