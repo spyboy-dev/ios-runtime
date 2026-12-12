@@ -13,6 +13,7 @@
 //! plus lookups.
 
 pub mod data;
+pub mod verdict;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
