@@ -346,3 +346,21 @@ verify/cf-file-descriptor (create dups a regular-file fd so
 closing the original leaves the descriptor readable, native
 descriptor identity, callback and invalidate semantics,
 invalid fd refused).
+
+## Round 63 update (2026-12-13, v0.6.5, commit 0154d64)
+
+- Touch identities cycle 1..31. Numbering touches 1..255 made
+  a game ignore taps from the 64th until the 256th (it ignores
+  a touch numbered 64 or more); with the 1..31 cycle, 151 taps
+  in a row all register.
+- Host audio playback restarts after an underrun: a pause such
+  as a Home-screen launch animation could empty the host sound
+  queue and leave playback stopped for good; it starts again.
+- An IPA carrying a `Container/` backup (Documents and Library
+  beside Payload) restores it into a new app container on first
+  install; an already-installed app keeps its data.
+
+Our audit: touch handles are max+1 from 0x7000_0000, unbounded,
+guest-visible, each minting a new object slot. Adopted as
+verify/touch-identity-cycle. Audio-underrun restart and
+Container restore recorded, deferred.
