@@ -60,9 +60,22 @@ python3 "$GC_DIR/scripts/rename-openswiftui.py" "$SRC/OpenSwiftUI"
 # so the import is a self-import and PreviewContext conformances
 # collide (invalid redeclaration of subscript). Preview bridging to
 # the real framework is meaningless in the guest image; drop the file.
-rm -f "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/LegacyPreviewProvider.swift" \
-      "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/PreviewShims.swift"
-echo "dropped LegacyPreviewProvider.swift + PreviewShims.swift (real-SwiftUI preview bridge)"
+rm -f "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/PreviewShims.swift"
+# COpenSwiftUI's PreviewProvider.m links against the witness symbol
+# from LegacyPreviewProvider.swift; keep a stub defining it.
+cat > "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/LegacyPreviewProvider.swift" <<'STUB'
+// Guest stub: upstream LegacyPreviewProvider bridges previews to
+// Apple's real SwiftUI, which cannot exist after the module rename
+// (this module IS SwiftUI). COpenSwiftUI links the witness symbol,
+// so define it returning a dummy type; previews never run in guest.
+private final class LegacyPreviewProviderWitnessStub {}
+
+@_silgen_name("_OpenSwiftUI_LegacyPreviewProviderWitnessType")
+func legacyPreviewProviderWitnessType() -> Any.Type {
+    LegacyPreviewProviderWitnessStub.self
+}
+STUB
+echo "stubbed LegacyPreviewProvider.swift, dropped PreviewShims.swift (real-SwiftUI preview bridge)"
 
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_COMPUTE=1
 # Compute at OAG's default (0.4.1, swift-tools 6.3): the runner now
