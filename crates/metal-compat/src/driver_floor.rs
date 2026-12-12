@@ -2206,18 +2206,24 @@ mod tests {
         // table never placed: the tile-image entry added
         // to creation against a table that stops at
         // rasterization-order access.
-        let short_table = &FLOOR_TABLE[..3];
+        let short_table = &FLOOR_TABLE[..FLOOR_TABLE.len() - 1];
         let check = check_floor_table(&CREATION_EXTENSIONS, short_table);
         assert!(!check.is_complete());
-        assert_eq!(check.unplaced, vec![CreationExtension::ShaderTileImage]);
+        assert_eq!(
+            check.unplaced,
+            vec![CreationExtension::BufferDeviceAddressExt]
+        );
         assert!(check.uncreated.is_empty());
 
         // The mirror drift: a placed extension creation no
         // longer enables.
-        let short_creation = &CREATION_EXTENSIONS[..3];
+        let short_creation = &CREATION_EXTENSIONS[..CREATION_EXTENSIONS.len() - 1];
         let check = check_floor_table(short_creation, &FLOOR_TABLE);
         assert!(!check.is_complete());
-        assert_eq!(check.uncreated, vec![CreationExtension::ShaderTileImage]);
+        assert_eq!(
+            check.uncreated,
+            vec![CreationExtension::BufferDeviceAddressExt]
+        );
         assert!(check.unplaced.is_empty());
 
         // Duplicates on either side are drift too.
@@ -2311,13 +2317,16 @@ mod tests {
     #[test]
     fn floor_table_check_catches_drift() {
         // Unplaced: a creation extension with no table row.
-        let short_table = &FLOOR_TABLE[..3];
+        let short_table = &FLOOR_TABLE[..FLOOR_TABLE.len() - 1];
         let drift = check_floor_table_sets(&CREATION_EXTENSIONS, short_table);
         assert_eq!(drift.unplaced, vec![CreationExtension::BufferDeviceAddressExt]);
         assert!(drift.uncreated.is_empty() && drift.duplicates.is_empty());
 
         // Uncreated: a table row creation cannot enable.
-        let drift = check_floor_table_sets(&CREATION_EXTENSIONS[..3], &FLOOR_TABLE);
+        let drift = check_floor_table_sets(
+            &CREATION_EXTENSIONS[..CREATION_EXTENSIONS.len() - 1],
+            &FLOOR_TABLE,
+        );
         assert_eq!(drift.uncreated, vec![CreationExtension::BufferDeviceAddressExt]);
 
         // Duplicates on either side.
