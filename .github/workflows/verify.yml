@@ -74,6 +74,7 @@ jobs:
           - displayed_surface_lifetime_probe
           - real_ipa_probe
           - commit_vsync_probe
+          - display_rate_pacing_probe
           - arm64e_pac_probe
           - lifeline_probe
           - audio_drift_probe
