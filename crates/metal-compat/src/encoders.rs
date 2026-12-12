@@ -129,8 +129,8 @@ impl<'a> MTLBlitCommandEncoder<'a> {
                 length: src.length,
             });
         }
-        let bytes = src.contents()[src_offset..end].to_vec();
-        dst.write(dst_offset, &bytes)?;
+        let bytes = src.gpu_contents()[src_offset..end].to_vec();
+        dst.gpu_write(dst_offset, &bytes)?;
         self.buffer.replay_command(VulkanCommand::CopyBuffer {
             src_buffer: src.id,
             dst_buffer: dst.id,
@@ -146,7 +146,7 @@ impl<'a> MTLBlitCommandEncoder<'a> {
         length: usize,
         value: u8,
     ) -> Result<(), MetalError> {
-        buffer.write(offset, &vec![value; length])?;
+        buffer.gpu_write(offset, &vec![value; length])?;
         self.buffer.replay_command(VulkanCommand::FillBuffer {
             buffer_id: buffer.id,
             value,
@@ -160,7 +160,7 @@ impl<'a> MTLBlitCommandEncoder<'a> {
         src: &MTLBuffer,
         dst: &mut MTLTexture,
     ) -> Result<(), MetalError> {
-        let bytes = src.contents().to_vec();
+        let bytes = src.gpu_contents().to_vec();
         dst.write_raw(&bytes)?;
         self.buffer.replay_command(VulkanCommand::CopyBufferToImage {
             buffer_id: src.id,
@@ -215,12 +215,20 @@ impl<'a> MTLBlitCommandEncoder<'a> {
         }
     }
 
-    /// Record a Managed-storage synchronize for `texture`
-    /// and reconcile its CPU copy.
+    /// `synchronizeResource:` for `texture`: Managed copies
+    /// GPU to CPU; Shared merges nothing.
     pub fn synchronize_texture(&mut self, texture: &mut MTLTexture) {
         texture.synchronize();
         self.buffer.replay_command(VulkanCommand::SynchronizeTexture {
             texture_id: texture.id,
+        });
+    }
+
+    /// `synchronizeResource:` for a buffer, same contract.
+    pub fn synchronize_buffer(&mut self, buffer: &mut MTLBuffer) {
+        buffer.synchronize();
+        self.buffer.replay_command(VulkanCommand::SynchronizeBuffer {
+            buffer_id: buffer.id,
         });
     }
 

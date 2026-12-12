@@ -107,7 +107,8 @@ pub use rasterizer::{Framebuffer, SoftwareRenderer, Triangle, Vertex};
 pub use textures::{
     biplanar_plane_descriptors, check_cpu_access, texture_capabilities, BiplanarFormat,
     CpuTextureOp, MTLBiplanarSurface, MTLPlaneDescriptor, MTLRegion, MTLStorageMode,
-    MTLTextureDescriptor, StagingBuffer, StagingPool, SurfaceForm, TextureCapabilities,
+    MTLTextureDescriptor, ResourceCopies, StagingBuffer, StagingPool, SurfaceForm,
+    TextureCapabilities,
     TextureError, STAGING_QUIET_PERIOD,
 };
 
@@ -124,6 +125,9 @@ pub enum MetalError {
     AlreadyCapturing,
     NotCapturing,
     UnknownFrame(usize),
+    /// CPU access to a Private/Memoryless resource, refused
+    /// typed (wraps the texture-path refusal).
+    CpuAccessRefused(TextureError),
 }
 
 impl fmt::Display for MetalError {
@@ -143,6 +147,7 @@ impl fmt::Display for MetalError {
             }
             Self::NotCapturing => write!(f, "no capture is in progress"),
             Self::UnknownFrame(i) => write!(f, "unknown captured frame {i}"),
+            Self::CpuAccessRefused(e) => write!(f, "{e}"),
         }
     }
 }
@@ -226,6 +231,8 @@ pub enum VulkanCommand {
     },
     /// A Managed-storage synchronize step.
     SynchronizeTexture { texture_id: u32 },
+    /// A Managed buffer `synchronizeResource:` step.
+    SynchronizeBuffer { buffer_id: u32 },
 }
 
 /// A Vulkan backend: anything that accepts recorded commands.
@@ -326,6 +333,15 @@ impl MTLDevice {
         MTLBuffer::new(id, length)
     }
 
+    pub fn new_buffer_with_storage_mode(
+        &self,
+        id: u32,
+        length: usize,
+        storage_mode: MTLStorageMode,
+    ) -> Result<MTLBuffer, MetalError> {
+        MTLBuffer::with_storage_mode(id, length, storage_mode)
+    }
+
     pub fn new_texture(
         &self,
         id: u32,
@@ -386,11 +402,21 @@ pub struct MTLBuffer {
     pub id: u32,
     pub length: usize,
     pub usage: u32,
-    data: Vec<u8>,
+    pub storage_mode: MTLStorageMode,
+    copies: ResourceCopies,
 }
 
 impl MTLBuffer {
+    /// Shared storage (one copy), the historical default.
     pub fn new(id: u32, length: usize) -> Result<Self, MetalError> {
+        Self::with_storage_mode(id, length, MTLStorageMode::Shared)
+    }
+
+    pub fn with_storage_mode(
+        id: u32,
+        length: usize,
+        storage_mode: MTLStorageMode,
+    ) -> Result<Self, MetalError> {
         if length == 0 {
             return Err(MetalError::InvalidSize { length });
         }
@@ -398,7 +424,8 @@ impl MTLBuffer {
             id,
             length,
             usage: VK_BUFFER_USAGE_VERTEX,
-            data: vec![0; length],
+            storage_mode,
+            copies: ResourceCopies::new(storage_mode, length),
         })
     }
 
@@ -407,23 +434,79 @@ impl MTLBuffer {
         self
     }
 
-    pub fn write(&mut self, offset: usize, bytes: &[u8]) -> Result<(), MetalError> {
-        let end = offset.checked_add(bytes.len()).ok_or(MetalError::OutOfBounds {
-            offset,
-            length: self.length,
-        })?;
-        if end > self.length {
-            return Err(MetalError::OutOfBounds {
+    fn check_bounds(&self, offset: usize, len: usize) -> Result<(), MetalError> {
+        match offset.checked_add(len) {
+            Some(end) if end <= self.length => Ok(()),
+            _ => Err(MetalError::OutOfBounds {
                 offset,
                 length: self.length,
-            });
+            }),
         }
-        self.data[offset..end].copy_from_slice(bytes);
-        Ok(())
     }
 
+    /// CPU write into the CPU copy (`contents` writes). On
+    /// Managed the GPU copy stays stale until
+    /// `did_modify_range`; Private/Memoryless refuse typed.
+    pub fn write(&mut self, offset: usize, bytes: &[u8]) -> Result<(), MetalError> {
+        self.check_bounds(offset, bytes.len())?;
+        self.copies
+            .cpu_write(offset, bytes, CpuTextureOp::Contents)
+            .map_err(MetalError::CpuAccessRefused)
+    }
+
+    /// GPU write (dispatch output, blit destination). On
+    /// Managed only the GPU copy changes; CPU reads stay
+    /// stale until `synchronize`.
+    pub fn gpu_write(&mut self, offset: usize, bytes: &[u8]) -> Result<(), MetalError> {
+        self.check_bounds(offset, bytes.len())?;
+        self.copies
+            .gpu_write(offset, bytes)
+            .map_err(MetalError::CpuAccessRefused)
+    }
+
+    /// CPU copy bytes, typed refusal on Private/Memoryless.
+    pub fn cpu_contents(&self) -> Result<&[u8], MetalError> {
+        self.copies
+            .cpu_bytes(CpuTextureOp::Contents)
+            .map_err(MetalError::CpuAccessRefused)
+    }
+
+    /// CPU copy bytes; empty when the CPU reaches no copy
+    /// (Private/Memoryless — use `cpu_contents` for the
+    /// typed refusal).
     pub fn contents(&self) -> &[u8] {
-        &self.data
+        self.cpu_contents().unwrap_or(&[])
+    }
+
+    /// GPU copy bytes (the sole allocation unless Managed).
+    pub fn gpu_contents(&self) -> &[u8] {
+        self.copies.gpu_bytes()
+    }
+
+    /// `synchronizeResource:` — Managed copies GPU to CPU;
+    /// Shared merges nothing, byte for byte.
+    pub fn synchronize(&mut self) {
+        self.copies.synchronize();
+    }
+
+    /// `didModifyRange:` — upload one CPU range to the GPU
+    /// copy. Private/Memoryless refuse typed.
+    pub fn did_modify_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+    ) -> Result<(), MetalError> {
+        self.check_bounds(range.start, range.len())?;
+        self.copies
+            .did_modify_range(range)
+            .map_err(MetalError::CpuAccessRefused)
+    }
+
+    pub fn needs_synchronize(&self) -> bool {
+        self.copies.needs_synchronize()
+    }
+
+    pub fn synchronize_count(&self) -> u64 {
+        self.copies.synchronize_count()
     }
 
     pub fn descriptor(&self) -> VkBufferCreateInfo {
@@ -455,9 +538,7 @@ pub struct MTLTexture {
     pub pixel_format: MTLPixelFormat,
     pub storage_mode: MTLStorageMode,
     bytes_per_texel: usize,
-    pixels: Vec<u8>,
-    synchronize_count: u64,
-    needs_synchronize: bool,
+    copies: ResourceCopies,
     staging_submissions: u64,
 }
 
@@ -479,9 +560,7 @@ impl MTLTexture {
             pixel_format: MTLPixelFormat(format.to_string()),
             storage_mode: MTLStorageMode::Shared,
             bytes_per_texel: 4,
-            pixels: vec![0; len],
-            synchronize_count: 0,
-            needs_synchronize: false,
+            copies: ResourceCopies::new(MTLStorageMode::Shared, len),
             staging_submissions: 0,
         })
     }
@@ -514,9 +593,7 @@ impl MTLTexture {
             pixel_format: MTLPixelFormat(descriptor.pixel_format.clone()),
             storage_mode: descriptor.storage_mode,
             bytes_per_texel: descriptor.bytes_per_texel,
-            pixels: vec![0; len],
-            synchronize_count: 0,
-            needs_synchronize: false,
+            copies: ResourceCopies::new(descriptor.storage_mode, len),
             staging_submissions: 0,
         })
     }
@@ -534,10 +611,10 @@ impl MTLTexture {
         bytes: &[u8],
         bytes_per_row: usize,
     ) -> Result<(), TextureError> {
-        check_cpu_access(self.storage_mode, CpuTextureOp::ReplaceRegion)?;
         let pitch = self.width as usize * self.bytes_per_texel;
+        let cpu = self.copies.cpu_bytes_mut(CpuTextureOp::ReplaceRegion)?;
         textures::copy_into_region(
-            &mut self.pixels,
+            cpu,
             pitch,
             self.bytes_per_texel,
             self.width,
@@ -546,10 +623,54 @@ impl MTLTexture {
             bytes,
             bytes_per_row,
         )?;
-        if self.storage_mode.requires_synchronize() {
-            self.needs_synchronize = true;
-        }
+        let len = self.copies.len();
+        self.copies.mark_cpu_dirty(0..len);
         Ok(())
+    }
+
+    /// GPU write of one region (dispatch output, render
+    /// store). On Managed only the GPU copy changes; CPU
+    /// reads stay stale until `synchronize`.
+    pub fn gpu_replace_region(
+        &mut self,
+        region: MTLRegion,
+        bytes: &[u8],
+        bytes_per_row: usize,
+    ) -> Result<(), TextureError> {
+        let pitch = self.width as usize * self.bytes_per_texel;
+        textures::copy_into_region(
+            self.copies.gpu_bytes_mut(),
+            pitch,
+            self.bytes_per_texel,
+            self.width,
+            self.height,
+            region,
+            bytes,
+            bytes_per_row,
+        )?;
+        let len = self.copies.len();
+        self.copies.mark_gpu_dirty(0..len);
+        Ok(())
+    }
+
+    /// GPU read of one region from the GPU copy.
+    pub fn gpu_get_bytes(
+        &self,
+        region: MTLRegion,
+        out: &mut [u8],
+        bytes_per_row: usize,
+    ) -> Result<(), TextureError> {
+        let pitch = self.width as usize * self.bytes_per_texel;
+        textures::copy_out_of_region(
+            self.copies.gpu_bytes(),
+            pitch,
+            self.bytes_per_texel,
+            self.width,
+            self.height,
+            region,
+            out,
+            bytes_per_row,
+        )
     }
 
     /// CPU read of one region, with the same typed refusals.
@@ -559,10 +680,9 @@ impl MTLTexture {
         out: &mut [u8],
         bytes_per_row: usize,
     ) -> Result<(), TextureError> {
-        check_cpu_access(self.storage_mode, CpuTextureOp::GetBytes)?;
         let pitch = self.width as usize * self.bytes_per_texel;
         textures::copy_out_of_region(
-            &self.pixels,
+            self.copies.cpu_bytes(CpuTextureOp::GetBytes)?,
             pitch,
             self.bytes_per_texel,
             self.width,
@@ -614,22 +734,29 @@ impl MTLTexture {
         result
     }
 
-    /// Record the Managed synchronize step (`didModifyRange` /
-    /// `synchronizeResource`): the CPU copy is reconciled and
-    /// the dirty mark clears. On Shared textures this is a
-    /// recorded no-op; on Private/Memoryless there is no CPU
-    /// copy to reconcile, and the call still records.
+    /// `synchronizeResource:` — Managed copies the GPU copy
+    /// back over the CPU copy, byte for byte. Shared has no
+    /// GPU copy, so this merges nothing and counts nothing;
+    /// Private/Memoryless have no CPU copy to update.
     pub fn synchronize(&mut self) {
-        self.synchronize_count += 1;
-        self.needs_synchronize = false;
+        self.copies.synchronize();
+    }
+
+    /// `didModifyRange:`-style upload of one CPU byte range
+    /// to the GPU copy. Private/Memoryless refuse typed.
+    pub fn did_modify_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+    ) -> Result<(), TextureError> {
+        self.copies.did_modify_range(range)
     }
 
     pub fn synchronize_count(&self) -> u64 {
-        self.synchronize_count
+        self.copies.synchronize_count()
     }
 
     pub fn needs_synchronize(&self) -> bool {
-        self.needs_synchronize
+        self.copies.needs_synchronize()
     }
 
     pub fn staging_submissions(&self) -> u64 {
@@ -641,7 +768,8 @@ impl MTLTexture {
             return;
         }
         let off = ((y * self.width + x) * 4) as usize;
-        self.pixels[off..off + 4].copy_from_slice(&color.to_rgba_u8());
+        // Render-store route: writes the GPU copy.
+        let _ = self.copies.gpu_write(off, &color.to_rgba_u8());
     }
 
     pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
@@ -649,12 +777,8 @@ impl MTLTexture {
             return None;
         }
         let off = ((y * self.width + x) * 4) as usize;
-        Some([
-            self.pixels[off],
-            self.pixels[off + 1],
-            self.pixels[off + 2],
-            self.pixels[off + 3],
-        ])
+        let gpu = self.copies.gpu_bytes();
+        Some([gpu[off], gpu[off + 1], gpu[off + 2], gpu[off + 3]])
     }
 
     pub fn descriptor(&self) -> VkImageCreateInfo {
@@ -670,18 +794,29 @@ impl MTLTexture {
     /// Fewer bytes than the texture holds leaves the rest
     /// untouched; more bytes than it holds is an error.
     pub fn write_raw(&mut self, bytes: &[u8]) -> Result<(), MetalError> {
-        if bytes.len() > self.pixels.len() {
+        if bytes.len() > self.copies.len() {
             return Err(MetalError::OutOfBounds {
-                offset: self.pixels.len(),
+                offset: self.copies.len(),
                 length: bytes.len(),
             });
         }
-        self.pixels[..bytes.len()].copy_from_slice(bytes);
-        Ok(())
+        // Blit/copy destination route: writes the GPU copy.
+        self.copies
+            .gpu_write(0, bytes)
+            .map_err(MetalError::CpuAccessRefused)
     }
 
+    /// GPU copy bytes (sampling/render view; the sole
+    /// allocation unless Managed).
     pub fn raw_pixels(&self) -> &[u8] {
-        &self.pixels
+        self.copies.gpu_bytes()
+    }
+
+    /// CPU copy bytes, typed refusal on Private/Memoryless.
+    /// On Managed this is stale after GPU writes until
+    /// `synchronize`.
+    pub fn cpu_pixels(&self) -> Result<&[u8], TextureError> {
+        self.copies.cpu_bytes(CpuTextureOp::GetBytes)
     }
 }
 
