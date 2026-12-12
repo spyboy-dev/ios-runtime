@@ -11,6 +11,7 @@
 //! Re-rendering rebuilds the UIKit tree from the current body, so a
 //! state change shows up after `update`.
 
+pub mod mask;
 pub mod round2;
 pub mod round3;
 pub mod round4;
@@ -26,6 +27,10 @@ pub mod round13;
 pub mod round14;
 pub mod round15;
 
+pub use mask::{
+    apply_alpha_mask, apply_alpha_mask_straight, mask_layout_size, AlphaMask, MaskAlignment,
+    MaskError,
+};
 pub use round4::{
     diff_views5, env_diff5, flatten_views5, layout_stack5, merge_transactions5,
     negotiate_axis5, property_change5, sample_transaction5, EnvChain5, EnvChange5, FlatView5,
@@ -124,8 +129,17 @@ pub enum Modifier {
     ColorMultiply(CGColor),
     /// `.blendMode`: how the view blends with what is behind it.
     BlendMode(coregraphics::CGBlendMode),
-    /// `.mask`: the shape that clips the view, by name.
+    /// `.mask`: the shape that clips the view, by name,
+    /// centered on the content (the `View.mask` default
+    /// alignment). Compositing core: [`apply_alpha_mask`].
     Mask(String),
+    /// `.mask(alignment:)`: like `Mask`, with the mask
+    /// positioned against the content by `alignment`. Layout
+    /// size still comes from the content.
+    MaskAligned {
+        shape: String,
+        alignment: MaskAlignment,
+    },
     /// `.transition`: how the view appears and disappears.
     Transition(TransitionKind),
     /// `.animation`: the animation applied with this modifier.
@@ -178,6 +192,20 @@ pub enum Modifier {
     Underline(bool),
     /// `.strikethrough`: struck-through text when true.
     Strikethrough(bool),
+}
+
+impl Modifier {
+    /// The mask alignment this modifier carries: `Center` for
+    /// a plain `Mask` (the `View.mask` default), the stated
+    /// alignment for `MaskAligned`, `None` for non-mask
+    /// modifiers.
+    pub fn mask_alignment(&self) -> Option<MaskAlignment> {
+        match self {
+            Self::Mask(_) => Some(MaskAlignment::Center),
+            Self::MaskAligned { alignment, .. } => Some(*alignment),
+            _ => None,
+        }
+    }
 }
 
 /// A `.transition` kind: how a view appears and disappears.
@@ -4785,6 +4813,7 @@ impl SwiftUIRuntime {
             | Modifier::ColorMultiply(_)
             | Modifier::BlendMode(_)
             | Modifier::Mask(_)
+            | Modifier::MaskAligned { .. }
             | Modifier::Transition(_)
             | Modifier::Animation(_)
             | Modifier::Clipped(_)
