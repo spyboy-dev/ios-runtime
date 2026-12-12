@@ -25,6 +25,13 @@ pub mod round12;
 pub mod round13;
 pub mod round14;
 pub mod round15;
+pub mod image_renderer;
+
+pub use image_renderer::{
+    explicit_content_size, invalid_size, is_invalid_size, CGImageDescriptor, GeometryChange,
+    GeometrySizeObserver, ImageRenderer, ImageRendererError, ProposedSize, RenderedImage,
+    UIImageDescriptor, DEFAULT_RENDER_SCALE,
+};
 
 pub use round4::{
     diff_views5, env_diff5, flatten_views5, layout_stack5, merge_transactions5,
