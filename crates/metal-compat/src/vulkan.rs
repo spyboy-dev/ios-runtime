@@ -6087,7 +6087,7 @@ mod tests {
         assert!(matches!(report.verdict, GpuVerdict::Limited(_)));
         let compact = report.compact();
         assert!(compact.contains("verdict=ready;"), "{compact}");
-        assert!(compact.contains("floor=pass;optional=missing:robustImageAccess2,shaderClipDistance,shaderTessellationAndGeometryPointSize,multiViewport,vertexPipelineStoresAndAtomics;"), "{compact}");
+        assert!(compact.contains("floor=pass;tier=full;optional=missing:robustImageAccess2,shaderClipDistance,shaderTessellationAndGeometryPointSize,multiViewport,vertexPipelineStoresAndAtomics;"), "{compact}");
         assert!(compact.contains("detail=limited:optional Vulkan features absent (robustImageAccess2"), "{compact}");
         assert!(compact.contains("driverid=arm-proprietary;workarounds=none;"), "{compact}");
 
