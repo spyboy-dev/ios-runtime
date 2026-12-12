@@ -144,6 +144,8 @@ Set-ID exec fills closed standard descriptors with `/dev/null`: a setuid/setgid 
 
 IOSurface host alignment: surface allocations align to the host import requirements so imported surfaces need no copy or repack.
 
+Framebuffer-fetch own-inputs reads on the Qualcomm proprietary driver use a two-subpass policy, so in-place attachment reads stay correct where single-subpass input attachments misbehave.
+
 
 ## v0.144.0 (2026-12-11)
 
