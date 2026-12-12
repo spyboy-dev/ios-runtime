@@ -563,15 +563,31 @@ static void gu_uninstall_constraint(NSLayoutConstraint *constraint);
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    UIResponder *next = [self nextResponder];
+    if (next && next != self) {
+        [next touchesBegan:touches withEvent:event];
+    }
 }
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    UIResponder *next = [self nextResponder];
+    if (next && next != self) {
+        [next touchesMoved:touches withEvent:event];
+    }
 }
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    UIResponder *next = [self nextResponder];
+    if (next && next != self) {
+        [next touchesEnded:touches withEvent:event];
+    }
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+    UIResponder *next = [self nextResponder];
+    if (next && next != self) {
+        [next touchesCancelled:touches withEvent:event];
+    }
 }
 
 - (UIView *)inputView {
