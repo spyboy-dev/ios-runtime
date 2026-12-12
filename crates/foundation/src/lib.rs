@@ -16,6 +16,7 @@
 //! scheme, host, and path from the string.
 
 pub mod archiver;
+pub mod cf_file_descriptor;
 pub mod coordinator;
 pub mod expression;
 pub mod filemanager;
@@ -37,6 +38,11 @@ pub mod values;
 pub mod wave1;
 
 pub use archiver::{ArchivedValue, ArchiveError, NSKeyedArchiver, NSKeyedUnarchiver};
+pub use cf_file_descriptor::{
+    CFFileDescriptor, CFFileDescriptorCallBack, CFFileDescriptorContext,
+    CFFileDescriptorError, CFFileDescriptorRunLoopSource,
+    CF_FILE_DESCRIPTOR_READ_CALLBACK, CF_FILE_DESCRIPTOR_WRITE_CALLBACK,
+};
 pub use expression::{
     AggregateOp, ComparisonOp, CompoundKind, EvalContext, ExprValue, ExpressionError,
     NSCompoundPredicate, NSExpression, NSPredicate,
