@@ -968,6 +968,35 @@ pub fn is_subclass_of(actual: &str, class: &str) -> bool {
     false
 }
 
+/// Dictionaries at least this large get a value-hash key
+/// index; smaller ones keep the linear scan, which is faster
+/// than hashing at that size.
+pub(crate) const DICT_INDEX_THRESHOLD: usize = 16;
+
+/// Value-hash index over one dictionary's entries: entry
+/// positions bucketed by key hash, plus the positions of
+/// keys that cannot be hashed by value (mutable keys, whose
+/// value can change after insertion, and identity-equality
+/// types). Lookup checks bucket and fallback positions
+/// merged in entry order, so first-match and entry order
+/// match the linear scan exactly.
+#[derive(Debug, Clone)]
+pub(crate) struct DictKeyIndex {
+    buckets: HashMap<u64, Vec<usize>>,
+    fallback: Vec<usize>,
+    len: usize,
+    first_key: Option<ObjectId>,
+    last_key: Option<ObjectId>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Top-level objects_equal calls on this thread; lets
+    /// tests prove dictionary lookup is not a linear scan.
+    pub(crate) static OBJECTS_EQUAL_CALLS: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// The Foundation runtime: object registry plus the Objective-C
 /// class and selector registrations for the implemented classes.
 pub struct FoundationRuntime {
@@ -1044,6 +1073,15 @@ pub struct FoundationRuntime {
         std::collections::HashMap<(String, String), Vec<String>>,
     pub(crate) default_decimal_behavior: Option<ObjectId>,
     pub(crate) attr_string_backing: std::collections::HashMap<ObjectId, ObjectId>,
+    /// Value-hash key indexes for large dictionaries, by
+    /// dictionary id. Maintained by every dictionary
+    /// mutation path; a stale index (length or end keys
+    /// disagreeing with the entries) is ignored on lookup.
+    pub(crate) dict_indexes: HashMap<ObjectId, DictKeyIndex>,
+    /// Interned NSNumber instances for -128..=127 and the
+    /// two booleans, as NSNumber caches small values.
+    interned_small_ints: [Option<ObjectId>; 256],
+    interned_bools: [Option<ObjectId>; 2],
 }
 
 impl FoundationRuntime {
@@ -1093,6 +1131,9 @@ impl FoundationRuntime {
             dependent_keys: std::collections::HashMap::new(),
             default_decimal_behavior: None,
             attr_string_backing: std::collections::HashMap::new(),
+            dict_indexes: HashMap::new(),
+            interned_small_ints: [None; 256],
+            interned_bools: [None; 2],
         };
         runtime.register_classes();
         runtime
@@ -1146,9 +1187,19 @@ impl FoundationRuntime {
     }
 
     fn alloc(&mut self, object: FoundationObject) -> ObjectId {
+        // A dictionary created with its entries in place
+        // (plist/JSON/copy paths) gets its key index here,
+        // the one construction choke point.
+        let index = match &object {
+            FoundationObject::Dictionary { entries, .. } => self.build_dict_index(entries),
+            _ => None,
+        };
         let id = ObjectId(self.next_id);
         self.next_id += 1;
         self.objects.insert(id, object);
+        if let Some(index) = index {
+            self.dict_indexes.insert(id, index);
+        }
         id
     }
 
@@ -1675,8 +1726,19 @@ impl FoundationRuntime {
         self.mutable_string_set(id, &new_string)
     }
 
-    /// Create an NSNumber holding an integer.
+    /// Create an NSNumber holding an integer. Small values
+    /// (-128..=127) are interned: repeated calls return the
+    /// same object, as NSNumber's small-value cache does.
     pub fn nsnumber_int(&mut self, v: i64) -> ObjectId {
+        if (-128..=127).contains(&v) {
+            let slot = (v + 128) as usize;
+            if let Some(id) = self.interned_small_ints[slot] {
+                return id;
+            }
+            let id = self.alloc(FoundationObject::Number(NumberValue::Int(v)));
+            self.interned_small_ints[slot] = Some(id);
+            return id;
+        }
         self.alloc(FoundationObject::Number(NumberValue::Int(v)))
     }
 
@@ -1685,7 +1747,13 @@ impl FoundationRuntime {
     }
 
     pub fn nsnumber_bool(&mut self, v: bool) -> ObjectId {
-        self.alloc(FoundationObject::Number(NumberValue::Bool(v)))
+        let slot = usize::from(v);
+        if let Some(id) = self.interned_bools[slot] {
+            return id;
+        }
+        let id = self.alloc(FoundationObject::Number(NumberValue::Bool(v)));
+        self.interned_bools[slot] = Some(id);
+        id
     }
 
     /// NSNumber intValue: integers pass through, doubles truncate,
@@ -1737,6 +1805,331 @@ impl FoundationRuntime {
         id
     }
 
+    /// Hash of a dictionary key by value, consistent with
+    /// objects_equal: equal keys hash equal. Covers NSString,
+    /// NSNumber/NSDecimalNumber (canonical numeric hash, so
+    /// Int(1), Double(1.0), Bool(true) and a decimal 1 agree,
+    /// matching numbers_equal), NSData, NSDate, NSURL,
+    /// NSUUID and NSNull. A stored NSMutableString or
+    /// NSMutableData key returns None: its value can change
+    /// after insertion, so it stays in the fallback scan and
+    /// keeps matching by its current value. As a lookup probe
+    /// the mutable forms hash like their immutable twins.
+    /// Every other type is identity-equality and returns None.
+    fn dict_key_hash(&self, key: ObjectId, stored: bool) -> Option<u64> {
+        fn hash(tag: u8, bytes: &[u8]) -> u64 {
+            let mut hash: u64 = 0xcbf29ce484222325;
+            for byte in std::iter::once(&tag).chain(bytes) {
+                hash ^= *byte as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            hash
+        }
+        // numbers_equal compares as f64 once a float is
+        // involved and exactly otherwise; hashing the f64
+        // value (as i64 when integral and exact) makes every
+        // equal pair agree, including -0.0 with 0 and large
+        // integers that round to the same double.
+        fn number_hash(tag: u8, d: f64) -> u64 {
+            if d == d.trunc() && d.abs() < 9.007_199_254_740_992e15 {
+                hash(tag, &(d as i64).to_le_bytes())
+            } else {
+                hash(tag, &d.to_bits().to_le_bytes())
+            }
+        }
+        use FoundationObject as O;
+        match self.objects.get(&key)? {
+            O::String(s) => Some(hash(1, s.as_bytes())),
+            O::MutableString(s) if !stored => Some(hash(1, s.as_bytes())),
+            O::Number(n) => Some(number_hash(2, n.as_f64())),
+            O::DecimalNumber(d) => Some(number_hash(2, d.double_value())),
+            O::Data(b) => Some(hash(3, b)),
+            O::MutableData(b) if !stored => Some(hash(3, b)),
+            // -0.0 equals 0.0 as a date; canonicalize the bits.
+            O::Date(t) => Some(hash(
+                4,
+                &(if *t == 0.0 { 0 } else { t.to_bits() }).to_le_bytes(),
+            )),
+            O::Url(p) => Some(hash(5, p.string.as_bytes())),
+            O::Uuid(s) => Some(hash(6, s.as_bytes())),
+            O::Null => Some(hash(7, &[])),
+            _ => None,
+        }
+    }
+
+    fn build_dict_index(&self, entries: &[(ObjectId, ObjectId)]) -> Option<DictKeyIndex> {
+        if entries.len() < DICT_INDEX_THRESHOLD {
+            return None;
+        }
+        let mut index = DictKeyIndex {
+            buckets: HashMap::new(),
+            fallback: Vec::new(),
+            len: entries.len(),
+            first_key: entries.first().map(|(k, _)| *k),
+            last_key: entries.last().map(|(k, _)| *k),
+        };
+        for (position, (key, _)) in entries.iter().enumerate() {
+            match self.dict_key_hash(*key, true) {
+                Some(hash) => index.buckets.entry(hash).or_default().push(position),
+                None => index.fallback.push(position),
+            }
+        }
+        Some(index)
+    }
+
+    /// Rebuild (or drop) a dictionary's key index after a
+    /// bulk entry replacement or a removal shifted positions.
+    pub(crate) fn refresh_dict_index(&mut self, id: ObjectId) {
+        let index = match self.objects.get(&id) {
+            Some(FoundationObject::Dictionary { entries, .. }) => {
+                self.build_dict_index(entries)
+            }
+            _ => None,
+        };
+        match index {
+            Some(index) => {
+                self.dict_indexes.insert(id, index);
+            }
+            None => {
+                self.dict_indexes.remove(&id);
+            }
+        }
+    }
+
+    fn dict_index_valid(index: &DictKeyIndex, entries: &[(ObjectId, ObjectId)]) -> bool {
+        index.len == entries.len()
+            && index.first_key == entries.first().map(|(k, _)| *k)
+            && index.last_key == entries.last().map(|(k, _)| *k)
+    }
+
+    /// Entry positions that could hold a key equal to (or
+    /// identical to) the probe, merged in entry order, or
+    /// None when the caller must scan every entry: no index,
+    /// a stale index, or a probe id with no object (identity
+    /// against a stored key is then the only match).
+    fn dict_candidate_positions(
+        &self,
+        id: ObjectId,
+        entries: &[(ObjectId, ObjectId)],
+        key: ObjectId,
+    ) -> Option<Vec<usize>> {
+        if !self.objects.contains_key(&key) {
+            return None;
+        }
+        let index = self.dict_indexes.get(&id)?;
+        if !Self::dict_index_valid(index, entries) {
+            return None;
+        }
+        let bucket: &[usize] = match self.dict_key_hash(key, false) {
+            Some(hash) => index.buckets.get(&hash).map_or(&[], Vec::as_slice),
+            // An unhashable probe can only equal fallback
+            // keys: every value-equal cross-type pair
+            // (string/mutable string, data/mutable data,
+            // number/decimal) hashes on both sides.
+            None => &[],
+        };
+        let mut positions = Vec::with_capacity(bucket.len() + index.fallback.len());
+        let (mut a, mut b) = (0, 0);
+        while a < bucket.len() && b < index.fallback.len() {
+            if bucket[a] < index.fallback[b] {
+                positions.push(bucket[a]);
+                a += 1;
+            } else {
+                positions.push(index.fallback[b]);
+                b += 1;
+            }
+        }
+        positions.extend_from_slice(&bucket[a..]);
+        positions.extend_from_slice(&index.fallback[b..]);
+        Some(positions)
+    }
+
+    /// Position of the first entry whose key is value-equal
+    /// to the probe, as the linear scan finds it.
+    pub(crate) fn dict_position(&self, id: ObjectId, key: ObjectId) -> Option<usize> {
+        let entries = match self.objects.get(&id) {
+            Some(FoundationObject::Dictionary { entries, .. }) => entries,
+            _ => return None,
+        };
+        match self.dict_candidate_positions(id, entries, key) {
+            Some(positions) => positions
+                .into_iter()
+                .find(|&position| self.objects_equal(entries[position].0, key)),
+            None => entries
+                .iter()
+                .position(|(k, _)| self.objects_equal(*k, key)),
+        }
+    }
+
+    /// The value for a key by value equality, or None.
+    pub(crate) fn dict_lookup_value(&self, id: ObjectId, key: ObjectId) -> Option<ObjectId> {
+        let position = self.dict_position(id, key)?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::Dictionary { entries, .. }) => {
+                entries.get(position).map(|(_, value)| *value)
+            }
+            _ => None,
+        }
+    }
+
+    /// Record a just-appended entry in the index, building
+    /// the index when the dictionary crosses the threshold.
+    fn dict_index_append(&mut self, id: ObjectId, key: ObjectId, position: usize) {
+        let hash = self.dict_key_hash(key, true);
+        let extendable = match (self.dict_indexes.get(&id), self.objects.get(&id)) {
+            (
+                Some(index),
+                Some(FoundationObject::Dictionary { entries, .. }),
+            ) => {
+                index.len == position
+                    && entries.len() == position + 1
+                    && index.first_key == entries.first().map(|(k, _)| *k)
+                    && (position == 0
+                        || index.last_key == Some(entries[position - 1].0))
+            }
+            _ => false,
+        };
+        if extendable {
+            let index = self.dict_indexes.get_mut(&id).expect("checked above");
+            match hash {
+                Some(hash) => index.buckets.entry(hash).or_default().push(position),
+                None => index.fallback.push(position),
+            }
+            index.len = position + 1;
+            index.last_key = Some(key);
+            if position == 0 {
+                index.first_key = Some(key);
+            }
+        } else if position + 1 >= DICT_INDEX_THRESHOLD {
+            self.refresh_dict_index(id);
+        }
+    }
+
+    /// Set by value equality: an equal key keeps its object
+    /// and position and takes the new value; a new key
+    /// appends. No mutability check; callers enforce it.
+    pub(crate) fn dict_set_value(&mut self, id: ObjectId, key: ObjectId, value: ObjectId) {
+        match self.dict_position(id, key) {
+            Some(position) => {
+                if let Some(FoundationObject::Dictionary { entries, .. }) =
+                    self.objects.get_mut(&id)
+                {
+                    entries[position].1 = value;
+                }
+                self.refresh_dict_index_if_stale(id);
+            }
+            None => {
+                let position =
+                    match self.objects.get_mut(&id) {
+                        Some(FoundationObject::Dictionary { entries, .. }) => {
+                            entries.push((key, value));
+                            entries.len() - 1
+                        }
+                        _ => return,
+                    };
+                self.dict_index_append(id, key, position);
+            }
+        }
+    }
+
+    /// Remove every entry whose key is value-equal to the
+    /// probe, in place.
+    pub(crate) fn dict_remove_value(&mut self, id: ObjectId, key: ObjectId) {
+        self.dict_remove_matching(id, key, true);
+    }
+
+    /// Set by key identity, for the subscript/KVC paths that
+    /// have always matched that way.
+    pub(crate) fn dict_set_identity(&mut self, id: ObjectId, key: ObjectId, value: ObjectId) {
+        match self.dict_identity_position(id, key) {
+            Some(position) => {
+                if let Some(FoundationObject::Dictionary { entries, .. }) =
+                    self.objects.get_mut(&id)
+                {
+                    entries[position].1 = value;
+                }
+                self.refresh_dict_index_if_stale(id);
+            }
+            None => {
+                let position =
+                    match self.objects.get_mut(&id) {
+                        Some(FoundationObject::Dictionary { entries, .. }) => {
+                            entries.push((key, value));
+                            entries.len() - 1
+                        }
+                        _ => return,
+                    };
+                self.dict_index_append(id, key, position);
+            }
+        }
+    }
+
+    /// Remove every entry whose key is the probe object.
+    pub(crate) fn dict_remove_identity(&mut self, id: ObjectId, key: ObjectId) {
+        self.dict_remove_matching(id, key, false);
+    }
+
+    fn dict_identity_position(&self, id: ObjectId, key: ObjectId) -> Option<usize> {
+        let entries = match self.objects.get(&id) {
+            Some(FoundationObject::Dictionary { entries, .. }) => entries,
+            _ => return None,
+        };
+        match self.dict_candidate_positions(id, entries, key) {
+            Some(positions) => positions
+                .into_iter()
+                .find(|&position| entries[position].0 == key),
+            None => entries.iter().position(|(k, _)| *k == key),
+        }
+    }
+
+    fn dict_remove_matching(&mut self, id: ObjectId, key: ObjectId, by_value: bool) {
+        let positions: Vec<usize> = {
+            let entries = match self.objects.get(&id) {
+                Some(FoundationObject::Dictionary { entries, .. }) => entries,
+                _ => return,
+            };
+            let candidates = match self.dict_candidate_positions(id, entries, key) {
+                Some(positions) => positions,
+                None => (0..entries.len()).collect(),
+            };
+            candidates
+                .into_iter()
+                .filter(|&position| {
+                    if by_value {
+                        self.objects_equal(entries[position].0, key)
+                    } else {
+                        entries[position].0 == key
+                    }
+                })
+                .collect()
+        };
+        if positions.is_empty() {
+            return;
+        }
+        if let Some(FoundationObject::Dictionary { entries, .. }) = self.objects.get_mut(&id) {
+            for position in positions.into_iter().rev() {
+                entries.remove(position);
+            }
+        }
+        // Removal shifted the positions after each gap.
+        self.refresh_dict_index(id);
+    }
+
+    fn refresh_dict_index_if_stale(&mut self, id: ObjectId) {
+        let stale = match (self.dict_indexes.get(&id), self.objects.get(&id)) {
+            (Some(index), Some(FoundationObject::Dictionary { entries, .. })) => {
+                !Self::dict_index_valid(index, entries)
+            }
+            (None, Some(FoundationObject::Dictionary { entries, .. })) => {
+                entries.len() >= DICT_INDEX_THRESHOLD
+            }
+            _ => false,
+        };
+        if stale {
+            self.refresh_dict_index(id);
+        }
+    }
+
     /// Set a value in a mutable dictionary.
     pub fn nsmutabledictionary_set_object_for_key(
         &mut self,
@@ -1744,8 +2137,8 @@ impl FoundationRuntime {
         object: ObjectId,
         key: ObjectId,
     ) -> Result<(), FoundationError> {
-        let mut entries = match self.get(dict)? {
-            FoundationObject::Dictionary { entries, mutable: true } => entries.clone(),
+        match self.get(dict)? {
+            FoundationObject::Dictionary { mutable: true, .. } => {}
             FoundationObject::Dictionary { mutable: false, .. } => {
                 return Err(FoundationError::TypeMismatch {
                     expected: "NSMutableDictionary",
@@ -1758,14 +2151,8 @@ impl FoundationRuntime {
                     value: format!("{:?}", self.get(dict)?),
                 })
             }
-        };
-        match entries.iter_mut().find(|(k, _)| self.objects_equal(*k, key)) {
-            Some(slot) => slot.1 = object,
-            None => entries.push((key, object)),
         }
-        if let Some(FoundationObject::Dictionary { entries: e, .. }) = self.objects.get_mut(&dict) {
-            *e = entries;
-        }
+        self.dict_set_value(dict, key, object);
         Ok(())
     }
 
@@ -1775,8 +2162,8 @@ impl FoundationRuntime {
         dict: ObjectId,
         key: ObjectId,
     ) -> Result<(), FoundationError> {
-        let mut entries = match self.get(dict)? {
-            FoundationObject::Dictionary { entries, mutable: true } => entries.clone(),
+        match self.get(dict)? {
+            FoundationObject::Dictionary { mutable: true, .. } => {}
             FoundationObject::Dictionary { mutable: false, .. } => {
                 return Err(FoundationError::TypeMismatch {
                     expected: "NSMutableDictionary",
@@ -1789,11 +2176,8 @@ impl FoundationRuntime {
                     value: format!("{:?}", self.get(dict)?),
                 })
             }
-        };
-        entries.retain(|(k, _)| !self.objects_equal(*k, key));
-        if let Some(FoundationObject::Dictionary { entries: e, .. }) = self.objects.get_mut(&dict) {
-            *e = entries;
         }
+        self.dict_remove_value(dict, key);
         Ok(())
     }
 
@@ -1909,14 +2293,7 @@ impl FoundationRuntime {
         key: ObjectId,
     ) -> Result<Option<ObjectId>, FoundationError> {
         match self.get(id)? {
-            FoundationObject::Dictionary { entries, .. } => {
-                for (k, v) in entries {
-                    if self.objects_equal(*k, key) {
-                        return Ok(Some(*v));
-                    }
-                }
-                Ok(None)
-            }
+            FoundationObject::Dictionary { .. } => Ok(self.dict_lookup_value(id, key)),
             _ => Err(FoundationError::TypeMismatch {
                 expected: "NSDictionary",
                 value: format!("{:?}", self.get(id)?),
@@ -1930,28 +2307,17 @@ impl FoundationRuntime {
         key: ObjectId,
         value: ObjectId,
     ) -> Result<(), FoundationError> {
-        // Find an equal key first (needs &self), then mutate.
-        let existing = match self.get(id)? {
-            FoundationObject::Dictionary { entries, .. } => entries
-                .iter()
-                .position(|(k, _)| self.objects_equal(*k, key)),
+        match self.get(id)? {
+            FoundationObject::Dictionary { .. } => {}
             _ => {
                 return Err(FoundationError::TypeMismatch {
                     expected: "NSDictionary",
                     value: "not a dictionary".to_string(),
                 })
             }
-        };
-        match self.get_mut(id)? {
-            FoundationObject::Dictionary { entries, .. } => {
-                match existing {
-                    Some(index) => entries[index].1 = value,
-                    None => entries.push((key, value)),
-                }
-                Ok(())
-            }
-            _ => unreachable!(),
         }
+        self.dict_set_value(id, key, value);
+        Ok(())
     }
 
     pub fn nsdictionary_entries(
@@ -2050,6 +2416,8 @@ impl FoundationRuntime {
     /// classes; identity for everything else. Collections
     /// compare element-wise.
     pub fn objects_equal(&self, a: ObjectId, b: ObjectId) -> bool {
+        #[cfg(test)]
+        OBJECTS_EQUAL_CALLS.with(|calls| calls.set(calls.get() + 1));
         self.objects_equal_depth(a, b, 0)
     }
 
@@ -4381,5 +4749,269 @@ mod tests {
             "declared but unimplemented selectors:\n{}",
             unimplemented.join("\n")
         );
+    }
+    #[test]
+    fn dictionary_key_index_large_mixed_keys() {
+        let mut rt = FoundationRuntime::new();
+        let dict = rt.nsmutable_dictionary();
+        // 5000 entries: alternating string and number keys.
+        // Number keys use fresh non-interned objects so the
+        // value-equal probe below is a distinct object.
+        for i in 0..2500i64 {
+            let key = rt.nsstring(&format!("key-{i}"));
+            let value = rt.nsnumber_int(i);
+            rt.nsmutabledictionary_set_object_for_key(dict, value, key)
+                .unwrap();
+            let key = rt.alloc(FoundationObject::Number(NumberValue::Int(10_000 + i)));
+            let value = rt.nsstring(&format!("value-{i}"));
+            rt.nsmutabledictionary_set_object_for_key(dict, value, key)
+                .unwrap();
+        }
+        assert_eq!(rt.nsdictionary_count(dict).unwrap(), 5000);
+        assert!(rt.dict_indexes.contains_key(&dict));
+
+        // Value-equal but distinct probe keys hit.
+        for i in [0i64, 1, 1234, 2499] {
+            let probe = rt.nsstring(&format!("key-{i}"));
+            let found = rt
+                .nsdictionary_object_for_key(dict, probe)
+                .unwrap()
+                .unwrap();
+            assert_eq!(rt.nsnumber_int_value(found).unwrap(), i);
+            let probe = rt.alloc(FoundationObject::Number(NumberValue::Int(10_000 + i)));
+            let found = rt
+                .nsdictionary_object_for_key(dict, probe)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                rt.nsstring_value(found).unwrap(),
+                format!("value-{i}")
+            );
+        }
+        let missing = rt.nsstring("key-9999");
+        assert_eq!(rt.nsdictionary_object_for_key(dict, missing).unwrap(), None);
+
+        // Lookup is not a linear scan: a handful of equality
+        // comparisons, not thousands.
+        let probe = rt.nsstring("key-2499");
+        OBJECTS_EQUAL_CALLS.with(|calls| calls.set(0));
+        let found = rt.nsdictionary_object_for_key(dict, probe).unwrap();
+        assert!(found.is_some());
+        let comparisons = OBJECTS_EQUAL_CALLS.with(|calls| calls.get());
+        assert!(
+            comparisons <= 4,
+            "lookup used {comparisons} equality comparisons"
+        );
+    }
+
+    #[test]
+    fn dictionary_replacement_keeps_count_order_and_key() {
+        let mut rt = FoundationRuntime::new();
+        let dict = rt.nsmutable_dictionary();
+        let mut keys = Vec::new();
+        for i in 0..100i64 {
+            let key = rt.nsstring(&format!("k{i}"));
+            keys.push(key);
+            let value = rt.nsnumber_int(i);
+            rt.nsmutabledictionary_set_object_for_key(dict, value, key)
+                .unwrap();
+        }
+        // Replace through a value-equal distinct key object.
+        let probe = rt.nsstring("k50");
+        let replacement = rt.nsnumber_int(5555);
+        rt.nsmutabledictionary_set_object_for_key(dict, replacement, probe)
+            .unwrap();
+        assert_eq!(rt.nsdictionary_count(dict).unwrap(), 100);
+        let entries = rt.nsdictionary_entries(dict).unwrap();
+        assert_eq!(entries[50].0, keys[50], "original key object kept");
+        assert_eq!(entries[50].1, replacement);
+        assert_eq!(entries[49].0, keys[49]);
+        assert_eq!(entries[51].0, keys[51]);
+
+        // Remove through a value-equal distinct key object.
+        let probe = rt.nsstring("k50");
+        rt.nsmutabledictionary_remove_object_for_key(dict, probe)
+            .unwrap();
+        assert_eq!(rt.nsdictionary_count(dict).unwrap(), 99);
+        let probe = rt.nsstring("k50");
+        assert_eq!(rt.nsdictionary_object_for_key(dict, probe).unwrap(), None);
+        // Neighbours still resolve after the removal shift.
+        for i in [0i64, 49, 51, 99] {
+            let probe = rt.nsstring(&format!("k{i}"));
+            let found = rt
+                .nsdictionary_object_for_key(dict, probe)
+                .unwrap()
+                .unwrap();
+            assert_eq!(rt.nsnumber_int_value(found).unwrap(), i);
+        }
+        // Removing a missing key is a no-op.
+        let probe = rt.nsstring("k50");
+        rt.nsmutabledictionary_remove_object_for_key(dict, probe)
+            .unwrap();
+        assert_eq!(rt.nsdictionary_count(dict).unwrap(), 99);
+    }
+
+    #[test]
+    fn dictionary_key_index_value_key_types() {
+        let mut rt = FoundationRuntime::new();
+        let dict = rt.nsmutable_dictionary();
+        // Pad past the index threshold with filler entries.
+        for i in 0..64i64 {
+            let key = rt.nsstring(&format!("filler-{i}"));
+            let value = rt.nsnumber_int(i);
+            rt.nsmutabledictionary_set_object_for_key(dict, value, key)
+                .unwrap();
+        }
+        let one = rt.nsnumber_int(1);
+        let set = |rt: &mut FoundationRuntime, key: ObjectId| {
+            rt.nsmutabledictionary_set_object_for_key(dict, one, key)
+                .unwrap();
+        };
+        // Int(1) stored; Double(1.0), Bool(true) and a
+        // decimal 1 are the same key by numbers_equal, so
+        // they replace rather than add.
+        let count = rt.nsdictionary_count(dict).unwrap();
+        let key = rt.alloc(FoundationObject::Number(NumberValue::Int(777)));
+        set(&mut rt, key);
+        let probe = rt.nsnumber_double(777.0);
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        let probe = rt.alloc(FoundationObject::DecimalNumber(
+            crate::values::NSDecimalNumber::new(777, 0),
+        ));
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        let key = rt.alloc(FoundationObject::Number(NumberValue::Int(1)));
+        set(&mut rt, key);
+        let probe = rt.nsnumber_bool(true);
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        let probe = rt.nsnumber_double(1.0);
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        assert_eq!(rt.nsdictionary_count(dict).unwrap(), count + 2);
+
+        // Data, date, URL, UUID and null keys by value.
+        let key = rt.nsdata(b"payload");
+        set(&mut rt, key);
+        let probe = rt.nsdata(b"payload");
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        let probe = rt.nsmutable_data(b"payload");
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        let key = rt.nsdate(1_700_000_000.0);
+        set(&mut rt, key);
+        let probe = rt.nsdate(1_700_000_000.0);
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        let key = rt.nsurl("https://example.com/path");
+        set(&mut rt, key);
+        let probe = rt.nsurl("https://example.com/path");
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        let key = rt.alloc(FoundationObject::Uuid(
+            "123E4567-E89B-12D3-A456-426614174000".to_string(),
+        ));
+        set(&mut rt, key);
+        let probe = rt.alloc(FoundationObject::Uuid(
+            "123E4567-E89B-12D3-A456-426614174000".to_string(),
+        ));
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+        let key = rt.alloc(FoundationObject::Null);
+        set(&mut rt, key);
+        let probe = rt.nsnull();
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(one)
+        );
+    }
+
+    #[test]
+    fn dictionary_mutable_keys_match_by_current_value() {
+        let mut rt = FoundationRuntime::new();
+        let dict = rt.nsmutable_dictionary();
+        for i in 0..64i64 {
+            let key = rt.nsstring(&format!("filler-{i}"));
+            let value = rt.nsnumber_int(i);
+            rt.nsmutabledictionary_set_object_for_key(dict, value, key)
+                .unwrap();
+        }
+        let value = rt.nsnumber_int(9);
+        let mutable_key = rt.nsmutable_string_with("before");
+        rt.nsmutabledictionary_set_object_for_key(dict, value, mutable_key)
+            .unwrap();
+        // An immutable probe with the same value hits, and
+        // after the key mutates it matches its new value.
+        let probe = rt.nsstring("before");
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(value)
+        );
+        rt.mutable_string_set(mutable_key, "after").unwrap();
+        let probe = rt.nsstring("after");
+        assert_eq!(
+            rt.nsdictionary_object_for_key(dict, probe).unwrap(),
+            Some(value)
+        );
+        let probe = rt.nsstring("before");
+        assert_eq!(rt.nsdictionary_object_for_key(dict, probe).unwrap(), None);
+        // Removal through the mutated value works.
+        let probe = rt.nsstring("after");
+        rt.nsmutabledictionary_remove_object_for_key(dict, probe)
+            .unwrap();
+        assert_eq!(rt.nsdictionary_count(dict).unwrap(), 64);
+    }
+
+    #[test]
+    fn nsnumber_small_ints_and_bools_are_interned() {
+        let mut rt = FoundationRuntime::new();
+        for v in [-128i64, -1, 0, 1, 42, 127] {
+            assert_eq!(rt.nsnumber_int(v), rt.nsnumber_int(v));
+            let (x, y) = (rt.nsnumber_int(v), rt.nsnumber_int(v));
+            assert!(rt.objects_equal(x, y));
+        }
+        assert_eq!(rt.nsnumber_bool(true), rt.nsnumber_bool(true));
+        assert_eq!(rt.nsnumber_bool(false), rt.nsnumber_bool(false));
+        assert_ne!(rt.nsnumber_bool(true), rt.nsnumber_bool(false));
+        // Value semantics unchanged.
+        let truth = rt.nsnumber_bool(true);
+        assert_eq!(rt.nsnumber_int_value(truth).unwrap(), 1);
+        let floor = rt.nsnumber_int(-128);
+        assert_eq!(rt.nsnumber_int_value(floor).unwrap(), -128);
+        // Outside the interned range: distinct objects, still
+        // equal by value and fully usable as keys.
+        let a = rt.nsnumber_int(100_000);
+        let b = rt.nsnumber_int(100_000);
+        assert_ne!(a, b);
+        assert!(rt.objects_equal(a, b));
+        let dict = rt.nsmutable_dictionary();
+        let value = rt.nsstring("big");
+        rt.nsmutabledictionary_set_object_for_key(dict, value, a)
+            .unwrap();
+        assert_eq!(rt.nsdictionary_object_for_key(dict, b).unwrap(), Some(value));
+        let a = rt.nsnumber_int(-129);
+        let b = rt.nsnumber_int(-129);
+        assert_ne!(a, b);
+        assert!(rt.objects_equal(a, b));
     }
 }

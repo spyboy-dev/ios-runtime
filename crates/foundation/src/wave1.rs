@@ -6565,18 +6565,11 @@ impl FoundationRuntime {
     /// The value for a key in a dictionary (by object
     /// equality), or None.
     fn dict_set(&mut self, id: ObjectId, key: ObjectId, value: ObjectId) {
-        if let Some(FoundationObject::Dictionary { entries, .. }) = self.objects.get_mut(&id) {
-            match entries.iter_mut().find(|(k, _)| *k == key) {
-                Some(slot) => slot.1 = value,
-                None => entries.push((key, value)),
-            }
-        }
+        self.dict_set_identity(id, key, value);
     }
 
     fn dict_remove(&mut self, id: ObjectId, key: ObjectId) {
-        if let Some(FoundationObject::Dictionary { entries, .. }) = self.objects.get_mut(&id) {
-            entries.retain(|(k, _)| *k != key);
-        }
+        self.dict_remove_identity(id, key);
     }
 
     fn write_plist_to_url(&mut self, object: ObjectId, url_id: ObjectId) -> bool {
@@ -6598,11 +6591,7 @@ impl FoundationRuntime {
     }
 
     fn dict_value(&self, id: ObjectId, key: ObjectId) -> Option<ObjectId> {
-        let entries = self.dict_entries(id).ok()?;
-        entries
-            .iter()
-            .find(|(k, _)| self.objects_equal(*k, key))
-            .map(|(_, v)| *v)
+        self.dict_lookup_value(id, key)
     }
 
     /// Wrap a scalar FoundationValue as an object.
@@ -9784,10 +9773,33 @@ impl FoundationRuntime {
                 }
             }
         }
+        self.refresh_dict_index(id);
         self.bump_mutation(id);
     }
 
     fn nsdictionary_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
+        // Hot selectors answer from the key index without
+        // cloning every entry first.
+        if matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::Dictionary { .. })
+        ) {
+            match selector {
+                "objectForKey:" | "objectForKeyedSubscript:" => {
+                    let key = a_obj(args, 0, selector)?;
+                    return Ok(match self.dict_value(receiver, key) {
+                        Some(value) => FoundationValue::Object(value),
+                        None => FoundationValue::Null,
+                    });
+                }
+                "count" => {
+                    return Ok(FoundationValue::Int(
+                        self.nsdictionary_count(receiver)? as i64,
+                    ));
+                }
+                _ => {}
+            }
+        }
         let entries = self.dict_entries(receiver)?;
         match selector {
             "objectForKeyedSubscript:" => {
@@ -10202,6 +10214,37 @@ impl FoundationRuntime {
     }
 
     fn nsmutabledictionary_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
+        // Hot selectors mutate in place through the key
+        // index instead of cloning every entry first.
+        if matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::Dictionary { .. })
+        ) {
+            match selector {
+                "setObject:forKey:" => {
+                    let object = a_obj(args, 0, selector)?;
+                    let key = a_obj(args, 1, selector)?;
+                    self.dict_set_value(receiver, key, object);
+                    self.bump_mutation(receiver);
+                    return Ok(FoundationValue::Void);
+                }
+                "setObject:forKeyedSubscript:" => {
+                    let key = a_obj(args, 1, selector)?;
+                    match a_opt_obj(args, 0) {
+                        Some(value) => self.dict_set(receiver, key, value),
+                        None => self.dict_remove(receiver, key),
+                    }
+                    return Ok(FoundationValue::Void);
+                }
+                "removeObjectForKey:" => {
+                    let key = a_obj(args, 0, selector)?;
+                    self.dict_remove_value(receiver, key);
+                    self.bump_mutation(receiver);
+                    return Ok(FoundationValue::Void);
+                }
+                _ => {}
+            }
+        }
         let mut entries = self.dict_entries(receiver)?;
         match selector {
             "setObject:forKeyedSubscript:" => {
