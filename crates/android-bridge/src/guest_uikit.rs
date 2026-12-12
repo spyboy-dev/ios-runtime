@@ -318,11 +318,20 @@ pub(crate) fn double_at(gate: &DirectGate, index: usize) -> f64 {
 }
 
 fn rect_arg(gate: &DirectGate) -> DispatchArg {
+    // Non-finite geometry (unbounded layout proposals)
+    // cannot composite; clamp to the main screen.
+    let finite = |value: f64, fallback: f32| {
+        if value.is_finite() {
+            value as f32
+        } else {
+            fallback
+        }
+    };
     DispatchArg::Rect(coregraphics::CGRect::new(
-        double_at(gate, 0) as f32,
-        double_at(gate, 1) as f32,
-        double_at(gate, 2) as f32,
-        double_at(gate, 3) as f32,
+        finite(double_at(gate, 0), 0.0),
+        finite(double_at(gate, 1), 0.0),
+        finite(double_at(gate, 2), 390.0),
+        finite(double_at(gate, 3), 844.0),
     ))
 }
 
