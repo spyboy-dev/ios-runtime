@@ -13,6 +13,7 @@ pub mod driver_floor;
 pub mod encoders;
 pub mod mps;
 pub mod msl;
+pub mod own_inputs;
 pub mod pipeline_cache;
 pub mod rasterizer;
 pub mod round2;
@@ -62,6 +63,11 @@ pub use encoders::{
 };
 pub use mps::{gaussian_blur_rgba, histogram_rgba, sobel_rgba, MpsHistogram};
 pub use msl::{MslError, MslKernel, MslProgram, Uniforms};
+pub use own_inputs::{
+    decide_own_inputs_subpass_form, OwnInputsPass, SubpassForm, SubpassFormDecision,
+    SubpassFormReason, VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_MESA_TURNIP,
+    VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+};
 pub use driver_floor::{
     apply_turnip_env_defaults, attempt_order, decide_driver, default_driver_record_path,
     evaluate_floor, read_driver_selection, resolve_ca_async_env, resolve_tu_debug,
