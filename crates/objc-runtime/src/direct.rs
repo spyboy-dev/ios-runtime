@@ -1003,6 +1003,20 @@ impl BridgeCore {
         self.resolve_span(guest).map(|(host, _)| host)
     }
 
+    /// Borrow the guest bytes from `guest` to the end of
+    /// its mapped range, without copying. `None` when the
+    /// address is not mapped. The slice is only valid for
+    /// the borrow: callers must not hold it across guest
+    /// execution or a mapping change (the HLE string
+    /// handlers compare in place and drop it).
+    pub fn guest_span(&self, guest: u64) -> Option<&[u8]> {
+        let (host, room) = self.resolve_span(guest)?;
+        // SAFETY: resolve_span only returns ranges the core
+        // mapped for guest memory, sized `room` from `host`;
+        // read_cstr already scans the same ranges in place.
+        Some(unsafe { std::slice::from_raw_parts(host as *const u8, room) })
+    }
+
     /// Read `len` bytes of guest memory. Copies range by
     /// range: guest-adjacent ranges can sit in separate host
     /// mappings, so one contiguous copy could run off the
