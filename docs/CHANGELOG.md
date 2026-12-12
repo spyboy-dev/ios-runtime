@@ -146,6 +146,8 @@ IOSurface host alignment: surface allocations align to the host import requireme
 
 Framebuffer-fetch own-inputs reads on the Qualcomm proprietary driver use a two-subpass policy, so in-place attachment reads stay correct where single-subpass input attachments misbehave.
 
+Present format selection follows Android 16 surface format rules, so the presented surface matches what the compositor accepts on newer Android.
+
 
 ## v0.144.0 (2026-12-11)
 
