@@ -18,6 +18,7 @@ pub mod framebuffer_fetch;
 pub mod metallib;
 pub mod mps;
 pub mod msl;
+pub mod own_inputs;
 pub mod pipeline_cache;
 pub mod render_pass;
 pub mod rasterizer;
@@ -95,6 +96,11 @@ pub use metallib::{
 };
 pub use mps::{gaussian_blur_rgba, histogram_rgba, sobel_rgba, MpsHistogram};
 pub use msl::{MslError, MslKernel, MslProgram, Uniforms};
+pub use own_inputs::{
+    decide_own_inputs_subpass_form, OwnInputsPass, SubpassForm, SubpassFormDecision,
+    SubpassFormReason, VK_DRIVER_ID_ARM_PROPRIETARY, VK_DRIVER_ID_MESA_TURNIP,
+    VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+};
 pub use driver_floor::{
     active_workarounds, apply_turnip_env_defaults, attempt_order,
     blend_factor_needs_dual_src_blend, check_draw_requirements, check_floor_table,
