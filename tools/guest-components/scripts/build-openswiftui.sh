@@ -60,8 +60,9 @@ python3 "$GC_DIR/scripts/rename-openswiftui.py" "$SRC/OpenSwiftUI"
 # so the import is a self-import and PreviewContext conformances
 # collide (invalid redeclaration of subscript). Preview bridging to
 # the real framework is meaningless in the guest image; drop the file.
-rm -f "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/LegacyPreviewProvider.swift"
-echo "dropped LegacyPreviewProvider.swift (real-SwiftUI preview bridge)"
+rm -f "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/LegacyPreviewProvider.swift" \
+      "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/PreviewShims.swift"
+echo "dropped LegacyPreviewProvider.swift + PreviewShims.swift (real-SwiftUI preview bridge)"
 
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_COMPUTE=1
 # Compute at OAG's default (0.4.1, swift-tools 6.3): the runner now
