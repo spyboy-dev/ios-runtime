@@ -2346,14 +2346,21 @@ fn swift_string_layout(core: &BridgeCore, addr: u64) -> Option<String> {
         // cfinfo signature: refcount-ish high word, type
         // bits in the middle, zero low halfword; inline
         // bytes must be valid UTF-8 with zero padding.
-        if (cfinfo >> 32) == 0 || (cfinfo & 0xffff) != 0 || length > 24 {
+        if (cfinfo >> 32) == 0 || (cfinfo & 0xffff) != 0 || length > 4096 {
             return None;
         }
-        let raw = core.read_bytes(addr + 24, 24).unwrap_or_default();
-        if raw.len() < 24 || raw[length..].iter().any(|b| *b != 0) {
-            return None;
+        let raw = core.read_bytes(addr + 24, length).unwrap_or_default();
+        if raw.len() == length {
+            if let Ok(text) = String::from_utf8(raw) {
+                return Some(text);
+            }
         }
-        return String::from_utf8(raw[..length].to_vec()).ok();
+        let ptr = core.read_u64(addr + 24).unwrap_or(0);
+        let raw = core.read_bytes(ptr, length).unwrap_or_default();
+        if raw.len() == length {
+            return String::from_utf8(raw).ok();
+        }
+        None
     }
     let bytes = if length <= 24 {
         core.read_bytes(addr + 24, length).unwrap_or_default()
@@ -4585,7 +4592,14 @@ fn foundation_dispatch(
     let result = {
         let mut state = cell.borrow_mut();
         foundation_state_dispatch(&mut state, core, class, call)
-    }?;
+    };
+    if class.contains("AttributedString") {
+        eprintln!(
+            "ATTRRESULT class={class} sel={} result={result:?}",
+            call.selector
+        );
+    }
+    let result = result?;
     foundation_post_dispatch(cell, core, class, call);
     Ok(result)
 }
