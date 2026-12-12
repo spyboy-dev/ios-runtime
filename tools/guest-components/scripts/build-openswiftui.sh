@@ -1,12 +1,16 @@
 #!/bin/bash
-# Build guest SwiftUI from OpenSwiftUI 0.20.0 (MIT, OpenSwiftUIProject)
+# Build guest SwiftUI from OpenSwiftUI 0.26.0 (MIT, OpenSwiftUIProject)
 # for arm64-apple-ios, renamed to modules SwiftUI / SwiftUICore so
 # Xcode-compiled guest apps bind against it.
 #
-# Pin rationale: 0.20.0 is the newest OpenSwiftUI tag on swift-tools 6.2
-# (0.21.0+ require swift-tools 6.3, no released toolchain on the
-# macos-26 / Xcode 26.2 / Swift 6.2.3 runner). Approved by the user
-# 2026-12-06.
+# Pin rationale: 0.26.0 implements Button (Status: Complete) and wires
+# the UIKit hosting gesture system (UIKitResponderEventBindingBridge);
+# 0.20.0 had Button as an Empty stub and gesture hosting unwired, so
+# taps could never reach the view graph. 0.21.0+ declare
+# swift-tools 6.3; the workflow selects the newest Xcode on the
+# runner, and if its Swift is still < 6.3 the manifest tools-version
+# is lowered to 6.2 in the clone (source compatibility is then proven
+# or refuted by this build).
 #
 # Configuration (env gates in OpenSwiftUI's Package.swift):
 # - Compute graph backend (open source) instead of Apple's private
@@ -25,8 +29,8 @@ GC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$OUT/swiftui" "$SRC"
 REPORT="$OUT/swiftui/swiftui-report.txt"
 
-PIN_TAG="0.20.0"
-PIN_SHA="84c73d51daf828aea0158afeb0c0fe0619fbfece"
+PIN_TAG="0.26.0"
+PIN_SHA="ce3bd38c37e98228e4fd9c3a357d75ac51b28f55"
 
 if [ ! -d "$SRC/OpenSwiftUI" ]; then
   git clone --depth 1 --branch "$PIN_TAG" \
@@ -36,6 +40,17 @@ cd "$SRC/OpenSwiftUI"
 HEAD_SHA="$(git rev-parse HEAD)"
 echo "OpenSwiftUI HEAD: $HEAD_SHA (pin $PIN_SHA)"
 [ "$HEAD_SHA" = "$PIN_SHA" ] || { echo "FAIL: pin mismatch"; exit 1; }
+
+SWIFT_VER="$(swift --version | head -1)"
+echo "toolchain: $SWIFT_VER"
+case "$SWIFT_VER" in
+  *"Swift version 6.3"*|*"Swift version 6.4"*|*"Swift version 7"*) ;;
+  *)
+    echo "== Swift < 6.3: lowering manifest tools-version 6.3 -> 6.2"
+    sed -i '' 's|// swift-tools-version: 6.3|// swift-tools-version: 6.2|' Package.swift
+    head -1 Package.swift
+    ;;
+esac
 
 echo "== module rename OpenSwiftUI -> SwiftUI, OpenSwiftUICore -> SwiftUICore"
 python3 "$GC_DIR/scripts/rename-openswiftui.py" "$SRC/OpenSwiftUI"

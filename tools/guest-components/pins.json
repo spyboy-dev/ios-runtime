@@ -132,17 +132,17 @@
    "repo": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
   },
   {
-   "build": "xcodebuild generic/platform=iOS Release, BUILD_LIBRARY_FOR_DISTRIBUTION=YES, dynamic products. Modules renamed OpenSwiftUI->SwiftUI and OpenSwiftUICore->SwiftUICore (scripts/rename-openswiftui.py) with -module-abi-name SwiftUI on Core, so symbols mangle $s7SwiftUI... like Apple's SwiftUICore build. Compute graph backend; DarwinPrivateFrameworks links off (CoreUI/CoreSVG/SFSymbols/BacklightServices/RenderBox/AttributeGraph); SwiftUI renderer off (OpenRenderBox shims). 0.20.0 is the newest tag on swift-tools 6.2; 0.21.0+ need swift-tools 6.3. Build approved by user 2026-12-06.",
+   "build": "xcodebuild generic/platform=iOS Release, BUILD_LIBRARY_FOR_DISTRIBUTION=YES, dynamic products. Modules renamed OpenSwiftUI->SwiftUI and OpenSwiftUICore->SwiftUICore (scripts/rename-openswiftui.py) with -module-abi-name SwiftUI on Core, so symbols mangle $s7SwiftUI... like Apple's SwiftUICore build. Compute graph backend; DarwinPrivateFrameworks links off (CoreUI/CoreSVG/SFSymbols/BacklightServices/RenderBox/AttributeGraph); SwiftUI renderer off (OpenRenderBox shims). 0.26.0 implements Button and wires UIKit gesture hosting (0.20.0 Button was an Empty stub, taps unreachable). 0.21.0+ declare swift-tools 6.3; workflow selects newest runner Xcode, manifest tools-version lowered to 6.2 in-clone if Swift < 6.3.",
    "license": "MIT",
    "name": "OpenSwiftUI",
-   "pin": "0.20.0",
+   "pin": "0.26.0",
    "products": [
     "SwiftUI.framework/SwiftUI (module SwiftUI)",
     "OpenRenderBoxShims.framework + OpenCoreGraphicsShims framework (dynamic shim deps)",
     "SwiftUICore module is statically linked into SwiftUI.framework (Core ABI name SwiftUI)"
    ],
    "repo": "https://github.com/OpenSwiftUIProject/OpenSwiftUI",
-   "sha": "84c73d51daf828aea0158afeb0c0fe0619fbfece"
+   "sha": "ce3bd38c37e98228e4fd9c3a357d75ac51b28f55"
   },
   {
    "name": "OpenAttributeGraph",

@@ -18,11 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Xcode 26 (Swift 6.2)
+      - name: Select newest Xcode
         run: |
-          for x in /Applications/Xcode_26.2.app /Applications/Xcode_26.1.app /Applications/Xcode_26.0.app /Applications/Xcode_16.4.app; do
-            if [ -d "$x" ]; then sudo xcode-select -s "$x"; break; fi
-          done
+          ls -d /Applications/Xcode*.app || true
+          X="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
           swift --version
 
