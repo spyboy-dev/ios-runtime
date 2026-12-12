@@ -387,6 +387,9 @@ pub struct HleState {
     clock_ms: u64,
     /// The in-flight touch sequence, when a finger is down.
     touch_state: Option<BridgeTouch>,
+    /// Cycling 1..=31 identities for injected touches; a
+    /// live identity is never reused (see touch.rs).
+    touch_ids: crate::touch::TouchIdentityAllocator,
 }
 
 /// A CGContext behind a guest token.
@@ -523,6 +526,7 @@ impl HleState {
             uikit_draining: false,
             clock_ms: 0,
             touch_state: None,
+            touch_ids: crate::touch::TouchIdentityAllocator::new(),
         }
     }
 
@@ -16326,13 +16330,20 @@ fn deliver_touch_responder(
         let mut state = cell.borrow_mut();
         let now_ms = state.clock_ms;
         let hit = chain.first().copied();
-        let previous = state
-            .uikit
-            .wave2
-            .touches
-            .get(&touch_handle)
-            .map(|t| t.location)
-            .unwrap_or(point);
+        // A began phase starts a new sequence on a possibly
+        // recycled identity: never inherit the previous
+        // touch's location as previous_location.
+        let previous = if phase == 0 {
+            point
+        } else {
+            state
+                .uikit
+                .wave2
+                .touches
+                .get(&touch_handle)
+                .map(|t| t.location)
+                .unwrap_or(point)
+        };
         state.uikit.wave2.touches.insert(
             touch_handle,
             uikit::wave2::TouchState {
@@ -17044,15 +17055,22 @@ fn bridge_touch(
                     .find_map(|view| state.guest_cells.get(&(view.0 as u64)).copied())
             };
             let touch_handle = {
-                let state = cell.borrow();
-                state
-                    .uikit
-                    .wave2
-                    .touches
-                    .keys()
-                    .max()
-                    .map(|k| k + 1)
-                    .unwrap_or(0x7000_0000)
+                let mut state = cell.borrow_mut();
+                // A Down with a sequence still in flight
+                // abandons that sequence (single-touch
+                // runtime): free its identity and drop its
+                // per-touch state so neither leaks nor
+                // resurrects under a recycled id.
+                if let Some(abandoned) = state.touch_state.take() {
+                    state.touch_ids.release(abandoned.touch_handle);
+                    state.uikit.wave2.touches.remove(&abandoned.touch_handle);
+                }
+                let id = state.touch_ids.alloc();
+                // Clear any ended touch's leftover state
+                // under this recycled identity before the
+                // began delivery overwrites it.
+                state.uikit.wave2.touches.remove(&id);
+                id
             };
             // shouldReceiveTouch gate: guest recognizers on
             // the hit chain may refuse this touch; refused
@@ -17930,8 +17948,11 @@ fn bridge_touch(
                         }
                     }
                 }
-                state.uikit.wave2.touches.remove(&touch.touch_handle);
             }
+            // The ended state stays in wave2.touches after
+            // delivery so a guest retaining the UITouch can
+            // still read phase/location; it is cleared when
+            // the identity is recycled at the next began.
             deliver_touch_responder(
                 cell,
                 core,
@@ -17946,6 +17967,7 @@ fn bridge_touch(
                 touch.touch_handle,
             );
             presses += drain_uikit_pending(cell, core);
+            cell.borrow_mut().touch_ids.release(touch.touch_handle);
         }
     }
     Ok(presses)
