@@ -694,27 +694,8 @@ impl HleState {
         if let Some(value) = guest_string_value(core, addr) {
             return Some(value);
         }
-        // __SwiftString / __NSCFString inline layout:
-        // isa, cfinfo, length, then inline bytes for
-        // short strings or a byte pointer for long ones.
-        if let Ok(isa) = core.read_u64(addr) {
-            let isa = isa & !7;
-            if let Ok(name) = core.name_from_class_struct(isa) {
-                if name.contains("SwiftString") || name.contains("NSCFString") {
-                    let length = core.read_u64(addr + 16).unwrap_or(0) as usize;
-                    if length <= (1 << 20) {
-                        let bytes = if length <= 24 {
-                            core.read_bytes(addr + 24, length).unwrap_or_default()
-                        } else {
-                            let ptr = core.read_u64(addr + 24).unwrap_or(0);
-                            core.read_bytes(ptr, length).unwrap_or_default()
-                        };
-                        if bytes.len() == length {
-                            return Some(String::from_utf8_lossy(&bytes).into_owned());
-                        }
-                    }
-                }
-            }
+        if let Some(value) = swift_string_layout(core, addr) {
+            return Some(value);
         }
         let (class, handle) = core.lookup_object(addr)?;
         if class == "NSString" || class == "NSMutableString" {
@@ -2344,6 +2325,49 @@ fn uikit_method_types_uncached(state: &HleState, class: &str, selector: &str) ->
 /// through its UTF8String IMP. The IMP is a leaf in the
 /// guest string implementation, so calling it while the
 /// state borrow is held does not reenter dispatch.
+/// Decode a __SwiftString / __NSCFString inline layout:
+/// isa, cfinfo, length, then inline bytes for short
+/// strings or a byte pointer for long ones. The class
+/// registration name for __SwiftString is unreliable, so
+/// identification is by ro name when present and by the
+/// cfinfo/length/inline-bytes signature otherwise.
+fn swift_string_layout(core: &BridgeCore, addr: u64) -> Option<String> {
+    let isa = core.read_u64(addr).ok()? & !7;
+    let ro_name = core.name_from_class_struct(isa).ok();
+    let named = ro_name.as_deref().is_some_and(|n| {
+        n.contains("SwiftString") || n.contains("NSCFString")
+    });
+    let cfinfo = core.read_u64(addr + 8).unwrap_or(0);
+    let length = core.read_u64(addr + 16).unwrap_or(0) as usize;
+    if length > (1 << 20) {
+        return None;
+    }
+    if !named {
+        // cfinfo signature: refcount-ish high word, type
+        // bits in the middle, zero low halfword; inline
+        // bytes must be valid UTF-8 with zero padding.
+        if (cfinfo >> 32) == 0 || (cfinfo & 0xffff) != 0 || length > 24 {
+            return None;
+        }
+        let raw = core.read_bytes(addr + 24, 24).unwrap_or_default();
+        if raw.len() < 24 || raw[length..].iter().any(|b| *b != 0) {
+            return None;
+        }
+        return String::from_utf8(raw[..length].to_vec()).ok();
+    }
+    let bytes = if length <= 24 {
+        core.read_bytes(addr + 24, length).unwrap_or_default()
+    } else {
+        let ptr = core.read_u64(addr + 24).unwrap_or(0);
+        core.read_bytes(ptr, length).unwrap_or_default()
+    };
+    if bytes.len() == length {
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    } else {
+        None
+    }
+}
+
 fn guest_string_value(core: &mut BridgeCore, addr: u64) -> Option<String> {
     let class = match core.resolve_receiver(addr) {
         Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => class,
@@ -4301,7 +4325,7 @@ fn convert_arg(
                         || n == "NSString"
                         || n == "NSMutableString"
                 });
-            if is_string_class {
+            if is_string_class || swift_string_layout(core, addr).is_some() {
                 if let Some(text) = state.nsstring_value_of(core, addr) {
                     return FoundationValue::Object(state.foundation.nsstring(&text));
                 }
