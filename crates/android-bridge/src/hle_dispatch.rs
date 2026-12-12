@@ -1983,6 +1983,8 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
                     | "keyWindow"
                     | "windows"
                     | "applicationState"
+                    | "isIdleTimerDisabled"
+                    | "setIdleTimerDisabled:"
                     | "openURL:"
             )
         {
@@ -10246,6 +10248,18 @@ fn application_dispatch(
             ApplicationState::Inactive => 1,
             ApplicationState::Background => 2,
         })),
+        "isIdleTimerDisabled" => Ok(MsgSendResult::Value(
+            u64::from(state.uikit.wave2.app.idle_timer.is_disabled()),
+        )),
+        "setIdleTimerDisabled:" => {
+            state
+                .uikit
+                .wave2
+                .app
+                .idle_timer
+                .set_disabled(call.args.ints[0] != 0);
+            Ok(MsgSendResult::Void)
+        }
         "openURL:" => {
             if let Some(url) = state.nsstring_value_of(core, call.args.ints[0]) {
                 state.app.opened_urls.push(url);
@@ -21382,6 +21396,18 @@ impl RealAppSession {
     /// a guest root view controller.
     pub fn window_is_guest(&self) -> bool {
         self.window_is_guest
+    }
+
+    /// Whether the host must keep its screen on for this
+    /// guest: the guest disabled the idle timer
+    /// (`UIApplication.idleTimerDisabled`), is foreground,
+    /// and has not exited. Background clears the request
+    /// regardless of the guest flag; no session (guest exit
+    /// or shutdown) reads as no request at the bridge export.
+    pub fn keep_screen_on(&self) -> bool {
+        let state = self.state.borrow();
+        state.app.state != ApplicationState::Background
+            && state.uikit.wave2.app.keep_screen_on()
     }
 
     /// The guest window's root-view size in points.

@@ -42,6 +42,13 @@ public class RuntimeBridge {
     /** Guest AVAudioSession output volume in thousandths (0..1000). */
     public native int nativeAudioVolumeMilli();
 
+    /**
+     * 1 when the guest requests keep-screen-on
+     * (UIApplication.idleTimerDisabled set and guest
+     * foreground), 0 otherwise, including no live guest.
+     */
+    public native int nativeKeepScreenOn();
+
     public native int nativeTouchDown(float x, float y);
 
     public native int nativeTouchMove(float x, float y);

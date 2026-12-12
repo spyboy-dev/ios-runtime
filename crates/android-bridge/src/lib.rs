@@ -693,6 +693,23 @@ pub extern "C" fn ios_runtime_pull_audio(out: *mut u8, capacity: usize) -> c_int
     (frames * 4) as c_int
 }
 
+/// 1 when the running guest requests keep-screen-on
+/// (`UIApplication.idleTimerDisabled` set, guest foreground),
+/// 0 otherwise. No live guest session (never loaded, guest
+/// exit, shutdown) is 0, so the launcher clears
+/// `FLAG_KEEP_SCREEN_ON` whenever the guest goes away. The
+/// launcher additionally gates the flag on its runner
+/// showing and the activity being resumed, which covers
+/// host backgrounding before any guest lifecycle runs.
+#[no_mangle]
+pub extern "C" fn ios_runtime_keep_screen_on() -> c_int {
+    let state = STATE.lock().unwrap();
+    match &state.real_session {
+        Some(session) if session.0.keep_screen_on() => 1,
+        _ => 0,
+    }
+}
+
 /// Guest AVAudioSession output volume in thousandths
 /// (0..=1000). The launcher applies it as AudioTrack volume.
 #[no_mangle]
@@ -1201,6 +1218,16 @@ pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativePullAudio<'loca
     ios_runtime_pull_audio(addr, capacity)
 }
 
+/// 1 when the guest requests keep-screen-on; the launcher
+/// applies `FLAG_KEEP_SCREEN_ON` while its runner shows.
+#[no_mangle]
+pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeKeepScreenOn(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) -> c_int {
+    ios_runtime_keep_screen_on()
+}
+
 /// Guest AVAudioSession output volume in thousandths.
 #[no_mangle]
 pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeAudioVolumeMilli(
@@ -1254,6 +1281,22 @@ mod tests {
             ERR_NO_APP
         );
         assert_eq!(ios_runtime_shutdown(), 0);
+    }
+
+    /// No live guest session means no keep-screen-on
+    /// request: before load, with only the demo window, and
+    /// after shutdown (guest exit) the launcher must clear
+    /// `FLAG_KEEP_SCREEN_ON`.
+    #[test]
+    fn keep_screen_on_is_clear_without_guest_session() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        assert_eq!(ios_runtime_shutdown(), 0);
+        assert_eq!(ios_runtime_keep_screen_on(), 0);
+        assert_eq!(ios_runtime_init(), 0);
+        assert_eq!(ios_runtime_setup_demo_window(), 0);
+        assert_eq!(ios_runtime_keep_screen_on(), 0);
+        assert_eq!(ios_runtime_shutdown(), 0);
+        assert_eq!(ios_runtime_keep_screen_on(), 0);
     }
 
     #[test]

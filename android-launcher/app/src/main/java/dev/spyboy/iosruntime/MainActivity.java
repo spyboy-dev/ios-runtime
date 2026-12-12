@@ -88,6 +88,15 @@ public class MainActivity extends AppCompatActivity {
     private final Handler rehideHandler = new Handler(Looper.getMainLooper());
     private final Runnable rehideRunnable = this::rehideBarsIfStillDue;
     private boolean rehidePending;
+    // Keep-screen-on: the guest's idleTimerDisabled request,
+    // polled from the bridge on the worker thread and applied
+    // as FLAG_KEEP_SCREEN_ON only while the runner shows the
+    // guest and the activity is resumed. Pause, leaving the
+    // runner, and destroy clear the flag regardless of the
+    // request; resume re-applies a still-standing request.
+    private volatile boolean keepScreenOnRequested;
+    private boolean keepScreenOnApplied;
+    private boolean activityResumed;
     private boolean lastBarsVisible;
     private boolean lastImeVisible;
     private boolean windowFocused;
@@ -1134,6 +1143,7 @@ public class MainActivity extends AppCompatActivity {
             runnerScreen.setVisibility(View.GONE);
             homeView.setVisibility(View.VISIBLE);
             setRunnerBars(false);
+            applyKeepScreenOn();
         });
     }
 
@@ -1142,6 +1152,43 @@ public class MainActivity extends AppCompatActivity {
         runnerScreen.setVisibility(View.GONE);
         homeView.setVisibility(View.VISIBLE);
         setRunnerBars(false);
+        applyKeepScreenOn();
+    }
+
+    /**
+     * Polls the guest keep-screen-on request. Worker thread
+     * only, like every bridge call; posts to the UI thread
+     * only when the request changed, so the per-vsync poll
+     * in the frame loop stays off the UI thread.
+     */
+    private void pollKeepScreenOn() {
+        boolean requested = bridge.nativeKeepScreenOn() != 0;
+        if (requested != keepScreenOnRequested) {
+            keepScreenOnRequested = requested;
+            runOnUiThread(this::applyKeepScreenOn);
+        }
+    }
+
+    /**
+     * Applies FLAG_KEEP_SCREEN_ON for the current request,
+     * runner, and resumed state. UI thread only. Idempotent:
+     * an unchanged desired state touches no window flags.
+     * Backgrounding (onPause), leaving the runner, and a
+     * guest that exited (request polls 0) all land here as
+     * desired=false and clear the flag.
+     */
+    private void applyKeepScreenOn() {
+        boolean desired = keepScreenOnRequested && runnerVisible
+                && guestFrameMode && activityResumed;
+        if (desired == keepScreenOnApplied) {
+            return;
+        }
+        keepScreenOnApplied = desired;
+        if (desired) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
     }
 
     /**
@@ -1239,6 +1286,12 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
+        // A request that stood through the pause re-applies;
+        // the poll refreshes it in case the guest changed or
+        // exited while backgrounded.
+        applyKeepScreenOn();
+        worker.execute(this::pollKeepScreenOn);
         if (runnerVisible) {
             setRunnerBars(true);
         }
@@ -1247,6 +1300,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         cancelRehide();
+        activityResumed = false;
+        applyKeepScreenOn();
         super.onPause();
     }
 
@@ -1329,6 +1384,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showRunner(String appName) {
         runnerVisible = true;
+        applyKeepScreenOn();
         indicatorAdapted = false;
         runnerTitle.setText(appName);
         runnerTitle.animate().cancel();
@@ -1596,6 +1652,9 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         ipaLoaded = true;
+        // A guest that disabled the idle timer during launch
+        // has its request standing before the runner shows.
+        pollKeepScreenOn();
         audio.start();
         String[] info = parseAppInfo(bridge.nativeLastAppInfo());
         String name = info[0].isEmpty() ? fallbackName : info[0];
@@ -1677,6 +1736,11 @@ public class MainActivity extends AppCompatActivity {
      * before the swap never reaches the screen.
      */
     private void presentAttempt() {
+        // The guest may set or clear idleTimerDisabled from
+        // any dispatch (launch, touch, display link); the
+        // per-vsync poll picks it up even when no frame is
+        // due, and a guest exit polls 0 and clears the flag.
+        pollKeepScreenOn();
         if (!guestFrameMode) {
             return;
         }
@@ -1933,6 +1997,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        activityResumed = false;
+        runnerVisible = false;
+        applyKeepScreenOn();
         audio.stop();
         worker.execute(bridge::nativeShutdown);
         worker.shutdown();

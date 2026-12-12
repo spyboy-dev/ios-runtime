@@ -147,9 +147,9 @@ fn app_dispatch(rt: &mut UIKitRuntime, selector: &str, args: &[DispatchArg]) -> 
             rt.wave2.app.network_indicator = bool_arg(args, 0);
             DispatchValue::Void
         }
-        "isIdleTimerDisabled" => dv_int(i64::from(rt.wave2.app.idle_timer_disabled)),
+        "isIdleTimerDisabled" => dv_int(i64::from(rt.wave2.app.idle_timer.is_disabled())),
         "setIdleTimerDisabled:" => {
-            rt.wave2.app.idle_timer_disabled = bool_arg(args, 0);
+            rt.wave2.app.idle_timer.set_disabled(bool_arg(args, 0));
             DispatchValue::Void
         }
         "openURL:" => {
