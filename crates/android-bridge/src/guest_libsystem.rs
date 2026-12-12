@@ -8679,9 +8679,11 @@ fn call_libsys_fn_census(
                 {
                     let mut placed = 0u64;
                     for bucket in 0..64u64 {
-                        if bitmap & (1u64 << bucket) == 0 {
-                            continue;
-                        }
+                        // The occupancy bitmap's polarity
+                        // depends on the storage's capacity
+                        // encoding; empty buckets carry a null
+                        // key, which the check below skips.
+                        let _ = bitmap;
                         if placed >= count {
                             break;
                         }
@@ -9170,8 +9172,13 @@ fn call_libsys_fn_census(
                             let class_name = core.object_class_name(source);
                             let looks_swift_string = class_name
                                 .as_deref()
-                                .is_some_and(|n| n.contains("SwiftString"))
-                                || class_name.is_none();
+                                .is_some_and(|n| n.contains("SwiftString"));
+                            eprintln!(
+                                "BRFROM-STR source={source:#x} class={class_name:?} words={:#x?} fast={looks_swift_string}",
+                                (0..6u64)
+                                    .map(|i| core.read_u64(source + i * 8).unwrap_or(0))
+                                    .collect::<Vec<_>>()
+                            );
                             if looks_swift_string
                                 && matches!(disc, 0xe | 0xa | 0xb | 0x8)
                             {
@@ -9180,7 +9187,42 @@ fn call_libsys_fn_census(
                                 None
                             }
                         };
-                        let (g0, g1) = match swift_string_words {
+                        // Inline-layout sources (__SwiftString /
+                        // CFString instances) decode directly to
+                        // a small string when they fit.
+                        let inline_small = {
+                            let cfinfo = core.read_u64(source + 8).unwrap_or(0);
+                            let length = core.read_u64(source + 16).unwrap_or(0) as usize;
+                            if (cfinfo >> 32) != 0
+                                && (cfinfo & 0xffff) == 0
+                                && length <= 15
+                            {
+                                let bytes = core
+                                    .read_bytes(source + 24, length)
+                                    .unwrap_or_default();
+                                if bytes.len() == length
+                                    && std::str::from_utf8(&bytes).is_ok()
+                                {
+                                    let mut w0 = [0u8; 8];
+                                    let mut w1 = [0u8; 8];
+                                    let split = length.min(8);
+                                    w0[..split].copy_from_slice(&bytes[..split]);
+                                    if length > 8 {
+                                        w1[..length - 8]
+                                            .copy_from_slice(&bytes[8..]);
+                                    }
+                                    let g1 = u64::from_le_bytes(w1)
+                                        | ((length as u64) << 56)
+                                        | 0xe000_0000_0000_0000;
+                                    Some((u64::from_le_bytes(w0), g1))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        };
+                        let (g0, g1) = match inline_small.or(swift_string_words) {
                             Some((w0, w1)) => {
                                 if matches!((w1 >> 60) & 0xf, 0xa | 0xb) {
                                     if let Some(retain) =
