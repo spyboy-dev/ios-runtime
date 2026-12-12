@@ -34,6 +34,7 @@ pub mod damage_present;
 pub mod audit;
 pub mod frame;
 pub mod frame_pacer;
+pub mod present_format;
 pub mod guest_image;
 pub mod prebind;
 pub mod startup_trail;
