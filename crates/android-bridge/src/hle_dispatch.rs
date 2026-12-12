@@ -694,6 +694,28 @@ impl HleState {
         if let Some(value) = guest_string_value(core, addr) {
             return Some(value);
         }
+        // __SwiftString / __NSCFString inline layout:
+        // isa, cfinfo, length, then inline bytes for
+        // short strings or a byte pointer for long ones.
+        if let Ok(isa) = core.read_u64(addr) {
+            let isa = isa & !7;
+            if let Ok(name) = core.name_from_class_struct(isa) {
+                if name.contains("SwiftString") || name.contains("NSCFString") {
+                    let length = core.read_u64(addr + 16).unwrap_or(0) as usize;
+                    if length <= (1 << 20) {
+                        let bytes = if length <= 24 {
+                            core.read_bytes(addr + 24, length).unwrap_or_default()
+                        } else {
+                            let ptr = core.read_u64(addr + 24).unwrap_or(0);
+                            core.read_bytes(ptr, length).unwrap_or_default()
+                        };
+                        if bytes.len() == length {
+                            return Some(String::from_utf8_lossy(&bytes).into_owned());
+                        }
+                    }
+                }
+            }
+        }
         let (class, handle) = core.lookup_object(addr)?;
         if class == "NSString" || class == "NSMutableString" {
             self.foundation.nsstring_value(ObjectId(handle))
@@ -4264,13 +4286,24 @@ fn convert_arg(
                 }) => Some(class),
                 _ => None,
             };
-            if let Some(class) = guest_class {
-                if (class.contains("String") && !class.contains("AttributedString"))
-                    || class.contains("SwiftString")
-                {
-                    if let Some(text) = state.nsstring_value_of(core, addr) {
-                        return FoundationValue::Object(state.foundation.nsstring(&text));
-                    }
+            let ro_name = core
+                .read_u64(addr)
+                .ok()
+                .and_then(|isa| core.name_from_class_struct(isa & !7).ok());
+            let is_string_class = guest_class
+                .as_deref()
+                .is_some_and(|c| {
+                    c.contains("String") && !c.contains("AttributedString")
+                })
+                || ro_name.as_deref().is_some_and(|n| {
+                    n.contains("SwiftString")
+                        || n.contains("NSCFString")
+                        || n == "NSString"
+                        || n == "NSMutableString"
+                });
+            if is_string_class {
+                if let Some(text) = state.nsstring_value_of(core, addr) {
+                    return FoundationValue::Object(state.foundation.nsstring(&text));
                 }
             }
             match state.foundation_id_or_external(core, addr) {
