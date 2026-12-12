@@ -665,25 +665,14 @@ pub fn apply_chained_fixups_with_policy(
         {
             return Err(DyldError::UnsupportedPointerFormat(pointer_format));
         }
-        // Chain stride units: DYLD_CHAINED_PTR_ARM64E (1)
-        // steps in 8-byte units; the 64-bit formats (64,
-        // 64_OFFSET 9) step in 4-byte units, as the Swift
-        // runtime dylibs prove. ARM64E_OFFSET (6) mixes
-        // them: bind entries step in 8-byte units, rebase
-        // entries in 4-byte units (the SwiftUI dylib's
-        // objc_msgSend GOT slot only lands on the msgSend
-        // import with 8-byte bind steps, while
-        // libswiftObservation's rebase chains only stay in
-        // range with 4-byte rebase steps).
-        let stride_for = |kind: FixupKind| -> u64 {
-            match pointer_format {
-                arm64e::DYLD_CHAINED_PTR_ARM64E => 8,
-                arm64e::DYLD_CHAINED_PTR_ARM64E_OFFSET => match kind {
-                    FixupKind::Bind => 8,
-                    FixupKind::Rebase => 4,
-                },
-                _ => 4,
-            }
+        // `next` is in 8-byte units only for
+        // DYLD_CHAINED_PTR_ARM64E (1); the OFFSET formats
+        // (ARM64E_OFFSET 6, 64_OFFSET 9) and 64 use 4-byte
+        // units, as the Swift runtime dylibs prove.
+        let stride: u64 = if pointer_format == arm64e::DYLD_CHAINED_PTR_ARM64E {
+            8
+        } else {
+            4
         };
         let segment_offset = read_u64_at(fixups_data, seg_base + 8, "segment_offset")?;
         let max_valid_pointer = read_u32_at(fixups_data, seg_base + 16, "max_valid_pointer")?;
@@ -870,11 +859,6 @@ pub fn apply_chained_fixups_with_policy(
                     };
                 image[image_off as usize..image_off as usize + 8]
                     .copy_from_slice(&value.to_le_bytes());
-                if image_off == 0x87bc90 {
-                    eprintln!(
-                        "GOTWATCH off={image_off:#x} kind={kind:?} value={value:#x}"
-                    );
-                }
                 applied.push(AppliedFixup {
                     offset: image_off,
                     kind,
@@ -884,7 +868,7 @@ pub fn apply_chained_fixups_with_policy(
                 if next == 0 {
                     break;
                 }
-                offset_in_seg = offset_in_seg.checked_add(next * stride_for(kind)).ok_or(
+                offset_in_seg = offset_in_seg.checked_add(next * stride).ok_or(
                     DyldError::InvalidFixups {
                         field: "chain next offset overflow",
                         offset: next as usize,

@@ -1366,12 +1366,6 @@ fn call_guest_imp(
 ) -> Result<MsgSendResult, BridgeError> {
     core.guest_imp_dispatches
         .push((call.class.clone(), call.selector.clone()));
-    if call.class.contains("AttributedString") || call.selector.contains("initWithString") {
-        eprintln!(
-            "ATTRDISP class={} sel={} obj={:#x} imp={imp:#x}",
-            call.class, call.selector, call.object_addr
-        );
-    }
     let sel = core.intern_selector(&call.selector);
     let ret = core.call_guest_method(imp, call.object_addr, sel, &call.args, call.stret_dest)?;
     Ok(convert_guest_return(core, types, &ret, call.stret_dest))
@@ -11628,36 +11622,6 @@ fn ct_font_of(state: &HleState, handle: u64) -> coregraphics::CGFont {
         .unwrap_or_else(|| coregraphics::CGFont::new("System", 17.0))
 }
 
-/// A CTFont traits dictionary (symbolic/weight/width/slant)
-/// as a host NSDictionary object.
-fn ct_traits_dict(state: &mut HleState, font: &coregraphics::CGFont) -> ObjectId {
-    let dict = state.foundation.nsmutable_dictionary();
-    let num = |state: &mut HleState, v: f64| -> ObjectId {
-        match state.foundation.send_class_message(
-            "NSNumber",
-            "numberWithDouble:",
-            &[foundation::FoundationValue::Double(v)],
-        ) {
-            Ok(foundation::FoundationValue::Object(id)) => id,
-            _ => state.foundation.nsstring("0"),
-        }
-    };
-    let entries = [
-        ("NSFontSymbolicTrait", ct_symbolic_traits(font) as f64),
-        ("NSFontWeightTrait", font.weight as f64),
-        ("NSFontWidthTrait", 0.0),
-        ("NSFontSlantTrait", if font.italic { 0.1 } else { 0.0 }),
-    ];
-    for (key, value) in entries {
-        let key_id = state.foundation.nsstring(key);
-        let value_id = num(state, value);
-        let _ = state
-            .foundation
-            .nsmutabledictionary_set_object_for_key(dict, value_id, key_id);
-    }
-    dict
-}
-
 fn ct_symbolic_traits(font: &coregraphics::CGFont) -> u32 {
     let mut traits = 0u32;
     if font.italic {
@@ -13224,78 +13188,9 @@ fn cg_c_fn(
         }
         c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES
         | c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES_AND_OPTIONS => {
-            let mut name = "System".to_string();
-            let mut size = 17.0f32;
-            let mut weight = 0.0f32;
-            let mut italic = false;
-            let mut mono = false;
-            if let Some(dict_id) = state.foundation_id_of(core, x[0]) {
-                if let Ok(entries) = state.foundation.nsdictionary_entries(dict_id) {
-                    for (key_id, value) in entries {
-                        let key = state
-                            .foundation
-                            .nsstring_value(key_id)
-                            .unwrap_or_default();
-                        match key.as_str() {
-                            "NSFontNameAttribute" | "UIFontDescriptorNameAttribute" => {
-                                let id = value;
-                                if let Some(n) = state.foundation.nsstring_value(id) {
-                                    name = n;
-                                }
-                            }
-                            "NSFontSizeAttribute" | "UIFontDescriptorSizeAttribute" => {
-                                let id = value;
-                                if let Ok(s) =
-                                    state.foundation.nsnumber_double_value(id)
-                                {
-                                    if s > 0.0 {
-                                        size = s as f32;
-                                    }
-                                }
-                            }
-                            "NSFontTraitsAttribute"
-                            | "UIFontDescriptorTraitsAttribute" => {
-                                let traits_id = value;
-                                if let Ok(traits) =
-                                    state.foundation.nsdictionary_entries(traits_id)
-                                {
-                                    for (tk, tv) in traits {
-                                        let tkey = state
-                                            .foundation
-                                            .nsstring_value(tk)
-                                            .unwrap_or_default();
-                                        {
-                                            let vid = tv;
-                                            let v = state
-                                                .foundation
-                                                .nsnumber_double_value(vid)
-                                                .unwrap_or(0.0);
-                                            match tkey.as_str() {
-                                                "NSFontWeightTrait" => {
-                                                    weight = v as f32
-                                                }
-                                                "NSFontSymbolicTrait" => {
-                                                    let bits = v as u32;
-                                                    italic = bits & 1 != 0;
-                                                    mono = bits & (1 << 10) != 0;
-                                                    if bits & 2 != 0 && weight == 0.0 {
-                                                        weight = 0.4;
-                                                    }
-                                                }
-                                                _ => {}
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            gate.x[0] = state.uikit.register_font(coregraphics::CGFont::styled(
-                &name, size, weight, italic, mono, false,
-            ));
+            gate.x[0] = state
+                .uikit
+                .register_font(coregraphics::CGFont::new("System", 17.0));
         }
         c_fn::CT_FONT_CREATE_WITH_FONT_DESCRIPTOR => {
             let base = ct_font_of(state, x[0]);
@@ -13368,47 +13263,12 @@ fn cg_c_fn(
             gate.x[0] = 1;
         }
         c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTE => {
-            let font = ct_font_of(state, x[0]);
-            let key = state
-                .nsstring_value_of(core, x[1])
-                .unwrap_or_default();
-            gate.x[0] = match key.as_str() {
-                "NSFontTraitsAttribute" | "UIFontDescriptorTraitsAttribute" => {
-                    let id = ct_traits_dict(state, &font);
-                    state.addr_of(core, id)
-                }
-                "NSFontSizeAttribute" | "UIFontDescriptorSizeAttribute" => {
-                    match state.foundation.send_class_message(
-                        "NSNumber",
-                        "numberWithDouble:",
-                        &[foundation::FoundationValue::Double(font.size as f64)],
-                    ) {
-                        Ok(foundation::FoundationValue::Object(id)) => {
-                            state.addr_of(core, id)
-                        }
-                        _ => 0,
-                    }
-                }
-                _ => {
-                    let id = state.foundation.nsstring(&font.name);
-                    state.addr_of(core, id)
-                }
-            };
+            let id = state.foundation.nsstring(&ct_font_of(state, x[0]).name);
+            gate.x[0] = state.addr_of(core, id);
         }
         c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTES => {
-            let font = ct_font_of(state, x[0]);
-            let dict = state.foundation.nsmutable_dictionary();
-            let name_key = state.foundation.nsstring("NSFontNameAttribute");
-            let name_id = state.foundation.nsstring(&font.name);
-            let _ = state
-                .foundation
-                .nsmutabledictionary_set_object_for_key(dict, name_id, name_key);
-            let traits_key = state.foundation.nsstring("NSFontTraitsAttribute");
-            let traits_id = ct_traits_dict(state, &font);
-            let _ = state
-                .foundation
-                .nsmutabledictionary_set_object_for_key(dict, traits_id, traits_key);
-            gate.x[0] = state.addr_of(core, dict);
+            let id = foundation_alloc(state, "NSDictionary");
+            gate.x[0] = state.addr_of(core, id);
         }
         c_fn::CT_FONT_COPY_SYSTEM_UI_FONT_EXCESSIVE_LINE_HEIGHT_CHARACTER_SET => {
             let id = foundation_alloc(state, "NSCharacterSet");
