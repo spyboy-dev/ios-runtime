@@ -1161,6 +1161,24 @@ fn dispatch_call(
             call.args.ints.get(1).copied().unwrap_or(0)
         );
     }
+    if call.class == "UITraitCollection" && !call.is_class_method {
+        let result = match call.selector.as_str() {
+            "displayScale" => MsgSendResult::Double(3.0),
+            "horizontalSizeClass" => MsgSendResult::Value(1),
+            "verticalSizeClass" => MsgSendResult::Value(2),
+            "layoutDirection" | "userInterfaceIdiom" => MsgSendResult::Value(0),
+            "userInterfaceStyle" => MsgSendResult::Value(1),
+            "displayGamut" => MsgSendResult::Value(1),
+            "preferredContentSizeCategory" => {
+                let mut state = cell.borrow_mut();
+                let id = state.foundation.nsstring("UICTContentSizeCategoryL");
+                MsgSendResult::Value(state.addr_of(core, id))
+            }
+            _ if call.selector.starts_with("set") => MsgSendResult::Void,
+            _ => MsgSendResult::Value(0),
+        };
+        return Ok(result);
+    }
     // NSStringDrawingContext values live host-side; the
     // guest class IMPs would read zeroed ivars.
     if call.class == "NSStringDrawingContext" && !call.is_class_method {
@@ -13508,6 +13526,7 @@ fn cg_c_fn(
             let key = state
                 .nsstring_value_of(core, x[1])
                 .unwrap_or_default();
+            eprintln!("CTDESCATTR key={key} size={}", font.size);
             gate.x[0] = match key.as_str() {
                 "NSFontTraitsAttribute" | "UIFontDescriptorTraitsAttribute" => {
                     let id = ct_traits_dict(state, &font);
