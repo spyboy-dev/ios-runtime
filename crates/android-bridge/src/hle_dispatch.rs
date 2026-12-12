@@ -1143,6 +1143,12 @@ fn dispatch_call(
             call.args.ints.get(1).copied().unwrap_or(0)
         );
     }
+    // NSStringDrawingContext values live host-side; the
+    // guest class IMPs would read zeroed ivars.
+    if call.class == "NSStringDrawingContext" && !call.is_class_method {
+        let mut state = cell.borrow_mut();
+        return drawing_context_dispatch(&mut state, call);
+    }
     // alloc and new allocate the receiver class; they are not
     // chain-dispatched. A guest alloc/new IMP still wins.
     if call.is_class_method && (call.selector == "alloc" || call.selector == "new") {
@@ -15527,11 +15533,13 @@ fn drawing_context_dispatch(
     state: &mut HleState,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
+    eprintln!("DRAWCTX sel={} addr={:#x} dbl0={}", call.selector, call.object_addr, call.args.double(0));
     let entry = state
         .drawing_contexts
         .entry(call.object_addr)
         .or_insert((0.0, 0.0, 1.0, 0.0, 0));
     let result = match call.selector.as_str() {
+        "init" => MsgSendResult::Value(call.object_addr),
         "scaledLineHeight" => MsgSendResult::Double(entry.0),
         "setScaledLineHeight:" => {
             entry.0 = call.args.double(0);
