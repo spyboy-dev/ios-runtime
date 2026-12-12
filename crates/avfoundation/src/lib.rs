@@ -59,8 +59,10 @@ pub use video::{
     VideoFrame,
 };
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, PartialEq)]
 pub enum AVError {
@@ -207,12 +209,66 @@ impl Default for AVAudioSession {
     }
 }
 
+/// One `audioPlayerDidFinishPlaying` delivery. The player identity
+/// and playback generation are captured when the event is enqueued,
+/// not when it is delivered: enqueueing is the retain. Releasing
+/// (dropping) the player after enqueue therefore still delivers the
+/// event exactly once, which is the lifetime rule real AVFoundation
+/// follows when it hands the finished event to the main thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioPlayerFinishedEvent {
+    pub player_id: u64,
+    pub generation: u64,
+    pub successfully: bool,
+}
+
+/// The dispatch queue finished events wait on. A player owns one and
+/// hands out clones of the handle (`AVAudioPlayer::finished_queue`);
+/// the handle keeps queued events alive after the player is dropped,
+/// modelling the retain taken at enqueue time. Delivery is explicit:
+/// `drain` is the main-thread turn that runs the delegate callback.
+#[derive(Debug, Clone, Default)]
+pub struct AudioFinishedQueue {
+    events: Arc<Mutex<VecDeque<AudioPlayerFinishedEvent>>>,
+}
+
+impl AudioFinishedQueue {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn enqueue(&self, event: AudioPlayerFinishedEvent) {
+        self.events.lock().unwrap().push_back(event);
+    }
+
+    pub fn pending(&self) -> usize {
+        self.events.lock().unwrap().len()
+    }
+
+    /// Deliver every queued event, oldest first. Each event is
+    /// delivered once; a second drain returns nothing new.
+    pub fn drain(&self) -> Vec<AudioPlayerFinishedEvent> {
+        self.events.lock().unwrap().drain(..).collect()
+    }
+}
+
+static NEXT_PLAYER_ID: AtomicU64 = AtomicU64::new(1);
+
 /// AVAudioPlayer over an in-memory PCM buffer. Duration comes from
 /// the sample count, sample rate, and channel count. `advance`
 /// moves the position clock while playing; a real audio clock does
 /// not exist on this VM.
+///
+/// Natural end of playback enqueues exactly one finished event on
+/// the player's `AudioFinishedQueue`; `stop` and `pause` enqueue
+/// none, and loops enqueue none until the final pass ends. Once
+/// `begin_dealloc` has run, a finished event is dropped instead of
+/// enqueued: an event must never be created for a player already
+/// being torn down, but one enqueued before teardown still
+/// delivers.
 #[derive(Debug, Clone)]
 pub struct AVAudioPlayer {
+    id: u64,
     samples: Vec<i16>,
     sample_rate: u32,
     channels: u16,
@@ -222,6 +278,11 @@ pub struct AVAudioPlayer {
     pan: f32,
     number_of_loops: i32,
     loops_played: u32,
+    generation: u64,
+    pass_active: bool,
+    finished_enqueued: bool,
+    dealloc_begun: bool,
+    finished_queue: AudioFinishedQueue,
 }
 
 impl AVAudioPlayer {
@@ -240,6 +301,7 @@ impl AVAudioPlayer {
             return Err(AVError::EmptyBuffer);
         }
         Ok(Self {
+            id: NEXT_PLAYER_ID.fetch_add(1, Ordering::Relaxed),
             samples,
             sample_rate,
             channels,
@@ -249,6 +311,11 @@ impl AVAudioPlayer {
             pan: 0.0,
             number_of_loops: 0,
             loops_played: 0,
+            generation: 0,
+            pass_active: false,
+            finished_enqueued: false,
+            dealloc_begun: false,
+            finished_queue: AudioFinishedQueue::new(),
         })
     }
 
@@ -308,14 +375,67 @@ impl AVAudioPlayer {
         self.duration() > 0.0
     }
 
+    /// This player's identity, captured into finished events.
+    pub fn player_id(&self) -> u64 {
+        self.id
+    }
+
+    /// Playback generation: bumps each time playback starts from a
+    /// stopped or finished state, so a finished event names the
+    /// exact playback pass that ended.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Handle to the queue finished events are delivered from.
+    /// Holding it keeps enqueued events deliverable after this
+    /// player is dropped.
+    pub fn finished_queue(&self) -> AudioFinishedQueue {
+        self.finished_queue.clone()
+    }
+
+    /// Mark teardown as begun (the dealloc entry point). A natural
+    /// finish after this point enqueues nothing; an event enqueued
+    /// before it still delivers.
+    pub fn begin_dealloc(&mut self) {
+        self.dealloc_begun = true;
+        self.playing = false;
+    }
+
+    pub fn dealloc_begun(&self) -> bool {
+        self.dealloc_begun
+    }
+
+    /// Enqueue the finished event for the current generation,
+    /// capturing identity and generation now (the retain). Returns
+    /// false when the event is dropped: dealloc already began, or
+    /// this generation already enqueued its one event.
+    fn enqueue_finished(&mut self) -> bool {
+        if self.dealloc_begun || self.finished_enqueued {
+            return false;
+        }
+        self.finished_enqueued = true;
+        self.finished_queue.enqueue(AudioPlayerFinishedEvent {
+            player_id: self.id,
+            generation: self.generation,
+            successfully: true,
+        });
+        true
+    }
+
     /// Starts playback. Returns false when there is nothing to play.
     pub fn play(&mut self) -> bool {
-        if self.duration() <= 0.0 {
+        if self.duration() <= 0.0 || self.dealloc_begun {
             return false;
         }
         if self.current_time >= self.duration() {
             self.current_time = 0.0;
             self.loops_played = 0;
+        }
+        if !self.pass_active {
+            self.pass_active = true;
+            self.generation += 1;
+            self.finished_enqueued = false;
         }
         self.playing = true;
         true
@@ -327,6 +447,7 @@ impl AVAudioPlayer {
 
     pub fn stop(&mut self) {
         self.playing = false;
+        self.pass_active = false;
         self.current_time = 0.0;
         self.loops_played = 0;
     }
@@ -337,7 +458,9 @@ impl AVAudioPlayer {
 
     /// Moves the position clock by `seconds` while playing. At the
     /// end of the buffer it loops while loops remain (or forever
-    /// when number_of_loops is -1), otherwise it stops at the end.
+    /// when number_of_loops is -1), otherwise playback ends
+    /// naturally: it stops at the end and enqueues the one finished
+    /// event for this pass (dropped if dealloc already began).
     pub fn advance(&mut self, seconds: f64) {
         if !self.playing || seconds <= 0.0 {
             return;
@@ -348,19 +471,36 @@ impl AVAudioPlayer {
             return;
         }
         let mut t = self.current_time + seconds;
+        let mut finished = false;
         while t >= duration {
-            if self.number_of_loops == -1
-                || self.loops_played < self.number_of_loops as u32
-            {
+            if self.number_of_loops == -1 || self.loops_played < self.number_of_loops as u32 {
                 t -= duration;
                 self.loops_played += 1;
             } else {
                 t = duration;
                 self.playing = false;
+                finished = true;
                 break;
             }
         }
         self.current_time = t;
+        if finished {
+            self.finish_playback();
+        }
+    }
+
+    /// The natural-end entry point `advance` reaches at the end of
+    /// the final pass, exposed so the host (and tests replaying the
+    /// finish/dealloc race) can drive the exact enqueue moment.
+    /// Ends playback and enqueues the finished event, capturing
+    /// identity and generation at enqueue time. Returns false when
+    /// the event is dropped because dealloc already began or this
+    /// pass already enqueued its event.
+    pub fn finish_playback(&mut self) -> bool {
+        self.playing = false;
+        self.pass_active = false;
+        self.current_time = self.duration();
+        self.enqueue_finished()
     }
 }
 
@@ -811,6 +951,106 @@ mod tests {
         assert!(player.is_playing());
         assert!((player.current_time() - 0.0).abs() < 1e-9);
         assert_eq!(player.loops_played(), 5);
+    }
+
+    #[test]
+    fn finished_event_survives_release_before_delivery() {
+        // The PortQuarry race: finish is enqueued for the main
+        // thread, the app releases the player, then delivery runs.
+        // Enqueue captured identity+generation, so it delivers once.
+        let mut player = one_second_mono();
+        let queue = player.finished_queue();
+        let (id, generation) = (player.player_id(), {
+            player.play();
+            player.generation()
+        });
+        player.advance(1.0);
+        assert_eq!(queue.pending(), 1);
+        drop(player);
+        let delivered = queue.drain();
+        assert_eq!(
+            delivered,
+            vec![AudioPlayerFinishedEvent {
+                player_id: id,
+                generation,
+                successfully: true,
+            }]
+        );
+        assert!(queue.drain().is_empty(), "delivered exactly once");
+    }
+
+    #[test]
+    fn finished_event_dropped_when_dealloc_began_before_enqueue() {
+        let mut player = one_second_mono();
+        let queue = player.finished_queue();
+        player.play();
+        player.begin_dealloc();
+        assert!(!player.finish_playback(), "enqueue after dealloc drops");
+        player.advance(2.0);
+        assert_eq!(queue.pending(), 0);
+        assert!(queue.drain().is_empty());
+    }
+
+    #[test]
+    fn finished_event_enqueued_before_dealloc_still_delivers() {
+        let mut player = one_second_mono();
+        let queue = player.finished_queue();
+        player.play();
+        player.advance(1.0);
+        player.begin_dealloc();
+        drop(player);
+        assert_eq!(queue.drain().len(), 1);
+        assert!(queue.drain().is_empty());
+    }
+
+    #[test]
+    fn stop_and_pause_enqueue_no_finished_event() {
+        let mut player = one_second_mono();
+        let queue = player.finished_queue();
+        player.play();
+        player.advance(0.5);
+        player.pause();
+        player.advance(1.0);
+        assert_eq!(queue.pending(), 0);
+        player.play();
+        player.stop();
+        player.advance(1.0);
+        assert_eq!(queue.pending(), 0);
+        assert!(queue.drain().is_empty());
+    }
+
+    #[test]
+    fn loops_enqueue_nothing_until_final_pass_ends() {
+        let mut player = one_second_mono();
+        let queue = player.finished_queue();
+        player.set_number_of_loops(2);
+        player.play();
+        player.advance(2.5);
+        assert!(player.is_playing());
+        assert_eq!(queue.pending(), 0, "loop wraps are not finishes");
+        player.advance(0.5);
+        assert!(!player.is_playing());
+        let delivered = queue.drain();
+        assert_eq!(delivered.len(), 1, "one event for the whole pass");
+        assert_eq!(delivered[0].player_id, player.player_id());
+        player.advance(1.0);
+        assert_eq!(queue.pending(), 0, "no second event after the end");
+    }
+
+    #[test]
+    fn replay_enqueues_a_new_event_with_a_new_generation() {
+        let mut player = one_second_mono();
+        let queue = player.finished_queue();
+        player.play();
+        player.advance(1.0);
+        let first = queue.drain();
+        assert_eq!(first.len(), 1);
+        player.play();
+        player.advance(1.0);
+        let second = queue.drain();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].player_id, first[0].player_id);
+        assert!(second[0].generation > first[0].generation);
     }
 
     #[test]
