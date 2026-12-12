@@ -15,8 +15,8 @@
 //! entries the runtime or a test put there. The module
 //! also carries the IOSurface allocation core: format
 //! classification, lossless-format refusal, and the
-//! 64-byte aligned plane geometry a linear allocation
-//! reports.
+//! host-aligned plane geometry a linear allocation
+//! reports (64-byte aligned with no host report).
 
 use std::collections::HashMap;
 
@@ -169,16 +169,83 @@ impl SmcClient {
 }
 
 /// IOSurface property alignment. Surfaces are handed to
-/// the GPU/display path, which requires 64-byte aligned
-/// plane offsets and row strides; the alignment masks
-/// IOSurface reports for both properties are 63, so
-/// `IOSurfaceAlignProperty` rounds to a 64-byte
-/// boundary.
+/// the GPU/display path, whose linear-texture alignment
+/// decides where rows and planes may sit: on some hosts
+/// that is wider than 64 bytes, and a surface laid out
+/// narrower cannot be placed in place on the GPU (oracle:
+/// `docs/reference/idroid.md`, round 54). Derived row
+/// strides, derived plane offsets, and the limits masks
+/// IOSurface reports therefore all follow the host
+/// alignment once one is fixed; with no host report the
+/// alignment is 64 and both masks are 63, so
+/// `IOSurfaceAlignProperty` rounds to a 64-byte boundary
+/// exactly as before. A creator-given stride or offset is
+/// kept as given either way.
 pub const IOSURFACE_ALIGN_MASK: usize = 63;
 
-/// Alignment masks for (plane offset, bytes per row).
+/// Alignment with no (or no usable) host report.
+pub const IOSURFACE_DEFAULT_ALIGNMENT: usize = 64;
+
+/// Widest host alignment accepted.
+pub const IOSURFACE_MAX_HOST_ALIGNMENT: usize = 4096;
+
+/// The alignment a host report yields: the report itself
+/// only as a power of two above 64 and at most 4096;
+/// anything else, or no report, gives 64. A report of 64
+/// or below never narrows the default layout.
+pub fn effective_iosurface_alignment(host_alignment: Option<usize>) -> usize {
+    match host_alignment {
+        Some(alignment)
+            if alignment > IOSURFACE_DEFAULT_ALIGNMENT
+                && alignment <= IOSURFACE_MAX_HOST_ALIGNMENT
+                && alignment.is_power_of_two() =>
+        {
+            alignment
+        }
+        _ => IOSURFACE_DEFAULT_ALIGNMENT,
+    }
+}
+
+/// Process-wide host alignment, fixed once. The launcher
+/// reports the GPU host's linear-texture alignment before
+/// the first guest process forks, so every process lays
+/// surfaces out the same way; later reports cannot move a
+/// layout other processes already derived from.
+static IOSURFACE_HOST_ALIGNMENT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+fn fix_iosurface_host_alignment(cell: &std::sync::OnceLock<usize>, host_alignment: usize) -> usize {
+    *cell.get_or_init(|| effective_iosurface_alignment(Some(host_alignment)))
+}
+
+/// Fix the host alignment for this process and return the
+/// effective alignment. Set-once: the first report wins
+/// (an unusable first report fixes 64), and every later
+/// call returns the fixed value unchanged. Call before
+/// the first fork / guest spawn, and hand the same report
+/// to each child so layouts agree across processes.
+pub fn set_iosurface_host_alignment(host_alignment: usize) -> usize {
+    fix_iosurface_host_alignment(&IOSURFACE_HOST_ALIGNMENT, host_alignment)
+}
+
+/// The fixed host alignment, or 64 when none was reported.
+pub fn iosurface_host_alignment() -> usize {
+    IOSURFACE_HOST_ALIGNMENT
+        .get()
+        .copied()
+        .unwrap_or(IOSURFACE_DEFAULT_ALIGNMENT)
+}
+
+/// Alignment masks for (plane offset, bytes per row) under
+/// a host report; both masks describe the same boundary.
+pub fn iosurface_property_alignment_for(host_alignment: Option<usize>) -> (usize, usize) {
+    let mask = effective_iosurface_alignment(host_alignment) - 1;
+    (mask, mask)
+}
+
+/// Alignment masks for (plane offset, bytes per row) under
+/// the fixed host alignment: (63, 63) with no report.
 pub fn iosurface_property_alignment() -> (usize, usize) {
-    (IOSURFACE_ALIGN_MASK, IOSURFACE_ALIGN_MASK)
+    iosurface_property_alignment_for(Some(iosurface_host_alignment()))
 }
 
 /// `IOSurfaceAlignProperty`: round `value` up to the
@@ -187,18 +254,59 @@ pub fn iosurface_align_property(value: usize, mask: usize) -> usize {
     (value + mask) & !mask
 }
 
-/// Aligned bytes-per-row for a plane `width` pixels wide
-/// with `bytes_per_element` bytes per pixel: always a
-/// multiple of 64.
-pub fn iosurface_bytes_per_row(width: usize, bytes_per_element: usize) -> usize {
-    let (_, row_mask) = iosurface_property_alignment();
+/// Derived bytes-per-row for a plane `width` pixels wide
+/// with `bytes_per_element` bytes per pixel under a host
+/// report: a multiple of the effective alignment.
+pub fn iosurface_bytes_per_row_for(
+    width: usize,
+    bytes_per_element: usize,
+    host_alignment: Option<usize>,
+) -> usize {
+    let (_, row_mask) = iosurface_property_alignment_for(host_alignment);
     iosurface_align_property(width * bytes_per_element, row_mask)
 }
 
-/// Aligned plane offset: always a multiple of 64.
-pub fn iosurface_plane_offset(offset: usize) -> usize {
-    let (offset_mask, _) = iosurface_property_alignment();
+/// Derived bytes-per-row under the fixed host alignment:
+/// a multiple of 64 with no report.
+pub fn iosurface_bytes_per_row(width: usize, bytes_per_element: usize) -> usize {
+    iosurface_bytes_per_row_for(width, bytes_per_element, Some(iosurface_host_alignment()))
+}
+
+/// Derived plane offset under a host report: a multiple
+/// of the effective alignment.
+pub fn iosurface_plane_offset_for(offset: usize, host_alignment: Option<usize>) -> usize {
+    let (offset_mask, _) = iosurface_property_alignment_for(host_alignment);
     iosurface_align_property(offset, offset_mask)
+}
+
+/// Derived plane offset under the fixed host alignment:
+/// a multiple of 64 with no report.
+pub fn iosurface_plane_offset(offset: usize) -> usize {
+    iosurface_plane_offset_for(offset, Some(iosurface_host_alignment()))
+}
+
+/// Bytes-per-row a surface carries: the creator-given
+/// stride kept exactly as given, else the derived stride
+/// under the host report.
+pub fn iosurface_resolve_bytes_per_row(
+    creator_bytes_per_row: Option<usize>,
+    width: usize,
+    bytes_per_element: usize,
+    host_alignment: Option<usize>,
+) -> usize {
+    creator_bytes_per_row
+        .unwrap_or_else(|| iosurface_bytes_per_row_for(width, bytes_per_element, host_alignment))
+}
+
+/// Plane offset a surface carries: the creator-given
+/// offset kept exactly as given, else the derived offset
+/// under the host report.
+pub fn iosurface_resolve_plane_offset(
+    creator_offset: Option<usize>,
+    offset: usize,
+    host_alignment: Option<usize>,
+) -> usize {
+    creator_offset.unwrap_or_else(|| iosurface_plane_offset_for(offset, host_alignment))
 }
 
 /// An IOSurface pixel format: an OSType FourCC stored
@@ -265,7 +373,7 @@ pub enum IOSurfaceFormatClass {
     /// linear.
     Lossless,
     /// A linear format [`iosurface_allocate`] allocates
-    /// with 64-byte aligned geometry.
+    /// with host-aligned geometry.
     Linear,
     /// Anything else. Refused typed rather than allocated
     /// blank.
@@ -292,7 +400,8 @@ pub fn classify_iosurface_format(pixel_format: u32) -> IOSurfaceFormatClass {
 
 /// One plane of an allocated surface: its geometry and its
 /// place in the allocation. `bytes_per_row` and `offset`
-/// are 64-byte aligned.
+/// follow the host alignment (64-byte aligned with no
+/// host report), unless the creator gave the stride.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IOSurfacePlane {
     pub index: usize,
@@ -455,14 +564,38 @@ fn iosurface_plane_specs(
 /// [`IOSurfaceAllocError::UnknownFormat`], before geometry
 /// is considered, so the refusal lands at the point where
 /// the caller can still choose a linear format. A linear
-/// allocation carries 64-byte aligned bytes-per-row and
-/// plane offsets, computed with the alignment helpers
-/// above under checked arithmetic.
+/// allocation carries bytes-per-row and plane offsets
+/// aligned to the fixed host alignment (64 bytes with no
+/// report), computed with the alignment helpers above
+/// under checked arithmetic.
 pub fn iosurface_allocate(
     width: usize,
     height: usize,
     pixel_format: u32,
     bytes_per_element: usize,
+) -> Result<IOSurfaceAllocation, IOSurfaceAllocError> {
+    iosurface_allocate_with_host_alignment(
+        width,
+        height,
+        pixel_format,
+        bytes_per_element,
+        Some(iosurface_host_alignment()),
+        None,
+    )
+}
+
+/// [`iosurface_allocate`] under an explicit host report
+/// instead of the fixed one. `creator_bytes_per_row`, when
+/// given, is plane 0's stride kept exactly as given (the
+/// remaining planes still derive theirs); derived strides
+/// and plane offsets follow the effective alignment.
+pub fn iosurface_allocate_with_host_alignment(
+    width: usize,
+    height: usize,
+    pixel_format: u32,
+    bytes_per_element: usize,
+    host_alignment: Option<usize>,
+    creator_bytes_per_row: Option<usize>,
 ) -> Result<IOSurfaceAllocation, IOSurfaceAllocError> {
     match classify_iosurface_format(pixel_format) {
         IOSurfaceFormatClass::Lossless => {
@@ -499,13 +632,20 @@ pub fn iosurface_allocate(
     let mut offset = 0usize;
     for (index, (plane_width, plane_height, plane_bpe)) in specs.into_iter().enumerate() {
         // Prove the alignment helpers cannot overflow before
-        // calling them: both add the 63 mask internally.
+        // calling them: both add the alignment mask internally.
+        let (offset_mask, row_mask) = iosurface_property_alignment_for(host_alignment);
         let raw_row = plane_width.checked_mul(plane_bpe).ok_or(overflow)?;
-        raw_row.checked_add(IOSURFACE_ALIGN_MASK).ok_or(overflow)?;
-        offset.checked_add(IOSURFACE_ALIGN_MASK).ok_or(overflow)?;
-        let bytes_per_row = iosurface_bytes_per_row(plane_width, plane_bpe);
+        raw_row.checked_add(row_mask).ok_or(overflow)?;
+        offset.checked_add(offset_mask).ok_or(overflow)?;
+        let creator_stride = if index == 0 {
+            creator_bytes_per_row
+        } else {
+            None
+        };
+        let bytes_per_row =
+            iosurface_resolve_bytes_per_row(creator_stride, plane_width, plane_bpe, host_alignment);
         let size = bytes_per_row.checked_mul(plane_height).ok_or(overflow)?;
-        let plane_offset = iosurface_plane_offset(offset);
+        let plane_offset = iosurface_resolve_plane_offset(None, offset, host_alignment);
         let end = plane_offset.checked_add(size).ok_or(overflow)?;
         planes.push(IOSurfacePlane {
             index,
@@ -1372,6 +1512,117 @@ mod tests {
         assert_eq!(iosurface_plane_offset(1), 64);
         assert_eq!(iosurface_plane_offset(4096), 4096);
         assert_eq!(iosurface_align_property(65, 63), 128);
+    }
+
+    #[test]
+    fn probe_iosurface_host_alignment_256() {
+        // Probe gate (verify/iosurface-host-alignment): a
+        // 256-byte host alignment moves derived strides,
+        // derived plane offsets, and the limits masks to
+        // 256, while a creator-given stride is kept. The
+        // explicit-report helpers carry the gate so the
+        // process-wide fixed value stays untouched here.
+        assert_eq!(effective_iosurface_alignment(Some(256)), 256);
+        assert_eq!(iosurface_property_alignment_for(Some(256)), (255, 255));
+        // 1179-wide BGRA: 4716 raw bytes derive to 4864.
+        assert_eq!(iosurface_bytes_per_row_for(1179, 4, Some(256)), 4864);
+        let surface = iosurface_allocate_with_host_alignment(
+            1179,
+            10,
+            IOSURFACE_FORMAT_BGRA,
+            4,
+            Some(256),
+            None,
+        )
+        .unwrap();
+        assert_eq!(surface.bytes_per_row(), 4864);
+        assert_eq!(surface.total_size, 4864 * 10);
+        // 420v: both plane strides and the second plane's
+        // offset are multiples of 256.
+        let surface = iosurface_allocate_with_host_alignment(
+            1179,
+            101,
+            IOSURFACE_FORMAT_420V,
+            1,
+            Some(256),
+            None,
+        )
+        .unwrap();
+        assert_eq!(surface.plane_count(), 2);
+        for plane in &surface.planes {
+            assert_eq!(plane.bytes_per_row % 256, 0, "plane {}", plane.index);
+            assert_eq!(plane.offset % 256, 0, "plane {}", plane.index);
+        }
+        assert_eq!(iosurface_plane_offset_for(4716, Some(256)), 4864);
+        // Creator-given stride 2080 (not a multiple of 256)
+        // is kept exactly, in the resolver and in allocation.
+        assert_eq!(
+            iosurface_resolve_bytes_per_row(Some(2080), 500, 4, Some(256)),
+            2080
+        );
+        let surface = iosurface_allocate_with_host_alignment(
+            500,
+            10,
+            IOSURFACE_FORMAT_BGRA,
+            4,
+            Some(256),
+            Some(2080),
+        )
+        .unwrap();
+        assert_eq!(surface.bytes_per_row(), 2080);
+        assert_eq!(surface.total_size, 2080 * 10);
+        // Creator-given offset likewise.
+        assert_eq!(
+            iosurface_resolve_plane_offset(Some(2080), 4716, Some(256)),
+            2080
+        );
+    }
+
+    #[test]
+    fn probe_iosurface_host_alignment_gate_and_default() {
+        // Probe gate (verify/iosurface-host-alignment):
+        // only a power of two above 64 and at most 4096 is
+        // accepted; invalid reports and no report give 64,
+        // and the no-report default masks stay (63, 63).
+        for invalid in [0usize, 63, 64, 100, 8192] {
+            assert_eq!(
+                effective_iosurface_alignment(Some(invalid)),
+                64,
+                "{invalid}"
+            );
+            assert_eq!(
+                iosurface_property_alignment_for(Some(invalid)),
+                (63, 63),
+                "{invalid}"
+            );
+            assert_eq!(
+                iosurface_bytes_per_row_for(1179, 4, Some(invalid)),
+                4736,
+                "{invalid}"
+            );
+        }
+        assert_eq!(effective_iosurface_alignment(None), 64);
+        assert_eq!(iosurface_property_alignment_for(None), (63, 63));
+        assert_eq!(iosurface_property_alignment(), (63, 63));
+        assert_eq!(iosurface_host_alignment(), 64);
+        // Bounds of the accepted range.
+        assert_eq!(effective_iosurface_alignment(Some(128)), 128);
+        assert_eq!(effective_iosurface_alignment(Some(4096)), 4096);
+    }
+
+    #[test]
+    fn probe_iosurface_host_alignment_fixed_once() {
+        // Probe gate (verify/iosurface-host-alignment): the
+        // first report fixes the alignment; a later report
+        // cannot move it, and an unusable first report
+        // fixes 64. Exercised on a local cell so the real
+        // process-wide value is not consumed by the test.
+        let cell = std::sync::OnceLock::new();
+        assert_eq!(fix_iosurface_host_alignment(&cell, 256), 256);
+        assert_eq!(fix_iosurface_host_alignment(&cell, 512), 256);
+        let cell = std::sync::OnceLock::new();
+        assert_eq!(fix_iosurface_host_alignment(&cell, 100), 64);
+        assert_eq!(fix_iosurface_host_alignment(&cell, 256), 64);
     }
 
     #[test]

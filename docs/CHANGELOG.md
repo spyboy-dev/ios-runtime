@@ -142,6 +142,8 @@ Set-ID exec standard descriptors: spawn planning now fills closed fd 0/1/2 with 
 
 Set-ID exec fills closed standard descriptors with `/dev/null`: a setuid/setgid image never starts with stdin/stdout/stderr closed, and closed standard slots are tracked and reused first by later allocations.
 
+IOSurface host alignment: surface allocations align to the host import requirements so imported surfaces need no copy or repack.
+
 
 ## v0.144.0 (2026-12-11)
 
