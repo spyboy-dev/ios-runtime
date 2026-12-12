@@ -206,6 +206,8 @@ pub fn call_layer_fn(
             let width = double_at(gate, 0);
             let height = double_at(gate, 1);
             let scale = double_at(gate, 2);
+            let width = if width.is_finite() { width } else { 390.0 };
+            let height = if height.is_finite() { height } else { 844.0 };
             let scale = if scale > 0.0 { scale } else { 1.0 };
             let px_w = (width * scale).round().clamp(1.0, 8192.0) as usize;
             let px_h = (height * scale).round().clamp(1.0, 8192.0) as usize;
@@ -298,19 +300,37 @@ pub fn call_layer_fn(
             }
         }
         layer_fn::SET_BOUNDS => {
-            let bounds = rect_at(gate, 0);
-            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-                eprintln!("trace: layer set_bounds {:#x} {:?}", x[0], bounds);
+            let mut bounds = rect_at(gate, 0);
+            // Non-finite geometry (unbounded layout
+            // proposals) cannot composite; clamp to the
+            // main screen size.
+            if !bounds.size.width.is_finite() {
+                bounds.size.width = 390.0;
+            }
+            if !bounds.size.height.is_finite() {
+                bounds.size.height = 844.0;
+            }
+            if !bounds.origin.x.is_finite() {
+                bounds.origin.x = 0.0;
+            }
+            if !bounds.origin.y.is_finite() {
+                bounds.origin.y = 0.0;
             }
             if let Some(layer) = host_layer(&mut state, x[0]) {
                 layer.set_bounds(bounds);
             }
         }
         layer_fn::SET_POSITION_ANCHOR => {
-            let position =
+            let mut position =
                 coregraphics::CGPoint::new(double_at(gate, 0) as f32, double_at(gate, 1) as f32);
             let anchor =
                 coregraphics::CGPoint::new(double_at(gate, 2) as f32, double_at(gate, 3) as f32);
+            if !position.x.is_finite() {
+                position.x = 0.0;
+            }
+            if !position.y.is_finite() {
+                position.y = 0.0;
+            }
             if let Some(layer) = host_layer(&mut state, x[0]) {
                 layer.set_position_anchor(position, anchor);
             }

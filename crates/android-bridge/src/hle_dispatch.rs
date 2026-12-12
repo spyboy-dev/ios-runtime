@@ -248,6 +248,9 @@ pub struct HleState {
     /// (scaledLineHeight, baselineOffset, actualScaleFactor,
     /// minimumScaleFactor, numberOfLineFragments).
     pub(crate) drawing_contexts: HashMap<u64, (f64, f64, f64, f64, i64)>,
+    /// Object-valued NSStringDrawingContext fields by
+    /// (object address, selector).
+    pub(crate) drawing_context_objects: HashMap<(u64, String), u64>,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -415,6 +418,7 @@ impl HleState {
             guest_layers: HashMap::new(),
             display_links: HashMap::new(),
             drawing_contexts: HashMap::new(),
+            drawing_context_objects: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -1130,6 +1134,20 @@ fn dispatch_call(
             call.is_class_method,
             call.super_class,
             !call.is_class_method && core.lookup_object(call.object_addr).is_some()
+        );
+    }
+    if call.class.contains("Hosting")
+        && matches!(call.selector.as_str(), "setFrame:" | "setBounds:" | "layoutSubviews")
+    {
+        eprintln!(
+            "HOSTINGCALL class={} sel={} addr={:#x} d=({},{},{},{})",
+            call.class,
+            call.selector,
+            call.object_addr,
+            call.args.double(0),
+            call.args.double(1),
+            call.args.double(2),
+            call.args.double(3)
         );
     }
     if call.class.contains("AttributedString") {
@@ -15560,7 +15578,24 @@ fn drawing_context_dispatch(
         }
         "numberOfLineFragments" => MsgSendResult::Value(entry.4 as u64),
         "hasTruncatedRanges" | "wantsNumberOfLineFragments" => MsgSendResult::Value(0),
-        "layout" => MsgSendResult::Value(0),
+        "setLayout:" | "setActiveRenderers:" | "setLinkTextAttributesProvider:" => {
+            let key = call.selector[3..call.selector.len() - 1].to_lowercase();
+            state.drawing_context_objects.insert(
+                (call.object_addr, key),
+                call.args.ints.first().copied().unwrap_or(0),
+            );
+            MsgSendResult::Void
+        }
+        "layout" | "activeRenderers" | "linkTextAttributesProvider" => {
+            let key = call.selector.to_lowercase();
+            MsgSendResult::Value(
+                state
+                    .drawing_context_objects
+                    .get(&(call.object_addr, key))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        }
         _ if call.selector.starts_with("set") => MsgSendResult::Void,
         _ => MsgSendResult::Value(0),
     };
