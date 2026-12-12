@@ -70,3 +70,19 @@ stitchable signature validation with typed refusal +
 maxSampleOffset bounds/damage expansion + isEnabled
 pass-through; CPU reference evaluation probe, GPU wiring
 deferred to the swiftui-exec frame).
+
+## Round 55 update (2026-12-12): View.mask
+
+Commit 7ae6b53 (#1307), MIT. `View.mask(alignment:)` is
+implemented: the mask is the alpha channel of the mask
+view, alignment positions the mask against the content,
+layout outputs come from the content (outputsFromMask is
+false), and foreground color may pass through to the mask.
+
+Audit of ours: `Modifier::Mask(String)` carries a shape
+name and its apply is a no-op grouped with BlendMode and
+Clipped. Slice: `verify/swiftui-mask-alpha` (alpha-mask
+compositing core: content alpha multiplied by mask alpha
+sampled at the alignment offset, layout size from content,
+mask outside content bounds clipped; probe exact alpha
+bytes including offset and partially off-bounds masks).

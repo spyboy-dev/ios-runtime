@@ -130,3 +130,22 @@ closes the pipe while the helper is mid-guest-work and the
 helper exits inside the limit, second starter waits out a
 dying holder and starts, live holder refuses with the alive
 diagnosis).
+
+## Round 55 update (2026-12-12): Android 16 present format
+
+Commits 493d820 + 8f52e21. Android 16 SurfaceFlinger
+(Samsung S22/S23, Nothing Phone 2) aborts compositing a
+BGRA_8888 copy-path window ("Unable to generate SkImage",
+GL_TEXTURE_EXTERNAL_OES); the compositor dies and the
+framework restarts. The copy path asks RGBX_8888 (the
+SurfaceView's own format, B/R swapped in the copy) on every
+Android 16 device, and the BGRA AHardwareBuffer ring is
+disabled there; both stay as-is on other Android versions.
+
+Audit of ours: present is an ARGB_8888 Bitmap with
+OPAQUE/TRANSLUCENT windows; no BGRA window or AHB ring
+exists yet, and no policy guards the choice when a GPU/AHB
+present path lands. Slice: `verify/present-format-android16`
+(format policy by SDK level: Android 16 never selects a
+BGRA window or AHB ring, RGBX copy with B/R swap; probe
+matrix across SDK levels and path kinds).
