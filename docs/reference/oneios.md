@@ -236,3 +236,25 @@ Adopted: verify/sparse-damage-cap (exact joins,
 least-inflating pair merge at cap, horizontal tile runs;
 probe: L-shape stays two rects, ninth sparse rect keeps 8
 rects with bounded added area, no full-frame fold).
+
+## Round 64 update (2026-12-13, ae81e8b)
+
+Slow-frame attribution (`frame-slow:`): guest flush intervals
+over a 120 Hz reference budget (8,333 us) are counted as
+mostly-pre-submit, mostly-submit-to-flush, or no in-window
+submit; the single worst interval per reporting window is
+logged split into pre-submit and submit-to-flush time. The
+budget is a reference, not the measured panel cadence:
+intentionally slower content may exceed it, so an over-budget
+interval is not by itself a missed refresh. A missing
+submission or fence is reported unknown, never zero. A render
+fence observed inside the interval is a timing hint, not proof
+it belongs to those pixels or measures GPU execution alone.
+Intervals at or above the burst ceiling are excluded from the
+slow sample (they are stalls, not frame pacing).
+
+Our audit: frame_pacer.rs records commit-to-present and
+touch-to-frame medians/p95 only. No submit or fence
+timestamps, no worst-interval split, so a slow frame cannot be
+attributed to guest work before submission versus GPU/present
+after it. Adopted as verify/frame-slow-attribution.
