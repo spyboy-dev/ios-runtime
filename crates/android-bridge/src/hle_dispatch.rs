@@ -2360,7 +2360,7 @@ fn swift_string_layout(core: &BridgeCore, addr: u64) -> Option<String> {
         if raw.len() == length {
             return String::from_utf8(raw).ok();
         }
-        None
+        return None;
     }
     let bytes = if length <= 24 {
         core.read_bytes(addr + 24, length).unwrap_or_default()
