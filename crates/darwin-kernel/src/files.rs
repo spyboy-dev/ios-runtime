@@ -282,6 +282,12 @@ pub const NULL_DEVICE_MODE: u32 = 0o020666;
 #[derive(Debug)]
 pub struct GuestFdTable {
     next_fd: i32,
+    /// Standard slots (0, 1, 2) known closed in this process:
+    /// a spawn that kept them closed, or a `close` of a held
+    /// standard descriptor. `open` reuses the lowest one, as
+    /// a real exec's descriptor allocation does. Slots never
+    /// marked are the captured stdio outside the table.
+    closed_std: [bool; 3],
     fds: HashMap<i32, FdEntry>,
     files: HashMap<String, Rc<RefCell<FileState>>>,
     dirs: HashMap<String, Vec<DirEntry>>,
@@ -306,6 +312,7 @@ impl GuestFdTable {
     pub fn new() -> Self {
         Self {
             next_fd: 3,
+            closed_std: [false; 3],
             fds: HashMap::new(),
             files: HashMap::new(),
             dirs: HashMap::new(),
@@ -403,10 +410,41 @@ impl GuestFdTable {
         self.fds.contains_key(&fd)
     }
 
+    /// Record a standard slot as closed in this process (a
+    /// spawn plan that left it closed). No-op for slots above
+    /// stdio or currently open.
+    pub fn mark_std_closed(&mut self, fd: i32) {
+        if (0..3).contains(&fd) && !self.fds.contains_key(&fd) {
+            self.closed_std[fd as usize] = true;
+        }
+    }
+
+    /// Whether a standard slot is known closed here.
+    pub fn std_closed(&self, fd: i32) -> bool {
+        (0..3).contains(&fd) && self.closed_std[fd as usize]
+    }
+
+    /// Rewind the allocator to the lowest descriptor above
+    /// stdio; allocation then skips occupied numbers, so a
+    /// materialized spawn child's first `open` takes the
+    /// lowest free slot at or above 3 (or a closed standard
+    /// slot below it).
+    pub fn rewind_allocator(&mut self) {
+        self.next_fd = 3;
+    }
+
     fn alloc_fd(&mut self, entry: FdEntry) -> i32 {
-        // Skip numbers a `dup2`/`dup3` already claimed ahead
-        // of the counter, so an allocation can never overwrite
-        // a live descriptor.
+        // A closed standard slot is reused first, as on
+        // Darwin; then skip numbers a `dup2`/`dup3` already
+        // claimed ahead of the counter, so an allocation can
+        // never overwrite a live descriptor.
+        for fd in 0..3 {
+            if self.closed_std[fd as usize] && !self.fds.contains_key(&fd) {
+                self.closed_std[fd as usize] = false;
+                self.fds.insert(fd, entry);
+                return fd;
+            }
+        }
         while self.fds.contains_key(&self.next_fd) {
             self.next_fd += 1;
         }
@@ -694,7 +732,13 @@ impl GuestFdTable {
     /// current offset. A regular file returns 0 at EOF; a pipe
     /// read end drains what is buffered and returns 0 when empty.
     pub fn read(&mut self, fd: i32, len: usize) -> Result<Vec<u8>, DarwinError> {
-        if fd == 0 {
+        if fd == 0 && !self.fds.contains_key(&0) {
+            if self.std_closed(0) {
+                return Err(DarwinError::InvalidArgument {
+                    call: "read from a closed stdin",
+                    value: 0,
+                });
+            }
             return Ok(Vec::new());
         }
         let entry = self.entry(fd)?;
@@ -875,6 +919,9 @@ impl GuestFdTable {
         match self.fds.remove(&fd) {
             Some(entry) => {
                 release_target(&entry.target);
+                if (0..3).contains(&fd) {
+                    self.closed_std[fd as usize] = true;
+                }
                 Ok(())
             }
             None => Err(DarwinError::InvalidArgument {
@@ -1004,6 +1051,9 @@ impl GuestFdTable {
         retain_target(&cloned.target);
         if let Some(replaced) = self.fds.remove(&to) {
             release_target(&replaced.target);
+        }
+        if (0..3).contains(&to) {
+            self.closed_std[to as usize] = false;
         }
         self.fds.insert(to, cloned);
         Ok(to)
