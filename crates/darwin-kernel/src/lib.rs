@@ -21,6 +21,7 @@ pub mod files;
 pub mod iokit;
 pub mod jetsam;
 pub mod launchd;
+pub mod loopback;
 pub mod mach_ports;
 pub mod mach_vm;
 pub mod notifyd;
@@ -2213,11 +2214,6 @@ impl DarwinLayer {
         })?;
         self.ports.insert(port, VecDeque::new());
         self.port_rights.register(port.0)?;
-        // The layer's ports are self-addressable: the
-        // owner holds a send right alongside receive, so
-        // sends to own ports pass the send-right check.
-        self.port_rights
-            .insert_right(port.0, mach_ports::MachRight::Send)?;
         Ok(port)
     }
 
@@ -4711,6 +4707,13 @@ mod tests {
         let set = layer.make_port_set().unwrap();
         layer.mach_port_move_member(a, set).unwrap();
         layer.mach_port_move_member(b, set).unwrap();
+        // The sender holds send rights on both members.
+        layer
+            .mach_port_insert_right(a, mach_ports::MachRight::Send)
+            .unwrap();
+        layer
+            .mach_port_insert_right(b, mach_ports::MachRight::Send)
+            .unwrap();
         let send = |layer: &mut DarwinLayer, to: MachPort, body: &[u8]| {
             let header = MachMsgHeader {
                 bits: 0,
@@ -4793,6 +4796,9 @@ mod tests {
         let set = layer.make_port_set().unwrap();
         layer.mach_port_move_member(a, set).unwrap();
         layer.mach_port_move_member(b, set).unwrap();
+        layer
+            .mach_port_insert_right(b, mach_ports::MachRight::Send)
+            .unwrap();
         let kq = layer.kqueue_create();
         let change = events::Kevent::new(set.0 as u64, events::EVFILT_MACHPORT, events::EV_ADD);
         assert!(layer.kevent(kq, &[change]).unwrap().is_empty());
