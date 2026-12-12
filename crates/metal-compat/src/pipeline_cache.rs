@@ -54,6 +54,41 @@
 //!   deletes it; callers that can supply a fingerprint use
 //!   [`PersistentPipelineCache::open_keyed`].
 //!
+//! Prewarm at device start (i2D64 PR #68 semantics, MPL-2.0
+//! oracle only; see `docs/reference/i2d64.md` round-64
+//! notes):
+//!
+//! - [`prewarm_generations`] validates every stored
+//!   generation before the blob is offered as initial data:
+//!   magic, length, and checksum via the same streaming
+//!   classification [`inspect_generations`] uses, which also
+//!   pulls the payload through the page cache. A generation
+//!   whose main or `.bak` validates is warmed; bad files
+//!   (bad magic, truncated, checksum failure, stale `.tmp`)
+//!   are dropped so the next real compile self-heals the
+//!   entry instead of every launch re-discovering the
+//!   corruption. A bad main beside a good `.bak` drops only
+//!   the main and still warms from the `.bak`.
+//! - Progress is reported as X of Y entries
+//!   ([`PrewarmProgress`], status text `Precompiling shaders
+//!   X of Y`) for a launch overlay, through a callback and a
+//!   pollable [`PrewarmStatus`] handle. When nothing loadable
+//!   exists for the current driver (empty cache, or a driver
+//!   switch), the status switches to first-run mode and
+//!   counts live compiles instead; when warming finishes
+//!   with a loadable current entry the status goes idle and
+//!   its text is empty (overlay hidden).
+//! - Every prewarm path is best-effort: unreadable
+//!   directories, unremovable files, and corrupt entries are
+//!   counted in the [`PrewarmReport`], never propagated, so
+//!   prewarm cannot fail device start.
+//! - [`PersistentPipelineCache::open_keyed`] runs the pass
+//!   itself (prune, prewarm, then load), so the device seam
+//!   in `vulkan.rs` gets validation, self-heal, and the
+//!   status surface with no extra call. The legacy
+//!   [`PersistentPipelineCache::open`] prewarms its single
+//!   file the same way. The on-disk format is unchanged.
+//!
 //! This module is arch-independent and has no dependencies:
 //! the Vulkan side (`vulkan.rs`) owns the `vk::PipelineCache`
 //! handle and hands blobs in and out.
@@ -62,6 +97,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Default budget for the final write on app stop.
@@ -572,6 +608,323 @@ pub fn prune_stale_generations(base: &Path, current_key: &str) -> PruneReport {
     report
 }
 
+/// Phase of a prewarm / first-run status, for a launch
+/// overlay. `Warming` while stored entries validate,
+/// `FirstRun` while compiles happen live because nothing
+/// loadable was stored for the current driver, `Idle` when
+/// there is nothing to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrewarmPhase {
+    Warming,
+    FirstRun,
+    Idle,
+}
+
+/// Point-in-time prewarm progress: X of Y stored entries
+/// validated, how many warmed, how many need a self-heal
+/// recompile, and (first run) how many live compiles have
+/// been noted since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrewarmProgress {
+    pub phase: PrewarmPhase,
+    /// Entries validated so far (X).
+    pub done: usize,
+    /// Stored entries to validate (Y).
+    pub total: usize,
+    /// Entries with a loadable main or `.bak`.
+    pub warmed: usize,
+    /// Entries with nothing loadable: dropped (best-effort)
+    /// and left for a real compile to recreate.
+    pub self_heal: usize,
+    /// Live compiles noted in first-run mode.
+    pub live_compiles: usize,
+}
+
+impl Default for PrewarmProgress {
+    fn default() -> Self {
+        Self {
+            phase: PrewarmPhase::Idle,
+            done: 0,
+            total: 0,
+            warmed: 0,
+            self_heal: 0,
+            live_compiles: 0,
+        }
+    }
+}
+
+impl PrewarmProgress {
+    /// Launch-overlay text for this progress: `Precompiling
+    /// shaders X of Y` while warming, `Compiling shaders: N`
+    /// (live count) on first run, empty when idle so the
+    /// overlay hides.
+    pub fn status_text(&self) -> String {
+        match self.phase {
+            PrewarmPhase::Warming => {
+                format!("Precompiling shaders {} of {}", self.done, self.total)
+            }
+            PrewarmPhase::FirstRun => format!("Compiling shaders: {}", self.live_compiles),
+            PrewarmPhase::Idle => String::new(),
+        }
+    }
+}
+
+/// Pollable, shareable prewarm status: the overlay thread
+/// clones the handle and reads [`PrewarmStatus::snapshot`] /
+/// [`PrewarmStatus::status_text`] while device start (or
+/// first-run compilation) updates it. Lock poisoning is
+/// absorbed: a status read never fails device start.
+#[derive(Debug, Clone, Default)]
+pub struct PrewarmStatus {
+    inner: Arc<Mutex<PrewarmProgress>>,
+}
+
+impl PrewarmStatus {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn snapshot(&self) -> PrewarmProgress {
+        self.inner
+            .lock()
+            .map(|progress| *progress)
+            .unwrap_or_default()
+    }
+
+    pub fn status_text(&self) -> String {
+        self.snapshot().status_text()
+    }
+
+    fn set(&self, progress: PrewarmProgress) {
+        if let Ok(mut slot) = self.inner.lock() {
+            *slot = progress;
+        }
+    }
+
+    /// Note one live compile (or one creation batch) in
+    /// first-run mode; returns the running count. Outside
+    /// first-run mode this is a no-op returning the count so
+    /// far: a warmed launch shows no compile overlay.
+    pub fn note_live_compile(&self) -> usize {
+        self.note_live_compiles(1)
+    }
+
+    /// [`PrewarmStatus::note_live_compile`] for `count`
+    /// compiles at once.
+    pub fn note_live_compiles(&self, count: usize) -> usize {
+        match self.inner.lock() {
+            Ok(mut progress) => {
+                if progress.phase == PrewarmPhase::FirstRun {
+                    progress.live_compiles += count;
+                }
+                progress.live_compiles
+            }
+            Err(_) => 0,
+        }
+    }
+
+    /// End first-run / warming display: phase idle, status
+    /// text empty. Counts stay in the snapshot.
+    pub fn finish(&self) {
+        if let Ok(mut progress) = self.inner.lock() {
+            progress.phase = PrewarmPhase::Idle;
+        }
+    }
+}
+
+/// What prewarm did with one stored entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrewarmAction {
+    /// Main or `.bak` validated; the entry is loadable.
+    Warmed,
+    /// Nothing validated; bad files were dropped
+    /// (best-effort) and a real compile recreates the entry.
+    SelfHeal,
+}
+
+/// Prewarm outcome for one stored entry (one generation, or
+/// the legacy file on the unkeyed path).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrewarmEntry {
+    pub key: String,
+    /// Headline validity, as [`GenerationInfo::validity`].
+    pub validity: EntryValidity,
+    pub action: PrewarmAction,
+    /// Bad or stale files removed for this entry (a bad main
+    /// beside a good `.bak`, a stale `.tmp`, or every file
+    /// of a self-heal entry).
+    pub dropped_files: usize,
+    /// Files that could not be removed and were left in
+    /// place; the entry is still reported by its validity.
+    pub failures: usize,
+}
+
+/// Outcome of a prewarm pass. Best-effort throughout:
+/// `failures` counts files that could not be removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrewarmReport {
+    /// Stored entries validated (Y).
+    pub total: usize,
+    pub warmed: usize,
+    /// Entries needing a self-heal recompile.
+    pub self_heal: usize,
+    pub dropped_files: usize,
+    pub failures: usize,
+    /// Nothing loadable for the current driver (empty cache,
+    /// a corrupt current entry, or a driver switch): the
+    /// status is in first-run live-count mode.
+    pub first_run: bool,
+    pub entries: Vec<PrewarmEntry>,
+}
+
+/// Validate one entry's files, dropping bad/stale ones.
+/// Classification streams each payload through the checksum,
+/// which is the warm: the blob is in the page cache when the
+/// loader reads it next.
+fn prewarm_entry(key: &str, files: &GenerationFiles) -> PrewarmEntry {
+    let main = file_info(&files.main);
+    let bak = file_info(&files.bak);
+    let validity = main
+        .or(bak)
+        .map(|f| f.validity)
+        .unwrap_or(EntryValidity::Truncated);
+    let loadable = [main, bak]
+        .into_iter()
+        .flatten()
+        .any(|f| f.validity == EntryValidity::Ok);
+    let mut dropped_files = 0;
+    let mut failures = 0;
+    let mut drop_file = |path: &Path| match fs::remove_file(path) {
+        Ok(()) => dropped_files += 1,
+        Err(_) => failures += 1,
+    };
+    // A stale .tmp is never loadable; a bad main/.bak would
+    // only be re-discovered (and re-rejected) every launch.
+    // Good files are never touched.
+    if let Some(tmp) = &files.tmp {
+        drop_file(tmp);
+    }
+    // Unclassifiable (info None: unreadable, a directory in
+    // the way) counts as bad: dropping is attempted and a
+    // failure is counted, never propagated.
+    if let Some(path) = &files.main {
+        if main.map(|info| info.validity) != Some(EntryValidity::Ok) {
+            drop_file(path);
+        }
+    }
+    if let Some(path) = &files.bak {
+        if bak.map(|info| info.validity) != Some(EntryValidity::Ok) {
+            drop_file(path);
+        }
+    }
+    PrewarmEntry {
+        key: key.to_string(),
+        validity,
+        action: if loadable {
+            PrewarmAction::Warmed
+        } else {
+            PrewarmAction::SelfHeal
+        },
+        dropped_files,
+        failures,
+    }
+}
+
+/// Shared prewarm driver over `(key, files)` entries.
+/// Emits progress before the first entry (0 of Y), after
+/// each entry, and once at the final phase (first-run or
+/// idle), updating `status` at the same points. Never
+/// fails: every error is counted in the report.
+fn run_prewarm(
+    entries: Vec<(String, GenerationFiles)>,
+    current_key: Option<&str>,
+    status: Option<&PrewarmStatus>,
+    progress: &mut dyn FnMut(&PrewarmProgress),
+) -> PrewarmReport {
+    let mut report = PrewarmReport {
+        total: entries.len(),
+        ..PrewarmReport::default()
+    };
+    let mut state = PrewarmProgress {
+        phase: if entries.is_empty() {
+            PrewarmPhase::FirstRun
+        } else {
+            PrewarmPhase::Warming
+        },
+        total: entries.len(),
+        ..PrewarmProgress::default()
+    };
+    let emit = |state: &PrewarmProgress, progress: &mut dyn FnMut(&PrewarmProgress)| {
+        if let Some(status) = status {
+            status.set(*state);
+        }
+        progress(state);
+    };
+    emit(&state, progress);
+    let mut current_loadable = false;
+    for (key, files) in &entries {
+        let entry = prewarm_entry(key, files);
+        match entry.action {
+            PrewarmAction::Warmed => {
+                report.warmed += 1;
+                state.warmed += 1;
+                if Some(key.as_str()) == current_key {
+                    current_loadable = true;
+                }
+            }
+            PrewarmAction::SelfHeal => {
+                report.self_heal += 1;
+                state.self_heal += 1;
+            }
+        }
+        report.dropped_files += entry.dropped_files;
+        report.failures += entry.failures;
+        report.entries.push(entry);
+        state.done += 1;
+        emit(&state, progress);
+    }
+    // First run is about the current driver, not the
+    // directory: a warmed previous generation does not stop
+    // this driver's compiles from being live. Without a
+    // current key, any warmed entry ends the overlay.
+    report.first_run = match current_key {
+        Some(_) => !current_loadable,
+        None => report.warmed == 0,
+    };
+    state.phase = if report.first_run {
+        PrewarmPhase::FirstRun
+    } else {
+        PrewarmPhase::Idle
+    };
+    emit(&state, progress);
+    report
+}
+
+/// Validate and warm every keyed generation stored under
+/// base path `base`, dropping bad/stale files for self-heal
+/// (see the module docs). `current_key` is the active
+/// driver's generation key when known; it decides first-run
+/// mode. The legacy unkeyed file is not warmed here (its
+/// driver is unknown; the legacy open prewarms it). A
+/// missing or unreadable directory is an empty, first-run
+/// cache. Best-effort: this never errors.
+pub fn prewarm_generations(base: &Path, current_key: Option<&str>) -> PrewarmReport {
+    prewarm_generations_with_progress(base, current_key, None, &mut |_| {})
+}
+
+/// [`prewarm_generations`] with a progress callback (X of Y,
+/// for a launch overlay) and an optional pollable
+/// [`PrewarmStatus`] updated at the same points.
+pub fn prewarm_generations_with_progress(
+    base: &Path,
+    current_key: Option<&str>,
+    status: Option<&PrewarmStatus>,
+    progress: &mut dyn FnMut(&PrewarmProgress),
+) -> PrewarmReport {
+    let entries: Vec<(String, GenerationFiles)> = discover_generations(base).into_iter().collect();
+    run_prewarm(entries, current_key, status, progress)
+}
+
 /// Where the cache blob lives when the caller does not pick a
 /// path: `$IOS_RUNTIME_PIPELINE_CACHE`, else
 /// `$IOS_RUNTIME_CACHE_DIR/pipeline-cache.bin`, else a file in
@@ -616,6 +969,11 @@ pub struct PersistentPipelineCache {
     last_written_len: usize,
     total_bytes_written: u64,
     writes: u64,
+    /// Outcome of the prewarm pass this open ran.
+    prewarm_report: PrewarmReport,
+    /// Pollable prewarm / first-run status for a launch
+    /// overlay; clone the handle to read it elsewhere.
+    prewarm_status: PrewarmStatus,
 }
 
 impl PersistentPipelineCache {
@@ -632,6 +990,33 @@ impl PersistentPipelineCache {
     /// written by another driver generation is never offered.
     pub fn open(path: impl Into<PathBuf>) -> (Self, Vec<u8>) {
         let path = path.into();
+        // Prewarm this file alone: validate main/.bak, drop
+        // bad/stale files for self-heal, then load what
+        // survived. A missing file is a first run. Keyed
+        // generations beside it are not touched.
+        let status = PrewarmStatus::new();
+        let files = GenerationFiles {
+            main: path.is_file().then(|| path.clone()),
+            bak: {
+                let bak = sibling_with_suffix(&path, ".bak");
+                bak.is_file().then_some(bak)
+            },
+            tmp: {
+                let tmp = sibling_with_suffix(&path, ".tmp");
+                tmp.is_file().then_some(tmp)
+            },
+        };
+        let entries = if files.main.is_some() || files.bak.is_some() || files.tmp.is_some() {
+            vec![(LEGACY_GENERATION_KEY.to_string(), files)]
+        } else {
+            Vec::new()
+        };
+        let prewarm_report = run_prewarm(
+            entries,
+            Some(LEGACY_GENERATION_KEY),
+            Some(&status),
+            &mut |_| {},
+        );
         let initial = Self::load_from(&path);
         let last_written_len = initial.len();
         (
@@ -642,6 +1027,8 @@ impl PersistentPipelineCache {
                 last_written_len,
                 total_bytes_written: 0,
                 writes: 0,
+                prewarm_report,
+                prewarm_status: status,
             },
             initial,
         )
@@ -651,15 +1038,27 @@ impl PersistentPipelineCache {
     /// under base path `base_path`. Only that generation's
     /// file (`<stem>-<key><ext>`, then its `.bak`) is loaded:
     /// another generation's blob, and the unkeyed legacy
-    /// file, are never offered as initial data. After the
-    /// load, stale generations are pruned (current plus most
-    /// recent previous kept); pruning failures are ignored.
+    /// file, are never offered as initial data. Stale
+    /// generations are pruned first (current plus most
+    /// recent previous kept), the survivors are prewarmed
+    /// (validated, bad files dropped for self-heal, progress
+    /// on the status handle), then the current blob loads.
+    /// Pruning and prewarm failures are ignored: neither can
+    /// fail the open.
     pub fn open_keyed(
         base_path: impl Into<PathBuf>,
         fingerprint: &DriverFingerprint,
     ) -> (Self, Vec<u8>) {
         let base_path = base_path.into();
         let path = keyed_cache_path(&base_path, fingerprint);
+        prune_stale_generations(&base_path, &fingerprint.key());
+        let status = PrewarmStatus::new();
+        let prewarm_report = prewarm_generations_with_progress(
+            &base_path,
+            Some(&fingerprint.key()),
+            Some(&status),
+            &mut |_| {},
+        );
         let initial = Self::load_from(&path);
         let last_written_len = initial.len();
         let cache = Self {
@@ -669,8 +1068,9 @@ impl PersistentPipelineCache {
             last_written_len,
             total_bytes_written: 0,
             writes: 0,
+            prewarm_report,
+            prewarm_status: status,
         };
-        cache.prune_stale();
         (cache, initial)
     }
 
@@ -711,6 +1111,34 @@ impl PersistentPipelineCache {
     /// [`inspect_generations`]).
     pub fn inspect_generations(&self) -> Vec<GenerationInfo> {
         inspect_generations(&self.base_path)
+    }
+
+    /// Outcome of the prewarm pass this open ran.
+    pub fn prewarm_report(&self) -> &PrewarmReport {
+        &self.prewarm_report
+    }
+
+    /// Cloneable handle to the prewarm / first-run status,
+    /// for a launch overlay polling from another thread.
+    pub fn prewarm_status(&self) -> PrewarmStatus {
+        self.prewarm_status.clone()
+    }
+
+    /// Current prewarm progress snapshot.
+    pub fn prewarm_progress(&self) -> PrewarmProgress {
+        self.prewarm_status.snapshot()
+    }
+
+    /// Current launch-overlay text (empty when idle).
+    pub fn prewarm_status_text(&self) -> String {
+        self.prewarm_status.status_text()
+    }
+
+    /// Note a live compile in first-run mode (see
+    /// [`PrewarmStatus::note_live_compile`]); returns the
+    /// running count.
+    pub fn note_live_compile(&self) -> usize {
+        self.prewarm_status.note_live_compile()
     }
 
     /// Load the best valid blob for `path`: main file, then
