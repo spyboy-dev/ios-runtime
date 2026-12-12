@@ -43,6 +43,9 @@ fn errno(call: &'static str, errno: i32) -> DarwinError {
 pub struct ThreadArgs6 {
     pub addr: u64,
     pub tid: u64,
+    /// Calling process, for calls whose semantics are
+    /// per-process (shared ulock mapping resolution).
+    pub pid: u64,
     pub gen: u32,
     pub gen2: u32,
     pub value: u64,
@@ -400,53 +403,321 @@ impl PsyncBatch6 {
 }
 
 // ---------------------------------------------------------------
-// ulock: address-keyed wait queues
+// ulock: address-keyed and shared-object wait queues
 // ---------------------------------------------------------------
 
 /// `UL_COMPARE_AND_WAIT`.
 pub const UL_COMPARE_AND_WAIT6: u32 = 1;
 /// `UL_UNFAIR_LOCK`.
 pub const UL_UNFAIR_LOCK6: u32 = 2;
+/// `UL_COMPARE_AND_WAIT_SHARED`: the lock word lives in
+/// shared memory, so waiters queue by backing object plus
+/// byte offset and mappings of the same object at different
+/// addresses in different processes rendezvous.
+pub const UL_COMPARE_AND_WAIT_SHARED6: u32 = 3;
 /// `ULF_WAKE_ALL`.
 pub const ULF_WAKE_ALL6: u32 = 0x0000_0100;
 /// `ULF_WAKE_THREAD`.
 pub const ULF_WAKE_THREAD6: u32 = 0x0000_0200;
 
+/// Queue identity for one ulock word. Plain operations key
+/// by the guest address, as before; shared operations key
+/// by backing shared object and byte offset within it, so
+/// the address a process mapped the object at does not
+/// matter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum UlockKey6 {
+    Address(u64),
+    Shared { object: u64, offset: u64 },
+}
+
+/// One queued waiter, as returned by the wake paths that
+/// report full identity. `sequence` is the machine-wide
+/// wait sequence assigned at enqueue time; it alone
+/// decides wake order across processes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UlockWaiterId6 {
+    pub pid: u64,
+    pub tid: u64,
+    pub sequence: u64,
+}
+
 #[derive(Debug, Clone)]
 struct UlockWaiter6 {
+    pid: u64,
     tid: u64,
+    sequence: u64,
     deadline_us: Option<u64>,
 }
 
+impl UlockWaiter6 {
+    fn id(&self) -> UlockWaiterId6 {
+        UlockWaiterId6 {
+            pid: self.pid,
+            tid: self.tid,
+            sequence: self.sequence,
+        }
+    }
+}
+
+/// One process mapping of a shared object, registered by
+/// the VM layer as mappings are made. This is the seam
+/// that supplies object identity to the syscall path,
+/// which only sees a pid and an address.
+#[derive(Debug, Clone, Copy)]
+struct SharedMapping6 {
+    pid: u64,
+    base: u64,
+    len: u64,
+    object: u64,
+    object_offset: u64,
+}
+
 /// `sys_ulock_wait` / `sys_ulock_wake` / `sys_ulock_wait2`
-/// (515, 516, 544): wait queues keyed by address over a
-/// word store the caller pokes, matching the compare-and-
-/// wait contract: the wait only sleeps while the word still
-/// holds the expected value.
-#[derive(Debug, Default)]
+/// (515, 516, 544): wait queues over a word store the
+/// caller pokes, matching the compare-and-wait contract:
+/// the wait only sleeps while the word still holds the
+/// expected value.
+///
+/// Wake selection is by a machine-wide wait sequence
+/// assigned when a waiter enqueues, so the oldest waiter
+/// wakes first across processes regardless of per-process
+/// wait history or process-table order. Per-process wait
+/// counts are accounting only and never feed ordering.
+#[derive(Debug)]
 pub struct Ulock6 {
-    words: HashMap<u64, u64>,
-    waiters: HashMap<u64, VecDeque<UlockWaiter6>>,
+    words: HashMap<UlockKey6, u64>,
+    waiters: HashMap<UlockKey6, VecDeque<UlockWaiter6>>,
+    mappings: Vec<SharedMapping6>,
+    /// Next machine-wide wait sequence to assign.
+    next_sequence: u64,
+    /// Cumulative waits enqueued per process (accounting,
+    /// in the getrusage sense; separate from ordering).
+    process_wait_counts: HashMap<u64, u64>,
+}
+
+impl Default for Ulock6 {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Ulock6 {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            words: HashMap::new(),
+            waiters: HashMap::new(),
+            mappings: Vec::new(),
+            next_sequence: 1,
+            process_wait_counts: HashMap::new(),
+        }
     }
 
     /// Store a word, as guest code writing the lock word
     /// would.
     pub fn poke(&mut self, addr: u64, value: u64) {
-        self.words.insert(addr, value);
+        self.words.insert(UlockKey6::Address(addr), value);
     }
 
     pub fn word(&self, addr: u64) -> u64 {
-        self.words.get(&addr).copied().unwrap_or(0)
+        self.words
+            .get(&UlockKey6::Address(addr))
+            .copied()
+            .unwrap_or(0)
     }
 
-    /// `sys_ulock_wait` (515) and `sys_ulock_wait2` (544):
-    /// sleep while `*addr == value`. A changed word is
-    /// `EAGAIN`. `timeout_us` of 0 waits without a deadline.
+    /// Store a shared lock word by object and offset, as
+    /// any process mapping that object writing it would.
+    pub fn poke_shared(&mut self, object: u64, offset: u64, value: u64) {
+        self.words
+            .insert(UlockKey6::Shared { object, offset }, value);
+    }
+
+    pub fn word_shared(&self, object: u64, offset: u64) -> u64 {
+        self.words
+            .get(&UlockKey6::Shared { object, offset })
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Register that `pid` maps shared `object` at `base`
+    /// for `len` bytes, starting at `object_offset` within
+    /// the object. A later registration covering the same
+    /// address wins, as a remap would.
+    pub fn register_shared_mapping(
+        &mut self,
+        pid: u64,
+        base: u64,
+        len: u64,
+        object: u64,
+        object_offset: u64,
+    ) {
+        self.mappings.push(SharedMapping6 {
+            pid,
+            base,
+            len,
+            object,
+            object_offset,
+        });
+    }
+
+    /// Drop every shared mapping `pid` registered at
+    /// `base`. Returns whether any was removed. Queued
+    /// waiters keep their object-plus-offset key; unmapping
+    /// does not move them.
+    pub fn unregister_shared_mapping(&mut self, pid: u64, base: u64) -> bool {
+        let before = self.mappings.len();
+        self.mappings.retain(|m| !(m.pid == pid && m.base == base));
+        self.mappings.len() != before
+    }
+
+    /// Resolve a guest address in `pid` to its shared
+    /// queue key, if a registered mapping covers it.
+    pub fn shared_key(&self, pid: u64, addr: u64) -> Option<UlockKey6> {
+        self.mappings.iter().rev().find_map(|m| {
+            if m.pid != pid || addr < m.base {
+                return None;
+            }
+            let within = addr - m.base;
+            if within >= m.len {
+                return None;
+            }
+            Some(UlockKey6::Shared {
+                object: m.object,
+                offset: m.object_offset.saturating_add(within),
+            })
+        })
+    }
+
+    /// Highest machine-wide wait sequence assigned so far
+    /// (0 before any wait).
+    pub fn wait_sequence_high_water(&self) -> u64 {
+        self.next_sequence.saturating_sub(1)
+    }
+
+    /// Restore the sequence high-water mark, as snapshot
+    /// restore does from saved threads, so waiters queued
+    /// after a restore still order after every saved one.
+    /// Never moves the sequence backwards.
+    pub fn restore_wait_sequence_high_water(&mut self, saved: u64) {
+        self.next_sequence = self.next_sequence.max(saved.saturating_add(1));
+    }
+
+    /// Restore from the wait sequences carried by saved
+    /// threads: the high-water mark is their maximum.
+    pub fn restore_wait_sequence_from_saved(
+        &mut self,
+        saved_sequences: impl IntoIterator<Item = u64>,
+    ) {
+        if let Some(max) = saved_sequences.into_iter().max() {
+            self.restore_wait_sequence_high_water(max);
+        }
+    }
+
+    /// Cumulative waits `pid` has enqueued. Accounting
+    /// only; wake order never reads this.
+    pub fn process_wait_count(&self, pid: u64) -> u64 {
+        self.process_wait_counts.get(&pid).copied().unwrap_or(0)
+    }
+
+    /// Waiters `pid` currently has queued, on any key.
+    pub fn process_waiter_count(&self, pid: u64) -> usize {
+        self.waiters
+            .values()
+            .flat_map(|q| q.iter())
+            .filter(|w| w.pid == pid)
+            .count()
+    }
+
+    fn enqueue(
+        &mut self,
+        key: UlockKey6,
+        value: u64,
+        pid: u64,
+        tid: u64,
+        now_us: u64,
+        timeout_us: u64,
+    ) -> Result<(), DarwinError> {
+        if self.words.get(&key).copied().unwrap_or(0) != value {
+            return Err(errno("sys_ulock_wait", EAGAIN));
+        }
+        let deadline_us = if timeout_us == 0 {
+            None
+        } else {
+            Some(now_us.saturating_add(timeout_us))
+        };
+        let sequence = self.next_sequence;
+        self.next_sequence = self.next_sequence.saturating_add(1);
+        *self.process_wait_counts.entry(pid).or_insert(0) += 1;
+        self.waiters
+            .entry(key)
+            .or_default()
+            .push_back(UlockWaiter6 {
+                pid,
+                tid,
+                sequence,
+                deadline_us,
+            });
+        Ok(())
+    }
+
+    /// `sys_ulock_wait` (515) and `sys_ulock_wait2` (544)
+    /// from a known process: sleep while `*addr == value`.
+    /// A changed word is `EAGAIN`. `timeout_us` of 0 waits
+    /// without a deadline. Operations 1 and 2 queue by
+    /// address exactly as before; operation 3 resolves
+    /// `addr` through `pid`'s registered shared mappings
+    /// and queues by object plus offset, and is `EINVAL`
+    /// when no shared mapping covers the address.
+    pub fn wait_in_process(
+        &mut self,
+        operation: u32,
+        pid: u64,
+        addr: u64,
+        value: u64,
+        tid: u64,
+        now_us: u64,
+        timeout_us: u64,
+    ) -> Result<(), DarwinError> {
+        let key = match operation & 0xff {
+            UL_COMPARE_AND_WAIT6 | UL_UNFAIR_LOCK6 => UlockKey6::Address(addr),
+            UL_COMPARE_AND_WAIT_SHARED6 => self
+                .shared_key(pid, addr)
+                .ok_or_else(|| errno("sys_ulock_wait", EINVAL))?,
+            _ => return Err(errno("sys_ulock_wait", EINVAL)),
+        };
+        self.enqueue(key, value, pid, tid, now_us, timeout_us)
+    }
+
+    /// Shared wait where the caller already knows the
+    /// backing identity (the VM layer, or a probe): queue
+    /// by `object` plus `offset` directly, with no mapping
+    /// lookup. Same compare-and-wait contract.
+    pub fn wait_shared(
+        &mut self,
+        object: u64,
+        offset: u64,
+        value: u64,
+        pid: u64,
+        tid: u64,
+        now_us: u64,
+        timeout_us: u64,
+    ) -> Result<(), DarwinError> {
+        self.enqueue(
+            UlockKey6::Shared { object, offset },
+            value,
+            pid,
+            tid,
+            now_us,
+            timeout_us,
+        )
+    }
+
+    /// `sys_ulock_wait` (515) and `sys_ulock_wait2` (544)
+    /// without a process: operations 1 and 2 as before.
+    /// Operation 3 resolves against mappings registered
+    /// for pid 0 and is `EINVAL` without one; callers with
+    /// a real process use `wait_in_process`.
     pub fn wait(
         &mut self,
         operation: u32,
@@ -456,70 +727,148 @@ impl Ulock6 {
         now_us: u64,
         timeout_us: u64,
     ) -> Result<(), DarwinError> {
-        let kind = operation & 0xff;
-        if kind != UL_COMPARE_AND_WAIT6 && kind != UL_UNFAIR_LOCK6 {
-            return Err(errno("sys_ulock_wait", EINVAL));
-        }
-        if self.word(addr) != value {
-            return Err(errno("sys_ulock_wait", EAGAIN));
-        }
-        let deadline_us = if timeout_us == 0 {
-            None
-        } else {
-            Some(now_us.saturating_add(timeout_us))
-        };
-        self.waiters
-            .entry(addr)
-            .or_default()
-            .push_back(UlockWaiter6 { tid, deadline_us });
-        Ok(())
+        self.wait_in_process(operation, 0, addr, value, tid, now_us, timeout_us)
     }
 
-    /// `sys_ulock_wake` (516): wake one waiter, or every
-    /// waiter with `ULF_WAKE_ALL`. `ULF_WAKE_THREAD` wakes
-    /// only the named thread. Returns the woken tids.
-    pub fn wake(&mut self, operation: u32, addr: u64, wake_tid: u64) -> Vec<u64> {
-        let Some(queue) = self.waiters.get_mut(&addr) else {
+    fn wake_key(
+        &mut self,
+        key: UlockKey6,
+        operation: u32,
+        wake_pid: u64,
+        wake_tid: u64,
+    ) -> Vec<UlockWaiterId6> {
+        let Some(queue) = self.waiters.get_mut(&key) else {
             return Vec::new();
         };
         if operation & ULF_WAKE_THREAD6 != 0 {
-            if let Some(pos) = queue.iter().position(|w| w.tid == wake_tid) {
-                let w = queue.remove(pos).unwrap();
-                return vec![w.tid];
-            }
-            return Vec::new();
+            // Named thread: `wake_pid` 0 matches any process
+            // (the syscall names only a tid); a nonzero pid
+            // disambiguates equal tids across processes.
+            // Oldest match wins.
+            let pos = queue
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| w.tid == wake_tid && (wake_pid == 0 || w.pid == wake_pid))
+                .min_by_key(|(_, w)| w.sequence)
+                .map(|(pos, _)| pos);
+            return match pos {
+                Some(pos) => vec![queue.remove(pos).unwrap().id()],
+                None => Vec::new(),
+            };
         }
         if operation & ULF_WAKE_ALL6 != 0 {
-            return queue.drain(..).map(|w| w.tid).collect();
+            let mut woken: Vec<UlockWaiter6> = queue.drain(..).collect();
+            woken.sort_by_key(|w| w.sequence);
+            return woken.iter().map(|w| w.id()).collect();
         }
-        match queue.pop_front() {
-            Some(w) => vec![w.tid],
+        // Wake one: the oldest waiter by machine-wide
+        // sequence, whatever process it belongs to.
+        let pos = queue
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, w)| w.sequence)
+            .map(|(pos, _)| pos);
+        match pos {
+            Some(pos) => vec![queue.remove(pos).unwrap().id()],
             None => Vec::new(),
         }
+    }
+
+    /// `sys_ulock_wake` (516) from a known process: wake
+    /// one waiter, or every waiter with `ULF_WAKE_ALL`.
+    /// `ULF_WAKE_THREAD` wakes only the named thread.
+    /// Operation 3 resolves `addr` through `pid`'s shared
+    /// mappings; an unmapped shared wake wakes nobody.
+    /// Returns the woken waiters in wake order.
+    pub fn wake_in_process(
+        &mut self,
+        operation: u32,
+        pid: u64,
+        addr: u64,
+        wake_tid: u64,
+    ) -> Vec<UlockWaiterId6> {
+        let key = match operation & 0xff {
+            UL_COMPARE_AND_WAIT_SHARED6 => match self.shared_key(pid, addr) {
+                Some(key) => key,
+                None => return Vec::new(),
+            },
+            _ => UlockKey6::Address(addr),
+        };
+        self.wake_key(key, operation, 0, wake_tid)
+    }
+
+    /// Shared wake by backing identity directly.
+    /// `wake_pid` disambiguates `ULF_WAKE_THREAD` when
+    /// nonzero; 0 matches the tid in any process.
+    pub fn wake_shared(
+        &mut self,
+        operation: u32,
+        object: u64,
+        offset: u64,
+        wake_pid: u64,
+        wake_tid: u64,
+    ) -> Vec<UlockWaiterId6> {
+        self.wake_key(
+            UlockKey6::Shared { object, offset },
+            operation,
+            wake_pid,
+            wake_tid,
+        )
+    }
+
+    /// `sys_ulock_wake` (516) without a process: wake one
+    /// waiter, or every waiter with `ULF_WAKE_ALL`.
+    /// `ULF_WAKE_THREAD` wakes only the named thread.
+    /// Returns the woken tids.
+    pub fn wake(&mut self, operation: u32, addr: u64, wake_tid: u64) -> Vec<u64> {
+        self.wake_in_process(operation, 0, addr, wake_tid)
+            .iter()
+            .map(|w| w.tid)
+            .collect()
+    }
+
+    /// Expire waiters whose deadline has passed at
+    /// `now_us`, reporting full identity. Keys are visited
+    /// in key order (addresses ascending, as before, then
+    /// shared objects), expired waiters within a queue in
+    /// sequence order.
+    pub fn advance_ids(&mut self, now_us: u64) -> Vec<UlockWaiterId6> {
+        let mut expired = Vec::new();
+        let mut keys: Vec<UlockKey6> = self.waiters.keys().copied().collect();
+        keys.sort_unstable();
+        for key in keys {
+            let queue = self.waiters.get_mut(&key).unwrap();
+            let mut kept = VecDeque::new();
+            let mut gone = Vec::new();
+            while let Some(w) = queue.pop_front() {
+                match w.deadline_us {
+                    Some(deadline) if now_us >= deadline => gone.push(w),
+                    _ => kept.push_back(w),
+                }
+            }
+            *queue = kept;
+            gone.sort_by_key(|w| w.sequence);
+            expired.extend(gone.iter().map(|w| w.id()));
+        }
+        expired
     }
 
     /// Expire waiters whose deadline has passed at `now_us`.
     /// Returns the expired tids in address order.
     pub fn advance(&mut self, now_us: u64) -> Vec<u64> {
-        let mut expired = Vec::new();
-        let mut addrs: Vec<u64> = self.waiters.keys().copied().collect();
-        addrs.sort_unstable();
-        for addr in addrs {
-            let queue = self.waiters.get_mut(&addr).unwrap();
-            let mut kept = VecDeque::new();
-            while let Some(w) = queue.pop_front() {
-                match w.deadline_us {
-                    Some(deadline) if now_us >= deadline => expired.push(w.tid),
-                    _ => kept.push_back(w),
-                }
-            }
-            *queue = kept;
-        }
-        expired
+        self.advance_ids(now_us).iter().map(|w| w.tid).collect()
     }
 
     pub fn waiter_count(&self, addr: u64) -> usize {
-        self.waiters.get(&addr).map(|q| q.len()).unwrap_or(0)
+        self.key_waiter_count(UlockKey6::Address(addr))
+    }
+
+    pub fn shared_waiter_count(&self, object: u64, offset: u64) -> usize {
+        self.key_waiter_count(UlockKey6::Shared { object, offset })
+    }
+
+    pub fn key_waiter_count(&self, key: UlockKey6) -> usize {
+        self.waiters.get(&key).map(|q| q.len()).unwrap_or(0)
     }
 }
 
@@ -1236,8 +1585,9 @@ impl ThreadBatch6 {
                 Ok(len as i64)
             }
             515 | 544 => {
-                self.ulock.wait(
+                self.ulock.wait_in_process(
                     args.flags,
+                    args.pid,
                     args.addr,
                     args.value,
                     args.tid,
@@ -1246,7 +1596,10 @@ impl ThreadBatch6 {
                 )?;
                 Ok(0)
             }
-            516 => Ok(self.ulock.wake(args.flags, args.addr, args.tid).len() as i64),
+            516 => Ok(self
+                .ulock
+                .wake_in_process(args.flags, args.pid, args.addr, args.tid)
+                .len() as i64),
             530 => Ok(self.kevent.workloop_ctl(args.value, args.value2)? as i64),
             _ => Err(DarwinError::UnsupportedSyscall(number)),
         }
@@ -1435,6 +1788,223 @@ mod tests {
         );
         // Unknown operation kind is EINVAL.
         assert!(ulock.wait(99, 0x4000, 7, 5, 0, 0).is_err());
+    }
+
+    #[test]
+    fn shared_ulock_rendezvous_by_object_and_offset() {
+        // Probe (round 52): two pids mapping the same
+        // object at different addresses rendezvous on
+        // object plus offset.
+        let mut ulock = Ulock6::new();
+        // Process-table order: pid 10 registered first.
+        ulock.register_shared_mapping(10, 0x1_0000, 0x1000, 77, 0);
+        ulock.register_shared_mapping(20, 0x8_0000, 0x1000, 77, 0);
+        ulock.poke_shared(77, 0x40, 7);
+
+        // Same tid in both processes: identity is pid+tid.
+        ulock
+            .wait_in_process(UL_COMPARE_AND_WAIT_SHARED6, 10, 0x1_0040, 7, 1, 0, 0)
+            .unwrap();
+        ulock
+            .wait_in_process(UL_COMPARE_AND_WAIT_SHARED6, 20, 0x8_0040, 7, 1, 0, 0)
+            .unwrap();
+        assert_eq!(ulock.shared_waiter_count(77, 0x40), 2);
+        // Not queued under either mapping address.
+        assert_eq!(ulock.waiter_count(0x1_0040), 0);
+        assert_eq!(ulock.waiter_count(0x8_0040), 0);
+        assert_eq!(
+            ulock.shared_key(20, 0x8_0040),
+            Some(UlockKey6::Shared {
+                object: 77,
+                offset: 0x40
+            })
+        );
+
+        // A wake through pid 20's mapping wakes the oldest
+        // waiter, which is pid 10's.
+        let woken = ulock.wake_in_process(UL_COMPARE_AND_WAIT_SHARED6, 20, 0x8_0040, 0);
+        assert_eq!(
+            woken,
+            vec![UlockWaiterId6 {
+                pid: 10,
+                tid: 1,
+                sequence: 1
+            }]
+        );
+        let woken = ulock.wake_shared(UL_COMPARE_AND_WAIT_SHARED6, 77, 0x40, 0, 0);
+        assert_eq!(
+            woken,
+            vec![UlockWaiterId6 {
+                pid: 20,
+                tid: 1,
+                sequence: 2
+            }]
+        );
+
+        // Different offset and different object do not
+        // rendezvous with the queue above.
+        ulock.poke_shared(77, 0x80, 7);
+        ulock.poke_shared(78, 0x40, 7);
+        ulock.wait_shared(77, 0x80, 7, 10, 2, 0, 0).unwrap();
+        ulock.wait_shared(78, 0x40, 7, 20, 2, 0, 0).unwrap();
+        assert!(ulock
+            .wake_shared(UL_COMPARE_AND_WAIT_SHARED6, 77, 0x40, 0, 0)
+            .is_empty());
+        assert_eq!(ulock.shared_waiter_count(77, 0x80), 1);
+        assert_eq!(ulock.shared_waiter_count(78, 0x40), 1);
+
+        // Compare contract and mapping gate: stale value
+        // is EAGAIN, an unmapped shared address is EINVAL,
+        // and neither queues a waiter.
+        assert!(ulock.wait_shared(77, 0x40, 9, 10, 3, 0, 0).is_err());
+        assert!(ulock
+            .wait_in_process(UL_COMPARE_AND_WAIT_SHARED6, 10, 0x9_0000, 7, 3, 0, 0)
+            .is_err());
+        assert!(ulock
+            .wait_in_process(UL_COMPARE_AND_WAIT_SHARED6, 30, 0x1_0040, 7, 3, 0, 0)
+            .is_err());
+        assert_eq!(ulock.shared_waiter_count(77, 0x40), 0);
+        // An unmapped shared wake wakes nobody.
+        assert!(ulock
+            .wake_in_process(UL_COMPARE_AND_WAIT_SHARED6, 30, 0x1_0040, 0)
+            .is_empty());
+    }
+
+    #[test]
+    fn shared_ulock_wake_order_is_machine_wide_sequence() {
+        // Probe (round 52): the oldest waiter wakes first
+        // regardless of per-process wait history or
+        // process-table order.
+        let mut ulock = Ulock6::new();
+        ulock.register_shared_mapping(10, 0x1_0000, 0x1000, 77, 0);
+        ulock.register_shared_mapping(20, 0x8_0000, 0x1000, 77, 0);
+        ulock.poke_shared(77, 0x40, 7);
+
+        // Give pid 20 a long wait history first; pid 10
+        // has none. History is accounting only.
+        for tid in 100..105 {
+            ulock.poke(0x5000, 1);
+            ulock
+                .wait_in_process(UL_COMPARE_AND_WAIT6, 20, 0x5000, 1, tid, 0, 0)
+                .unwrap();
+            assert_eq!(
+                ulock.wake_in_process(UL_COMPARE_AND_WAIT6, 20, 0x5000, 0)[0].tid,
+                tid
+            );
+        }
+        assert_eq!(ulock.process_wait_count(20), 5);
+        assert_eq!(ulock.process_wait_count(10), 0);
+
+        // Pid 20 enqueues first on the shared lock, pid 10
+        // second, even though pid 10 registered first and
+        // has the shorter history. Oldest (pid 20) wakes.
+        ulock
+            .wait_in_process(UL_COMPARE_AND_WAIT_SHARED6, 20, 0x8_0040, 7, 1, 0, 0)
+            .unwrap();
+        ulock
+            .wait_in_process(UL_COMPARE_AND_WAIT_SHARED6, 10, 0x1_0040, 7, 1, 0, 0)
+            .unwrap();
+        let woken = ulock.wake_shared(UL_COMPARE_AND_WAIT_SHARED6, 77, 0x40, 0, 0);
+        assert_eq!(woken[0].pid, 20);
+        assert_eq!(ulock.process_waiter_count(10), 1);
+        let woken = ulock.wake_shared(UL_COMPARE_AND_WAIT_SHARED6, 77, 0x40, 0, 0);
+        assert_eq!(woken[0].pid, 10);
+
+        // Reverse enqueue order: pid 10 first now wakes
+        // first, history unchanged in kind.
+        ulock.wait_shared(77, 0x40, 7, 10, 5, 0, 0).unwrap();
+        ulock.wait_shared(77, 0x40, 7, 20, 5, 0, 0).unwrap();
+        ulock.wait_shared(77, 0x40, 7, 20, 6, 0, 0).unwrap();
+        // Wake-all reports machine-wide sequence order.
+        let woken = ulock.wake_shared(UL_COMPARE_AND_WAIT_SHARED6 | ULF_WAKE_ALL6, 77, 0x40, 0, 0);
+        assert_eq!(
+            woken.iter().map(|w| (w.pid, w.tid)).collect::<Vec<_>>(),
+            vec![(10, 5), (20, 5), (20, 6)]
+        );
+        assert!(woken.windows(2).all(|w| w[0].sequence < w[1].sequence));
+        assert_eq!(ulock.process_wait_count(20), 8);
+        assert_eq!(ulock.process_wait_count(10), 2);
+
+        // Wake-thread with a pid picks that process's
+        // thread among equal tids.
+        ulock.wait_shared(77, 0x40, 7, 10, 7, 0, 0).unwrap();
+        ulock.wait_shared(77, 0x40, 7, 20, 7, 0, 0).unwrap();
+        let woken = ulock.wake_shared(
+            UL_COMPARE_AND_WAIT_SHARED6 | ULF_WAKE_THREAD6,
+            77,
+            0x40,
+            20,
+            7,
+        );
+        assert_eq!(woken[0].pid, 20);
+        assert_eq!(ulock.process_waiter_count(10), 1);
+    }
+
+    #[test]
+    fn ulock_plain_operations_keep_address_behavior() {
+        // Probe (round 52): op 1/2 behavior unchanged, and
+        // shared waiters never join an address queue.
+        let mut ulock = Ulock6::new();
+        ulock.register_shared_mapping(10, 0x4000, 0x1000, 77, 0);
+        ulock.poke(0x4000, 7);
+        ulock.poke_shared(77, 0, 7);
+
+        // Op 1 from two pids at one address: one address
+        // queue, FIFO, as before.
+        ulock
+            .wait_in_process(UL_COMPARE_AND_WAIT6, 10, 0x4000, 7, 1, 0, 0)
+            .unwrap();
+        ulock
+            .wait_in_process(UL_UNFAIR_LOCK6, 20, 0x4000, 7, 2, 0, 0)
+            .unwrap();
+        // Op 3 at the same numeric address queues on the
+        // object, not with the two above.
+        ulock
+            .wait_in_process(UL_COMPARE_AND_WAIT_SHARED6, 10, 0x4000, 7, 3, 0, 0)
+            .unwrap();
+        assert_eq!(ulock.waiter_count(0x4000), 2);
+        assert_eq!(ulock.shared_waiter_count(77, 0), 1);
+
+        // Address wakes drain only the address queue.
+        assert_eq!(ulock.wake(UL_COMPARE_AND_WAIT6, 0x4000, 0), vec![1]);
+        assert_eq!(
+            ulock.wake(UL_UNFAIR_LOCK6 | ULF_WAKE_ALL6, 0x4000, 0),
+            vec![2]
+        );
+        assert_eq!(ulock.shared_waiter_count(77, 0), 1);
+        assert_eq!(
+            ulock.wake_shared(UL_COMPARE_AND_WAIT_SHARED6, 77, 0, 0, 0)[0].tid,
+            3
+        );
+
+        // Legacy entry points and unknown operations.
+        ulock
+            .wait(UL_COMPARE_AND_WAIT6, 0x4000, 7, 4, 0, 0)
+            .unwrap();
+        assert_eq!(ulock.wake(UL_COMPARE_AND_WAIT6, 0x4000, 0), vec![4]);
+        assert!(ulock.wait(99, 0x4000, 7, 5, 0, 0).is_err());
+        // Op 3 with no process and no pid-0 mapping: EINVAL.
+        assert!(ulock
+            .wait(UL_COMPARE_AND_WAIT_SHARED6, 0x4000, 7, 5, 0, 0)
+            .is_err());
+    }
+
+    #[test]
+    fn ulock_sequence_high_water_restores_from_saved() {
+        let mut ulock = Ulock6::new();
+        ulock.poke_shared(77, 0, 7);
+        assert_eq!(ulock.wait_sequence_high_water(), 0);
+        // Saved threads carried sequences up to 2000.
+        ulock.restore_wait_sequence_from_saved([5, 2000, 7]);
+        assert_eq!(ulock.wait_sequence_high_water(), 2000);
+        // A lower restore never moves it backwards.
+        ulock.restore_wait_sequence_high_water(10);
+        assert_eq!(ulock.wait_sequence_high_water(), 2000);
+        // The next waiter orders after every saved one.
+        ulock.wait_shared(77, 0, 7, 10, 1, 0, 0).unwrap();
+        let woken = ulock.wake_shared(UL_COMPARE_AND_WAIT_SHARED6, 77, 0, 0, 0);
+        assert_eq!(woken[0].sequence, 2001);
+        assert_eq!(ulock.wait_sequence_high_water(), 2001);
     }
 
     #[test]
