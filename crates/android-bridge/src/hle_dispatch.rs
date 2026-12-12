@@ -1136,8 +1136,8 @@ fn dispatch_call(
             !call.is_class_method && core.lookup_object(call.object_addr).is_some()
         );
     }
-    if call.class.contains("Hosting")
-        && matches!(call.selector.as_str(), "setFrame:" | "setBounds:" | "layoutSubviews")
+    if (call.class.contains("Hosting") || call.class.contains("CGDrawingView"))
+        && matches!(call.selector.as_str(), "setFrame:" | "setBounds:" | "layoutSubviews" | "addSubview:" | "setCenter:" | "sizeThatFits:" | "preferredContentSize" | "viewWillLayoutSubviews" | "viewDidLayoutSubviews")
     {
         eprintln!(
             "HOSTINGCALL class={} sel={} addr={:#x} d=({},{},{},{})",
@@ -15577,8 +15577,13 @@ fn drawing_context_dispatch(
             MsgSendResult::Void
         }
         "numberOfLineFragments" => MsgSendResult::Value(entry.4 as u64),
-        "hasTruncatedRanges" | "wantsNumberOfLineFragments" => MsgSendResult::Value(0),
-        "setLayout:" | "setActiveRenderers:" | "setLinkTextAttributesProvider:" => {
+        "hasTruncatedRanges" => MsgSendResult::Value(0),
+        "setWantsNumberOfLineFragments:"
+        | "setWantsBaselineOffset:"
+        | "setWantsScaledLineHeight:"
+        | "setWantsScaledBaselineOffset:"
+        | "setCachesLayout:"
+        | "setWrapsForTruncationMode:" => {
             let key = call.selector[3..call.selector.len() - 1].to_lowercase();
             state.drawing_context_objects.insert(
                 (call.object_addr, key),
@@ -15586,7 +15591,32 @@ fn drawing_context_dispatch(
             );
             MsgSendResult::Void
         }
-        "layout" | "activeRenderers" | "linkTextAttributesProvider" => {
+        "wantsNumberOfLineFragments"
+        | "wantsBaselineOffset"
+        | "wantsScaledLineHeight"
+        | "wantsScaledBaselineOffset"
+        | "cachesLayout"
+        | "wrapsForTruncationMode" => {
+            let key = call.selector.to_lowercase();
+            MsgSendResult::Value(
+                state
+                    .drawing_context_objects
+                    .get(&(call.object_addr, key))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        }
+        "setLayout:" | "setActiveRenderers:" | "setLinkTextAttributesProvider:"
+        | "setMaximumNumberOfLines:" => {
+            let key = call.selector[3..call.selector.len() - 1].to_lowercase();
+            state.drawing_context_objects.insert(
+                (call.object_addr, key),
+                call.args.ints.first().copied().unwrap_or(0),
+            );
+            MsgSendResult::Void
+        }
+        "layout" | "activeRenderers" | "linkTextAttributesProvider"
+        | "maximumNumberOfLines" => {
             let key = call.selector.to_lowercase();
             MsgSendResult::Value(
                 state
@@ -15895,6 +15925,7 @@ fn string_drawing_interception(
                 spacing,
             );
             let (w, h) = measure_lines(&lines);
+            eprintln!("BOUNDBRECT-CTX size=({},{}) options={options:#x} -> ({w},{h})", size.width, size.height);
             let context_addr = call.args.ints.get(1).copied().unwrap_or(0);
             if context_addr != 0 {
                 let entry = state
