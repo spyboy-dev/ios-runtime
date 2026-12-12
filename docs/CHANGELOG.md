@@ -128,6 +128,10 @@ Loopback listeners at the kernel layer: real TCP listeners bound loopback-only w
 
 Display-rate pacing policy (`crates/android-bridge/src/display_rate.rs`): the guest is paced at the rate the display allows, not the fastest advertised mode. Selection caps at the system peak refresh allowance (60 Hz under battery saver) and picks the highest advertised mode at the current resolution at or under the cap; the idle active mode's rate is ignored, so a panel idling at 60 Hz does not lock the guest there. Battery-saver toggles move the panel rate request live while the guest beat stays fixed at its boot value; the requested rate resets per boot, and within a boot it never drops below the guest's reported rate (clamped to the allowance in force when reported; battery saver still wins over that floor). Rates are millihertz. The policy composes with the existing pacer instead of replacing it: the boot beat converts to a grid period for `FramePacer::set_period_ns`, commit-vsync and vblank grid ticks keep owning fire timing, and the metal-compat drawable pool keeps taking its refresh rate as given — this decides the number. Gate: `display_rate_pacing_probe` on a 60/90/120/165 Hz panel (240 Hz at another resolution) under a 120 Hz allowance: boot picks 120 Hz (mode 3, beat 120 Hz, floor 120 Hz, pacer period 8,333,333 ns) with the panel idling at 60 Hz; saver caps the request to 60 Hz and restores 120 Hz with the beat unmoved; a 60 Hz re-report and a peak allowance lowered to 90 Hz leave the request at 120 Hz; reboot under a 90 Hz allowance reporting 60 Hz resets to request/beat 90 Hz, floor 60 Hz. Oracle: iDroid 18d73ad (#352), GPL-3.0, semantics only. Limits: policy and probe only — launcher wiring (reading the Android mode list, peak allowance, and saver state, and applying the panel request) is owed, so no device rate changes yet.
 
+`CFFileDescriptor` core: creation duplicates any fd, one-shot read/write callbacks, and invalidate semantics.
+
+Shared ulock waits key on object plus offset with a machine-wide wake sequence, so waiters on shared mappings wake in order across processes.
+
 
 ## v0.144.0 (2026-12-11)
 
