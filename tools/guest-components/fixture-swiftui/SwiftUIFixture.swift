@@ -53,13 +53,13 @@ struct IncrementButton: UIViewRepresentable {
         // signature against the guest UIKit overlay), so dispatch
         // through objc_msgSend casts instead.
         let button = UIButton(type: .system)
-        typealias SetTitle = @convention(c) (AnyObject, Selector, NSString?, UInt) -> Void
+        typealias SetTitle = @convention(c) (AnyObject, Selector, AnyObject?, UInt) -> Void
         typealias AddTarget = @convention(c) (AnyObject, Selector, AnyObject?, Selector, UInt) -> Void
         let msgSend = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend")
-        unsafeBitCast(msgSend, to: SetTitle.self)(
-            button, Selector("setTitle:forState:"), "Increment", 0
-        )
-        unsafeBitCast(msgSend, to: AddTarget.self)(
+        let setTitle: SetTitle = unsafeBitCast(msgSend, to: SetTitle.self)
+        setTitle(button, Selector("setTitle:forState:"), "Increment" as AnyObject, 0)
+        let addTarget: AddTarget = unsafeBitCast(msgSend, to: AddTarget.self)
+        addTarget(
             button,
             Selector("addTarget:action:forControlEvents:"),
             context.coordinator,
