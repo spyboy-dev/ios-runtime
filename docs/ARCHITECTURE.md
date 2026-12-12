@@ -518,6 +518,9 @@ Each guest process carries an audit session auid (`crates/darwin-kernel/src/audi
 ## Written-span tracking
 
 Texture-over-buffer coherence records written byte spans per block in `crates/metal-compat/src/written_spans.rs`: coalesced span sets (overlap/meets merge, before/after gaps stay), an address hasher whose low bucket bits depend on every key bit so block numbers below 2^24 spread instead of colliding, and a last-eight recent-span cache so a repeat write returns after a scan with no hash, lookup, or allocation. Settling a block returns its spans and drops its recent entries. Gate: `written_spans_probe`. Oracle: metal2vulkan round 48 (`docs/reference/metal2vulkan.md`).
+## Task introspection
+
+`crates/darwin-kernel/src/task_introspection.rs` is the registry `DarwinLayer` answers task/processor-set introspection from (ipswrun round 53 semantics, oracle only). Enumerating guest tasks grants rights by flavor: control (6 rights, incl. suspend/terminate) ⊃ read (3) ⊃ inspect (2) ⊃ name (1, identity only); unknown flavors and ungranted rights are typed refusals, never silent downgrades. Port-space counts walk the live `MachPortRegistry` names, so they match allocated ports and per-right refcounts by construction. Purgeable regions registered per task total into regions/total/volatile/non-volatile bytes. Processor-set operations validate against held rights (unheld = typed `PsetRightNotHeld`), and registry snapshot/restore preserves those rights exactly. Gate: darwin-kernel host tests (365; probe: two tasks, flavor rights differ, 3 allocated ports match port-space count, 1,572,864 purgeable bytes with 1,048,576 volatile, unheld pset control refused). Limits: host-side registry only — no guest MIG `task_for_pid`/`processor_set_*` trap routines yet, purgeable regions are registered explicitly rather than discovered from mappings, and `task_info` remains fixed test values.
 
 ## References
 

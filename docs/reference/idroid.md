@@ -1645,6 +1645,60 @@ small-floor tiers, device-import-gpu core floor): logicOp and
 dualSrcBlend join as optional entries with per-pipeline typed
 refusals. Adoption: verify/mali-feature-floor.
 
+## Round 51 update (2026-12-12)
+
+### Two-plane RGB8_420_2P render targets (58ff9e2, #838)
+
+GPL-3.0, oracle only. Rendering into RGB8_420_2P two-plane
+textures (Metal format 540, over a '420f' IOSurface luma
+plane; Camera/CoreImage/video export): the translator
+refused RenderTarget on YCbCr planes. Fix renders through a
+private RGBA32Float backing image, loaded from the two
+planes before a loading pass and stored back at its end.
+4:2:0 load reads chroma as Metal samples it (four nearest
+chroma texels weighted 9/3/3/1); store writes luma per
+texel and each chroma texel as the mean of its 2x2 texels;
+a partial-area pass loads first so edge chroma keeps the
+planes' own texels; shader-write-only and converted-format
+render targets stay refused. Device proof there: Camera
+live preview, no format-540 refusal (Adreno 740/Turnip).
+
+Rules: a biplanar format the GPU cannot attach renders
+through a private float backing with load/store conversion
+at pass edges; chroma math matches Metal sampling on load
+and 2x2 mean on store; partial passes load first; shapes
+with no honest conversion refuse typed.
+
+Our state at audit: biplanar plane descriptors existed only
+on an unmerged branch; no two-plane render-target backing,
+load/store conversion, or typed refusal split on main.
+Adoption: verify/two-plane-render-target (7f6808d, CI
+48966826981), stacked on the round-39 RGB8_444 slice.
+
+### Display-rate pacing policy (18d73ad, #352)
+
+GPL-3.0, oracle only. Pace the guest at the rate the display
+allows: fastest advertised mode (165 Hz on OnePlus 15)
+while the system allows 120 Hz renders frames the panel
+cannot show evenly. Cap at peak_refresh_rate (60 Hz under
+battery saver), highest mode at the current resolution at
+or under the cap; an idle 60 Hz active mode must not lock
+the guest there; battery-saver toggles move the panel rate
+request live while the guest beat itself is boot-fixed; the
+requested rate resets per boot so a second boot does not
+inherit the first guest's rate, but within a boot never
+drops below the guest's reported rate.
+
+Rules: guest pacing follows the panel's allowed rate, not
+its fastest mode; saver caps live without moving the beat;
+idle active mode is not evidence; rate state is per-boot
+with a within-boot floor at the guest's reported rate.
+
+Our state at audit: the drawable pool takes refresh_hz as
+given; no mode-selection policy, saver cap, or per-boot
+reset. Adoption: verify/display-rate-pacing (afd7bc8, CI
+48962971181).
+
 ## Round 52 update (2026-12-12): ADPF thread cap (2340844, #817)
 
 GPL-3.0, oracle only. A hint session over every GPU-host
