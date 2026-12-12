@@ -56,11 +56,9 @@ echo "== module rename OpenSwiftUI -> SwiftUI, OpenSwiftUICore -> SwiftUICore"
 python3 "$GC_DIR/scripts/rename-openswiftui.py" "$SRC/OpenSwiftUI"
 
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_COMPUTE=1
-# Compute 0.4.1 (OAG's default) requires swift-tools 6.3; 0.3.0-bugfix.1
-# is the newest Compute on tools 6.2 and OAG's shims are unchanged
-# between the two (OAG #233 touched only manifests/scripts).
-export OPENATTRIBUTEGRAPH_OPENATTRIBUTESHIMS_COMPUTE_SOURCE_VERSION=0.3.0-bugfix.1
-export OPENSWIFTUI_OPENATTRIBUTESHIMS_COMPUTE_SOURCE_VERSION=0.3.0-bugfix.1
+# Compute at OAG's default (0.4.1, swift-tools 6.3): the runner now
+# ships Xcode 26.6 / Swift 6.3.3. The old 0.3.0-bugfix.1 pin (tools
+# 6.2 era) lacks InputOptions/TraceFlags that 0.26.0's shims use.
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_ATTRIBUTEGRAPH=0
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_DANCEUIGRAPH=0
 export OPENSWIFTUI_RENDERBOX=0
