@@ -1718,3 +1718,55 @@ Our state: the verify/adpf-hints session is single-tid, so
 the cap does not bite yet. Folded into that slice's
 expectations for when GPU service/submit/complete threads
 join the session. No separate slice.
+
+## Round 54 update (2026-12-12): IOSurface host alignment (bb5e85d, #894)
+
+GPL-3.0, oracle only. IOSurface rows and plane offsets align
+to the GPU host's linear-texture alignment, not a fixed 64
+bytes. On Adreno 740 with Turnip the host needs 256; tile
+surfaces laid out at 64 could not be placed in place on the
+GPU, became per-process copies, and GPU writes to a copy
+never moved the surface seed, so later PencilKit strokes
+stayed invisible and the canvas blanked on finger lift.
+
+Rules: the host-reported alignment is accepted only as a
+power of two above 64 and at most 4096, anything else (or
+no report) gives 64. The value is fixed before the first
+fork so every process lays surfaces out the same way. It
+applies to derived row strides, derived plane offsets, and
+the IOSurface limits masks, so IOSurfaceAlignProperty and
+CoreVideo derive the same layout. A creator-given stride or
+offset is kept as given, even when it then forces a copy.
+Cost is row padding: 4716 to 4864 bytes (+3%) for a
+1179-wide BGRA row at 256.
+
+Our state at audit: IOSURFACE_ALIGN_MASK is a hard-coded 63
+in darwin-kernel iokit.rs; no host alignment input exists.
+Adoption: verify/iosurface-host-alignment.
+
+## Round 54 update (2026-12-12): two-subpass own-inputs on Qualcomm (89980ee, #890)
+
+GPL-3.0, oracle only. Own-inputs passes (a pass reading its
+own colour attachment, the framebuffer-fetch shape) on
+Qualcomm proprietary Vulkan need the two-subpass form even
+with one colour attachment. Adreno 830's driver hits the
+FlexRender SYSMEM/GMEM split bug on single-colour,
+single-sample, LOAD_OP_LOAD passes with low pixel coverage,
+leaving uninitialized GMEM static inside partial-update
+rects. The earlier threshold was two or more colour
+attachments, from the same bug on Adreno 840.
+
+Rules: two-subpass form when the driver is
+VK_DRIVER_ID_QUALCOMM_PROPRIETARY, the pass is
+single-sample, has no resolve attachments, reads its own
+inputs, and has at least one colour attachment. MSAA,
+resolve, zero-colour, and no-inputs passes keep the
+single-subpass form, as does every other driver. Render
+pass compatibility holds across the compat, begin, and
+resumed forms of the pass.
+
+Our state at audit: metal-compat has no own-input or
+input-attachment path yet. Adoption:
+verify/own-inputs-two-subpass (policy and probe matrix land
+before the path, so the gate is not rediscovered from a
+device bug report).
