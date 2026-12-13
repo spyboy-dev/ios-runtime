@@ -910,6 +910,19 @@ pub struct WorkqStats8 {
     pub canceled: u64,
     pub narrow_checks: u64,
     pub narrow_yes: u64,
+    /// Fork resets that actually cleared inherited state
+    /// (a reset on an already-empty workq does not count).
+    pub fork_resets: u64,
+}
+
+/// What one `fork_reset8` cleared from the child. All zero
+/// / `false` means the workq was already empty and the
+/// reset changed nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkqForkReset8 {
+    pub threads_cleared: usize,
+    pub reqs_cleared: usize,
+    pub event_manager_cleared: bool,
 }
 
 /// The workq thread-request queues behind `workq_open`
@@ -920,13 +933,17 @@ pub struct WorkqStats8 {
 /// `constrained_cap8(ncpu)` live constrained threads,
 /// overcommit creations at `WORKQUEUE_MAXTHREADS8` live
 /// threads overall. A bound thread that returns parks idle
-/// and its request goes back to `IDLE`.
+/// and its request goes back to `IDLE`. The event-manager
+/// thread is dedicated: it is not part of the idle pool
+/// fulfillment reuses. `fork8` / `fork_reset8` model the
+/// child side of `fork`, where none of this state survives.
 pub struct Workq8 {
     ncpu: u32,
     reqs: Vec<ThreadReq8>,
     threads: Vec<WorkqThread8>,
     next_req: u64,
     next_tid: u64,
+    event_manager: Option<u64>,
     event_manager_priority: i32,
     exiting: bool,
     stats: WorkqStats8,
@@ -940,6 +957,7 @@ impl Workq8 {
             threads: Vec::new(),
             next_req: 1,
             next_tid: 1,
+            event_manager: None,
             event_manager_priority: 0,
             exiting: false,
             stats: WorkqStats8::default(),
@@ -965,11 +983,21 @@ impl Workq8 {
             .count()
     }
 
+    /// Parked threads fulfillment may reuse. The dedicated
+    /// event-manager thread never counts as idle pool.
     pub fn idle_count8(&self) -> usize {
         self.threads
             .iter()
-            .filter(|t| t.bound_req.is_none() && t.flags & UT_WORKQ_DYING8 == 0)
+            .filter(|t| {
+                t.bound_req.is_none()
+                    && t.flags & UT_WORKQ_DYING8 == 0
+                    && Some(t.tid) != self.event_manager
+            })
             .count()
+    }
+
+    pub fn req_count8(&self) -> usize {
+        self.reqs.len()
     }
 
     pub fn queued_count8(&self) -> usize {
@@ -1054,18 +1082,23 @@ impl Workq8 {
             let bucket = self.reqs[idx].bucket;
             let req_id = self.reqs[idx].id;
             // Reuse an idle thread in the same bucket first,
-            // then any idle thread (it changes bucket).
+            // then any idle thread (it changes bucket). The
+            // event-manager thread is dedicated and is never
+            // reused for a queued request.
             let reuse = self
                 .threads
                 .iter()
                 .position(|t| {
                     t.bound_req.is_none()
                         && t.flags & UT_WORKQ_DYING8 == 0
+                        && Some(t.tid) != self.event_manager
                         && t.bucket == bucket
                 })
                 .or_else(|| {
                     self.threads.iter().position(|t| {
-                        t.bound_req.is_none() && t.flags & UT_WORKQ_DYING8 == 0
+                        t.bound_req.is_none()
+                            && t.flags & UT_WORKQ_DYING8 == 0
+                            && Some(t.tid) != self.event_manager
                     })
                 });
             let tid = if let Some(pos) = reuse {
@@ -1157,6 +1190,111 @@ impl Workq8 {
         self.event_manager_priority
     }
 
+    /// Name `tid` as the event-manager thread libdispatch
+    /// recreated for this process. The thread must be a
+    /// live workq thread; rebinding the same thread is a
+    /// no-op, and a second live manager is refused (the
+    /// manager is a singleton). A manager whose thread has
+    /// died may be replaced.
+    pub fn bind_event_manager8(&mut self, tid: u64) -> bool {
+        let live = |wq: &Self, tid: u64| {
+            wq.threads
+                .iter()
+                .any(|t| t.tid == tid && t.flags & UT_WORKQ_DYING8 == 0)
+        };
+        if !live(self, tid) {
+            return false;
+        }
+        match self.event_manager {
+            Some(current) if current != tid && live(self, current) => false,
+            _ => {
+                self.event_manager = Some(tid);
+                true
+            }
+        }
+    }
+
+    pub fn event_manager8(&self) -> Option<u64> {
+        self.event_manager
+    }
+
+    /// The child side of `fork`, run on the child's
+    /// inherited copy before dispatch resumes there. Only
+    /// the forking thread exists in the child, so every
+    /// inherited thread record (bound or parked), every
+    /// queued/bound request, and the event-manager identity
+    /// name threads that exist only in the parent and are
+    /// cleared; libdispatch recreates the manager and the
+    /// first request binds fresh threads. The manager
+    /// priority resets too, so the new manager's
+    /// `max()`-only raise is not floored by the parent's
+    /// value, and an inherited exiting latch does not make
+    /// the child refuse requests. Request/thread id
+    /// counters restart and per-process stats reset (the
+    /// `fork_resets` generation count is kept), so the
+    /// child's accounting describes only the child.
+    /// Idempotent: resetting an already-empty workq clears
+    /// nothing and changes nothing.
+    pub fn fork_reset8(&mut self) -> WorkqForkReset8 {
+        let cleared = WorkqForkReset8 {
+            threads_cleared: self.threads.len(),
+            reqs_cleared: self.reqs.len(),
+            event_manager_cleared: self.event_manager.is_some(),
+        };
+        let stats = self.stats;
+        let had_inherited = cleared.threads_cleared > 0
+            || cleared.reqs_cleared > 0
+            || cleared.event_manager_cleared
+            || self.event_manager_priority != 0
+            || self.exiting
+            || self.next_req > 1
+            || self.next_tid > 1
+            || stats.requests > 0
+            || stats.fulfilled > 0
+            || stats.creations > 0
+            || stats.reuses > 0
+            || stats.parks > 0
+            || stats.kevent_returns > 0
+            || stats.canceled > 0
+            || stats.narrow_checks > 0
+            || stats.narrow_yes > 0;
+        if !had_inherited {
+            return WorkqForkReset8::default();
+        }
+        self.reqs.clear();
+        self.threads.clear();
+        self.next_req = 1;
+        self.next_tid = 1;
+        self.event_manager = None;
+        self.event_manager_priority = 0;
+        self.exiting = false;
+        self.stats = WorkqStats8 {
+            fork_resets: stats.fork_resets + 1,
+            ..WorkqStats8::default()
+        };
+        cleared
+    }
+
+    /// `fork`: the child inherits a copy of this workq and
+    /// immediately resets it (see `fork_reset8`). The
+    /// parent's threads, requests, event manager, and
+    /// stats are untouched.
+    pub fn fork8(&self) -> Workq8 {
+        let mut child = Workq8 {
+            ncpu: self.ncpu,
+            reqs: self.reqs.clone(),
+            threads: self.threads.clone(),
+            next_req: self.next_req,
+            next_tid: self.next_tid,
+            event_manager: self.event_manager,
+            event_manager_priority: self.event_manager_priority,
+            exiting: self.exiting,
+            stats: self.stats,
+        };
+        child.fork_reset8();
+        child
+    }
+
     /// `WQOPS_SHOULD_NARROW`: narrow concurrency when idle
     /// threads outnumber queued requests and the pool is
     /// larger than the CPU count.
@@ -1171,10 +1309,12 @@ impl Workq8 {
     }
 
     /// Process exit: queued requests are canceled, bound
-    /// requests release their threads, and every thread is
-    /// marked dying.
+    /// requests release their threads, every thread is
+    /// marked dying, and the event manager is gone with
+    /// its thread.
     pub fn process_exit8(&mut self) {
         self.exiting = true;
+        self.event_manager = None;
         for req in &mut self.reqs {
             if req.state == WORKQ_TR_STATE_QUEUED8 || req.state == WORKQ_TR_STATE_NEW8 {
                 req.state = WORKQ_TR_STATE_CANCELED8;
@@ -1879,6 +2019,149 @@ mod tests {
         // Requests after exit come back canceled.
         let late = wq.reqthreads8(THREAD_QOS_DEFAULT8, 1, false, false);
         assert_eq!(wq.req_state8(late[0]), Some(WORKQ_TR_STATE_CANCELED8));
+    }
+
+    #[test]
+    fn workq_fork_child_starts_empty_parent_untouched() {
+        let mut parent = Workq8::new(4);
+        let ids = parent.reqthreads8(THREAD_QOS_DEFAULT8, 3, false, true);
+        // Park one thread and make it the event manager.
+        assert!(parent.thread_kevent_return8(1, 5));
+        assert!(parent.bind_event_manager8(1));
+        assert_eq!(parent.set_event_manager_priority8(10), 10);
+        assert_eq!(parent.idle_count8(), 0);
+        let parent_stats = parent.stats();
+        let parent_threads = parent.threads.clone();
+
+        let mut child = parent.fork8();
+        // Child: nothing inherited survives.
+        assert_eq!(child.thread_count8(), 0);
+        assert_eq!(child.idle_count8(), 0);
+        assert_eq!(child.queued_count8(), 0);
+        assert_eq!(child.req_count8(), 0);
+        for id in &ids {
+            assert_eq!(child.req_state8(*id), None);
+        }
+        for tid in 1..=3 {
+            assert_eq!(child.thread8(tid), None);
+        }
+        assert_eq!(child.event_manager8(), None);
+        assert_eq!(child.event_manager_priority8(), 0);
+        assert!(!child.is_exiting8());
+        assert_eq!(
+            child.stats(),
+            WorkqStats8 {
+                fork_resets: 1,
+                ..WorkqStats8::default()
+            }
+        );
+        // Parent: exactly as before the fork.
+        assert_eq!(parent.stats(), parent_stats);
+        assert_eq!(parent.threads, parent_threads);
+        assert_eq!(parent.thread_count8(), 3);
+        assert_eq!(parent.req_count8(), 3);
+        assert_eq!(parent.event_manager8(), Some(1));
+        assert_eq!(parent.event_manager_priority8(), 10);
+        assert_eq!(parent.req_state8(ids[1]), Some(WORKQ_TR_STATE_BOUND8));
+
+        // Child binds fresh threads on first request, with
+        // restarted ids and its own accounting, and
+        // recreates its event manager at its own priority.
+        let child_ids = child.reqthreads8(THREAD_QOS_DEFAULT8, 2, false, true);
+        assert_eq!(child_ids, vec![1, 2]);
+        assert_eq!(child.thread_count8(), 2);
+        assert_eq!(child.thread8(1).unwrap().bound_req, Some(1));
+        assert_eq!(child.thread8(2).unwrap().bound_req, Some(2));
+        assert_eq!(child.stats().requests, 2);
+        assert_eq!(child.stats().fulfilled, 2);
+        assert_eq!(child.stats().creations, 2);
+        assert_eq!(child.stats().reuses, 0);
+        assert!(child.thread_return8(1));
+        assert!(child.bind_event_manager8(1));
+        assert_eq!(child.set_event_manager_priority8(5), 5);
+        // None of the child's work touched the parent.
+        assert_eq!(parent.stats(), parent_stats);
+        assert_eq!(parent.threads, parent_threads);
+    }
+
+    #[test]
+    fn workq_fork_reset_in_place_is_idempotent() {
+        // Resetting a fresh workq is a no-op.
+        let mut fresh = Workq8::new(2);
+        assert_eq!(fresh.fork_reset8(), WorkqForkReset8::default());
+        assert_eq!(fresh.stats(), WorkqStats8::default());
+
+        // The inherited-copy shape: busy state, reset in
+        // place, then reset again with no further change.
+        let mut wq = Workq8::new(2);
+        let ids = wq.reqthreads8(THREAD_QOS_DEFAULT8, 2, false, false);
+        assert!(wq.thread_return8(1));
+        assert!(wq.bind_event_manager8(1));
+        assert_eq!(wq.set_event_manager_priority8(7), 7);
+        let cleared = wq.fork_reset8();
+        assert_eq!(
+            cleared,
+            WorkqForkReset8 {
+                threads_cleared: 2,
+                reqs_cleared: 2,
+                event_manager_cleared: true,
+            }
+        );
+        assert_eq!(wq.thread_count8(), 0);
+        assert_eq!(wq.req_count8(), 0);
+        assert_eq!(wq.event_manager8(), None);
+        assert_eq!(wq.event_manager_priority8(), 0);
+        for id in &ids {
+            assert_eq!(wq.req_state8(*id), None);
+        }
+        let after_first = wq.stats();
+        assert_eq!(after_first.fork_resets, 1);
+        assert_eq!(wq.fork_reset8(), WorkqForkReset8::default());
+        assert_eq!(wq.stats(), after_first);
+        // Still binds fresh threads afterwards.
+        let ids = wq.reqthreads8(THREAD_QOS_DEFAULT8, 1, false, false);
+        assert_eq!(ids, vec![1]);
+        assert_eq!(wq.thread8(1).unwrap().bound_req, Some(1));
+        assert_eq!(wq.stats().creations, 1);
+        assert_eq!(wq.stats().fork_resets, 1);
+    }
+
+    #[test]
+    fn workq_event_manager_is_dedicated_singleton() {
+        let mut wq = Workq8::new(4);
+        assert!(!wq.bind_event_manager8(99));
+        let _ = wq.reqthreads8(THREAD_QOS_DEFAULT8, 2, false, false);
+        assert!(wq.thread_return8(1));
+        assert!(wq.thread_return8(2));
+        assert!(wq.bind_event_manager8(1));
+        assert!(wq.bind_event_manager8(1));
+        // A second live manager is refused.
+        assert!(!wq.bind_event_manager8(2));
+        assert_eq!(wq.event_manager8(), Some(1));
+        // Only thread 2 is idle pool; the manager is not
+        // reused, so two new requests reuse 2 and create 3.
+        assert_eq!(wq.idle_count8(), 1);
+        let ids = wq.reqthreads8(THREAD_QOS_DEFAULT8, 2, false, false);
+        assert!(ids
+            .iter()
+            .all(|id| wq.req_state8(*id) == Some(WORKQ_TR_STATE_BOUND8)));
+        assert_eq!(wq.stats().reuses, 1);
+        assert_eq!(wq.stats().creations, 3);
+        assert_eq!(wq.thread8(1).unwrap().bound_req, None);
+        // Exit drops the manager with its thread, and a
+        // fork of the exiting parent still starts clean:
+        // the child is not exiting and its requests bind
+        // instead of coming back canceled.
+        wq.process_exit8();
+        assert_eq!(wq.event_manager8(), None);
+        let mut child = wq.fork8();
+        assert!(!child.is_exiting8());
+        assert_eq!(child.thread_count8(), 0);
+        assert_eq!(child.req_count8(), 0);
+        let ids = child.reqthreads8(THREAD_QOS_DEFAULT8, 1, false, false);
+        assert_eq!(child.req_state8(ids[0]), Some(WORKQ_TR_STATE_BOUND8));
+        assert_eq!(child.stats().canceled, 0);
+        assert_eq!(child.stats().fork_resets, 1);
     }
 
     #[test]
