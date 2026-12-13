@@ -307,6 +307,19 @@ pub mod libsys_fn {
     pub const SETATTRLIST: u32 = 719;
     pub const FSETATTRLIST: u32 = 720;
     pub const SETATTRLISTAT: u32 = 721;
+    // 668 is the XPC bridge (guest_xpc), routed before the
+    // libSystem range check. 669/670 are pipe2/dup3 and 671 onward is
+    // taken, so this family sits past the socket range
+    // (1024-1053) in the 1536-slot C_FN table.
+    pub const STRTOK: u32 = 1054;
+    pub const STRTOK_R: u32 = 1055;
+    /// SCNetworkReachability create + GetFlags share one
+    /// index (the table has no slot per function): a first
+    /// argument that is a live reachability reference means
+    /// GetFlags, anything else is a create allocator. The
+    /// callback/schedule family maps to NOOP_ZERO until
+    /// the table grows.
+    pub const SC_REACHABILITY: u32 = 1056;
     pub const MATH_BASE: u32 = 718;
     pub const SINCOS_STRET: u32 = 672;
     pub const SINCOSF_STRET: u32 = 673;
@@ -726,6 +739,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_dprintf" => f::DPRINTF,
         "_vdprintf" => f::VDPRINTF,
         "_strcmp" => f::STRCMP,
+        "_strtok" => f::STRTOK,
+        "_strtok_r" => f::STRTOK_R,
+        "_SCNetworkReachabilityCreateWithName"
+        | "_SCNetworkReachabilityCreateWithAddress"
+        | "_SCNetworkReachabilityCreateWithAddressPair"
+        | "_SCNetworkReachabilityGetFlags" => f::SC_REACHABILITY,
+        "_SCNetworkReachabilitySetCallback"
+        | "_SCNetworkReachabilityScheduleWithRunLoop"
+        | "_SCNetworkReachabilityUnscheduleFromRunLoop"
+        | "_SCNetworkReachabilitySetDispatchQueue"
+        | "_SCNetworkReachabilityGetTypeID" => f::NOOP_ZERO,
         "_strncmp" => f::STRNCMP,
         "_strchr" => f::STRCHR,
         "_strrchr" => f::STRRCHR,
@@ -1443,6 +1467,14 @@ pub struct LibSysState {
     pub mach_header: u64,
     rng: u64,
     strerror_buf: u64,
+    /// strtok continuation (guest address, 0 = none).
+    strtok_save: u64,
+    /// Live SCNetworkReachability references: guest
+    /// address -> target is local/loopback.
+    reachability_refs: HashMap<u64, bool>,
+    /// Networking override for reachability; None reads
+    /// IOS_RUNTIME_NETWORK, defaulting to online.
+    network_online: Option<bool>,
     progname_addr: u64,
     main_queue_specifics: HashMap<u64, u64>,
     cxx_class_typeinfo_vtable: u64,
@@ -1618,6 +1650,9 @@ impl LibSysState {
             mach_header: 0,
             rng: 0x2545_f491_4f6c_dd1d,
             strerror_buf: 0,
+            strtok_save: 0,
+            reachability_refs: HashMap::new(),
+            network_online: None,
             progname_addr: 0,
             main_queue_specifics: HashMap::new(),
             cxx_class_typeinfo_vtable: 0,
@@ -1626,6 +1661,39 @@ impl LibSysState {
             cxx_length_error_vtable: 0,
             attr_overrides: HashMap::new(),
         }
+    }
+
+    /// Force the networking state reachability reports
+    /// (`None` restores the environment/default reading).
+    /// The launcher calls this when networking is switched
+    /// off so guests fail fast instead of retrying.
+    pub fn set_network_online(&mut self, online: Option<bool>) {
+        self.network_online = online;
+    }
+
+    /// Current networking state: the override when set,
+    /// else `IOS_RUNTIME_NETWORK=off|0|offline` is off and
+    /// anything else (including unset) is on.
+    fn network_is_online(&self) -> bool {
+        if let Some(online) = self.network_online {
+            return online;
+        }
+        !matches!(
+            std::env::var("IOS_RUNTIME_NETWORK").as_deref(),
+            Ok("off") | Ok("0") | Ok("offline")
+        )
+    }
+
+    /// SCNetworkReachability flags for a target locality,
+    /// answered instantly from state: offline reports
+    /// unreachable with no probing or waiting.
+    fn reachability_flags(&self, local: bool) -> u32 {
+        let target = if local {
+            networking::ReachabilityTarget::Local
+        } else {
+            networking::ReachabilityTarget::Internet
+        };
+        networking::reachability_flags(self.network_is_online(), target)
     }
 
     /// Record image section/segment tables for the
@@ -2411,6 +2479,91 @@ fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
     }
+}
+
+/// One `strtok`/`strtok_r` step over raw guest bytes.
+/// Delimiters are a byte set and the input is never
+/// decoded as UTF-8: high-byte strings tokenize exactly
+/// like ASCII ones (a lossy decode here crashed a guest
+/// whose strings carried bytes >= 0x80). `input` 0 resumes
+/// at `*save`; the delimiter ending a token is overwritten
+/// with NUL in guest memory and `*save` advances past it.
+/// Returns the token address, or 0 when no token remains
+/// (`*save` then points at the terminating NUL, so later
+/// calls keep returning 0).
+fn strtok_step(core: &mut BridgeCore, input: u64, delims: &[u8], save: &mut u64) -> u64 {
+    let mut pos = if input != 0 { input } else { *save };
+    if pos == 0 {
+        return 0;
+    }
+    // Skip leading delimiters.
+    loop {
+        let b = guest_byte(core, pos);
+        if b == 0 {
+            *save = pos;
+            return 0;
+        }
+        if !delims.contains(&b) {
+            break;
+        }
+        pos += 1;
+    }
+    let token = pos;
+    loop {
+        let b = guest_byte(core, pos);
+        if b == 0 {
+            *save = pos;
+            return token;
+        }
+        if delims.contains(&b) {
+            core.write_bytes(pos, &[0]).ok();
+            *save = pos + 1;
+            return token;
+        }
+        pos += 1;
+    }
+}
+
+/// `strtok_r(str, delims, saveptr)` with the continuation
+/// in guest memory at `saveptr`, so independent saveptrs
+/// tokenize independent strings. A null saveptr is UB in
+/// C; it returns 0 instead of writing through it.
+fn strtok_r_impl(core: &mut BridgeCore, input: u64, delims_addr: u64, saveptr: u64) -> u64 {
+    if saveptr == 0 {
+        return 0;
+    }
+    let delims = read_cstr_bytes(core, delims_addr, 4096);
+    let mut save = rd_u64(core, saveptr).unwrap_or(0);
+    let token = strtok_step(core, input, &delims, &mut save);
+    core.write_u64(saveptr, save);
+    token
+}
+
+/// Is a reachability create target local/loopback? The
+/// argument is a hostname (`CreateWithName`) or a Darwin
+/// sockaddr (`CreateWithAddress`: sa_len, sa_family, then
+/// port/address; AF_INET=2, AF_INET6=30). A sockaddr is
+/// told from a hostname by its non-printable family byte.
+/// 0.0.0.0 / :: is the default-route target, not local.
+fn reachability_target_is_local(core: &BridgeCore, addr: u64) -> bool {
+    if addr == 0 {
+        return false;
+    }
+    let head = guest_bytes(core, addr, 28);
+    if head.len() >= 2 && (head[1] == 2 || head[1] == 30) && head[0] >= 16 {
+        if head[1] == 2 {
+            // sockaddr_in: addr at bytes 4..8.
+            return head.get(4) == Some(&127);
+        }
+        // sockaddr_in6: addr at bytes 8..24; ::1 is local.
+        return head.len() >= 24
+            && head[8..23].iter().all(|&b| b == 0)
+            && head[23] == 1;
+    }
+    let name = read_cstr_bytes(core, addr, 256);
+    name == b"localhost"
+        || name.starts_with(b"127.")
+        || name == b"::1"
 }
 
 fn rd_u64(core: &BridgeCore, addr: u64) -> Option<u64> {
@@ -5956,6 +6109,41 @@ fn call_libsys_fn_rest(
                 usize::MAX
             };
             ret_i64(gate, guest_strcmp(core, x[0], x[1], limit, false));
+        }
+        f::STRTOK => {
+            let delims = read_cstr_bytes(core, x[1], 4096);
+            let mut state = cell.borrow_mut();
+            let mut save = state.libsys.strtok_save;
+            let token = strtok_step(core, x[0], &delims, &mut save);
+            state.libsys.strtok_save = save;
+            ret(gate, token);
+        }
+        f::STRTOK_R => {
+            let token = strtok_r_impl(core, x[0], x[1], x[2]);
+            ret(gate, token);
+        }
+        f::SC_REACHABILITY => {
+            // Create and GetFlags share this index (see
+            // libsys_fn::SC_REACHABILITY): a live reference
+            // as first argument means GetFlags(ref, flags*),
+            // anything else is Create*(allocator, target).
+            let mut state = cell.borrow_mut();
+            if let Some(&local) = state.libsys.reachability_refs.get(&x[0]) {
+                if x[1] == 0 {
+                    ret(gate, 0);
+                } else {
+                    let flags = state.libsys.reachability_flags(local);
+                    core.write_bytes(x[1], &flags.to_le_bytes()).ok();
+                    ret(gate, 1);
+                }
+            } else if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let local = reachability_target_is_local(core, x[1]);
+                let reference = core.data_alloc(32, 8);
+                state.libsys.reachability_refs.insert(reference, local);
+                ret(gate, reference);
+            }
         }
         f::STRCHR | f::STRRCHR => {
             let text = read_cstr_lossy(core, x[0]);
@@ -10565,5 +10753,157 @@ mod tests {
             dynamic_cast(&core, obj + 16, b, d, -1, class_ap, si_ap, vmi_ap),
             obj
         );
+    }
+
+    fn write_bytes_nul(core: &mut BridgeCore, bytes: &[u8]) -> u64 {
+        let addr = core.data_alloc(bytes.len() + 1, 1);
+        core.write_bytes(addr, bytes).unwrap();
+        core.write_bytes(addr + bytes.len() as u64, &[0]).unwrap();
+        addr
+    }
+
+    fn token_bytes(core: &BridgeCore, addr: u64) -> Vec<u8> {
+        read_cstr_bytes(core, addr, 4096)
+    }
+
+    #[test]
+    fn strtok_high_bytes_tokenize_with_continuation() {
+        // Bytes >= 0x80 in tokens and in the delimiter set:
+        // raw-byte tokenizing, never a UTF-8 decode.
+        let mut core = BridgeCore::new().unwrap();
+        let text = write_bytes_nul(&mut core, &[0xff, 0xfe, b',', 0x80, 0x81, b';', b'x']);
+        let delims = write_bytes_nul(&mut core, b",;");
+        let mut save = 0u64;
+        let d = read_cstr_bytes(&core, delims, 4096);
+        let t1 = strtok_step(&mut core, text, &d, &mut save);
+        assert_eq!(token_bytes(&core, t1), vec![0xff, 0xfe]);
+        let t2 = strtok_step(&mut core, 0, &d, &mut save);
+        assert_eq!(token_bytes(&core, t2), vec![0x80, 0x81]);
+        let t3 = strtok_step(&mut core, 0, &d, &mut save);
+        assert_eq!(token_bytes(&core, t3), b"x");
+        assert_eq!(strtok_step(&mut core, 0, &d, &mut save), 0);
+        // Exhausted stays exhausted.
+        assert_eq!(strtok_step(&mut core, 0, &d, &mut save), 0);
+    }
+
+    #[test]
+    fn strtok_delimiter_set_changes_between_calls() {
+        let mut core = BridgeCore::new().unwrap();
+        let text = write_bytes_nul(&mut core, b"a,b;c");
+        let mut save = 0u64;
+        let t1 = strtok_step(&mut core, text, b",", &mut save);
+        assert_eq!(token_bytes(&core, t1), b"a");
+        // New delimiter set applies to the remainder only:
+        // "b;c" splits on ';', and ',' would be data now.
+        let t2 = strtok_step(&mut core, 0, b";", &mut save);
+        assert_eq!(token_bytes(&core, t2), b"b");
+        let t3 = strtok_step(&mut core, 0, b";", &mut save);
+        assert_eq!(token_bytes(&core, t3), b"c");
+        assert_eq!(strtok_step(&mut core, 0, b";", &mut save), 0);
+    }
+
+    #[test]
+    fn strtok_r_independent_saveptrs() {
+        let mut core = BridgeCore::new().unwrap();
+        let a = write_bytes_nul(&mut core, b"a1,a2");
+        let b = write_bytes_nul(&mut core, b"b1;b2");
+        let comma = write_bytes_nul(&mut core, b",");
+        let semi = write_bytes_nul(&mut core, b";");
+        let save_a = core.data_alloc(8, 8);
+        let save_b = core.data_alloc(8, 8);
+        core.write_u64(save_a, 0);
+        core.write_u64(save_b, 0);
+        let t = strtok_r_impl(&mut core, a, comma, save_a);
+        assert_eq!(token_bytes(&core, t), b"a1");
+        let t = strtok_r_impl(&mut core, b, semi, save_b);
+        assert_eq!(token_bytes(&core, t), b"b1");
+        // Interleaved continuation: neither saveptr disturbs
+        // the other string.
+        let t = strtok_r_impl(&mut core, 0, comma, save_a);
+        assert_eq!(token_bytes(&core, t), b"a2");
+        let t = strtok_r_impl(&mut core, 0, semi, save_b);
+        assert_eq!(token_bytes(&core, t), b"b2");
+        assert_eq!(strtok_r_impl(&mut core, 0, comma, save_a), 0);
+        assert_eq!(strtok_r_impl(&mut core, 0, semi, save_b), 0);
+        assert_eq!(strtok_r_impl(&mut core, a, comma, 0), 0);
+    }
+
+    #[test]
+    fn strtok_empty_and_all_delimiter_input() {
+        let mut core = BridgeCore::new().unwrap();
+        let empty = write_bytes_nul(&mut core, b"");
+        let mut save = 0u64;
+        assert_eq!(strtok_step(&mut core, empty, b",;", &mut save), 0);
+        assert_eq!(strtok_step(&mut core, 0, b",;", &mut save), 0);
+        let delims_only = write_bytes_nul(&mut core, b",,;;,");
+        assert_eq!(strtok_step(&mut core, delims_only, b",;", &mut save), 0);
+        // Empty delimiter set: the whole string is one token.
+        let whole = write_bytes_nul(&mut core, b"a,b");
+        let t = strtok_step(&mut core, whole, b"", &mut save);
+        assert_eq!(token_bytes(&core, t), b"a,b");
+        assert_eq!(strtok_step(&mut core, 0, b"", &mut save), 0);
+        // Leading/trailing delimiter runs collapse.
+        let padded = write_bytes_nul(&mut core, b",,a,,b,,");
+        let t = strtok_step(&mut core, padded, b",", &mut save);
+        assert_eq!(token_bytes(&core, t), b"a");
+        let t = strtok_step(&mut core, 0, b",", &mut save);
+        assert_eq!(token_bytes(&core, t), b"b");
+        assert_eq!(strtok_step(&mut core, 0, b",", &mut save), 0);
+    }
+
+    #[test]
+    fn reachability_flags_offline_vs_online() {
+        let mut libsys = LibSysState::new();
+        libsys.set_network_online(Some(false));
+        let offline = libsys.reachability_flags(false);
+        assert!(!networking::is_reachable(offline));
+        // Loopback stays reachable with networking off.
+        assert!(networking::is_reachable(libsys.reachability_flags(true)));
+        libsys.set_network_online(Some(true));
+        assert!(networking::is_reachable(libsys.reachability_flags(false)));
+    }
+
+    #[test]
+    fn reachability_target_locality() {
+        let mut core = BridgeCore::new().unwrap();
+        let localhost = write_bytes_nul(&mut core, b"localhost");
+        assert!(reachability_target_is_local(&core, localhost));
+        let host = write_bytes_nul(&mut core, b"example.com");
+        assert!(!reachability_target_is_local(&core, host));
+        // sockaddr_in 127.0.0.1 (Darwin: len, family=2).
+        let mut sa = [0u8; 16];
+        sa[0] = 16;
+        sa[1] = 2;
+        sa[4] = 127;
+        sa[7] = 1;
+        let loopback = write_bytes_nul(&mut core, &sa);
+        assert!(reachability_target_is_local(&core, loopback));
+        // sockaddr_in 0.0.0.0: default route, not local.
+        sa[4] = 0;
+        sa[7] = 0;
+        let any = write_bytes_nul(&mut core, &sa);
+        assert!(!reachability_target_is_local(&core, any));
+        assert!(!reachability_target_is_local(&core, 0));
+    }
+
+    #[test]
+    fn strtok_and_reachability_symbols_resolve() {
+        assert_eq!(libsys_fn_for_symbol("_strtok"), Some(libsys_fn::STRTOK));
+        assert_eq!(
+            libsys_fn_for_symbol("_strtok_r"),
+            Some(libsys_fn::STRTOK_R)
+        );
+        for name in [
+            "_SCNetworkReachabilityCreateWithName",
+            "_SCNetworkReachabilityCreateWithAddress",
+            "_SCNetworkReachabilityCreateWithAddressPair",
+            "_SCNetworkReachabilityGetFlags",
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(name),
+                Some(libsys_fn::SC_REACHABILITY),
+                "{name}"
+            );
+        }
     }
 }
