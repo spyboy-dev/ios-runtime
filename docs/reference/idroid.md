@@ -1904,3 +1904,32 @@ carries the real auid in word 0.
 Our syscalls 353/354 are named only; AuditToken11 has
 no -1 default and no task_info flavor. Adoption:
 verify/audit-auid.
+
+## Round 86 update (2026-12-14): haptics on the audio clock, idle stop (033f89c, #1568)
+
+GPL-3.0, oracle only, behavior only. Haptic edges align
+with AudioTrack presentation: prime a shorter streaming
+track on demand, retain split PCM frames across writes,
+estimate actuator delay from presentation timestamps, queue
+vibration edges in order and cancel them when the panel
+closes, retain the first effective delay through a sustain.
+Playback drains short audio before stopping, appends new
+PCM to a running track instead of flushing on restart, and
+stops when idle instead of holding the track open.
+
+Our state at audit (166c66c): AudioOutput runs one
+session-long stream track, silence-pulled on ring shortfall,
+with no idle stop, no presentation-timestamp read, and no
+drain-before-stop. Haptics are frame-polled intents with no
+audio-clock alignment, so taps land off the audible
+transient and the audio HAL stays awake all session.
+Adoption: verify/audio-idle-align (idle silence window
+pauses/stops the track with drain and split-frame retention,
+resume on PCM; presentation-delay estimate feeding an
+ordered haptic edge queue).
+
+Also 990675e (#1551): 4-channel iPad speaker stream with
+saturating downmix (channels 0+2 to L, 1+3 to R, int16
+saturation, no attenuation). Full-boot audiomxd scope;
+only the downmix saturation semantics transfer. Our output
+is fixed stereo, so no slice.
