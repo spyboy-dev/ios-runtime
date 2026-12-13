@@ -2,7 +2,7 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.145.0 (2026-12-13)
 
 First-message activation (round 70): Mach jobs advertise idle ports at registration and the provider starts on the first queued message; lookup and check-in never launch the job.
 
