@@ -24,6 +24,7 @@ pub mod launchd;
 pub mod loopback;
 pub mod mach_ports;
 pub mod mach_vm;
+pub mod necp;
 pub mod notifyd;
 pub mod os_log;
 pub mod round2;
