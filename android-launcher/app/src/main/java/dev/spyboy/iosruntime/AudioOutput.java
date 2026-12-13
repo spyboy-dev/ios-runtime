@@ -7,6 +7,7 @@ import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,6 +23,15 @@ import java.nio.ByteOrder;
  * playback, and ring shortfalls arrive as silence from the
  * bridge. Start and stop follow the guest session lifecycle:
  * start after a successful IPA load, stop before shutdown.
+ *
+ * The track primes on demand (first non-silent PCM) and
+ * stops when idle: short silence gaps are bridged, then
+ * {@link AudioStreamPolicy} drains already-written frames
+ * before pausing instead of flushing audible audio, and
+ * audible PCM mid-drain appends to the running track.
+ * Split PCM frames are retained across pulls. The
+ * presentation delay estimate feeds haptic alignment
+ * ({@link HapticAligner}).
  *
  * Session volume syncs two ways with Android's STREAM_MUSIC
  * volume through VolumeSync: the guest AVAudioSession volume
@@ -39,6 +49,12 @@ public class AudioOutput {
     private static final int BYTES_PER_FRAME = 4;
     /** 50 ms of audio per pull. */
     private static final int PULL_FRAMES = SAMPLE_RATE / 20;
+    /** Silent pulls bridged before draining: 500 ms. */
+    private static final int IDLE_WINDOW_PULLS = 10;
+    /** Drain polls before stopping anyway (~2 s at pull cadence). */
+    private static final int MAX_DRAIN_POLLS = 40;
+    /** Session stop drains at most this much queued audio. */
+    private static final long STOP_DRAIN_CAP_MILLIS = 300;
 
     private final RuntimeBridge bridge;
     private final Context context;
@@ -47,6 +63,13 @@ public class AudioOutput {
     private Thread writer;
     private volatile boolean running;
     private AudioManager audioManager;
+    private final AudioStreamPolicy policy =
+            new AudioStreamPolicy(IDLE_WINDOW_PULLS, MAX_DRAIN_POLLS);
+    private final AudioStreamPolicy.FrameRetainer retainer =
+            new AudioStreamPolicy.FrameRetainer(BYTES_PER_FRAME);
+    /** Bytes written since the last flush; writer-owned. */
+    private volatile long bytesWritten;
+    private volatile boolean trackPlaying;
     private ContentObserver volumeObserver;
     private AudioDeviceCallback deviceCallback;
 
@@ -63,7 +86,7 @@ public class AudioOutput {
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT);
-        int bufferBytes = Math.max(minBuffer, PULL_FRAMES * BYTES_PER_FRAME * 4);
+        int bufferBytes = Math.max(minBuffer, PULL_FRAMES * BYTES_PER_FRAME * 2);
         track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -82,8 +105,14 @@ public class AudioOutput {
             track = null;
             return;
         }
+        policy.reset();
+        retainer.reset();
+        bytesWritten = 0;
+        trackPlaying = false;
         running = true;
-        track.play();
+        // No play() here: the track primes on the first
+        // non-silent pull, so a silent guest holds no
+        // playing stream.
         startVolumeSync();
         writer = new Thread(this::writeLoop, "iosruntime-audio");
         writer.start();
@@ -101,11 +130,16 @@ public class AudioOutput {
             writer = null;
         }
         if (track != null) {
+            drainBeforeStop();
             track.pause();
             track.flush();
             track.release();
             track = null;
         }
+        trackPlaying = false;
+        bytesWritten = 0;
+        policy.reset();
+        retainer.reset();
     }
 
     /**
@@ -195,9 +229,62 @@ public class AudioOutput {
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0);
     }
 
+    /**
+     * Estimated delay until the newest written frame is
+     * heard, for haptic alignment; -1 when the track is
+     * stopped or no clock reading is usable. Presentation
+     * timestamp first, playback head as fallback.
+     */
+    public long presentationDelayMillis() {
+        AudioTrack current = track;
+        if (current == null || !trackPlaying) {
+            return -1;
+        }
+        AudioTimestamp timestamp = new AudioTimestamp();
+        if (current.getTimestamp(timestamp)) {
+            long delay = HapticAligner.delayFromTimestampMillis(
+                    timestamp.framePosition, timestamp.nanoTime,
+                    framesWritten(), SAMPLE_RATE, System.nanoTime());
+            if (delay >= 0) {
+                return delay;
+            }
+        }
+        return HapticAligner.delayFromHeadMillis(
+                framesWritten(), playbackHeadFrames(current), SAMPLE_RATE);
+    }
+
+    private long framesWritten() {
+        return bytesWritten / BYTES_PER_FRAME;
+    }
+
+    private long playbackHeadFrames(AudioTrack current) {
+        return current.getPlaybackHeadPosition() & 0xffffffffL;
+    }
+
+    /**
+     * Lets short queued audio play out before the session
+     * stop pauses the track, bounded so teardown cannot
+     * hang on a long queue or a stuck head.
+     */
+    private void drainBeforeStop() {
+        if (!trackPlaying) {
+            return;
+        }
+        long pending = framesWritten() - playbackHeadFrames(track);
+        long waitMillis = AudioStreamPolicy.drainWaitMillis(
+                pending, SAMPLE_RATE, STOP_DRAIN_CAP_MILLIS);
+        long deadline = System.nanoTime() + waitMillis * 1_000_000L;
+        while (System.nanoTime() < deadline
+                && playbackHeadFrames(track) < framesWritten()) {
+            sleepQuietly(10);
+        }
+    }
+
     private void writeLoop() {
         ByteBuffer buffer = ByteBuffer.allocateDirect(PULL_FRAMES * BYTES_PER_FRAME);
         buffer.order(ByteOrder.LITTLE_ENDIAN);
+        byte[] pulled = new byte[PULL_FRAMES * BYTES_PER_FRAME];
+        byte[] aligned = new byte[pulled.length + BYTES_PER_FRAME];
         int lastVolumeMilli = -1;
         while (running) {
             int volumeMilli = bridge.nativeAudioVolumeMilli();
@@ -218,15 +305,82 @@ public class AudioOutput {
             buffer.clear();
             int bytes = bridge.nativePullAudio(buffer);
             if (bytes <= 0) {
-                sleepQuietly(5);
+                // Shortfall with no bytes at all counts as a
+                // silent pull for the idle window.
+                onSilentPull();
+                // Pull-period cadence, so byte-less shortfalls
+                // count toward the idle window at pull rate.
+                sleepQuietly(50);
                 continue;
             }
+            bytes = Math.min(bytes, pulled.length);
             buffer.position(0);
-            buffer.limit(bytes);
-            int written = track.write(buffer, bytes, AudioTrack.WRITE_BLOCKING);
-            if (written < 0) {
-                sleepQuietly(5);
+            buffer.get(pulled, 0, bytes);
+            int alignedBytes = retainer.align(pulled, bytes, aligned);
+            boolean audible = !AudioStreamPolicy.isSilent(aligned, alignedBytes)
+                    || (alignedBytes == 0
+                            && !AudioStreamPolicy.isSilent(pulled, bytes));
+            switch (policy.onPull(audible)) {
+                case PRIME_AND_WRITE:
+                    track.play();
+                    trackPlaying = true;
+                    writeAligned(aligned, alignedBytes);
+                    break;
+                case WRITE:
+                case WRITE_SILENCE:
+                    writeAligned(aligned, alignedBytes);
+                    break;
+                case BEGIN_DRAIN:
+                case KEEP_DRAINING:
+                    pollDrain();
+                    break;
+                case DROP_SILENCE:
+                    // Nothing written, so nothing paces the
+                    // loop; wait one pull period.
+                    sleepQuietly(50);
+                    break;
+                default:
+                    break;
             }
+        }
+    }
+
+    /** A byte-less shortfall pull, fed through the policy. */
+    private void onSilentPull() {
+        AudioStreamPolicy.Action action = policy.onPull(false);
+        if (action == AudioStreamPolicy.Action.BEGIN_DRAIN
+                || action == AudioStreamPolicy.Action.KEEP_DRAINING) {
+            pollDrain();
+        }
+    }
+
+    /**
+     * One drain poll: pause only once the playback head has
+     * played everything written (or the drain bound hits).
+     * The post-drain flush clears residual silence and
+     * resets the head, matching the written counter reset.
+     */
+    private void pollDrain() {
+        sleepQuietly(10);
+        if (policy.onDrainProgress(framesWritten(), playbackHeadFrames(track))
+                == AudioStreamPolicy.Action.STOP_TRACK) {
+            track.pause();
+            track.flush();
+            trackPlaying = false;
+            bytesWritten = 0;
+        }
+    }
+
+    private void writeAligned(byte[] aligned, int alignedBytes) {
+        int offset = 0;
+        while (running && offset < alignedBytes) {
+            int written = track.write(aligned, offset, alignedBytes - offset);
+            if (written <= 0) {
+                sleepQuietly(5);
+                return;
+            }
+            offset += written;
+            bytesWritten += written;
         }
     }
 

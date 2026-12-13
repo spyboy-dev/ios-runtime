@@ -8,6 +8,7 @@ import android.os.Vibrator;
 import android.os.VibratorManager;
 
 import java.lang.reflect.Method;
+import java.util.function.LongSupplier;
 
 /**
  * Plays guest haptic requests on the device motor. At start
@@ -26,12 +27,24 @@ import java.lang.reflect.Method;
  * "unavailable" or "rejected", never as a crash. Pure
  * mapping/decoding lives in {@link Haptics} and the native
  * ladder; this class is the thin Android glue.
+ *
+ * When an audio delay source is set, sustained/waveform
+ * requests are queued through {@link HapticAligner} and
+ * fired after the estimated presentation delay, in order,
+ * so motor edges land with the audio they were tied to.
+ * Tap requests (primitive/predefined/vendor) carry no
+ * audio tie in the native encoding and stay immediate;
+ * without a source or estimate everything plays at once.
  */
 public class HapticPlayer {
     private final Context context;
     private final RuntimeBridge bridge;
     private final Vibrator vibrator;
     private final int[] pullBuffer = new int[32];
+
+    private final HapticAligner<Haptics.Request> aligner = new HapticAligner<>();
+    /** Audio presentation delay estimate, or null. */
+    private LongSupplier audioDelayMillis;
 
     /** Held vendor tap player instance, or null. */
     private Object vendorPlayer;
@@ -231,16 +244,48 @@ public class HapticPlayer {
         vendorKind = 0;
     }
 
-    /** Pulls and plays one pending request, if any. */
+    /** Sets the audio presentation delay estimate source. */
+    public void setAudioDelaySource(LongSupplier audioDelayMillis) {
+        this.audioDelayMillis = audioDelayMillis;
+    }
+
+    /**
+     * Session close: queued edges are cancelled so nothing
+     * fires after the panel/session is gone, and the motor
+     * is released.
+     */
+    public void stop() {
+        aligner.cancelAll();
+        releaseVendor();
+        if (vibrator != null) {
+            vibrator.cancel();
+        }
+    }
+
+    /**
+     * Pulls one pending request into the alignment queue,
+     * then plays every edge whose presentation time is due.
+     */
     public void poll() {
         if (vibrator == null || !vibrator.hasVibrator()) {
             return;
         }
         int count = bridge.nativePullHaptic(pullBuffer);
-        if (count <= 0) {
-            return;
+        if (count > 0) {
+            Haptics.Request request = Haptics.decode(pullBuffer, count);
+            if (request.kind != Haptics.Request.NONE) {
+                boolean sustained = request.kind == Haptics.Request.WAVEFORM
+                        || request.kind == Haptics.Request.SUSTAINED_RELEASE;
+                long delay = sustained && audioDelayMillis != null
+                        ? audioDelayMillis.getAsLong() : -1;
+                aligner.enqueue(request, System.currentTimeMillis(),
+                        delay, sustained);
+            }
         }
-        play(Haptics.decode(pullBuffer, count));
+        for (Haptics.Request due
+                : aligner.pollDue(System.currentTimeMillis())) {
+            play(due);
+        }
     }
 
     private void play(Haptics.Request request) {
