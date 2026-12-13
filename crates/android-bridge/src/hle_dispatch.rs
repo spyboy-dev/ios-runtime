@@ -40,7 +40,7 @@ use native_executor::{build_entry_state, enter_guest};
 use objc_runtime::bridge::{BridgeError, MsgSendArgs, MsgSendResult};
 use objc_runtime::direct::{
     kind, stub_for_symbol, BridgeCore, CFnHandler, CachedResolution, DirectBridge,
-    DirectDispatcher, DirectGate, GuestReturn, MsgCall,
+    DirectDispatcher, DirectGate, GuestReturn, ImageProvenance, MsgCall,
 };
 use uikit::{DispatchArg, DispatchValue, UIKitError, UIKitRuntime};
 
@@ -1000,44 +1000,45 @@ const BASICS: &[&str] = &[
 
 /// Extra selectors the dispatcher implements for Foundation
 /// classes beyond the foundation registry's method list.
+const FOUNDATION_EXTRA: &[(&str, &str)] = &[
+    ("NSString", "UTF8String"),
+    ("NSString", "doubleValue"),
+    ("NSString", "floatValue"),
+    ("NSString", "intValue"),
+    ("NSString", "integerValue"),
+    ("NSString", "boolValue"),
+    ("NSString", "initWithString:"),
+    ("NSString", "initWithFormat:"),
+    ("NSString", "stringWithString:"),
+    ("NSMutableString", "UTF8String"),
+    ("NSMutableString", "initWithString:"),
+    ("NSMutableString", "initWithFormat:"),
+    ("NSNumber", "numberWithInt:"),
+    ("NSNumber", "numberWithLong:"),
+    ("NSNumber", "numberWithInteger:"),
+    ("NSNumber", "numberWithBool:"),
+    ("NSNumber", "numberWithFloat:"),
+    ("NSNumber", "initWithDouble:"),
+    ("NSNumber", "initWithInt:"),
+    ("NSNumber", "initWithBool:"),
+    ("NSNumber", "initWithFloat:"),
+    ("NSNumber", "integerValue"),
+    ("NSNumber", "floatValue"),
+    ("NSArray", "array"),
+    ("NSArray", "arrayWithObject:"),
+    ("NSArray", "arrayWithObjects:"),
+    ("NSArray", "initWithObjects:"),
+    ("NSMutableArray", "array"),
+    ("NSDictionary", "dictionary"),
+    ("NSDate", "date"),
+    ("NSDate", "dateWithTimeIntervalSince1970:"),
+    ("NSDate", "timeIntervalSince1970"),
+    ("NSDate", "timeIntervalSinceNow"),
+    ("NSURL", "URLWithString:"),
+];
+
 fn foundation_extra(class: &str, selector: &str) -> bool {
-    matches!(
-        (class, selector),
-        ("NSString", "UTF8String")
-            | ("NSString", "doubleValue")
-            | ("NSString", "floatValue")
-            | ("NSString", "intValue")
-            | ("NSString", "integerValue")
-            | ("NSString", "boolValue")
-            | ("NSString", "initWithString:")
-            | ("NSString", "initWithFormat:")
-            | ("NSString", "stringWithString:")
-            | ("NSMutableString", "UTF8String")
-            | ("NSMutableString", "initWithString:")
-            | ("NSMutableString", "initWithFormat:")
-            | ("NSNumber", "numberWithInt:")
-            | ("NSNumber", "numberWithLong:")
-            | ("NSNumber", "numberWithInteger:")
-            | ("NSNumber", "numberWithBool:")
-            | ("NSNumber", "numberWithFloat:")
-            | ("NSNumber", "initWithDouble:")
-            | ("NSNumber", "initWithInt:")
-            | ("NSNumber", "initWithBool:")
-            | ("NSNumber", "initWithFloat:")
-            | ("NSNumber", "integerValue")
-            | ("NSNumber", "floatValue")
-            | ("NSArray", "array")
-            | ("NSArray", "arrayWithObject:")
-            | ("NSArray", "arrayWithObjects:")
-            | ("NSArray", "initWithObjects:")
-            | ("NSMutableArray", "array")
-            | ("NSDictionary", "dictionary")
-            | ("NSDate", "date")
-            | ("NSDate", "dateWithTimeIntervalSince1970:")
-            | ("NSDate", "timeIntervalSince1970")
-            | ("NSDate", "timeIntervalSinceNow")
-            | ("NSURL", "URLWithString:")
-    )
+    FOUNDATION_EXTRA.contains(&(class, selector))
 }
 
 pub struct HleDispatcher {
@@ -15315,6 +15316,52 @@ fn pre_register_classes(core: &mut BridgeCore, state: &HleState) {
     for name in names {
         core.register_hle_class_chain(&name, &|class| state.superclass_of(class));
     }
+    seed_host_methods(core, state);
+}
+
+/// Seed the core's host-implemented selector set, so a
+/// framework-provenance category cannot shadow a selector
+/// the host already serves (it fills gaps only; the app's
+/// own categories still win). Sources: the UIKit/Foundation
+/// registry method lists, the NSObject basics, and the
+/// hand-routed extras `responds_to` also consults.
+/// Hand-written dispatch arms outside those lists are not
+/// in the set, so a framework category for such a selector
+/// still merges; that is the remaining wiring gap.
+fn seed_host_methods(core: &mut BridgeCore, state: &HleState) {
+    for registry in [&state.uikit.objc, &state.foundation.objc] {
+        for class in &registry.classes {
+            for method in &class.methods {
+                core.register_host_method(&class.name, &method.name);
+            }
+        }
+    }
+    for selector in BASICS {
+        core.register_host_method("NSObject", selector);
+    }
+    for (class, selector) in FOUNDATION_EXTRA {
+        core.register_host_method(class, selector);
+    }
+    for selector in [
+        "sharedApplication",
+        "delegate",
+        "setDelegate:",
+        "keyWindow",
+        "windows",
+        "applicationState",
+        "openURL:",
+    ] {
+        core.register_host_method("UIApplication", selector);
+    }
+    for selector in [
+        "nextResponder",
+        "canBecomeFirstResponder",
+        "becomeFirstResponder",
+        "resignFirstResponder",
+        "isFirstResponder",
+    ] {
+        core.register_host_method("UIResponder", selector);
+    }
 }
 
 /// One shipped image (embedded framework or dylib) loaded
@@ -19031,9 +19078,18 @@ pub fn launch_real_ipa_session_with_system(
         if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
             eprintln!("trace: register classes {}", shipped.install_name);
         }
+        // Guest system images are framework provenance:
+        // their categories fill gaps only. Images shipped
+        // inside the bundle are the app's own code and keep
+        // real-runtime override behavior.
+        let provenance = if system_names.contains(&shipped.install_name) {
+            ImageProvenance::Framework
+        } else {
+            ImageProvenance::App
+        };
         bridge
             .core
-            .register_guest_classes(&shipped.image, shipped.slide)?;
+            .register_guest_classes(&shipped.image, shipped.slide, provenance)?;
         bridge
             .core
             .register_guest_protocols(&shipped.image, shipped.slide)?;
@@ -19045,9 +19101,11 @@ pub fn launch_real_ipa_session_with_system(
                 }
             }
         }
-        categories_merged += bridge
-            .core
-            .register_guest_categories(&shipped.image, shipped.slide)?;
+        categories_merged += bridge.core.register_guest_categories(
+            &shipped.image,
+            shipped.slide,
+            provenance,
+        )?;
     }
     if !stub_file_names.is_empty() {
         let mut state_ref = state.borrow_mut();
@@ -19057,9 +19115,14 @@ pub fn launch_real_ipa_session_with_system(
             }
         }
     }
-    bridge.core.register_guest_classes(image, slide)?;
+    bridge
+        .core
+        .register_guest_classes(image, slide, ImageProvenance::App)?;
     bridge.core.register_guest_protocols(image, slide)?;
-    categories_merged += bridge.core.register_guest_categories(image, slide)?;
+    categories_merged +=
+        bridge
+            .core
+            .register_guest_categories(image, slide, ImageProvenance::App)?;
     timer.mark("register_classes");
     mark_phase!("class_register");
     if std::env::var_os("IOS_RUNTIME_TIMING").is_some() {
@@ -19724,11 +19787,11 @@ fn deliver_action_to(
     match dispatch_call(cell, core, &call) {
         Ok(_) => true,
         Err(BridgeError::UnknownSelector { class, selector }) => {
-            core.unknown_dispatches.push((class, selector));
+            core.record_unknown_dispatch(&class, &selector);
             false
         }
         Err(BridgeError::UnknownClass(name)) => {
-            core.unknown_dispatches.push((name, action.to_string()));
+            core.record_unknown_dispatch(&name, action);
             false
         }
         Err(_) => false,

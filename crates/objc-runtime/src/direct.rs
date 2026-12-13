@@ -528,6 +528,22 @@ fn merge_methods(list: &mut Vec<GuestMethod>, additions: Vec<GuestMethod>) {
     }
 }
 
+/// Where a guest image came from, for method-shadowing
+/// rules. The app's own code (main executable and the
+/// frameworks/dylibs embedded in the bundle) may override
+/// host behavior with categories, as in the real runtime.
+/// A system/framework image (the guest system image loaded
+/// beside the app) only fills gaps: its category methods
+/// must not shadow a selector the host already implements,
+/// or a lazy framework category silently replaces a working
+/// host implementation (the presentRenderbuffer: failure
+/// shape: presents return nil behind a frozen splash).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageProvenance {
+    App,
+    Framework,
+}
+
 /// What a message receiver resolved to.
 #[derive(Debug, Clone)]
 pub enum ResolvedReceiver {
@@ -590,8 +606,24 @@ pub struct BridgeCore {
     /// (instance methods, class methods). Categories on guest
     /// classes merge into the guest class itself; categories on
     /// HLE classes land here and win over HLE dispatch, as in
-    /// the real runtime.
+    /// the real runtime. Framework-provenance categories are
+    /// filtered first (see `ImageProvenance`): they fill gaps
+    /// only and never shadow a host-implemented selector.
     category_methods: HashMap<String, (Vec<GuestMethod>, Vec<GuestMethod>)>,
+    /// Selectors the host implements, by (class, selector).
+    /// Seeded by the dispatcher owner (its registries do not
+    /// distinguish class from instance methods, so neither
+    /// does this set: a framework category method of either
+    /// kind is dropped when the pair is present). Consulted
+    /// only for framework-provenance category merges.
+    host_methods: HashSet<(String, String)>,
+    /// Framework category methods dropped by the shadowing
+    /// guard: (target class, selector, is class method).
+    pub framework_shadow_drops: Vec<(String, String, bool)>,
+    /// Unknown-selector dispatches counted per
+    /// (class, selector); the stderr line fires once per
+    /// pair, the count keeps the total.
+    pub unknown_selector_counts: HashMap<(String, String), u64>,
     objects_by_addr: HashMap<u64, (String, u64)>,
     objects_by_key: HashMap<(String, u64), u64>,
     guest_object_addrs: HashSet<u64>,
@@ -854,6 +886,9 @@ impl BridgeCore {
             metaclass_addrs: HashSet::new(),
             guest_classes: HashMap::new(),
             category_methods: HashMap::new(),
+            host_methods: HashSet::new(),
+            framework_shadow_drops: Vec::new(),
+            unknown_selector_counts: HashMap::new(),
             objects_by_addr: HashMap::new(),
             objects_by_key: HashMap::new(),
             guest_object_addrs: HashSet::new(),
@@ -1490,6 +1525,110 @@ impl BridgeCore {
         self.guest_classes.get(name)
     }
 
+    /// Record a selector the host implements for `class`, so
+    /// framework-provenance category methods cannot shadow
+    /// it. The dispatcher owner seeds this from its method
+    /// registries before guest images register.
+    pub fn register_host_method(&mut self, class: &str, selector: &str) {
+        self.host_methods
+            .insert((class.to_string(), selector.to_string()));
+    }
+
+    /// Whether the host implements `selector` for `class` or
+    /// any registered ancestor. The ancestor walk matters: a
+    /// framework category on a subclass would otherwise win
+    /// dispatch over the host implementation inherited from
+    /// its superclass.
+    pub fn host_implements(&self, class: &str, selector: &str) -> bool {
+        let mut current = Some(class.to_string());
+        for _ in 0..64 {
+            let Some(name) = current else { return false };
+            if self
+                .host_methods
+                .contains(&(name.clone(), selector.to_string()))
+            {
+                return true;
+            }
+            current = self.superclass_name(&name).map(|s| s.to_string());
+        }
+        false
+    }
+
+    /// Record a dispatch that found no implementation. The
+    /// census entry is kept for every dispatch (existing
+    /// consumers count them); the stderr line and the
+    /// first-seen return fire once per (class, selector), so
+    /// a hot missing selector logs once instead of flooding.
+    /// Returns true on the first sighting of the pair.
+    pub fn record_unknown_dispatch(&mut self, class: &str, selector: &str) -> bool {
+        let count = self
+            .unknown_selector_counts
+            .entry((class.to_string(), selector.to_string()))
+            .or_insert(0);
+        *count += 1;
+        let first = *count == 1;
+        if first {
+            eprintln!("unknown selector: -[{class} {selector}]");
+        }
+        self.unknown_dispatches
+            .push((class.to_string(), selector.to_string()));
+        first
+    }
+
+    /// Filter one category method list by provenance.
+    /// App methods pass through unchanged. Framework methods
+    /// that would shadow a host-implemented selector on the
+    /// target (or an ancestor) are dropped and recorded in
+    /// `framework_shadow_drops`; the rest fill gaps.
+    fn filter_category_methods(
+        &mut self,
+        target: &str,
+        methods: Vec<GuestMethod>,
+        is_class_method: bool,
+        provenance: ImageProvenance,
+    ) -> Vec<GuestMethod> {
+        if provenance == ImageProvenance::App {
+            return methods;
+        }
+        let mut kept = Vec::with_capacity(methods.len());
+        for method in methods {
+            if self.host_implements(target, &method.name) {
+                self.framework_shadow_drops
+                    .push((target.to_string(), method.name, is_class_method));
+            } else {
+                kept.push(method);
+            }
+        }
+        kept
+    }
+
+    /// Merge one category's methods into its target under
+    /// the provenance rules. The image-parsing entry point
+    /// is `register_guest_categories`; this is the merge
+    /// itself, split out so the guard is testable without a
+    /// Mach-O fixture.
+    pub fn merge_guest_category(
+        &mut self,
+        target: &str,
+        instance_methods: Vec<GuestMethod>,
+        class_methods: Vec<GuestMethod>,
+        provenance: ImageProvenance,
+    ) {
+        let instance_methods =
+            self.filter_category_methods(target, instance_methods, false, provenance);
+        let class_methods =
+            self.filter_category_methods(target, class_methods, true, provenance);
+        if let Some(guest) = self.guest_classes.get_mut(target) {
+            merge_methods(&mut guest.instance_methods, instance_methods);
+            merge_methods(&mut guest.class_methods, class_methods);
+        } else {
+            let entry = self.category_methods.entry(target.to_string()).or_default();
+            merge_methods(&mut entry.0, instance_methods);
+            merge_methods(&mut entry.1, class_methods);
+        }
+        self.bump_method_epoch();
+    }
+
     pub fn class_names(&self) -> Vec<String> {
         self.classes.keys().cloned().collect()
     }
@@ -1540,7 +1679,15 @@ impl BridgeCore {
         &mut self,
         image: &MachOImage,
         slide: u64,
+        provenance: ImageProvenance,
     ) -> Result<usize, BridgeError> {
+        // Provenance does not gate class realization: a
+        // framework image's classes deliberately replace the
+        // HLE entries of the same name (the guest-framework
+        // route), and bridge receivers still route host-first
+        // at dispatch. The shadowing guard applies to
+        // category methods, in `register_guest_categories`.
+        let _ = provenance;
         let mut class_addrs: Vec<u64> = Vec::new();
         for segment in &image.segments {
             for section in &segment.sections {
@@ -1895,11 +2042,15 @@ impl BridgeCore {
     /// categories on HLE classes land in the category table and
     /// win over HLE dispatch. A category method replaces an
     /// existing method with the same selector, as in the real
-    /// runtime. Returns the number of categories merged.
+    /// runtime. Framework-provenance images are the exception:
+    /// their category methods fill gaps only and never shadow
+    /// a host-implemented selector (see `ImageProvenance`).
+    /// Returns the number of categories merged.
     pub fn register_guest_categories(
         &mut self,
         image: &MachOImage,
         slide: u64,
+        provenance: ImageProvenance,
     ) -> Result<usize, BridgeError> {
         let mut category_addrs: Vec<u64> = Vec::new();
         for segment in &image.segments {
@@ -1924,14 +2075,7 @@ impl BridgeCore {
             };
             let instance_methods = self.parse_method_list_at(self.read_ptr(category + 16)?)?;
             let class_methods = self.parse_method_list_at(self.read_ptr(category + 24)?)?;
-            if let Some(guest) = self.guest_classes.get_mut(&target) {
-                merge_methods(&mut guest.instance_methods, instance_methods);
-                merge_methods(&mut guest.class_methods, class_methods);
-            } else {
-                let entry = self.category_methods.entry(target).or_default();
-                merge_methods(&mut entry.0, instance_methods);
-                merge_methods(&mut entry.1, class_methods);
-            }
+            self.merge_guest_category(&target, instance_methods, class_methods, provenance);
             merged += 1;
         }
         if merged > 0 {
@@ -3784,12 +3928,12 @@ impl DirectBridge {
             }
             Err(BridgeError::UnknownSelector { class, selector }) => {
                 self.core.log_dispatch(&class, &selector, false);
-                self.core.unknown_dispatches.push((class, selector));
+                self.core.record_unknown_dispatch(&class, &selector);
                 self.zero_result(gate, stret);
             }
             Err(BridgeError::UnknownClass(name)) => {
                 self.core.log_dispatch(&class, &selector, false);
-                self.core.unknown_dispatches.push((name, selector));
+                self.core.record_unknown_dispatch(&name, &selector);
                 self.zero_result(gate, stret);
             }
             Err(BridgeError::Dispatch(message)) => {
@@ -4922,6 +5066,114 @@ mod tests {
         );
         assert!(core.guest_imp_in_class("Thing", "description", false).is_none());
         assert!(core.guest_imp("Thing", "missing", false).is_none());
+    }
+
+    fn shadow_probe_core() -> BridgeCore {
+        let mut core = BridgeCore::new().unwrap();
+        core.register_hle_class("EAGLContext", Some("NSObject"));
+        core.register_hle_class("SubContext", Some("EAGLContext"));
+        core.register_host_method("EAGLContext", "presentRenderbuffer:");
+        core
+    }
+
+    fn probe_method(name: &str, imp: u64) -> GuestMethod {
+        GuestMethod {
+            name: name.to_string(),
+            types: "B@:@".to_string(),
+            imp,
+        }
+    }
+
+    #[test]
+    fn framework_category_cannot_shadow_host_method() {
+        let mut core = shadow_probe_core();
+        // Direct target, and a subclass inheriting the host
+        // implementation: both framework merges are dropped,
+        // so dispatch keeps routing to the host.
+        core.merge_guest_category(
+            "EAGLContext",
+            vec![probe_method("presentRenderbuffer:", 0x1000)],
+            Vec::new(),
+            ImageProvenance::Framework,
+        );
+        core.merge_guest_category(
+            "SubContext",
+            vec![probe_method("presentRenderbuffer:", 0x2000)],
+            Vec::new(),
+            ImageProvenance::Framework,
+        );
+        assert!(core
+            .guest_imp("EAGLContext", "presentRenderbuffer:", false)
+            .is_none());
+        assert!(core
+            .guest_imp("SubContext", "presentRenderbuffer:", false)
+            .is_none());
+        assert_eq!(
+            core.framework_shadow_drops,
+            vec![
+                ("EAGLContext".to_string(), "presentRenderbuffer:".to_string(), false),
+                ("SubContext".to_string(), "presentRenderbuffer:".to_string(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn app_category_still_wins_over_host_method() {
+        let mut core = shadow_probe_core();
+        core.merge_guest_category(
+            "EAGLContext",
+            vec![probe_method("presentRenderbuffer:", 0x1000)],
+            Vec::new(),
+            ImageProvenance::App,
+        );
+        assert_eq!(
+            core.guest_imp("EAGLContext", "presentRenderbuffer:", false)
+                .unwrap()
+                .imp,
+            0x1000
+        );
+        assert!(core.framework_shadow_drops.is_empty());
+    }
+
+    #[test]
+    fn framework_category_fills_unimplemented_selector() {
+        let mut core = shadow_probe_core();
+        core.merge_guest_category(
+            "EAGLContext",
+            vec![probe_method("frameworkOnlyHelper", 0x3000)],
+            vec![probe_method("frameworkClassHelper", 0x4000)],
+            ImageProvenance::Framework,
+        );
+        assert_eq!(
+            core.guest_imp("EAGLContext", "frameworkOnlyHelper", false)
+                .unwrap()
+                .imp,
+            0x3000
+        );
+        assert_eq!(
+            core.guest_imp("EAGLContext", "frameworkClassHelper", true)
+                .unwrap()
+                .imp,
+            0x4000
+        );
+        assert!(core.framework_shadow_drops.is_empty());
+    }
+
+    #[test]
+    fn missing_selector_counted_and_logged_once() {
+        let mut core = shadow_probe_core();
+        assert!(core.record_unknown_dispatch("EAGLContext", "noSuchSelector"));
+        assert!(!core.record_unknown_dispatch("EAGLContext", "noSuchSelector"));
+        assert!(!core.record_unknown_dispatch("EAGLContext", "noSuchSelector"));
+        // A different pair is a new first sighting.
+        assert!(core.record_unknown_dispatch("SubContext", "noSuchSelector"));
+        assert_eq!(
+            core.unknown_selector_counts
+                .get(&("EAGLContext".to_string(), "noSuchSelector".to_string())),
+            Some(&3)
+        );
+        // The census keeps every dispatch, as before.
+        assert_eq!(core.unknown_dispatches.len(), 4);
     }
 
     #[test]
