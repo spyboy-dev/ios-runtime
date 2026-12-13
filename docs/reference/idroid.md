@@ -1778,3 +1778,24 @@ input-attachment path yet. Adoption:
 verify/own-inputs-two-subpass (policy and probe matrix land
 before the path, so the gate is not rediscovered from a
 device bug report).
+
+## Round 67 update (2026-12-13): unconnected socket kevent filters stay quiet (5775efd, 1400566)
+
+GPL-3.0, oracle only. XNU semantics: a new stream socket that
+has neither connected nor listened reports nothing on its
+EVFILT_READ/EVFILT_WRITE kevent filters (filt_soread_common /
+filt_sowrite_common); Network.framework arms its filters
+before connecting, and an immediate EV_EOF there reads as
+"offline". Arming is deferred until connect or listen, and
+the unconnected state belongs to the socket, not the fd: a
+dup shares it, and a connect/listen through any dup wakes
+filters registered on all of them. Separately (1400566):
+persistent EV_CLEAR readiness must not replay — arming the
+read side of a socket must not re-deliver a writable event
+that EV_CLEAR already delivered, and closing a kqueue must
+not disturb a replacement registration.
+
+Our state at audit (7af3199): darwin-kernel events.rs has
+EV_CLEAR/EV_EOF constants but no unconnected-socket quiet
+rule and no EV_CLEAR no-replay guard. Adoption:
+verify/kevent-socket-quiet.
