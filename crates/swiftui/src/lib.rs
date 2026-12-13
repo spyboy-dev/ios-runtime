@@ -663,11 +663,14 @@ pub enum ViewNode {
     Popover {
         content: Box<ViewNode>,
     },
-    /// A `Menu`: a button labelled `label` that offers `items`.
-    /// Rendering records the items; `choose_menu_item` picks one.
+    /// A `Menu`: a button labelled `label` that offers `items`
+    /// in `order`. Rendering records the items;
+    /// `choose_menu_item` picks one by label and
+    /// `choose_presented_menu_item` picks one by presented index.
     Menu {
         label: String,
-        items: Vec<String>,
+        items: Vec<MenuEntry>,
+        order: MenuOrder,
     },
     /// `.swipeActions`: actions offered on a swipe, on the
     /// leading or trailing edge. Rendering records them;
@@ -1149,6 +1152,107 @@ pub enum SwipeEdge {
     Trailing,
 }
 
+/// The order a menu presents its items in: SwiftUI's
+/// `MenuOrder`, set with `.menuOrder(_:)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuOrder {
+    /// Resolves per presentation context: `Fixed` for menus
+    /// in scrollable content and for menu-style pickers,
+    /// `Priority` otherwise.
+    #[default]
+    Automatic,
+    /// Items present top to bottom in source order.
+    Fixed,
+    /// The first source items sit closest to the user's
+    /// interaction point.
+    Priority,
+}
+
+/// Where a menu is presented, which is what `Automatic`
+/// resolves against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuPresentationContext {
+    /// The menu sits inside scrollable content.
+    ScrollableContent,
+    /// The menu is a menu-style `Picker`.
+    MenuStylePicker,
+    /// Any other presentation.
+    Plain,
+}
+
+impl MenuOrder {
+    /// The concrete order for `context`. Never `Automatic`:
+    /// it resolves to `Fixed` in scrollable content and in
+    /// menu-style pickers, and to `Priority` otherwise.
+    /// `Fixed` and `Priority` resolve to themselves in every
+    /// context.
+    pub fn resolved(self, context: MenuPresentationContext) -> MenuOrder {
+        match self {
+            MenuOrder::Automatic => match context {
+                MenuPresentationContext::ScrollableContent
+                | MenuPresentationContext::MenuStylePicker => MenuOrder::Fixed,
+                MenuPresentationContext::Plain => MenuOrder::Priority,
+            },
+            concrete => concrete,
+        }
+    }
+
+    /// Source indices in presented (top-to-bottom) order for
+    /// `count` top-level items.
+    ///
+    /// `Fixed` presents source order. `Priority` reverses it:
+    /// the menu grows away from the interaction point below
+    /// it, so the first source item ends up last in the
+    /// top-to-bottom list, closest to the point of
+    /// interaction. That reversal is this runtime's chosen
+    /// representation of priority presentation.
+    pub fn presented_indices(
+        self,
+        context: MenuPresentationContext,
+        count: usize,
+    ) -> Vec<usize> {
+        match self.resolved(context) {
+            MenuOrder::Priority => (0..count).rev().collect(),
+            _ => (0..count).collect(),
+        }
+    }
+}
+
+/// One top-level entry in a `Menu`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuEntry {
+    /// A selectable item.
+    Item(String),
+    /// A nested menu. `.menuOrder(_:)` has no effect inside
+    /// a submenu: its items always keep source order.
+    Submenu { label: String, items: Vec<String> },
+    /// A titled subsection. `.menuOrder(_:)` has no effect
+    /// inside a subsection: its items always keep source
+    /// order.
+    Section { title: String, items: Vec<String> },
+}
+
+impl MenuEntry {
+    /// The label this entry presents at the top level.
+    pub fn label(&self) -> &str {
+        match self {
+            MenuEntry::Item(label) => label,
+            MenuEntry::Submenu { label, .. } => label,
+            MenuEntry::Section { title, .. } => title,
+        }
+    }
+
+    /// Items nested in a submenu or subsection, in source
+    /// order; empty for a plain item.
+    pub fn children(&self) -> &[String] {
+        match self {
+            MenuEntry::Item(_) => &[],
+            MenuEntry::Submenu { items, .. } => items,
+            MenuEntry::Section { items, .. } => items,
+        }
+    }
+}
+
 /// A gesture `.gesture` attaches to a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GestureKind {
@@ -1306,9 +1410,35 @@ impl ViewNode {
     }
 
     pub fn menu(label: &str, items: Vec<String>) -> Self {
+        Self::menu_with_order(label, items, MenuOrder::Automatic)
+    }
+
+    pub fn menu_with_order(label: &str, items: Vec<String>, order: MenuOrder) -> Self {
+        Self::Menu {
+            label: label.to_string(),
+            items: items.into_iter().map(MenuEntry::Item).collect(),
+            order,
+        }
+    }
+
+    pub fn menu_entries(label: &str, items: Vec<MenuEntry>, order: MenuOrder) -> Self {
         Self::Menu {
             label: label.to_string(),
             items,
+            order,
+        }
+    }
+
+    /// `.menuOrder(_:)`: set the presentation order of a
+    /// `Menu` node. Other nodes are returned unchanged.
+    pub fn menu_order(self, order: MenuOrder) -> Self {
+        match self {
+            Self::Menu { label, items, .. } => Self::Menu {
+                label,
+                items,
+                order,
+            },
+            other => other,
         }
     }
 
@@ -2546,6 +2676,15 @@ impl EnvironmentValues {
 }
 
 /// The renderer: turns a `ViewNode` tree into UIKit views.
+/// A rendered `Menu`: its entries and order, plus the
+/// selectable top-level item labels in source order (what
+/// `menu_items` and `choose_menu_item` work over).
+struct RenderedMenu {
+    order: MenuOrder,
+    entries: Vec<MenuEntry>,
+    labels: Vec<String>,
+}
+
 pub struct SwiftUIRuntime {
     pub ui: UIKitRuntime,
     actions: HashMap<ViewId, Rc<dyn Fn()>>,
@@ -2590,7 +2729,7 @@ pub struct SwiftUIRuntime {
     task_runs: u32,
     presented_full_screen_cover: Option<(ControllerId, ViewId)>,
     presented_popover: Option<(ControllerId, ViewId)>,
-    menus: HashMap<ViewId, Vec<String>>,
+    menus: HashMap<ViewId, RenderedMenu>,
     menu_choices: Vec<(ViewId, String)>,
     swipe_actions: HashMap<ViewId, (SwipeEdge, Vec<String>)>,
     swipe_invocations: Vec<(ViewId, String)>,
@@ -3984,21 +4123,101 @@ impl SwiftUIRuntime {
         self.presented_popover.take().is_some()
     }
 
-    /// The items a rendered `Menu` offers, if it was rendered.
+    /// The selectable top-level items a rendered `Menu`
+    /// offers, in source order, if it was rendered. Submenu
+    /// and subsection titles are not selectable items and
+    /// are not listed.
     pub fn menu_items(&self, id: ViewId) -> Option<&[String]> {
-        self.menus.get(&id).map(|m| m.as_slice())
+        self.menus.get(&id).map(|m| m.labels.as_slice())
     }
 
-    /// Pick an item on a rendered menu. Records the choice and
-    /// returns true; false when the menu or the item does not exist.
+    /// The order a rendered `Menu` was given, if it was
+    /// rendered.
+    pub fn menu_order(&self, id: ViewId) -> Option<MenuOrder> {
+        self.menus.get(&id).map(|m| m.order)
+    }
+
+    /// Top-level entry labels of a rendered `Menu` in
+    /// presented (top-to-bottom) order for `context`:
+    /// source order when the resolved order is `Fixed`,
+    /// reversed when it is `Priority`, so the first source
+    /// item sits closest to the interaction point.
+    pub fn menu_presented_items(
+        &self,
+        id: ViewId,
+        context: MenuPresentationContext,
+    ) -> Option<Vec<String>> {
+        let menu = self.menus.get(&id)?;
+        Some(
+            menu.order
+                .presented_indices(context, menu.entries.len())
+                .into_iter()
+                .map(|i| menu.entries[i].label().to_string())
+                .collect(),
+        )
+    }
+
+    /// Items nested in the submenu or subsection at
+    /// `presented_index`, in source order: `.menuOrder(_:)`
+    /// never reorders inside a submenu or subsection. None
+    /// when the menu or index does not exist; empty when
+    /// the entry is a plain item.
+    pub fn menu_presented_children(
+        &self,
+        id: ViewId,
+        presented_index: usize,
+        context: MenuPresentationContext,
+    ) -> Option<Vec<String>> {
+        let menu = self.menus.get(&id)?;
+        let source = *menu
+            .order
+            .presented_indices(context, menu.entries.len())
+            .get(presented_index)?;
+        Some(menu.entries[source].children().to_vec())
+    }
+
+    /// Pick an item on a rendered menu by label. Records the
+    /// choice and returns true; false when the menu or the
+    /// item does not exist.
     pub fn choose_menu_item(&mut self, id: ViewId, label: &str) -> bool {
-        let Some(items) = self.menus.get(&id) else {
+        let Some(menu) = self.menus.get(&id) else {
             return false;
         };
-        if !items.iter().any(|i| i == label) {
+        if !menu.labels.iter().any(|i| i == label) {
             return false;
         }
         self.menu_choices.push((id, label.to_string()));
+        true
+    }
+
+    /// Pick the entry at `presented_index` in presented
+    /// order for `context`, mapping back to its source
+    /// entry. Records the choice and returns true; false
+    /// when the menu or index does not exist, or the entry
+    /// is a submenu or subsection (those open or group,
+    /// they are not choices).
+    pub fn choose_presented_menu_item(
+        &mut self,
+        id: ViewId,
+        presented_index: usize,
+        context: MenuPresentationContext,
+    ) -> bool {
+        let Some(menu) = self.menus.get(&id) else {
+            return false;
+        };
+        let Some(source) = menu
+            .order
+            .presented_indices(context, menu.entries.len())
+            .get(presented_index)
+            .copied()
+        else {
+            return false;
+        };
+        let MenuEntry::Item(label) = &menu.entries[source] else {
+            return false;
+        };
+        let label = label.clone();
+        self.menu_choices.push((id, label));
         true
     }
 
@@ -4424,9 +4643,27 @@ impl SwiftUIRuntime {
                 self.presented_popover = Some((controller, view));
                 Ok(view)
             }
-            ViewNode::Menu { label, items } => {
+            ViewNode::Menu {
+                label,
+                items,
+                order,
+            } => {
                 let id = self.ui.create_button(frame, label)?;
-                self.menus.insert(id, items.clone());
+                let labels = items
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        MenuEntry::Item(label) => Some(label.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                self.menus.insert(
+                    id,
+                    RenderedMenu {
+                        order: *order,
+                        entries: items.clone(),
+                        labels,
+                    },
+                );
                 Ok(id)
             }
             ViewNode::SwipeActions {
@@ -5515,9 +5752,14 @@ impl ViewNode {
             ViewNode::Popover { content } => ViewNode::Popover {
                 content: Box::new(content.clone_for_link()),
             },
-            ViewNode::Menu { label, items } => ViewNode::Menu {
+            ViewNode::Menu {
+                label,
+                items,
+                order,
+            } => ViewNode::Menu {
                 label: label.clone(),
                 items: items.clone(),
+                order: *order,
             },
             ViewNode::SwipeActions {
                 actions,
@@ -7206,6 +7448,169 @@ mod tests {
         assert!(rt.choose_menu_item(id, "Delete"));
         assert!(!rt.choose_menu_item(id, "Rename"));
         assert_eq!(rt.menu_choices(), &[(id, "Delete".to_string())]);
+    }
+
+    #[test]
+    fn menu_order_resolves_automatic_per_context() {
+        use MenuOrder::*;
+        use MenuPresentationContext::*;
+        // Automatic: fixed in scrollable content and in
+        // menu-style pickers, priority otherwise.
+        assert_eq!(Automatic.resolved(ScrollableContent), Fixed);
+        assert_eq!(Automatic.resolved(MenuStylePicker), Fixed);
+        assert_eq!(Automatic.resolved(Plain), Priority);
+        // Explicit orders resolve to themselves everywhere.
+        for context in [ScrollableContent, MenuStylePicker, Plain] {
+            assert_eq!(Fixed.resolved(context), Fixed);
+            assert_eq!(Priority.resolved(context), Priority);
+        }
+    }
+
+    #[test]
+    fn menu_presented_order_covers_order_and_context_matrix() {
+        use MenuOrder::*;
+        use MenuPresentationContext::*;
+        let items = || vec!["Edit".to_string(), "Delete".to_string(), "Share".to_string()];
+        let source = items();
+        let reversed: Vec<String> = items().into_iter().rev().collect();
+        // (order, context, expected presented labels)
+        let cases = [
+            (Automatic, ScrollableContent, &source),
+            (Automatic, MenuStylePicker, &source),
+            (Automatic, Plain, &reversed),
+            (Fixed, ScrollableContent, &source),
+            (Fixed, MenuStylePicker, &source),
+            (Fixed, Plain, &source),
+            (Priority, ScrollableContent, &reversed),
+            (Priority, MenuStylePicker, &reversed),
+            (Priority, Plain, &reversed),
+        ];
+        for (order, context, expected) in cases {
+            let mut rt = SwiftUIRuntime::new();
+            let node = ViewNode::menu_with_order("More", items(), order);
+            let id = rt.render(&node).unwrap();
+            assert_eq!(rt.menu_order(id), Some(order));
+            assert_eq!(
+                rt.menu_presented_items(id, context).unwrap(),
+                *expected,
+                "{order:?} in {context:?}"
+            );
+            // Source-order items are unaffected by presentation.
+            assert_eq!(rt.menu_items(id).unwrap(), source.as_slice());
+        }
+        // Default menu() is automatic.
+        let mut rt = SwiftUIRuntime::new();
+        let id = rt.render(&ViewNode::menu("More", items())).unwrap();
+        assert_eq!(rt.menu_order(id), Some(Automatic));
+        assert_eq!(rt.menu_presented_items(id, Plain).unwrap(), reversed);
+        assert_eq!(
+            rt.menu_presented_items(id, ScrollableContent).unwrap(),
+            source
+        );
+    }
+
+    #[test]
+    fn choose_presented_menu_item_maps_back_to_source() {
+        use MenuPresentationContext::*;
+        let items = || vec!["Edit".to_string(), "Delete".to_string(), "Share".to_string()];
+
+        // Priority (automatic in a plain context): presented
+        // order is Share, Delete, Edit, so presented index 2
+        // is the first source item.
+        let mut rt = SwiftUIRuntime::new();
+        let id = rt.render(&ViewNode::menu("More", items())).unwrap();
+        assert!(rt.choose_presented_menu_item(id, 2, Plain));
+        assert!(rt.choose_presented_menu_item(id, 0, Plain));
+        assert!(!rt.choose_presented_menu_item(id, 3, Plain));
+        assert_eq!(
+            rt.menu_choices(),
+            &[(id, "Edit".to_string()), (id, "Share".to_string())]
+        );
+
+        // Fixed (automatic in scrollable content): presented
+        // index is the source index.
+        let mut rt = SwiftUIRuntime::new();
+        let id = rt.render(&ViewNode::menu("More", items())).unwrap();
+        assert!(rt.choose_presented_menu_item(id, 1, ScrollableContent));
+        assert_eq!(rt.menu_choices(), &[(id, "Delete".to_string())]);
+
+        // Label selection still works alongside presented
+        // selection, on the same menu.
+        assert!(rt.choose_menu_item(id, "Share"));
+        assert_eq!(
+            rt.menu_choices(),
+            &[(id, "Delete".to_string()), (id, "Share".to_string())]
+        );
+    }
+
+    #[test]
+    fn menu_order_leaves_submenu_and_section_children_in_source_order() {
+        use MenuPresentationContext::*;
+        let entries = vec![
+            MenuEntry::Item("Edit".to_string()),
+            MenuEntry::Submenu {
+                label: "Export".to_string(),
+                items: vec!["PDF".to_string(), "PNG".to_string(), "SVG".to_string()],
+            },
+            MenuEntry::Section {
+                title: "Danger".to_string(),
+                items: vec!["Archive".to_string(), "Delete".to_string()],
+            },
+        ];
+        let mut rt = SwiftUIRuntime::new();
+        let node = ViewNode::menu_entries("More", entries, MenuOrder::Priority);
+        let id = rt.render(&node).unwrap();
+
+        // Top level reverses under priority; the submenu and
+        // section move as units.
+        assert_eq!(
+            rt.menu_presented_items(id, Plain).unwrap(),
+            vec![
+                "Danger".to_string(),
+                "Export".to_string(),
+                "Edit".to_string()
+            ]
+        );
+        // Children keep source order regardless of the order.
+        assert_eq!(
+            rt.menu_presented_children(id, 0, Plain).unwrap(),
+            vec!["Archive".to_string(), "Delete".to_string()]
+        );
+        assert_eq!(
+            rt.menu_presented_children(id, 1, Plain).unwrap(),
+            vec!["PDF".to_string(), "PNG".to_string(), "SVG".to_string()]
+        );
+        assert_eq!(
+            rt.menu_presented_children(id, 2, Plain).unwrap(),
+            Vec::<String>::new()
+        );
+        assert!(rt.menu_presented_children(id, 3, Plain).is_none());
+
+        // Submenu/section entries are not choices; the plain
+        // item at presented index 2 is.
+        assert!(!rt.choose_presented_menu_item(id, 0, Plain));
+        assert!(!rt.choose_presented_menu_item(id, 1, Plain));
+        assert!(rt.choose_presented_menu_item(id, 2, Plain));
+        assert_eq!(rt.menu_choices(), &[(id, "Edit".to_string())]);
+
+        // menu_items lists only selectable top-level items.
+        assert_eq!(rt.menu_items(id).unwrap(), &["Edit".to_string()]);
+        assert!(!rt.choose_menu_item(id, "Export"));
+        assert!(!rt.choose_menu_item(id, "PDF"));
+    }
+
+    #[test]
+    fn menu_order_modifier_sets_order_on_menu_node() {
+        let node = ViewNode::menu("More", vec!["Edit".to_string()])
+            .menu_order(MenuOrder::Fixed);
+        let mut rt = SwiftUIRuntime::new();
+        let id = rt.render(&node).unwrap();
+        assert_eq!(rt.menu_order(id), Some(MenuOrder::Fixed));
+        assert_eq!(
+            rt.menu_presented_items(id, MenuPresentationContext::Plain)
+                .unwrap(),
+            vec!["Edit".to_string()]
+        );
     }
 
     #[test]
