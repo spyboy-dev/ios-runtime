@@ -52,8 +52,15 @@
 //! tick. Zero/current timestamps compute the period from
 //! the anchor directly, so a stalled caller recovers in
 //! one query instead of lagging a period per call. Guest
-//! AudioUnit/AudioQueue dispatch does not exist yet;
-//! these host-side queries are the surface it will read.
+//! AudioUnit/AudioQueue dispatch does not exist yet; the
+//! pull-render core it will call is `audiounit_pull`, and
+//! these host-side queries are the timing surface it reads.
+//!
+//! Locking: the channel mutex below is audio's own, taken
+//! with a blocking lock on every push and pull, and never
+//! shared with frame compositing. PCM is never dropped to
+//! lock contention (no `try_lock` anywhere on this path);
+//! the only drop policy is ring-full oldest-frame.
 
 use avfoundation::audio_played::{AudioPath, AudioPlayedLog, AudioPlayedSummary};
 use std::collections::HashMap;
