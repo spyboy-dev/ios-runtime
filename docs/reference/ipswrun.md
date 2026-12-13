@@ -224,3 +224,20 @@ check-in semantics. Adoption: verify/first-message-activation,
 stacked on verify/on-demand-xpc. Related rule from iDroid
 092e93f: a service that can never answer must not stay
 advertised, or synchronous clients deadlock on it.
+
+## Round 71 update (2026-12-13)
+
+- Bootstrap domains (30e8b41, 34e5865): per-user bootstrap
+  ports, stable send rights for routine 209, domain
+  identity preserved through snapshots. The domain is
+  selected before set-ID execution; the inherited domain
+  serves parent rights and default service lookup through
+  spawn, exec and snapshot restore; explicit login
+  transitions remain authoritative. Our launchd model has
+  no domains yet: verify/bootstrap-domain adds them.
+- Workqueue thread stacks (2396684): libpthread
+  workq_create_threadstack maps stack + pthread struct
+  read/write and denies the lowest page. Fixed-size stack,
+  hard guard: overflow faults instead of growing (unlike
+  the main-thread stack) or corrupting the pthread struct.
+  verify/workq-stack-guard adopts the layout + fault rule.
