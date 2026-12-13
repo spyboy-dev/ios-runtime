@@ -2,7 +2,9 @@
 //! batch. Syscall numbers were read live from xnu-8796
 //! `bsd/kern/syscalls.master` (see `syscalls.rs`): the psynch
 //! block 297-312, `__semwait_signal` 334, `__pthread_chdir`
-//! 348, `__pthread_fchdir` 349, `workq_open` 367,
+//! 348, `__pthread_fchdir` 349 (with process `chdir` 12 and
+//! `fchdir` 13, the cwd calls the per-thread ones refine),
+//! `workq_open` 367,
 //! `workq_kernreturn` 368, `ledger` 373, `kevent_qos` 374,
 //! `kevent_id` 375, `__sigwait_nocancel` 422,
 //! `__semwait_signal_nocancel` 423, `fstatat64` 470,
@@ -22,7 +24,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::events::{Kevent, Kqueue};
-use crate::files::GuestFdTable;
+use crate::files::{resolve_guest_path, GuestFdTable, AT_FDCWD};
 use crate::DarwinError;
 
 const EAGAIN: i32 = 35;
@@ -32,6 +34,8 @@ const EIO: i32 = 5;
 const ETIMEDOUT: i32 = 60;
 const ENOSPC: i32 = 28;
 const EPERM: i32 = 1;
+const EBADF: i32 = 9;
+const ENOTDIR: i32 = 20;
 
 fn errno(call: &'static str, errno: i32) -> DarwinError {
     DarwinError::SystemCall { call, errno }
@@ -930,7 +934,10 @@ impl Entropy6 {
 
 #[derive(Debug, Default)]
 struct ThreadState6 {
-    cwd: String,
+    /// The thread's own cwd (`__pthread_chdir`), or `None`
+    /// when the thread has none and follows the process
+    /// cwd. `None` is the default, not `/`.
+    cwd: Option<String>,
     user_us: u64,
     system_us: u64,
     last_seen_us: u64,
@@ -945,11 +952,15 @@ pub struct TraceRecord6 {
 }
 
 /// The Milestone 82 dispatch surface: psynch, ulock, workq,
-/// ledger, kevent_qos/id, per-thread cwd and usage,
-/// semwait/sigwait, and the fd-table calls fstatat64,
-/// getattrlistat, and openbyid_np.
+/// ledger, kevent_qos/id, process and per-thread cwd and
+/// usage, semwait/sigwait, and the fd-table calls
+/// fstatat64, getattrlistat, and openbyid_np.
 #[derive(Debug)]
 pub struct ThreadBatch6 {
+    /// The process cwd (`chdir`/`fchdir`). A thread with
+    /// its own cwd keeps it across process changes; a
+    /// thread without one follows this.
+    process_cwd: String,
     pub psync: PsyncBatch6,
     pub ulock: Ulock6,
     pub workq: Workq6,
@@ -976,6 +987,7 @@ impl Default for ThreadBatch6 {
 impl ThreadBatch6 {
     pub fn new() -> Self {
         Self {
+            process_cwd: "/".to_string(),
             psync: PsyncBatch6::new(),
             ulock: Ulock6::new(),
             workq: Workq6::new(),
@@ -1014,20 +1026,188 @@ impl ThreadBatch6 {
         self.pending_signals.push_back(signum);
     }
 
+    /// The process cwd: what `chdir`/`fchdir` set, and
+    /// what a thread without its own cwd resolves relative
+    /// paths from.
+    pub fn process_cwd(&self) -> &str {
+        &self.process_cwd
+    }
+
+    /// The thread's own cwd from `__pthread_chdir` /
+    /// `__pthread_fchdir`, or `None` when it has none and
+    /// follows the process cwd.
+    pub fn thread_own_cwd(&self, tid: u64) -> Option<&str> {
+        self.threads.get(&tid).and_then(|t| t.cwd.as_deref())
+    }
+
+    /// The cwd relative paths named by `tid` resolve from:
+    /// its own when set, otherwise the process cwd.
+    pub fn effective_cwd(&self, tid: u64) -> &str {
+        self.thread_own_cwd(tid).unwrap_or(&self.process_cwd)
+    }
+
+    /// The thread's effective cwd (see `effective_cwd`).
     pub fn thread_cwd(&self, tid: u64) -> &str {
-        self.threads
-            .get(&tid)
-            .map(|t| t.cwd.as_str())
-            .unwrap_or("/")
+        self.effective_cwd(tid)
+    }
+
+    /// Resolve `path` as a pathname lookup by `tid` would:
+    /// absolute paths normalize as-is, relative paths join
+    /// onto the thread's effective cwd. This is the
+    /// resolution every relative path the thread names
+    /// gets, `__pthread_chdir`'s own argument included.
+    pub fn resolve_relative(&self, tid: u64, path: &str) -> String {
+        resolve_guest_path(self.effective_cwd(tid), path)
+    }
+
+    /// Validate a resolved cwd candidate against the
+    /// registered store: a directory is fine, a regular
+    /// file (or a path through one) is `ENOTDIR`, anything
+    /// else missing is `ENOENT`.
+    fn validate_dir(
+        call: &'static str,
+        resolved: &str,
+        fds: &GuestFdTable,
+    ) -> Result<(), DarwinError> {
+        if fds.is_dir_path(resolved) {
+            return Ok(());
+        }
+        // A file as the final component, or as any prefix
+        // component, makes the lookup ENOTDIR, not ENOENT.
+        let mut prefix = String::new();
+        for part in resolved.split('/').filter(|part| !part.is_empty()) {
+            prefix.push('/');
+            prefix.push_str(part);
+            if fds.is_file_path(&prefix) {
+                return Err(errno(call, ENOTDIR));
+            }
+        }
+        Err(errno(call, ENOENT))
+    }
+
+    /// Resolve and validate a cwd argument named by `tid`.
+    /// An empty path is `ENOENT`, as in the real calls.
+    fn resolve_dir_arg(
+        &self,
+        call: &'static str,
+        tid: u64,
+        path: &str,
+        fds: &GuestFdTable,
+    ) -> Result<String, DarwinError> {
+        if path.is_empty() {
+            return Err(errno(call, ENOENT));
+        }
+        let resolved = self.resolve_relative(tid, path);
+        Self::validate_dir(call, &resolved, fds)?;
+        Ok(resolved)
+    }
+
+    /// `__pthread_chdir` (348): set the calling thread's
+    /// own cwd. A relative path resolves against the
+    /// thread's current effective cwd. Other threads and
+    /// the process cwd are untouched.
+    pub fn pthread_chdir(
+        &mut self,
+        tid: u64,
+        path: &str,
+        fds: &GuestFdTable,
+    ) -> Result<(), DarwinError> {
+        let resolved = self.resolve_dir_arg("__pthread_chdir", tid, path, fds)?;
+        self.thread(tid).cwd = Some(resolved);
+        Ok(())
+    }
+
+    /// `__pthread_fchdir` (349): set the calling thread's
+    /// own cwd to the directory `fd` names. `fd == -1`
+    /// clears the thread cwd, so the thread follows the
+    /// process cwd again. A bad fd is `EBADF`; an open fd
+    /// that is not a directory is `ENOTDIR`.
+    pub fn pthread_fchdir(
+        &mut self,
+        tid: u64,
+        fd: i32,
+        fds: &GuestFdTable,
+    ) -> Result<(), DarwinError> {
+        if fd == -1 {
+            self.thread(tid).cwd = None;
+            return Ok(());
+        }
+        let dir = Self::fd_dir("__pthread_fchdir", fd, fds)?;
+        self.thread(tid).cwd = Some(dir);
+        Ok(())
+    }
+
+    /// The directory an fd names, with `fchdir`-family
+    /// errors: unknown fd `EBADF`, open non-directory
+    /// `ENOTDIR`.
+    fn fd_dir(
+        call: &'static str,
+        fd: i32,
+        fds: &GuestFdTable,
+    ) -> Result<String, DarwinError> {
+        if !fds.is_open(fd) {
+            return Err(errno(call, EBADF));
+        }
+        fds.dir_path(fd).ok_or_else(|| errno(call, ENOTDIR))
+    }
+
+    /// `chdir` (12): set only the process cwd. The path
+    /// resolves against the calling thread's effective
+    /// cwd, as any pathname it names does; a thread with
+    /// its own cwd keeps it, a thread without follows the
+    /// new process cwd.
+    pub fn chdir(
+        &mut self,
+        tid: u64,
+        path: &str,
+        fds: &GuestFdTable,
+    ) -> Result<(), DarwinError> {
+        let resolved = self.resolve_dir_arg("chdir", tid, path, fds)?;
+        self.process_cwd = resolved;
+        Ok(())
+    }
+
+    /// `fchdir` (13): set only the process cwd to the
+    /// directory `fd` names. Unlike the pthread form,
+    /// `fd == -1` is just a bad fd here.
+    pub fn fchdir(&mut self, fd: i32, fds: &GuestFdTable) -> Result<(), DarwinError> {
+        self.process_cwd = Self::fd_dir("fchdir", fd, fds)?;
+        Ok(())
+    }
+
+    /// The cwd state of a child forked by `tid`: the
+    /// child's process cwd is the forking thread's
+    /// effective cwd (its own when set, otherwise the
+    /// process cwd), and the child starts with no
+    /// per-thread cwd of its own. Only cwd state carries
+    /// over; the rest of the batch is fresh, as this model
+    /// has no fork of the whole batch.
+    pub fn fork_from(&self, tid: u64) -> ThreadBatch6 {
+        let mut child = ThreadBatch6::new();
+        child.process_cwd = self.effective_cwd(tid).to_string();
+        child
+    }
+
+    /// `open` as `tid` would perform it: a relative path
+    /// resolves against the thread's effective cwd before
+    /// it reaches the fd table (which holds no cwd of its
+    /// own). An empty path is `ENOENT`.
+    pub fn open_for_thread(
+        &self,
+        tid: u64,
+        path: &str,
+        flags: i32,
+        fds: &mut GuestFdTable,
+    ) -> Result<i32, DarwinError> {
+        if path.is_empty() {
+            return Err(errno("open", ENOENT));
+        }
+        let resolved = self.resolve_relative(tid, path);
+        fds.open(&resolved, flags)
     }
 
     fn thread(&mut self, tid: u64) -> &mut ThreadState6 {
-        self.threads.entry(tid).or_insert_with(|| ThreadState6 {
-            cwd: "/".to_string(),
-            user_us: 0,
-            system_us: 0,
-            last_seen_us: 0,
-        })
+        self.threads.entry(tid).or_default()
     }
 
     /// `__semwait_signal` (334) and its nocancel twin (423):
@@ -1132,29 +1312,28 @@ impl ThreadBatch6 {
             }
             312 => Ok(self.psync.cv_clear_prepost(args.addr) as i64),
             334 | 423 => self.semwait_signal(args.fd, args.fd2, args.timeout_us),
+            12 => {
+                // chdir: process cwd only.
+                self.chdir(args.tid, &args.path, fds)?;
+                Ok(0)
+            }
+            13 => {
+                // fchdir: process cwd only.
+                self.fchdir(args.fd, fds)?;
+                Ok(0)
+            }
             348 => {
-                // __pthread_chdir: per-thread cwd, validated
-                // against the registered directories.
-                if fds.dir_names().iter().any(|d| d == &args.path) || args.path == "/" {
-                    self.thread(args.tid).cwd = args.path.clone();
-                    Ok(0)
-                } else {
-                    Err(errno("__pthread_chdir", ENOENT))
-                }
+                // __pthread_chdir: the calling thread's own
+                // cwd; relative paths resolve from its
+                // current effective cwd.
+                self.pthread_chdir(args.tid, &args.path, fds)?;
+                Ok(0)
             }
             349 => {
-                // __pthread_fchdir: the fd must name a
-                // directory; its path becomes the cwd.
-                let stat = fds.fstat(args.fd)?;
-                if stat.mode & 0o170000 != 0o040000 {
-                    return Err(errno("__pthread_fchdir", EINVAL));
-                }
-                let cwd = fds
-                    .dir_names()
-                    .into_iter()
-                    .find(|d| fds.stat(d).map(|s| s.mode) == Ok(stat.mode))
-                    .unwrap_or_else(|| "/".to_string());
-                self.thread(args.tid).cwd = cwd;
+                // __pthread_fchdir: the fd's directory
+                // becomes the thread cwd; -1 clears it back
+                // to following the process cwd.
+                self.pthread_fchdir(args.tid, args.fd, fds)?;
                 Ok(0)
             }
             367 => {
@@ -1193,11 +1372,23 @@ impl ThreadBatch6 {
             470 => {
                 // fstatat64: fstatat with the 64-bit stat;
                 // the size is the observable difference here.
-                let stat = fds.stat_at(args.fd, &args.path)?;
+                // An AT_FDCWD relative path resolves from
+                // the calling thread's effective cwd.
+                let path = if args.fd == AT_FDCWD {
+                    self.resolve_relative(args.tid, &args.path)
+                } else {
+                    args.path.clone()
+                };
+                let stat = fds.stat_at(args.fd, &path)?;
                 Ok(stat.size as i64)
             }
             476 => {
-                let bytes = self.getattrlistat(fds, args.fd, &args.path)?;
+                let path = if args.fd == AT_FDCWD {
+                    self.resolve_relative(args.tid, &args.path)
+                } else {
+                    args.path.clone()
+                };
+                let bytes = self.getattrlistat(fds, args.fd, &path)?;
                 Ok(bytes.len() as i64)
             }
             477 => {
@@ -1616,6 +1807,254 @@ mod tests {
         let a = args(&|a| a.value = 32);
         assert_eq!(batch.dispatch(500, &a, &mut fds).unwrap(), 32);
         assert_eq!(batch.entropy.bytes_served(), 32);
+    }
+
+
+    fn cwd_fixture() -> (ThreadBatch6, GuestFdTable) {
+        let mut fds = GuestFdTable::new();
+        fds.add_dir("/work", &["a.txt", "sub/"]);
+        fds.add_dir("/work/sub", &["b.txt"]);
+        fds.add_dir("/other", &["a.txt"]);
+        fds.add_dir("/tmp", &["a.txt"]);
+        fds.add_file("/work/a.txt", b"work-a");
+        fds.add_file("/work/sub/b.txt", b"sub-b");
+        fds.add_file("/other/a.txt", b"other-a-longer");
+        fds.add_file("/tmp/a.txt", b"tmp-a");
+        (ThreadBatch6::new(), fds)
+    }
+
+    fn errno_of(result: Result<i64, DarwinError>) -> i32 {
+        match result {
+            Err(DarwinError::SystemCall { errno, .. }) => errno,
+            other => panic!("expected errno error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pthread_cwd_is_per_thread_and_default_follows_process() {
+        let (mut batch, mut fds) = cwd_fixture();
+        // Default: no own cwd; effective is the process cwd.
+        assert_eq!(batch.process_cwd(), "/");
+        assert_eq!(batch.thread_own_cwd(1), None);
+        assert_eq!(batch.effective_cwd(1), "/");
+        // chdir moves the process cwd; threads without
+        // their own follow it (not "/").
+        batch.chdir(1, "/work", &fds).unwrap();
+        assert_eq!(batch.process_cwd(), "/work");
+        assert_eq!(batch.effective_cwd(1), "/work");
+        assert_eq!(batch.effective_cwd(2), "/work");
+        assert_eq!(batch.thread_own_cwd(2), None);
+        // __pthread_chdir sets only thread 1's own cwd.
+        batch.pthread_chdir(1, "/other", &fds).unwrap();
+        assert_eq!(batch.thread_own_cwd(1), Some("/other"));
+        assert_eq!(batch.effective_cwd(1), "/other");
+        assert_eq!(batch.effective_cwd(2), "/work");
+        assert_eq!(batch.process_cwd(), "/work");
+        // Relative paths resolve per thread: same name,
+        // different files.
+        assert_eq!(batch.resolve_relative(1, "a.txt"), "/other/a.txt");
+        assert_eq!(batch.resolve_relative(2, "a.txt"), "/work/a.txt");
+        let fd1 = batch.open_for_thread(1, "a.txt", 0, &mut fds).unwrap();
+        assert_eq!(fds.read(fd1, 64).unwrap(), b"other-a-longer");
+        let fd2 = batch.open_for_thread(2, "a.txt", 0, &mut fds).unwrap();
+        assert_eq!(fds.read(fd2, 64).unwrap(), b"work-a");
+        // A later process chdir leaves thread 1's own cwd
+        // alone; thread 2 follows the process.
+        batch.chdir(2, "/tmp", &fds).unwrap();
+        assert_eq!(batch.process_cwd(), "/tmp");
+        assert_eq!(batch.effective_cwd(1), "/other");
+        assert_eq!(batch.effective_cwd(2), "/tmp");
+        assert_eq!(batch.resolve_relative(2, "./a.txt"), "/tmp/a.txt");
+        // Absolute paths ignore both cwds.
+        assert_eq!(batch.resolve_relative(1, "/work//a.txt"), "/work/a.txt");
+    }
+
+    #[test]
+    fn pthread_chdir_relative_and_fchdir_clear() {
+        let (mut batch, fds) = cwd_fixture();
+        batch.chdir(9, "/tmp", &fds).unwrap();
+        // Relative __pthread_chdir resolves against the
+        // thread's current effective cwd: first the
+        // process cwd it follows, then its own.
+        batch.pthread_chdir(1, "/work", &fds).unwrap();
+        batch.pthread_chdir(1, "sub", &fds).unwrap();
+        assert_eq!(batch.effective_cwd(1), "/work/sub");
+        batch.pthread_chdir(1, "..", &fds).unwrap();
+        assert_eq!(batch.effective_cwd(1), "/work");
+        batch.pthread_chdir(1, "../other", &fds).unwrap();
+        assert_eq!(batch.effective_cwd(1), "/other");
+        // A following thread's relative pthread_chdir
+        // resolves from the process cwd.
+        batch.pthread_chdir(2, "..", &fds).unwrap();
+        assert_eq!(batch.thread_own_cwd(2), Some("/"));
+        // __pthread_fchdir(-1) clears back to following
+        // the process cwd, and clearing again is fine.
+        batch.pthread_fchdir(1, -1, &fds).unwrap();
+        assert_eq!(batch.thread_own_cwd(1), None);
+        assert_eq!(batch.effective_cwd(1), "/tmp");
+        batch.pthread_fchdir(1, -1, &fds).unwrap();
+        assert_eq!(batch.effective_cwd(1), "/tmp");
+        // After clearing, process moves carry the thread.
+        batch.chdir(9, "/work", &fds).unwrap();
+        assert_eq!(batch.effective_cwd(1), "/work");
+        assert_eq!(batch.effective_cwd(2), "/");
+        // __pthread_fchdir on a directory fd sets that
+        // exact directory as the thread's own cwd.
+        let mut fds = fds;
+        let dirfd = fds.open("/other", 0).unwrap();
+        batch.pthread_fchdir(1, dirfd, &fds).unwrap();
+        assert_eq!(batch.thread_own_cwd(1), Some("/other"));
+        assert_eq!(batch.process_cwd(), "/work");
+        // Plain fchdir moves only the process cwd.
+        let tmpfd = fds.open("/tmp", 0).unwrap();
+        batch.fchdir(tmpfd, &fds).unwrap();
+        assert_eq!(batch.process_cwd(), "/tmp");
+        assert_eq!(batch.effective_cwd(1), "/other");
+    }
+
+    #[test]
+    fn cwd_errors_are_enotdir_enoent_ebadf_and_leave_state() {
+        let (mut batch, mut fds) = cwd_fixture();
+        batch.chdir(9, "/work", &fds).unwrap();
+        batch.pthread_chdir(1, "/other", &fds).unwrap();
+        let args = |f: &dyn Fn(&mut ThreadArgs6)| {
+            let mut a = ThreadArgs6::default();
+            f(&mut a);
+            a
+        };
+        // File -> ENOTDIR, missing -> ENOENT, empty ->
+        // ENOENT, for both pthread_chdir and chdir;
+        // relative names resolve per thread first.
+        for (number, tid) in [(348, 1), (12, 2)] {
+            let a = args(&|a| {
+                a.tid = tid;
+                a.path = "a.txt".to_string();
+            });
+            assert_eq!(errno_of(batch.dispatch(number, &a, &mut fds)), ENOTDIR);
+            let a = args(&|a| {
+                a.tid = tid;
+                a.path = "/nope".to_string();
+            });
+            assert_eq!(errno_of(batch.dispatch(number, &a, &mut fds)), ENOENT);
+            let a = args(&|a| {
+                a.tid = tid;
+                a.path = String::new();
+            });
+            assert_eq!(errno_of(batch.dispatch(number, &a, &mut fds)), ENOENT);
+            // A path through a file is ENOTDIR too.
+            let a = args(&|a| {
+                a.tid = tid;
+                a.path = "/work/a.txt/sub".to_string();
+            });
+            assert_eq!(errno_of(batch.dispatch(number, &a, &mut fds)), ENOTDIR);
+        }
+        assert_eq!(batch.effective_cwd(1), "/other");
+        assert_eq!(batch.process_cwd(), "/work");
+        // Bad fd -> EBADF; open non-directory -> ENOTDIR;
+        // for both fchdir forms. Plain fchdir(-1) is a
+        // bad fd, not a clear.
+        let filefd = fds.open("/work/a.txt", 0).unwrap();
+        let nullfd = fds.open("/dev/null", 0).unwrap();
+        for number in [349, 13] {
+            for (fd, want) in [
+                (999, EBADF),
+                (-2, EBADF),
+                (filefd, ENOTDIR),
+                (nullfd, ENOTDIR),
+            ] {
+                let a = args(&|a| {
+                    a.tid = 1;
+                    a.fd = fd;
+                });
+                assert_eq!(
+                    errno_of(batch.dispatch(number, &a, &mut fds)),
+                    want,
+                    "syscall {number} fd {fd}"
+                );
+            }
+        }
+        let a = args(&|a| a.fd = -1);
+        assert_eq!(errno_of(batch.dispatch(13, &a, &mut fds)), EBADF);
+        assert_eq!(batch.effective_cwd(1), "/other");
+        assert_eq!(batch.process_cwd(), "/work");
+    }
+
+    #[test]
+    fn fork_child_starts_in_forking_threads_cwd() {
+        let (mut batch, fds) = cwd_fixture();
+        batch.chdir(9, "/work", &fds).unwrap();
+        batch.pthread_chdir(1, "/other", &fds).unwrap();
+        // Child of a thread with its own cwd: that
+        // directory is the child's process cwd, with no
+        // per-thread cwd carried over.
+        let mut child = batch.fork_from(1);
+        assert_eq!(child.process_cwd(), "/other");
+        assert_eq!(child.effective_cwd(1), "/other");
+        assert_eq!(child.thread_own_cwd(1), None);
+        // Child of a following thread: the process cwd.
+        let child2 = batch.fork_from(2);
+        assert_eq!(child2.process_cwd(), "/work");
+        // Parent and child move independently afterwards.
+        batch.chdir(9, "/tmp", &fds).unwrap();
+        assert_eq!(child.process_cwd(), "/other");
+        child.chdir(1, "/work/sub", &fds).unwrap();
+        assert_eq!(child.process_cwd(), "/work/sub");
+        assert_eq!(batch.process_cwd(), "/tmp");
+        assert_eq!(batch.effective_cwd(1), "/other");
+    }
+
+    #[test]
+    fn dispatch_cwd_calls_and_at_fdcwd_relative_stat() {
+        let (mut batch, mut fds) = cwd_fixture();
+        let args = |f: &dyn Fn(&mut ThreadArgs6)| {
+            let mut a = ThreadArgs6::default();
+            f(&mut a);
+            a
+        };
+        // chdir (12) then __pthread_chdir (348) through
+        // dispatch.
+        let a = args(&|a| {
+            a.tid = 1;
+            a.path = "/work".to_string();
+        });
+        assert_eq!(batch.dispatch(12, &a, &mut fds).unwrap(), 0);
+        let a = args(&|a| {
+            a.tid = 1;
+            a.path = "/other".to_string();
+        });
+        assert_eq!(batch.dispatch(348, &a, &mut fds).unwrap(), 0);
+        // fstatat64 AT_FDCWD relative: thread 1 stats
+        // /other/a.txt, thread 2 stats /work/a.txt.
+        for (tid, size) in [(1, 14), (2, 6)] {
+            let a = args(&|a| {
+                a.tid = tid;
+                a.fd = AT_FDCWD;
+                a.path = "a.txt".to_string();
+            });
+            assert_eq!(batch.dispatch(470, &a, &mut fds).unwrap(), size);
+        }
+        // getattrlistat AT_FDCWD relative resolves the
+        // same way (name a.txt: 4+4+5+8+4 = 25 either way,
+        // so this only proves it resolves, not which file).
+        let a = args(&|a| {
+            a.tid = 1;
+            a.fd = AT_FDCWD;
+            a.path = "a.txt".to_string();
+        });
+        assert_eq!(batch.dispatch(476, &a, &mut fds).unwrap(), 25);
+        // fchdir (13) through dispatch moves the process
+        // cwd; __pthread_fchdir(-1) (349) clears thread 1.
+        let tmpfd = fds.open("/tmp", 0).unwrap();
+        let a = args(&|a| a.fd = tmpfd);
+        assert_eq!(batch.dispatch(13, &a, &mut fds).unwrap(), 0);
+        assert_eq!(batch.process_cwd(), "/tmp");
+        assert_eq!(batch.effective_cwd(1), "/other");
+        let a = args(&|a| {
+            a.tid = 1;
+            a.fd = -1;
+        });
+        assert_eq!(batch.dispatch(349, &a, &mut fds).unwrap(), 0);
+        assert_eq!(batch.effective_cwd(1), "/tmp");
     }
 
     #[test]
