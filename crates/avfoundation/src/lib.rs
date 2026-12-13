@@ -15,6 +15,7 @@ pub mod audio_played;
 pub mod audio_queue;
 pub mod decode;
 pub mod mp4;
+pub mod pcm_format;
 pub mod engine;
 pub mod export;
 pub mod queue;
@@ -51,6 +52,7 @@ pub use audio_queue::{
     OfflineRenderOutcome,
 };
 pub use engine::{AVAudioEngine, AVAudioMixerNode, AVAudioPlayerNode, AVAudioUnit};
+pub use pcm_format::{convert_pcm, PcmConverter, PcmError, PcmFormat, SampleFormat};
 pub use export::{
     AVAssetExportSession, AVAssetExportSessionStatus, AVAssetReader, AVAssetReaderStatus,
     AVAssetWriter, AVAssetWriterStatus,

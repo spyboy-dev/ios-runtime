@@ -109,6 +109,31 @@ pub struct AudioSpan {
     pub rate: u32,
 }
 
+impl AudioSpan {
+    /// Build a span from a guest PCM buffer in its declared
+    /// format (AudioUnit StreamFormat / AudioQueueNewOutput:
+    /// f32/s16/s32, mono/stereo, interleaved or
+    /// deinterleaved). Conversion to interleaved i16 happens
+    /// at the guest's native rate; this channel's resampler
+    /// owns the move to the 44.1 kHz ring, including phase
+    /// carry and drift trim, so the two never double-resample.
+    /// Unsupported formats are typed refusals from
+    /// avfoundation's pcm_format core.
+    pub fn from_pcm(
+        player: u64,
+        format: avfoundation::PcmFormat,
+        planes: &[&[u8]],
+    ) -> Result<Self, avfoundation::PcmError> {
+        let samples = avfoundation::convert_pcm(&format, planes, format.sample_rate)?;
+        Ok(Self {
+            player,
+            samples,
+            channels: format.channels,
+            rate: format.sample_rate,
+        })
+    }
+}
+
 /// Counters describing what the channel has done. Probes
 /// assert on these; the launcher does not read them.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -655,6 +680,32 @@ mod tests {
             channels,
             rate,
         }
+    }
+
+    #[test]
+    fn guest_f32_deinterleaved_span_lands_in_ring() {
+        use avfoundation::{PcmFormat, SampleFormat};
+        // Guest declares f32 deinterleaved stereo at 48 kHz
+        // (the AudioUnit render shape): 480 frames convert
+        // to an i16 span at native rate, then the ring
+        // resampler produces 441 stereo frames at 44.1 kHz.
+        let fmt = PcmFormat::new(SampleFormat::F32, 2, false, 48000).unwrap();
+        let left: Vec<u8> = [0.5f32; 480].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let right: Vec<u8> = [-0.5f32; 480]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let span = AudioSpan::from_pcm(7, fmt, &[&left, &right]).unwrap();
+        assert_eq!(span.channels, 2);
+        assert_eq!(span.rate, 48000);
+        assert_eq!(span.samples.len(), 960);
+        let mut ch = AudioChannel::new();
+        ch.mix_tick(&[span]);
+        let mut out = vec![0i16; 441 * 2];
+        ch.pull(&mut out);
+        assert!(out.chunks_exact(2).all(|f| f == [16384, -16384]));
+        // Unsupported shape refuses instead of guessing.
+        assert!(AudioSpan::from_pcm(7, fmt, &[&left]).is_err());
     }
 
     #[test]

@@ -9,6 +9,8 @@ use crate::audio_played::{AudioPath, AudioPlayedLog, AudioPlayedSummary};
 use std::fmt;
 use std::path::Path;
 
+use crate::pcm_format::{PcmConverter, PcmError, PcmFormat};
+
 #[derive(Debug, PartialEq)]
 pub enum AudioOutputError {
     Io(String),
@@ -21,6 +23,15 @@ pub enum AudioOutputError {
     InvalidPeriodFrames(u32),
     InvalidHostTicksPerSecond(u64),
     EmptyBuffer,
+    /// Guest PCM buffer did not convert (see pcm_format).
+    Pcm(PcmError),
+    /// Guest PCM channel count differs from this bridge's:
+    /// carries (bridge, guest). Conversion preserves channel
+    /// count; up/down-mixing is the ring mixer's job.
+    ChannelMismatch {
+        bridge: u16,
+        guest: u16,
+    },
 }
 
 impl fmt::Display for AudioOutputError {
@@ -37,6 +48,10 @@ impl fmt::Display for AudioOutputError {
                 write!(f, "invalid host ticks per second {t}")
             }
             Self::EmptyBuffer => write!(f, "audio buffer is empty"),
+            Self::Pcm(e) => write!(f, "guest PCM conversion failed: {e}"),
+            Self::ChannelMismatch { bridge, guest } => {
+                write!(f, "guest PCM has {guest} channels, bridge takes {bridge}")
+            }
         }
     }
 }
@@ -549,6 +564,10 @@ pub struct AudioOutputBridge<S: AudioSink> {
     sink: S,
     clock: DeviceClock,
     host_clock: Box<dyn HostClock>,
+    /// Converter for guest-format buffers written through
+    /// `write_pcm`; carries the resample phase across
+    /// buffers and resets when the guest format changes.
+    pcm: Option<PcmConverter>,
 }
 
 impl<S: AudioSink> AudioOutputBridge<S> {
@@ -584,6 +603,7 @@ impl<S: AudioSink> AudioOutputBridge<S> {
             sink,
             clock,
             host_clock,
+            pcm: None,
         })
     }
 
@@ -668,6 +688,43 @@ impl<S: AudioSink> AudioOutputBridge<S> {
         self.played.summary(route, volume)
     }
 
+    /// Write one guest PCM buffer in its declared format
+    /// (f32/s16/s32, mono/stereo, interleaved or
+    /// deinterleaved planes): converted to interleaved i16
+    /// at this bridge's sample rate, resample phase carried
+    /// across buffers of the same format. The guest channel
+    /// count must match the bridge's.
+    pub fn write_pcm(
+        &mut self,
+        format: PcmFormat,
+        planes: &[&[u8]],
+    ) -> Result<(), AudioOutputError> {
+        if self.state != OutputState::Started {
+            return Err(AudioOutputError::WrongState {
+                expected: "started",
+                actual: self.state,
+            });
+        }
+        if format.channels != self.channels {
+            return Err(AudioOutputError::ChannelMismatch {
+                bridge: self.channels,
+                guest: format.channels,
+            });
+        }
+        let stale = self.pcm.as_ref().map_or(true, |c| c.format() != format);
+        if stale {
+            self.pcm =
+                Some(PcmConverter::new(format, self.sample_rate).map_err(AudioOutputError::Pcm)?);
+        }
+        let samples = self
+            .pcm
+            .as_mut()
+            .unwrap()
+            .convert(planes)
+            .map_err(AudioOutputError::Pcm)?;
+        self.sink.write(&samples)
+    }
+
     pub fn stop(&mut self) -> Result<(), AudioOutputError> {
         if self.state != OutputState::Started {
             return Err(AudioOutputError::WrongState {
@@ -750,12 +807,48 @@ mod tests {
         assert_eq!(bridge.state(), OutputState::Stopped);
         assert!(bridge.write_samples(&[1]).is_err());
         let path = std::env::temp_dir().join("ios-runtime-m12-bridge.wav");
-        let info = bridge
-            .into_sink()
-            .finish_wav(&path, 44100, 1)
-            .unwrap();
+        let info = bridge.into_sink().finish_wav(&path, 44100, 1).unwrap();
         assert_eq!(info.sample_count, 4);
         assert!(info.peak >= 100);
+    }
+
+    #[test]
+    fn bridge_write_pcm_converts_guest_format() {
+        use crate::pcm_format::SampleFormat;
+        // Guest declares f32 deinterleaved stereo at 48 kHz;
+        // bridge runs 44.1 kHz stereo. 480 frames in become
+        // 441 frames of interleaved i16 in the sink.
+        let mut bridge = AudioOutputBridge::new(44100, 2, WavFileSink::new(2)).unwrap();
+        let fmt = PcmFormat::new(SampleFormat::F32, 2, false, 48000).unwrap();
+        let left: Vec<u8> = [0.5f32; 480].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let right: Vec<u8> = [-0.5f32; 480]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        assert!(
+            bridge.write_pcm(fmt, &[&left, &right]).is_err(),
+            "not started"
+        );
+        bridge.create().unwrap();
+        bridge.start().unwrap();
+        bridge.write_pcm(fmt, &[&left, &right]).unwrap();
+        assert_eq!(bridge.frames_written(), 441);
+        // Channel mismatch and bad planes are typed refusals.
+        let mono = PcmFormat::new(SampleFormat::F32, 1, true, 48000).unwrap();
+        assert!(matches!(
+            bridge.write_pcm(mono, &[&left]),
+            Err(AudioOutputError::ChannelMismatch {
+                bridge: 2,
+                guest: 1
+            })
+        ));
+        assert!(matches!(
+            bridge.write_pcm(fmt, &[&left]),
+            Err(AudioOutputError::Pcm(_))
+        ));
+        bridge.stop().unwrap();
+        let sink = bridge.into_sink();
+        assert!(sink.samples().chunks_exact(2).all(|f| f == [16384, -16384]));
     }
 
     #[test]
