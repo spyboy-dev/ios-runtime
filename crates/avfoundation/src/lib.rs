@@ -11,6 +11,7 @@
 //! and a WAV file sink for verification.
 
 pub mod audio_output;
+pub mod pcm_format;
 pub mod engine;
 pub mod export;
 pub mod queue;
@@ -36,6 +37,7 @@ pub mod system_sounds;
 pub mod video;
 
 pub use engine::{AVAudioEngine, AVAudioMixerNode, AVAudioPlayerNode, AVAudioUnit};
+pub use pcm_format::{convert_pcm, PcmConverter, PcmError, PcmFormat, SampleFormat};
 pub use export::{
     AVAssetExportSession, AVAssetExportSessionStatus, AVAssetReader, AVAssetReaderStatus,
     AVAssetWriter, AVAssetWriterStatus,
