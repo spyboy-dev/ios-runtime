@@ -53,6 +53,7 @@ pub mod sync;
 pub mod syscalls;
 pub mod task_introspection;
 pub mod xpc;
+pub mod xpc_object;
 
 #[cfg(test)]
 mod abi_xnu_probe;
