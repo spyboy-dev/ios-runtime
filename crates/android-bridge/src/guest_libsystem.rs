@@ -2327,8 +2327,67 @@ fn read_cstr_bytes(core: &BridgeCore, addr: u64, limit: usize) -> Vec<u8> {
     out
 }
 
-fn guest_byte(core: &BridgeCore, addr: u64) -> u8 {
-    core.read_bytes(addr, 1).map(|b| b[0]).unwrap_or(0)
+/// strcmp/strncmp/strncasecmp over raw guest memory,
+/// in place: no allocation, no UTF-8 requirement, bytes
+/// compared unsigned (0xff sorts after 0x01). Stops at a
+/// NUL, at `limit` bytes (strncmp buffers may be
+/// non-terminated StringRefs, so never read past it), or
+/// at the end of the mapped ranges: a null or unreadable
+/// address reads as the empty string, and a string that
+/// runs off its mapping compares as if NUL-terminated
+/// there. No length cap beyond the mappings themselves,
+/// which are finite. `fold_case` folds ASCII only, the
+/// C-locale strncasecmp rule.
+fn guest_strcmp(
+    core: &BridgeCore,
+    a: u64,
+    b: u64,
+    limit: usize,
+    fold_case: bool,
+) -> i64 {
+    let fold = |c: u8| {
+        if fold_case {
+            c.to_ascii_lowercase()
+        } else {
+            c
+        }
+    };
+    let (mut aa, mut bb, mut done) = (a, b, 0usize);
+    loop {
+        if done >= limit {
+            return 0;
+        }
+        let sa: &[u8] = if aa == 0 {
+            &[]
+        } else {
+            core.guest_span(aa).unwrap_or(&[])
+        };
+        let sb: &[u8] = if bb == 0 {
+            &[]
+        } else {
+            core.guest_span(bb).unwrap_or(&[])
+        };
+        if sa.is_empty() || sb.is_empty() {
+            // One side ended (NUL/unreadable/empty): the
+            // other side's next byte decides, prefix rule.
+            let ca = fold(sa.first().copied().unwrap_or(0));
+            let cb = fold(sb.first().copied().unwrap_or(0));
+            return ca as i64 - cb as i64;
+        }
+        let n = sa.len().min(sb.len()).min(limit - done);
+        for i in 0..n {
+            let (ca, cb) = (fold(sa[i]), fold(sb[i]));
+            if ca != cb {
+                return ca as i64 - cb as i64;
+            }
+            if ca == 0 {
+                return 0;
+            }
+        }
+        done += n;
+        aa = aa.wrapping_add(n as u64);
+        bb = bb.wrapping_add(n as u64);
+    }
 }
 
 fn write_cstr(core: &mut BridgeCore, addr: u64, text: &str, max: usize) -> usize {
@@ -2894,6 +2953,22 @@ fn errno_of(err: &std::io::Error) -> i32 {
     }
 }
 
+/// Materialize the cached host CA bundle into the
+/// sandbox and return its host path, rewriting only
+/// when the cached copy differs. `None` when the host
+/// has no readable CA source.
+fn materialize_host_ca_bundle(state: &mut HleState) -> Option<PathBuf> {
+    let pem = networking::host_ca_bundle_pem()?;
+    let path = state.libsys.sandbox().join(".host-ca-bundle.pem");
+    let fresh = std::fs::read_to_string(&path)
+        .map(|cached| cached == pem.as_ref())
+        .unwrap_or(false);
+    if !fresh {
+        std::fs::write(&path, pem.as_bytes()).ok()?;
+    }
+    Some(path)
+}
+
 /// Open a guest path. Returns the fd or a Darwin errno.
 fn open_guest_path(
     state: &mut HleState,
@@ -2903,7 +2978,7 @@ fn open_guest_path(
     // O_NOFOLLOW (0x100) leaves a final symlink unfollowed
     // and fails ELOOP on it, as the kernel does.
     let nofollow = flags & 0x100 != 0;
-    let (host, under_system) = state.libsys.resolve_path_checked(guest, !nofollow)?;
+    let (mut host, under_system) = state.libsys.resolve_path_checked(guest, !nofollow)?;
     if nofollow
         && std::fs::symlink_metadata(&host)
             .map(|m| m.file_type().is_symlink())
@@ -2929,6 +3004,22 @@ fn open_guest_path(
             }
             Ok(_) => return Err(ENOTDIR),
             Err(e) => return Err(errno_of(&e)),
+        }
+    }
+    // A read of a missing cert.pem falls back to the
+    // host CA bundle: OpenSSL-style stacks bundled in
+    // guest apps open /etc/ssl/cert.pem (or an app-local
+    // copy) and would otherwise verify against nothing.
+    // An existing guest/system cert.pem always wins, and
+    // writes never redirect. stat/access on the missing
+    // path still report ENOENT; only the open succeeds.
+    if access == 0
+        && flags & (0x200 | 0x400) == 0
+        && !host.exists()
+        && guest.rsplit('/').next() == Some("cert.pem")
+    {
+        if let Some(bundle) = materialize_host_ca_bundle(state) {
+            host = bundle;
         }
     }
     let mut opts = std::fs::OpenOptions::new();
@@ -5859,30 +5950,12 @@ fn call_libsys_fn_rest(
         }
         // --- strings ---
         f::STRCMP | f::STRNCMP => {
-            // Byte-wise compare over raw guest memory:
-            // strncmp buffers may be non-terminated
-            // StringRefs, so never read past the limit
-            // and never require valid UTF-8.
             let limit = if index == f::STRNCMP {
                 x[2] as usize
             } else {
                 usize::MAX
             };
-            let mut result = 0i64;
-            let mut i = 0usize;
-            while i < limit {
-                let ca = guest_byte(core, x[0] + i as u64);
-                let cb = guest_byte(core, x[1] + i as u64);
-                if ca != cb {
-                    result = ca as i64 - cb as i64;
-                    break;
-                }
-                if ca == 0 {
-                    break;
-                }
-                i += 1;
-            }
-            ret_i64(gate, result);
+            ret_i64(gate, guest_strcmp(core, x[0], x[1], limit, false));
         }
         f::STRCHR | f::STRRCHR => {
             let text = read_cstr_lossy(core, x[0]);
@@ -9199,22 +9272,10 @@ fn call_libsys_fn_census(
             ret(gate, n as u64);
         }
         f::STRNCASECMP => {
-            let a = read_cstr_lossy(core, x[0]).to_lowercase();
-            let b = read_cstr_lossy(core, x[1]).to_lowercase();
-            let limit = x[2] as usize;
-            let mut result = 0i64;
-            for i in 0..limit {
-                let ca = a.as_bytes().get(i).copied().unwrap_or(0);
-                let cb = b.as_bytes().get(i).copied().unwrap_or(0);
-                if ca != cb {
-                    result = ca as i64 - cb as i64;
-                    break;
-                }
-                if ca == 0 {
-                    break;
-                }
-            }
-            ret_i64(gate, result);
+            ret_i64(
+                gate,
+                guest_strcmp(core, x[0], x[1], x[2] as usize, true),
+            );
         }
         f::STRTOD_L => {
             let text = read_cstr_lossy(core, x[0]);
@@ -10236,6 +10297,73 @@ mod tests {
         // Tick truncation can land media exactly on the
         // 1.5 s advance.
         assert!(media >= 1.5, "media {media}");
+    fn write_raw(core: &mut BridgeCore, bytes: &[u8]) -> u64 {
+        let addr = core.data_alloc(bytes.len().max(1), 1);
+        core.write_bytes(addr, bytes).unwrap();
+        addr
+    }
+
+    #[test]
+    fn guest_strcmp_unsigned_prefix_and_empty() {
+        let mut core = BridgeCore::new().unwrap();
+        let hi = write_raw(&mut core, &[0xff, 0]);
+        let lo = write_raw(&mut core, &[0x01, 0]);
+        // Unsigned: 0xff sorts after 0x01 (signed char
+        // compare would invert this).
+        assert_eq!(guest_strcmp(&core, hi, lo, usize::MAX, false), 0xfe);
+        assert_eq!(guest_strcmp(&core, lo, hi, usize::MAX, false), -0xfe);
+        let ab = write_raw(&mut core, b"ab\0");
+        let abc = write_raw(&mut core, b"abc\0");
+        assert!(guest_strcmp(&core, ab, abc, usize::MAX, false) < 0);
+        assert!(guest_strcmp(&core, abc, ab, usize::MAX, false) > 0);
+        assert_eq!(guest_strcmp(&core, abc, abc, usize::MAX, false), 0);
+        let empty = write_raw(&mut core, &[0]);
+        assert_eq!(guest_strcmp(&core, empty, abc, usize::MAX, false), -97);
+        assert_eq!(guest_strcmp(&core, empty, empty, usize::MAX, false), 0);
+        // Null and unreadable read as the empty string.
+        assert_eq!(guest_strcmp(&core, 0, abc, usize::MAX, false), -97);
+        assert_eq!(guest_strcmp(&core, 0, 0, usize::MAX, false), 0);
+        let unreadable = 0x0000_7fff_ffff_0000u64;
+        assert!(core.guest_span(unreadable).is_none());
+        assert_eq!(
+            guest_strcmp(&core, unreadable, abc, usize::MAX, false),
+            -97
+        );
+        assert_eq!(guest_strcmp(&core, unreadable, empty, usize::MAX, false), 0);
+    }
+
+    #[test]
+    fn guest_strncmp_bound_and_case_fold() {
+        let mut core = BridgeCore::new().unwrap();
+        let x = write_raw(&mut core, b"abcX\0");
+        let y = write_raw(&mut core, b"abcY\0");
+        // Never reads past the bound, even into differing
+        // bytes that follow a non-terminated buffer.
+        assert_eq!(guest_strcmp(&core, x, y, 3, false), 0);
+        assert!(guest_strcmp(&core, x, y, 4, false) < 0);
+        assert_eq!(guest_strcmp(&core, x, y, 0, false), 0);
+        let upper = write_raw(&mut core, b"AbC\0");
+        let lower = write_raw(&mut core, b"aBc\0");
+        assert_eq!(guest_strcmp(&core, upper, lower, 3, true), 0);
+        assert_ne!(guest_strcmp(&core, upper, lower, 3, false), 0);
+        // Fold is ASCII only: 0xff stays 0xff.
+        let hi = write_raw(&mut core, &[0xff, 0]);
+        let lo = write_raw(&mut core, &[0x01, 0]);
+        assert_eq!(guest_strcmp(&core, hi, lo, 1, true), 0xfe);
+    }
+
+    #[test]
+    fn guest_strcmp_past_4k_no_cap() {
+        let mut core = BridgeCore::new().unwrap();
+        let mut a = vec![b'a'; 5000];
+        a.push(b'b');
+        a.push(0);
+        let mut b = vec![b'a'; 5000];
+        b.push(b'c');
+        b.push(0);
+        let pa = write_raw(&mut core, &a);
+        let pb = write_raw(&mut core, &b);
+        assert_eq!(guest_strcmp(&core, pa, pb, usize::MAX, false), -1);
     }
 
     #[test]

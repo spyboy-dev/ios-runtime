@@ -250,35 +250,147 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Add the platform CA bundle to the root store, best effort.
-/// On this VM the egress proxy terminates TLS with its own CA,
-/// which lives in the system bundle; without it, verification
-/// against the Mozilla roots alone rejects the proxy's cert.
-/// Missing or unreadable bundles are ignored: the Mozilla roots
-/// stay as the fallback.
-fn load_system_roots(roots: &mut rustls::RootCertStore) {
-    for path in [
-        "/etc/ssl/certs/ca-certificates.crt",
-        "/etc/pki/tls/certs/ca-bundle.crt",
-        "/etc/ssl/cert.pem",
-        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
-    ] {
-        let Ok(text) = std::fs::read_to_string(path) else {
+/// Desktop CA bundle files, best effort.
+const CA_BUNDLE_FILES: [&str; 4] = [
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/cert.pem",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+];
+
+/// Android system CA directories: one PEM file per root
+/// (hash-named), no single bundle file. The APEX path is
+/// where current Android keeps them; the /system path is
+/// the pre-APEX location and still present on many
+/// devices. User-added CAs (/data/misc/user/0/
+/// cacerts-added) are deliberately not read: Android
+/// apps do not trust them by default either.
+const ANDROID_CACERT_DIRS: [&str; 2] = [
+    "/apex/com.android.conscrypt/cacerts",
+    "/system/etc/security/cacerts",
+];
+
+/// Add every PEM certificate in `text` to the root
+/// store; returns how many parsed. Unparseable blocks
+/// are skipped, never fatal.
+fn add_pem_certs(roots: &mut rustls::RootCertStore, text: &str) -> usize {
+    let mut added = 0;
+    for block in text.split("-----BEGIN CERTIFICATE-----").skip(1) {
+        let Some(end) = block.find("-----END CERTIFICATE-----") else {
             continue;
         };
-        for block in text.split("-----BEGIN CERTIFICATE-----").skip(1) {
-            let Some(end) = block.find("-----END CERTIFICATE-----") else {
-                continue;
-            };
-            let b64: String = block[..end]
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .collect();
-            if let Some(der) = base64_decode(&b64) {
-                let _ = roots.add(rustls::pki_types::CertificateDer::from(der));
+        let b64: String = block[..end]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if let Some(der) = base64_decode(&b64) {
+            if roots
+                .add(rustls::pki_types::CertificateDer::from(der))
+                .is_ok()
+            {
+                added += 1;
             }
         }
     }
+    added
+}
+
+/// PEM files directly inside a CA directory, sorted for
+/// a deterministic bundle. Missing directory, unreadable
+/// entries, and subdirectories yield nothing.
+fn ca_dir_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+    files
+}
+
+/// Add every root in an Android-style CA directory;
+/// returns how many parsed. A missing directory is 0.
+fn load_ca_dir(roots: &mut rustls::RootCertStore, dir: &std::path::Path) -> usize {
+    ca_dir_files(dir)
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .map(|text| add_pem_certs(roots, &text))
+        .sum()
+}
+
+/// Add the platform CA bundle to the root store, best
+/// effort: desktop bundle files plus the Android system
+/// CA directories. On this VM the egress proxy
+/// terminates TLS with its own CA, which lives in the
+/// system bundle; without it, verification against the
+/// Mozilla roots alone rejects the proxy's cert. Missing
+/// or unreadable sources are ignored: the Mozilla roots
+/// stay as the fallback.
+fn load_system_roots(roots: &mut rustls::RootCertStore) {
+    for path in CA_BUNDLE_FILES {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            add_pem_certs(roots, &text);
+        }
+    }
+    for dir in ANDROID_CACERT_DIRS {
+        load_ca_dir(roots, std::path::Path::new(dir));
+    }
+}
+
+/// Concatenate the host CA sources into one PEM bundle:
+/// desktop bundle files, then each Android CA
+/// directory's files in sorted order. `None` when no
+/// source yields any certificate text.
+fn collect_ca_pem(
+    bundle_files: &[&str],
+    ca_dirs: &[&str],
+) -> Option<String> {
+    let mut out = String::new();
+    let mut push = |text: &str| {
+        if !text.contains("-----BEGIN CERTIFICATE-----") {
+            return;
+        }
+        out.push_str(text);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    };
+    for path in bundle_files {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            push(&text);
+        }
+    }
+    for dir in ca_dirs {
+        for file in ca_dir_files(std::path::Path::new(dir)) {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                push(&text);
+            }
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// The host CA bundle as one PEM string, built once and
+/// cached for the process. Guest code that opens a
+/// missing cert.pem (OpenSSL-style stacks bundled in
+/// apps do) gets this materialized instead of ENOENT,
+/// so its verification uses the host roots. `None` on a
+/// host with no readable CA source.
+pub fn host_ca_bundle_pem() -> Option<Arc<str>> {
+    static BUNDLE: OnceLock<Option<Arc<str>>> = OnceLock::new();
+    BUNDLE
+        .get_or_init(|| {
+            collect_ca_pem(&CA_BUNDLE_FILES, &ANDROID_CACERT_DIRS)
+                .map(Arc::from)
+        })
+        .clone()
 }
 
 /// Build a rustls client config: Mozilla roots, the platform CA
@@ -1850,6 +1962,94 @@ mod tests {
             status,
             headers: vec![("Content-Type".to_string(), "text/plain".to_string())],
             body: body.as_bytes().to_vec(),
+        }
+    }
+
+    fn ca_temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ios-runtime-ca-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // Self-signed P-256 test root (CN=ios-runtime-test-root),
+    // generated for this test; not a real trust anchor.
+    const TEST_ROOT_PEM: &str = "
+-----BEGIN CERTIFICATE-----
+MIIBlDCCATugAwIBAgIUfiUgRjpNzdQQywuCWzN6FSr+tbQwCgYIKoZIzj0EAwIw
+IDEeMBwGA1UEAwwVaW9zLXJ1bnRpbWUtdGVzdC1yb290MB4XDTI2MTIxMjIyMjg1
+NloXDTM2MTIwOTIyMjg1NlowIDEeMBwGA1UEAwwVaW9zLXJ1bnRpbWUtdGVzdC1y
+b290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYo2f8SSqfRm++i3ahdlCGRV3
+zVom0dcxy92R0P/6pNgtKVQdikRLpxARfy28jh+R+6Ss2oBKwQUVtvNGkcBEgaNT
+MFEwHQYDVR0OBBYEFLK4oXkxOuZmKxg7X70aRSAjVQ1rMB8GA1UdIwQYMBaAFLK4
+oXkxOuZmKxg7X70aRSAjVQ1rMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwID
+RwAwRAIgdNjmFdm4O3O2Qmzmpu+ZVedw991hfuG/w4VRWhe3clACIDBoxFHcljJw
+ESprZsvOI8R6eUA0XDxAcmHXqeXDyrl7
+-----END CERTIFICATE-----
+";
+
+    #[test]
+    fn ca_missing_sources_are_empty_not_errors() {
+        assert!(collect_ca_pem(
+            &["/nonexistent/ios-runtime/cert.pem"],
+            &["/nonexistent/ios-runtime/cacerts"],
+        )
+        .is_none());
+        let mut roots = rustls::RootCertStore::empty();
+        assert_eq!(
+            load_ca_dir(
+                &mut roots,
+                std::path::Path::new("/nonexistent/ios-runtime/cacerts")
+            ),
+            0
+        );
+        assert!(ca_dir_files(std::path::Path::new(
+            "/nonexistent/ios-runtime/cacerts"
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn ca_dir_roots_load_and_bundle_concatenates_sorted() {
+        // Android layout: one hash-named PEM file per root.
+        let dir = ca_temp_dir("dir");
+        std::fs::write(dir.join("b.0"), TEST_ROOT_PEM).unwrap();
+        std::fs::write(dir.join("a.0"), TEST_ROOT_PEM).unwrap();
+        std::fs::write(dir.join("notes.txt"), "no certificates here").unwrap();
+        std::fs::create_dir(dir.join("subdir")).unwrap();
+
+        let mut roots = rustls::RootCertStore::empty();
+        assert_eq!(load_ca_dir(&mut roots, &dir), 2);
+
+        let bundle = collect_ca_pem(&[], &[dir.to_str().unwrap()]).unwrap();
+        assert_eq!(bundle.matches("-----BEGIN CERTIFICATE-----").count(), 2);
+        assert!(bundle.ends_with('\n'));
+        // Garbage PEM blocks parse to nothing, never error.
+        let mut roots = rustls::RootCertStore::empty();
+        assert_eq!(
+            add_pem_certs(
+                &mut roots,
+                "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----"
+            ),
+            0
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn host_ca_bundle_is_cached() {
+        let first = host_ca_bundle_pem();
+        let second = host_ca_bundle_pem();
+        match (first, second) {
+            (Some(a), Some(b)) => {
+                assert!(Arc::ptr_eq(&a, &b));
+                assert!(a.contains("-----BEGIN CERTIFICATE-----"));
+            }
+            (None, None) => {}
+            _ => panic!("cache changed between calls"),
         }
     }
 
