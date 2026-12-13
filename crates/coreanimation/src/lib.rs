@@ -9,6 +9,7 @@ use std::fmt;
 pub mod animation_identity;
 pub mod drag_gesture;
 pub mod shadow_layout;
+pub mod content_version;
 pub mod display_link;
 pub mod emitter;
 pub mod gradient;
@@ -41,6 +42,11 @@ pub mod transition;
 pub use animation_identity::{
     pair_rebuild, snapshot_old_values, AnimatableValues, AnimationEngine, AnimationSpec,
     IdentityKey, PairedAnimation, PairingResult, StructuralPath, ViewNode,
+};
+pub use content_version::{
+    CommitError, CommitReport, CompositeOverride, CompositorCounters, ContentVersion,
+    ContentVersionCompositor, DisplayItem, DrawItem, LayerContent, LayerIdentity,
+    RasterDescriptor,
 };
 pub use display_link::CADisplayLink;
 pub use drag_gesture::{DragStep, DragTracker};
