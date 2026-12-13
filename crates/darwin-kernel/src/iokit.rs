@@ -12,7 +12,11 @@
 //! caller registered. The well-known service names here
 //! (`IOPlatformExpertDevice`, `AppleARMPE`, and the rest) are
 //! the names iOS device trees use; the registry only holds
-//! entries the runtime or a test put there. The module
+//! entries the runtime or a test put there. The registry
+//! root is its own entry, distinct from any registered
+//! device: device properties stay absent on it, and
+//! session properties appear only once a provider sets
+//! them. The module
 //! also carries the IOSurface allocation core: format
 //! classification, lossless-format refusal, and the
 //! host-aligned plane geometry a linear allocation
@@ -48,6 +52,58 @@ pub const APPLE_SMC_KEYS_ENDPOINT_CLASS: &str = "AppleSMCKeysEndpoint";
 
 /// User client class the SMC endpoint vends to userspace.
 pub const APPLE_SMC_USER_CLIENT: &str = "AppleSMCClient";
+
+/// Name of the registry root entry (`IORegistryGetRootEntry`).
+pub const IO_REGISTRY_ROOT_NAME: &str = "Root";
+
+/// Class of the registry root entry. The root is an
+/// `IORegistryEntry`, not the root device in `IOService:/`.
+pub const IO_REGISTRY_ROOT_CLASS: &str = "IORegistryEntry";
+
+/// Properties a device entry carries that the registry
+/// root does not. Measured absent on the root in both
+/// the property table and direct reads (ipswrun 9bccc4f,
+/// MIT, oracle; semantics only).
+pub const IO_DEVICE_ONLY_PROPERTIES: [&str; 3] = [
+    "IODeviceMemory",
+    "IOInterruptControllers",
+    "IOInterruptSpecifiers",
+];
+
+/// Properties absent on the registry root until a
+/// provider sets them (console/session state and class
+/// overrides). Setting one makes it appear; nothing
+/// fabricates a value before that.
+pub const IO_ROOT_PROVIDER_PROPERTIES: [&str; 4] = [
+    "IOClassNameOverride",
+    "IOConsoleUsers",
+    "IOConsoleLocked",
+    "IOUserClasses",
+];
+
+/// Every key measured absent on a fresh registry root:
+/// the device-only keys plus the provider keys.
+pub const IO_ROOT_ABSENT_PROPERTIES: [&str; 7] = [
+    "IODeviceMemory",
+    "IOInterruptControllers",
+    "IOInterruptSpecifiers",
+    "IOClassNameOverride",
+    "IOConsoleUsers",
+    "IOConsoleLocked",
+    "IOUserClasses",
+];
+
+/// Whether `key` is a device property that never appears
+/// on the registry root.
+pub fn is_device_only_property(key: &str) -> bool {
+    IO_DEVICE_ONLY_PROPERTIES.contains(&key)
+}
+
+/// Whether `key` is absent on the registry root until a
+/// provider sets it.
+pub fn is_root_provider_property(key: &str) -> bool {
+    IO_ROOT_PROVIDER_PROPERTIES.contains(&key)
+}
 
 /// IOReturn: the call succeeded.
 pub const KIO_RETURN_SUCCESS: i32 = 0;
@@ -1102,11 +1158,95 @@ impl IOService {
         buffer[..bytes.len()].copy_from_slice(&bytes);
         Ok(bytes.len())
     }
+
+    /// The whole property table
+    /// (`IORegistryEntryCreateCFProperties`). Direct reads
+    /// answer from this same table, so the two paths
+    /// cannot disagree: a key absent here is absent on a
+    /// direct read, never fabricated.
+    pub fn property_table(&self) -> &HashMap<String, String> {
+        &self.properties
+    }
+}
+
+/// The registry root entry: an `IORegistryEntry` distinct
+/// from every registered device, including the root
+/// device in `IOService:/`. It is not a service and is
+/// not counted or matched as one.
+///
+/// Device properties (`IO_DEVICE_ONLY_PROPERTIES`) are
+/// refused here and stay absent on both read paths.
+/// Provider properties (`IO_ROOT_PROVIDER_PROPERTIES`)
+/// start absent and appear once a provider sets them.
+/// Any other key is absent until set; unknown keys are
+/// never fabricated.
+#[derive(Debug, Clone)]
+pub struct IORegistryRootEntry {
+    entry: IOService,
+}
+
+impl Default for IORegistryRootEntry {
+    fn default() -> Self {
+        Self {
+            entry: IOService::new(IO_REGISTRY_ROOT_NAME, IO_REGISTRY_ROOT_CLASS),
+        }
+    }
+}
+
+impl IORegistryRootEntry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn name(&self) -> &str {
+        &self.entry.name
+    }
+
+    pub fn class_name(&self) -> &str {
+        &self.entry.class_name
+    }
+
+    /// Direct property read
+    /// (`IORegistryEntryCreateCFProperty`): `None` for
+    /// device-only, unset provider, and unknown keys.
+    pub fn property(&self, key: &str) -> Option<&str> {
+        if is_device_only_property(key) {
+            return None;
+        }
+        self.entry.property(key)
+    }
+
+    /// The root property table. Holds exactly the keys a
+    /// provider set; device-only keys are never inserted,
+    /// so table and direct reads agree on absence.
+    pub fn property_table(&self) -> &HashMap<String, String> {
+        self.entry.property_table()
+    }
+
+    /// Provider write. Returns false, leaving the key
+    /// absent, for device-only keys: those belong on a
+    /// device entry, not the root. Provider/session keys
+    /// (and any other key a provider owns) appear on both
+    /// read paths once set.
+    pub fn set_property(&mut self, key: &str, value: &str) -> bool {
+        if is_device_only_property(key) {
+            return false;
+        }
+        self.entry.set_property(key, value);
+        true
+    }
+
+    /// Clear a provider-set key, returning it to absent
+    /// on both read paths.
+    pub fn remove_property(&mut self, key: &str) -> Option<String> {
+        self.entry.properties.remove(key)
+    }
 }
 
 /// The registry: services by name, in registration order.
 #[derive(Debug, Default)]
 pub struct IORegistry {
+    root: IORegistryRootEntry,
     services: HashMap<String, IOService>,
     order: Vec<String>,
 }
@@ -1114,6 +1254,37 @@ pub struct IORegistry {
 impl IORegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The registry root entry, distinct from every
+    /// registered device. It is not in the service map:
+    /// `find_service`, class matching, and
+    /// `service_count` never see it.
+    pub fn root_entry(&self) -> &IORegistryRootEntry {
+        &self.root
+    }
+
+    /// Mutable root entry, for provider writes.
+    pub fn root_entry_mut(&mut self) -> &mut IORegistryRootEntry {
+        &mut self.root
+    }
+
+    /// Direct read of a root property; absent keys answer
+    /// `None`, never a fabricated value.
+    pub fn root_property(&self, key: &str) -> Option<&str> {
+        self.root.property(key)
+    }
+
+    /// The root property table, agreeing with
+    /// `root_property` on every key.
+    pub fn root_property_table(&self) -> &HashMap<String, String> {
+        self.root.property_table()
+    }
+
+    /// Provider write to the root. False for device-only
+    /// keys, which stay absent on the root.
+    pub fn set_root_property(&mut self, key: &str, value: &str) -> bool {
+        self.root.set_property(key, value)
     }
 
     /// Register a service. Registering the same name twice
@@ -1835,6 +2006,95 @@ mod tests {
                 .io_return(),
             IO_RETURN_NO_MEMORY
         );
+    }
+
+    #[test]
+    fn probe_registry_root_absent_set_both_read_paths() {
+        // Probe gate (verify/registry-root-properties):
+        // the root is an IORegistryEntry distinct from any
+        // device, and the measured absent set answers
+        // absent in the table and on direct reads alike.
+        let reg = IORegistry::new();
+        let root = reg.root_entry();
+        assert_eq!(root.name(), IO_REGISTRY_ROOT_NAME);
+        assert_eq!(root.class_name(), "IORegistryEntry");
+        // Not a service: uncounted and unmatched.
+        assert_eq!(reg.service_count(), 0);
+        assert!(reg.find_service(IO_REGISTRY_ROOT_NAME).is_none());
+        assert!(reg.find_by_class("IORegistryEntry").is_empty());
+        for key in IO_ROOT_ABSENT_PROPERTIES {
+            assert_eq!(root.property(key), None, "{key} direct");
+            assert!(!root.property_table().contains_key(key), "{key} table");
+            assert_eq!(reg.root_property(key), None, "{key} registry direct");
+            assert!(
+                !reg.root_property_table().contains_key(key),
+                "{key} registry table"
+            );
+        }
+        // Unknown keys are absent, never fabricated.
+        assert_eq!(root.property("IOUnknownKey"), None);
+        assert!(!root.property_table().contains_key("IOUnknownKey"));
+        assert!(root.property_table().is_empty());
+    }
+
+    #[test]
+    fn probe_registry_root_provider_set_keys_appear() {
+        // Probe gate: provider/session keys start absent
+        // and appear on both read paths once set; device
+        // keys are refused on the root and stay absent.
+        let mut reg = IORegistry::new();
+        for key in IO_ROOT_PROVIDER_PROPERTIES {
+            assert!(is_root_provider_property(key));
+            assert_eq!(reg.root_property(key), None);
+            assert!(reg.set_root_property(key, "set"));
+            assert_eq!(reg.root_property(key), Some("set"));
+            assert_eq!(
+                reg.root_property_table().get(key).map(String::as_str),
+                Some("set")
+            );
+        }
+        for key in IO_DEVICE_ONLY_PROPERTIES {
+            assert!(is_device_only_property(key));
+            assert!(!reg.set_root_property(key, "device"));
+            assert_eq!(reg.root_property(key), None);
+            assert!(!reg.root_property_table().contains_key(key));
+        }
+        // Clearing a session key returns it to absent.
+        assert_eq!(
+            reg.root_entry_mut().remove_property("IOConsoleLocked"),
+            Some("set".to_string())
+        );
+        assert_eq!(reg.root_property("IOConsoleLocked"), None);
+        assert!(!reg.root_property_table().contains_key("IOConsoleLocked"));
+        // Unknown keys remain absent throughout.
+        assert_eq!(reg.root_property("IOUnknownKey"), None);
+    }
+
+    #[test]
+    fn probe_device_holds_device_memory_while_root_does_not() {
+        // Probe gate: a device entry (the root device in
+        // IOService:/) holds the device properties; the
+        // registry root beside it does not.
+        let mut reg = IORegistry::new();
+        let mut device = IOService::new("AppleARMPE", "IOPlatformExpertDevice");
+        for key in IO_DEVICE_ONLY_PROPERTIES {
+            device.set_property(key, "present");
+        }
+        reg.register(device);
+        let device = reg.find_service("AppleARMPE").unwrap();
+        assert_ne!(device.name, reg.root_entry().name());
+        assert_ne!(device.class_name, reg.root_entry().class_name());
+        for key in IO_DEVICE_ONLY_PROPERTIES {
+            assert_eq!(device.property(key), Some("present"));
+            assert_eq!(
+                device.property_table().get(key).map(String::as_str),
+                Some("present")
+            );
+            assert_eq!(reg.root_property(key), None);
+            assert!(!reg.root_property_table().contains_key(key));
+        }
+        // The device counts as a service; the root does not.
+        assert_eq!(reg.service_count(), 1);
     }
 
     #[test]
