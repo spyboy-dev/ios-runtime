@@ -5220,6 +5220,7 @@ impl Drop for VulkanSoftwareDevice {
                         .destroy_descriptor_set_layout(bundle.set_layout, None);
                 }
             }
+        }
         // Device is idle and about to be destroyed: cached
         // modules go first, referenced or not.
         if let Ok(mut cache) = self.shader_stage_cache.lock() {

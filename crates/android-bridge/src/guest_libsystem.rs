@@ -10485,6 +10485,8 @@ mod tests {
         // Tick truncation can land media exactly on the
         // 1.5 s advance.
         assert!(media >= 1.5, "media {media}");
+    }
+
     fn write_raw(core: &mut BridgeCore, bytes: &[u8]) -> u64 {
         let addr = core.data_alloc(bytes.len().max(1), 1);
         core.write_bytes(addr, bytes).unwrap();

@@ -1371,6 +1371,8 @@ pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeAudioPlayedSumm
 ) -> jni::objects::JString<'local> {
     env.new_string(crate::audio_out::played_summary_line())
         .unwrap_or_else(|_| jni::objects::JString::from(jni::objects::JObject::null()))
+}
+
 /// 1 when the guest requests keep-screen-on; the launcher
 /// applies `FLAG_KEEP_SCREEN_ON` while its runner shows.
 #[no_mangle]

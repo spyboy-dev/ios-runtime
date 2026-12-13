@@ -1206,6 +1206,8 @@ mod tests {
         let report = pacer.take_slow_frame_report();
         assert_eq!(report.unattributed, 1);
         assert_eq!(pacer.slow_frame_report().slow_count, 0);
+    }
+
     #[test]
     fn link_fire_numbers_grid_ticks() {
         let mut pacer = FramePacer::new(PacerMode::CommitVsync, 0);
