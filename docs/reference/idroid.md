@@ -1939,3 +1939,46 @@ that actually bounds guest fds. Slice: verify/fileport-nofile
 (fileport_makeport/makefd model, NOFILE grounded in the host
 limit with a raise attempt, once-per-process failure
 reporting, endpoint preservation across close/dup/spawn).
+
+## Round 74 update (2026-12-13)
+
+iDroid ebe2598 (#1270, GPL-3.0, oracle only):
+`__pthread_chdir(path)` and `__pthread_fchdir(fd)` set the
+calling thread's own working directory. Relative paths that
+thread names resolve from it; other threads keep the process
+directory. `__pthread_fchdir(-1)` gives the thread the process
+directory again. `chdir()` changes only the process directory,
+and a thread with its own keeps it. A child forked by a thread
+with its own directory starts in it (XNU fdcopy). A file is
+ENOTDIR, a missing path ENOENT, a bad descriptor EBADF.
+Spotlight's searchd creates its index store from a thread that
+first calls `__pthread_fchdir` on the index directory and gave
+up on every index while both calls answered ENOSYS.
+
+Our round6 ThreadBatch6 stores a per-thread cwd string, but
+nothing outside round6 reads it, so relative-path resolution
+never uses it; the default is "/" rather than the process cwd,
+`__pthread_fchdir(-1)` errors instead of clearing, a
+non-directory answers ENOENT/EINVAL instead of ENOTDIR, a
+relative `__pthread_chdir` is not resolved against the current
+thread cwd, and fork does not inherit it. Slice:
+verify/pthread-cwd.
+
+iDroid 72e9bf4 (#1263, GPL-3.0, oracle only):
+`host_processor_info` (host MIG request 204) answers
+PROCESSOR_BASIC_INFO (flavor 1, five words per processor) and
+PROCESSOR_CPU_LOAD_INFO (flavor 2, four cumulative natural_t
+tick counters per processor in user, system, idle, nice order)
+as an out-of-line array followed by separate processor-count
+and word-count fields. Load comes from /proc/stat (system
+bucket includes irq and softirq, idle includes iowait); where
+the app sandbox denies /proc/stat, cpuidle residency against
+CLOCK_MONOTONIC gives idle time and all busy time lands in the
+user bucket, microseconds divided by 10000 for ticks. An
+unknown flavor is KERN_INVALID_ARGUMENT. Answering MIG_BAD_ID
+made Activity Monitor exit before showing its window.
+
+`_host_processor_info` and `_processor_info` are registry
+entries only in our tree, with no implementation, and
+`host_info` returns fixed test values. Slice:
+verify/host-processor-info.
