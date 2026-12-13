@@ -1328,6 +1328,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showRunner(String appName) {
+        // The activity is in the foreground here, the one
+        // moment a foreground-service start is allowed.
+        GuestForegroundService.start(this, appName);
         runnerVisible = true;
         indicatorAdapted = false;
         runnerTitle.setText(appName);
@@ -1933,6 +1936,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        GuestForegroundService.stop(this);
         audio.stop();
         worker.execute(bridge::nativeShutdown);
         worker.shutdown();
