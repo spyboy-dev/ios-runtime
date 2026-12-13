@@ -18,6 +18,20 @@
 //! a portless answer to the manager reads as "no endpoint"
 //! even while the extension runs. Oracle:
 //! `docs/reference/ipswrun.md`, round 25 update.
+//! look it up by name, remove it. The record is what a guest
+//! would hand to launchd, and the lookup is what a guest would
+//! ask launchd for.
+//!
+//! On-demand services are advertised, not absent: an absent
+//! Mach service makes real clients reconnect-spin, so
+//! `register_advertised` publishes the record (visible in
+//! `lookup`/`service_names`, `on_demand` set) with eager
+//! startup off, and the starter runs on the first
+//! `ensure_started` — the connect-side trigger, mirrored by
+//! XPC connect in `xpc.rs`. Lookup and listing never start
+//! anything. The two registries are independent; a service
+//! that wants both a launchd record and an XPC handler
+//! advertises in both.
 
 use crate::mach_ports::{MachPortRegistry, MachRight};
 use crate::DarwinError;
@@ -295,8 +309,24 @@ impl ExtensionJobRecord {
 }
 
 #[derive(Debug, Default)]
+/// Starter for an advertised on-demand service: called on the
+/// first `ensure_started` (and again on the first after a
+/// stop). Retained across starts, so it must be callable more
+/// than once.
+pub type LaunchdStarter = Box<dyn FnMut() -> Result<(), DarwinError> + Send>;
+
+/// Advertisement state for one on-demand service.
+struct Advertised {
+    starter: LaunchdStarter,
+    running: bool,
+}
+
+#[derive(Default)]
 pub struct LaunchdRegistry {
     services: HashMap<String, LaunchdService>,
+    /// On-demand advertisement state by service name; eager
+    /// records have no entry here.
+    advertised: HashMap<String, Advertised>,
     /// Successful lookups, in order; a guest asks launchd for a
     /// service by name and gets its record back.
     pub lookup_log: Vec<String>,
@@ -313,11 +343,33 @@ pub struct LaunchdRegistry {
     extension_handles: HashMap<u64, String>,
 }
 
+impl std::fmt::Debug for LaunchdRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Starters are closures; show which advertised services
+        // are running instead.
+        let running: Vec<&str> = self
+            .advertised
+            .iter()
+            .filter(|(_, a)| a.running)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        f.debug_struct("LaunchdRegistry")
+            .field("services", &self.services)
+            .field("advertised_running", &running)
+            .field("lookup_log", &self.lookup_log)
+            .field("monitors", &self.monitors)
+            .field("job_reports", &self.job_reports)
+            .finish()
+    }
+}
+
 impl LaunchdRegistry {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Register an eager service record. Conflicts with any
+    /// existing record, eager or advertised.
     pub fn register(&mut self, service: LaunchdService) -> Result<(), DarwinError> {
         if self.services.contains_key(&service.name) || self.extensions.contains_key(&service.name)
         {
@@ -327,6 +379,99 @@ impl LaunchdRegistry {
         Ok(())
     }
 
+    /// Advertise an on-demand service: publish the record with
+    /// eager startup off (`on_demand` is set on the stored
+    /// record). Visible in `lookup`/`service_names` before
+    /// anything runs; `starter` runs on the first
+    /// `ensure_started`. Conflicts with any existing record,
+    /// eager or advertised.
+    pub fn register_advertised(
+        &mut self,
+        mut service: LaunchdService,
+        starter: LaunchdStarter,
+    ) -> Result<(), DarwinError> {
+        if self.services.contains_key(&service.name) {
+            return Err(DarwinError::ServiceAlreadyRegistered(service.name));
+        }
+        service.on_demand = true;
+        self.advertised.insert(
+            service.name.clone(),
+            Advertised {
+                starter,
+                running: false,
+            },
+        );
+        self.services.insert(service.name.clone(), service);
+        Ok(())
+    }
+
+    /// Whether the service was advertised on-demand, running
+    /// or not.
+    pub fn is_advertised(&self, name: &str) -> bool {
+        self.advertised.contains_key(name)
+    }
+
+    /// Whether the service is up: eager records always are;
+    /// advertised ones only between a successful start and a
+    /// stop. Unknown names are not running.
+    pub fn is_running(&self, name: &str) -> bool {
+        match self.advertised.get(name) {
+            Some(a) => a.running,
+            None => self.services.contains_key(name),
+        }
+    }
+
+    /// Start an advertised service if it is not running; a
+    /// no-op for eager and already-running services. Exactly
+    /// one starter attempt per call, no internal retry: on
+    /// failure the service stays advertised and unstarted, the
+    /// error is `ServiceStartFailed`, and the next call may
+    /// retry. Unknown names are `UnknownService`.
+    pub fn ensure_started(&mut self, name: &str) -> Result<(), DarwinError> {
+        if !self.services.contains_key(name) {
+            return Err(DarwinError::UnknownService(name.to_string()));
+        }
+        let Some(advertised) = self.advertised.get_mut(name) else {
+            return Ok(());
+        };
+        if advertised.running {
+            return Ok(());
+        }
+        match (advertised.starter)() {
+            Ok(()) => {
+                advertised.running = true;
+                Ok(())
+            }
+            Err(e) => Err(DarwinError::ServiceStartFailed {
+                service: name.to_string(),
+                reason: e.to_string(),
+            }),
+        }
+    }
+
+    /// Stop an advertised service and re-arm its starter, so
+    /// the next `ensure_started` starts it again, once.
+    /// Stopping an already-stopped advertised service is a
+    /// no-op; the record stays advertised. Eager records have
+    /// no starter to re-arm and cannot be stopped this way
+    /// (use `remove`); unknown names are `UnknownService`.
+    pub fn stop(&mut self, name: &str) -> Result<(), DarwinError> {
+        if !self.services.contains_key(name) {
+            return Err(DarwinError::UnknownService(name.to_string()));
+        }
+        let Some(advertised) = self.advertised.get_mut(name) else {
+            return Err(DarwinError::InvalidArgument {
+                call: "launchd stop eager service",
+                value: 0,
+            });
+        };
+        advertised.running = false;
+        Ok(())
+    }
+
+    /// Look a service up by name. Advertised-unstarted
+    /// services resolve here: advertisement is visibility, and
+    /// lookup never starts anything.
     pub fn lookup(&mut self, name: &str) -> Result<&LaunchdService, DarwinError> {
         let service = self
             .services
@@ -336,10 +481,15 @@ impl LaunchdRegistry {
         Ok(service)
     }
 
+    /// Remove a service record and, for advertised services,
+    /// its starter: the name becomes unknown again.
     pub fn remove(&mut self, name: &str) -> Result<LaunchdService, DarwinError> {
-        self.services
+        let service = self
+            .services
             .remove(name)
-            .ok_or_else(|| DarwinError::UnknownService(name.to_string()))
+            .ok_or_else(|| DarwinError::UnknownService(name.to_string()))?;
+        self.advertised.remove(name);
+        Ok(service)
     }
 
     pub fn service_names(&self) -> Vec<&str> {
@@ -734,7 +884,9 @@ mod tests {
         assert!(!registry.report_job_state("com.spyboy.job", 0));
         assert_eq!(registry.job_reports.len(), 1);
         // Re-arm with a fresh right; next report uses it.
-        registry.rearm_job_monitor("com.spyboy.job", 10, 13).unwrap();
+        registry
+            .rearm_job_monitor("com.spyboy.job", 10, 13)
+            .unwrap();
         assert!(registry.job_monitor_armed("com.spyboy.job"));
         assert!(registry.report_job_state("com.spyboy.job", 0));
         assert_eq!(registry.job_reports.len(), 2);
@@ -1011,6 +1163,131 @@ mod tests {
         ));
         registry.register_extension(wallpaper_extension()).unwrap();
         assert!(registry.has_extension("com.spyboy.wallpaper"));
+    }
+
+    #[test]
+    fn probe_advertised_visible_unstarted_then_starts_once() {
+        // Probe gate (verify/on-demand-xpc): advertised record
+        // resolves in lookup/names without starting; first
+        // ensure_started runs the starter once, repeats reuse,
+        // stop re-arms, remove makes the name unknown again.
+        use std::sync::atomic::AtomicU32;
+        use std::sync::Arc;
+        let starts = Arc::new(AtomicU32::new(0));
+        let counter = starts.clone();
+        let mut registry = LaunchdRegistry::new();
+        registry
+            .register_advertised(
+                LaunchdService::new("com.spyboy.lazy", "/usr/libexec/lazy"),
+                Box::new(move || {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                }),
+            )
+            .unwrap();
+        assert!(registry.is_advertised("com.spyboy.lazy"));
+        assert!(!registry.is_running("com.spyboy.lazy"));
+        assert_eq!(registry.service_names(), vec!["com.spyboy.lazy"]);
+        let found = registry.lookup("com.spyboy.lazy").unwrap();
+        assert!(found.on_demand, "advertised records are on-demand");
+        assert_eq!(
+            starts.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "lookup/names must not start"
+        );
+
+        registry.ensure_started("com.spyboy.lazy").unwrap();
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(registry.is_running("com.spyboy.lazy"));
+        registry.ensure_started("com.spyboy.lazy").unwrap();
+        assert_eq!(
+            starts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "running service must not restart"
+        );
+
+        registry.stop("com.spyboy.lazy").unwrap();
+        assert!(!registry.is_running("com.spyboy.lazy"));
+        assert!(registry.lookup("com.spyboy.lazy").is_ok());
+        registry.ensure_started("com.spyboy.lazy").unwrap();
+        assert_eq!(
+            starts.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "ensure after stop restarts once"
+        );
+
+        registry.remove("com.spyboy.lazy").unwrap();
+        assert!(!registry.is_advertised("com.spyboy.lazy"));
+        assert!(matches!(
+            registry.ensure_started("com.spyboy.lazy"),
+            Err(DarwinError::UnknownService(_))
+        ));
+    }
+
+    #[test]
+    fn probe_advertised_starter_failure_and_conflicts() {
+        use std::sync::atomic::AtomicU32;
+        use std::sync::Arc;
+        let attempts = Arc::new(AtomicU32::new(0));
+        let counter = attempts.clone();
+        let mut registry = LaunchdRegistry::new();
+        registry
+            .register_advertised(
+                LaunchdService::new("com.spyboy.flaky", "/bin/flaky"),
+                Box::new(move || {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if counter.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+                        Err(DarwinError::Persistence("not ready".to_string()))
+                    } else {
+                        Ok(())
+                    }
+                }),
+            )
+            .unwrap();
+        assert!(matches!(
+            registry.ensure_started("com.spyboy.flaky"),
+            Err(DarwinError::ServiceStartFailed { ref service, .. })
+                if service == "com.spyboy.flaky"
+        ));
+        assert_eq!(
+            attempts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "one attempt per ensure"
+        );
+        assert!(!registry.is_running("com.spyboy.flaky"));
+        registry.ensure_started("com.spyboy.flaky").unwrap();
+        assert!(registry.is_running("com.spyboy.flaky"));
+
+        // Conflicts both ways; eager stop refused; unknown
+        // ensure/stop stay UnknownService.
+        assert!(matches!(
+            registry.register(LaunchdService::new("com.spyboy.flaky", "/bin/flaky")),
+            Err(DarwinError::ServiceAlreadyRegistered(_))
+        ));
+        assert!(matches!(
+            registry.register_advertised(
+                LaunchdService::new("com.spyboy.flaky", "/bin/flaky"),
+                Box::new(|| Ok(())),
+            ),
+            Err(DarwinError::ServiceAlreadyRegistered(_))
+        ));
+        registry
+            .register(LaunchdService::new("com.spyboy.eager", "/bin/eager"))
+            .unwrap();
+        assert!(registry.is_running("com.spyboy.eager"));
+        assert!(matches!(
+            registry.stop("com.spyboy.eager"),
+            Err(DarwinError::InvalidArgument { .. })
+        ));
+        registry.ensure_started("com.spyboy.eager").unwrap();
+        assert!(matches!(
+            registry.ensure_started("com.spyboy.missing"),
+            Err(DarwinError::UnknownService(_))
+        ));
+        assert!(matches!(
+            registry.stop("com.spyboy.missing"),
+            Err(DarwinError::UnknownService(_))
+        ));
     }
 
     #[test]

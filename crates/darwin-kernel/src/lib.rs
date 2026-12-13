@@ -233,6 +233,12 @@ pub enum DarwinError {
     NotImplemented(&'static str),
     UnknownService(String),
     ServiceAlreadyRegistered(String),
+    /// An advertised on-demand service's starter failed on a
+    /// connect/ensure-started attempt. The service stays
+    /// advertised and unstarted; a later connect may retry.
+    /// Distinct from `UnknownService`: the name is known, the
+    /// start is what failed.
+    ServiceStartFailed { service: String, reason: String },
     ConnectionClosed,
     EncryptedBinary { cryptoff: u32, cryptsize: u32 },
     /// securityd denied a keychain request: the item belongs to
@@ -269,6 +275,9 @@ impl fmt::Display for DarwinError {
             Self::UnknownService(s) => write!(f, "unknown service {s}"),
             Self::ServiceAlreadyRegistered(s) => {
                 write!(f, "service {s} is already registered")
+            }
+            Self::ServiceStartFailed { service, reason } => {
+                write!(f, "service {service} failed to start: {reason}")
             }
             Self::ConnectionClosed => write!(f, "connection is closed"),
             Self::EncryptedBinary { cryptoff, cryptsize } => write!(
@@ -3275,7 +3284,27 @@ impl DarwinLayer {
         self.xpc_registry.borrow_mut().register(service, handler)
     }
 
-    /// Open an XPC connection to a registered service.
+    /// Advertise an on-demand XPC service: the name is visible
+    /// immediately, the starter runs on the first connect.
+    pub fn xpc_register_advertised_service(
+        &mut self,
+        service: impl Into<String>,
+        starter: xpc::XpcStarter,
+    ) -> Result<(), DarwinError> {
+        self.xpc_registry
+            .borrow_mut()
+            .register_advertised(service, starter)
+    }
+
+    /// Stop an advertised XPC service and re-arm its starter
+    /// for the next connect.
+    pub fn xpc_stop_service(&mut self, service: &str) -> Result<(), DarwinError> {
+        self.xpc_registry.borrow_mut().stop(service)
+    }
+
+    /// Open an XPC connection to a registered or advertised
+    /// service; connecting starts an advertised service that
+    /// is not running yet.
     pub fn xpc_connect(&self, service: impl Into<String>) -> xpc::XpcConnection {
         xpc::XpcConnection::new(service, std::rc::Rc::clone(&self.xpc_registry))
     }
@@ -3287,6 +3316,24 @@ impl DarwinLayer {
         service: launchd::LaunchdService,
     ) -> Result<(), DarwinError> {
         self.launchd.register(service)
+    }
+
+    /// Advertise an on-demand launchd service: record visible
+    /// in lookup/names, starter runs on first ensure-started.
+    pub fn launchd_register_advertised(
+        &mut self,
+        service: launchd::LaunchdService,
+        starter: launchd::LaunchdStarter,
+    ) -> Result<(), DarwinError> {
+        self.launchd.register_advertised(service, starter)
+    }
+
+    pub fn launchd_ensure_started(&mut self, name: &str) -> Result<(), DarwinError> {
+        self.launchd.ensure_started(name)
+    }
+
+    pub fn launchd_stop_service(&mut self, name: &str) -> Result<(), DarwinError> {
+        self.launchd.stop(name)
     }
 
     pub fn launchd_lookup(
