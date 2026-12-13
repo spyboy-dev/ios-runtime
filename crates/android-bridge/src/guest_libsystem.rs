@@ -313,13 +313,6 @@ pub mod libsys_fn {
     // (1024-1053) in the 1536-slot C_FN table.
     pub const STRTOK: u32 = 1054;
     pub const STRTOK_R: u32 = 1055;
-    /// SCNetworkReachability create + GetFlags share one
-    /// index (the table has no slot per function): a first
-    /// argument that is a live reachability reference means
-    /// GetFlags, anything else is a create allocator. The
-    /// callback/schedule family maps to NOOP_ZERO until
-    /// the table grows.
-    pub const SC_REACHABILITY: u32 = 1056;
     pub const MATH_BASE: u32 = 718;
     pub const SINCOS_STRET: u32 = 672;
     pub const SINCOSF_STRET: u32 = 673;
@@ -741,13 +734,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_strcmp" => f::STRCMP,
         "_strtok" => f::STRTOK,
         "_strtok_r" => f::STRTOK_R,
-        "_SCNetworkReachabilityCreateWithName"
-        | "_SCNetworkReachabilityCreateWithAddress"
-        | "_SCNetworkReachabilityCreateWithAddressPair"
-        | "_SCNetworkReachabilityGetFlags" => f::SC_REACHABILITY,
-        "_SCNetworkReachabilitySetCallback"
-        | "_SCNetworkReachabilityScheduleWithRunLoop"
-        | "_SCNetworkReachabilityUnscheduleFromRunLoop"
+        "_SCNetworkReachabilityCreateWithAddressPair"
         | "_SCNetworkReachabilitySetDispatchQueue"
         | "_SCNetworkReachabilityGetTypeID" => f::NOOP_ZERO,
         "_strncmp" => f::STRNCMP,
@@ -6126,29 +6113,6 @@ fn call_libsys_fn_rest(
             let token = strtok_r_impl(core, x[0], x[1], x[2]);
             ret(gate, token);
         }
-        f::SC_REACHABILITY => {
-            // Create and GetFlags share this index (see
-            // libsys_fn::SC_REACHABILITY): a live reference
-            // as first argument means GetFlags(ref, flags*),
-            // anything else is Create*(allocator, target).
-            let mut state = cell.borrow_mut();
-            if let Some(&local) = state.libsys.reachability_refs.get(&x[0]) {
-                if x[1] == 0 {
-                    ret(gate, 0);
-                } else {
-                    let flags = state.libsys.reachability_flags(local);
-                    core.write_bytes(x[1], &flags.to_le_bytes()).ok();
-                    ret(gate, 1);
-                }
-            } else if x[1] == 0 {
-                ret(gate, 0);
-            } else {
-                let local = reachability_target_is_local(core, x[1]);
-                let reference = core.data_alloc(32, 8);
-                state.libsys.reachability_refs.insert(reference, local);
-                ret(gate, reference);
-            }
-        }
         f::STRCHR | f::STRRCHR => {
             let text = read_cstr_lossy(core, x[0]);
             let needle = x[1] as u8;
@@ -10899,17 +10863,13 @@ mod tests {
             libsys_fn_for_symbol("_strtok_r"),
             Some(libsys_fn::STRTOK_R)
         );
-        for name in [
-            "_SCNetworkReachabilityCreateWithName",
-            "_SCNetworkReachabilityCreateWithAddress",
-            "_SCNetworkReachabilityCreateWithAddressPair",
-            "_SCNetworkReachabilityGetFlags",
-        ] {
-            assert_eq!(
-                libsys_fn_for_symbol(name),
-                Some(libsys_fn::SC_REACHABILITY),
-                "{name}"
-            );
-        }
+        assert_eq!(
+            libsys_fn_for_symbol("_SCNetworkReachabilityCreateWithName"),
+            Some(libsys_fn::SC_REACH_CREATE_NAME)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("_SCNetworkReachabilityGetFlags"),
+            Some(libsys_fn::SC_REACH_GET_FLAGS)
+        );
     }
 }
