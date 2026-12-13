@@ -23,6 +23,7 @@ pub mod pipeline_cache;
 pub mod render_pass;
 pub mod rasterizer;
 pub mod rgb8444;
+pub mod shader_stage_cache;
 pub mod round2;
 pub mod round3;
 pub mod round4;
@@ -144,6 +145,11 @@ pub use pipeline_cache::{
     PersistentPipelineCache, PrewarmAction, PrewarmEntry, PrewarmPhase, PrewarmProgress,
     PrewarmReport, PrewarmStatus, PruneReport, QuiesceOutcome, DEFAULT_QUIESCE_BUDGET,
     LEGACY_GENERATION_KEY,
+};
+pub use shader_stage_cache::{
+    spirv_content_hash, validate_spirv_header, AcquireStageError, ShaderStageCache,
+    ShaderStageCacheStats, ShaderStageError, StageLease, DEFAULT_MAX_CACHED_WORDS,
+    DEFAULT_MAX_STAGE_ENTRIES, SPIRV_HEADER_WORDS, SPIRV_MAGIC,
 };
 pub use spirv::{
     compile_msl_to_spirv, compile_psb_probe, psb_emission_supported, push_constant_bytes,
