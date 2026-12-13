@@ -37,6 +37,13 @@
 //! comparison: commits present FIFO at grid ticks,
 //! stale frames included. It is selected with
 //! `IOS_RUNTIME_COMMIT_VSYNC=0` or `set_mode`.
+//!
+//! Slow-frame attribution (semantics from OneiOS ae81e8b,
+//! oracle notes: docs/reference/oneios.md): flush
+//! intervals over a 120 Hz reference budget are split at
+//! the first in-window GPU submission so a slow frame can
+//! be attributed to guest work before submission versus
+//! GPU/present after it. See `SlowFrameTracker`.
 
 use std::collections::VecDeque;
 
@@ -47,6 +54,15 @@ pub const EARLY_FIRE_MIN_GAP_NS: u64 = 2_000_000;
 pub const MIN_FIRE_SPACING_NS: u64 = 8_000_000;
 /// Default display period (60 Hz).
 pub const DEFAULT_PERIOD_NS: u64 = 16_666_667;
+/// Slow-frame reference budget: one 120 Hz interval
+/// (8,333 us). This is a reference for attribution, not
+/// the measured panel cadence: intentionally slower
+/// content may exceed it without missing a refresh.
+pub const SLOW_FRAME_BUDGET_NS: u64 = 8_333_000;
+/// Flush intervals at or above this ceiling are stalls
+/// (suspend, load, a burst of queued work draining), not
+/// frame pacing, and are excluded from the slow sample.
+pub const SLOW_FRAME_BURST_CEILING_NS: u64 = 100_000_000;
 
 /// Bounded history kept for stats and probe asserts.
 const HISTORY_CAP: usize = 1024;
@@ -120,6 +136,293 @@ pub struct FrameLatency {
     pub touch_to_frame_ns: Option<u64>,
 }
 
+/// How one over-budget flush interval splits around the
+/// first GPU submission inside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlowFrameClass {
+    /// At least half the interval elapsed before the
+    /// first in-window submission: guest work (or waiting
+    /// to submit) dominates. An exact half counts here.
+    MostlyPreSubmit,
+    /// More than half the interval elapsed between the
+    /// first in-window submission and the flush:
+    /// GPU/present work after submission dominates.
+    MostlySubmitToFlush,
+    /// No submission timestamp fell inside the interval,
+    /// so the split is unknown. This is not evidence the
+    /// guest submitted nothing at all; the submission may
+    /// be unobserved or outside the window.
+    NoInWindowSubmit,
+}
+
+impl SlowFrameClass {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SlowFrameClass::MostlyPreSubmit => "mostly-pre-submit",
+            SlowFrameClass::MostlySubmitToFlush => "mostly-submit-to-flush",
+            SlowFrameClass::NoInWindowSubmit => "no-in-window-submit",
+        }
+    }
+}
+
+/// One guest flush interval to attribute. All timestamps
+/// are monotonic nanoseconds on the pacer's clock.
+#[derive(Clone, Copy, Debug)]
+pub struct FlushIntervalSample {
+    /// Previous flush instant (interval start).
+    pub start_ns: u64,
+    /// This flush instant (interval end).
+    pub end_ns: u64,
+    /// First GPU submission observed for this interval,
+    /// when the submit path reports one.
+    pub first_submit_ns: Option<u64>,
+    /// Observed render-fence retire instant, when one was
+    /// seen. A fence inside the interval is a timing hint
+    /// only: it is not proof the fence belongs to these
+    /// pixels or measures GPU execution alone.
+    pub fence_retire_ns: Option<u64>,
+}
+
+/// What recording one flush interval did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlowFrameOutcome {
+    /// Interval at or under the budget: not a slow frame.
+    UnderBudget,
+    /// Interval at or above the burst ceiling: a stall,
+    /// excluded from the slow sample.
+    BurstExcluded,
+    /// Over budget and under the ceiling: counted.
+    Classified(SlowFrameClass),
+    /// End at or before start: no interval to attribute.
+    Invalid,
+}
+
+/// The worst (longest) slow interval in a window, split
+/// around its first in-window submission. A stage that
+/// was not observed is `None` (unknown), never zero; a
+/// measured stage may legitimately be zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorstSlowFrame {
+    pub start_ns: u64,
+    pub end_ns: u64,
+    pub interval_ns: u64,
+    pub class: SlowFrameClass,
+    /// Start to first in-window submission.
+    pub pre_submit_ns: Option<u64>,
+    /// First in-window submission to flush.
+    pub submit_to_flush_ns: Option<u64>,
+    /// Fence retire offset from interval start, present
+    /// only when the fence was observed inside the
+    /// interval. Hint only; see `FlushIntervalSample`.
+    pub fence_retire_offset_ns: Option<u64>,
+}
+
+/// Slow-frame counts for one reporting window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlowFrameReport {
+    pub budget_ns: u64,
+    pub burst_ceiling_ns: u64,
+    /// Over-budget, under-ceiling intervals counted.
+    pub slow_count: u64,
+    pub mostly_pre_submit: u64,
+    pub mostly_submit_to_flush: u64,
+    /// Counted intervals with no in-window submission.
+    pub unattributed: u64,
+    /// Intervals excluded at or above the burst ceiling.
+    pub burst_excluded: u64,
+    pub worst: Option<WorstSlowFrame>,
+}
+
+impl SlowFrameReport {
+    /// One-line log form. Unknown stages render as `-`,
+    /// never as zero, so a missing submission or fence
+    /// cannot be read as an instant stage.
+    pub fn report_line(&self) -> String {
+        fn us(value: Option<u64>) -> String {
+            match value {
+                Some(ns) => (ns / 1_000).to_string(),
+                None => "-".to_string(),
+            }
+        }
+        let worst = self.worst;
+        format!(
+            "frame-slow: budget_us={} slow={} pre={} after={} \
+             unattributed={} burst_excluded={} worst_us={} \
+             worst_pre_us={} worst_after_us={} \
+             worst_fence_us={} class={}",
+            self.budget_ns / 1_000,
+            self.slow_count,
+            self.mostly_pre_submit,
+            self.mostly_submit_to_flush,
+            self.unattributed,
+            self.burst_excluded,
+            us(worst.map(|w| w.interval_ns)),
+            us(worst.and_then(|w| w.pre_submit_ns)),
+            us(worst.and_then(|w| w.submit_to_flush_ns)),
+            us(worst.and_then(|w| w.fence_retire_offset_ns)),
+            worst.map(|w| w.class.as_str()).unwrap_or("-"),
+        )
+    }
+}
+
+/// Slow-frame attribution for one reporting window.
+///
+/// Feed every guest flush interval with
+/// `record_flush_interval`; read `report` (or
+/// `take_report`, which also resets) once per window.
+/// Intervals over the budget and under the burst ceiling
+/// are classified by where the first in-window submission
+/// falls; the longest such interval is retained split
+/// pre-submit vs submit-to-flush.
+#[derive(Clone, Copy, Debug)]
+pub struct SlowFrameTracker {
+    budget_ns: u64,
+    burst_ceiling_ns: u64,
+    slow_count: u64,
+    mostly_pre_submit: u64,
+    mostly_submit_to_flush: u64,
+    unattributed: u64,
+    burst_excluded: u64,
+    worst: Option<WorstSlowFrame>,
+}
+
+impl Default for SlowFrameTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SlowFrameTracker {
+    pub fn new() -> Self {
+        Self::with_limits(SLOW_FRAME_BUDGET_NS, SLOW_FRAME_BURST_CEILING_NS)
+    }
+
+    /// Custom budget/ceiling (e.g. a panel-rate budget).
+    /// A zero budget or a ceiling at or under the budget
+    /// falls back to the defaults, so the slow band is
+    /// never empty by misconfiguration.
+    pub fn with_limits(budget_ns: u64, burst_ceiling_ns: u64) -> Self {
+        let (budget_ns, burst_ceiling_ns) = if budget_ns == 0 || burst_ceiling_ns <= budget_ns {
+            (SLOW_FRAME_BUDGET_NS, SLOW_FRAME_BURST_CEILING_NS)
+        } else {
+            (budget_ns, burst_ceiling_ns)
+        };
+        Self {
+            budget_ns,
+            burst_ceiling_ns,
+            slow_count: 0,
+            mostly_pre_submit: 0,
+            mostly_submit_to_flush: 0,
+            unattributed: 0,
+            burst_excluded: 0,
+            worst: None,
+        }
+    }
+
+    pub fn budget_ns(&self) -> u64 {
+        self.budget_ns
+    }
+
+    pub fn burst_ceiling_ns(&self) -> u64 {
+        self.burst_ceiling_ns
+    }
+
+    /// Attribute one flush interval. Under-budget and
+    /// burst-ceiling intervals are not counted as slow;
+    /// the burst exclusion itself is counted so a window
+    /// full of stalls is visible in the report.
+    pub fn record_flush_interval(&mut self, sample: FlushIntervalSample) -> SlowFrameOutcome {
+        if sample.end_ns <= sample.start_ns {
+            return SlowFrameOutcome::Invalid;
+        }
+        let interval_ns = sample.end_ns - sample.start_ns;
+        if interval_ns <= self.budget_ns {
+            return SlowFrameOutcome::UnderBudget;
+        }
+        if interval_ns >= self.burst_ceiling_ns {
+            self.burst_excluded += 1;
+            return SlowFrameOutcome::BurstExcluded;
+        }
+        // Only a submission inside the window splits it;
+        // one before the start or after the flush belongs
+        // to another interval and leaves this unattributed.
+        let in_window_submit = sample
+            .first_submit_ns
+            .filter(|submit| *submit >= sample.start_ns && *submit <= sample.end_ns);
+        let (class, pre_submit_ns, submit_to_flush_ns) = match in_window_submit {
+            Some(submit) => {
+                let pre = submit - sample.start_ns;
+                let after = sample.end_ns - submit;
+                let class = if pre >= after {
+                    SlowFrameClass::MostlyPreSubmit
+                } else {
+                    SlowFrameClass::MostlySubmitToFlush
+                };
+                (class, Some(pre), Some(after))
+            }
+            None => (SlowFrameClass::NoInWindowSubmit, None, None),
+        };
+        self.slow_count += 1;
+        match class {
+            SlowFrameClass::MostlyPreSubmit => self.mostly_pre_submit += 1,
+            SlowFrameClass::MostlySubmitToFlush => self.mostly_submit_to_flush += 1,
+            SlowFrameClass::NoInWindowSubmit => self.unattributed += 1,
+        }
+        // Retain the single worst interval; on a tie the
+        // earlier one stays, so the report is stable.
+        let is_worst = self
+            .worst
+            .map(|worst| interval_ns > worst.interval_ns)
+            .unwrap_or(true);
+        if is_worst {
+            self.worst = Some(WorstSlowFrame {
+                start_ns: sample.start_ns,
+                end_ns: sample.end_ns,
+                interval_ns,
+                class,
+                pre_submit_ns,
+                submit_to_flush_ns,
+                fence_retire_offset_ns: sample
+                    .fence_retire_ns
+                    .filter(|fence| *fence >= sample.start_ns && *fence <= sample.end_ns)
+                    .map(|fence| fence - sample.start_ns),
+            });
+        }
+        SlowFrameOutcome::Classified(class)
+    }
+
+    pub fn report(&self) -> SlowFrameReport {
+        SlowFrameReport {
+            budget_ns: self.budget_ns,
+            burst_ceiling_ns: self.burst_ceiling_ns,
+            slow_count: self.slow_count,
+            mostly_pre_submit: self.mostly_pre_submit,
+            mostly_submit_to_flush: self.mostly_submit_to_flush,
+            unattributed: self.unattributed,
+            burst_excluded: self.burst_excluded,
+            worst: self.worst,
+        }
+    }
+
+    /// Start a fresh reporting window. Budget and ceiling
+    /// are configuration, not window state, and survive.
+    pub fn reset_window(&mut self) {
+        self.slow_count = 0;
+        self.mostly_pre_submit = 0;
+        self.mostly_submit_to_flush = 0;
+        self.unattributed = 0;
+        self.burst_excluded = 0;
+        self.worst = None;
+    }
+
+    /// Report the current window and reset it.
+    pub fn take_report(&mut self) -> SlowFrameReport {
+        let report = self.report();
+        self.reset_window();
+        report
+    }
+}
+
 pub struct FramePacer {
     mode: PacerMode,
     period_ns: u64,
@@ -143,6 +446,7 @@ pub struct FramePacer {
     last_link_tick_index: Option<u64>,
     /// Cumulative grid ticks accounted by link fires.
     link_tick_count: u64,
+    slow_frames: SlowFrameTracker,
 }
 
 impl FramePacer {
@@ -164,6 +468,7 @@ impl FramePacer {
             link_fires_skipped: 0,
             last_link_tick_index: None,
             link_tick_count: 0,
+            slow_frames: SlowFrameTracker::new(),
         }
     }
 
@@ -189,6 +494,7 @@ impl FramePacer {
         self.latencies.clear();
         self.last_link_fire_ns = None;
         self.link_fires_skipped = 0;
+        self.slow_frames.reset_window();
         self.last_link_tick_index = None;
         self.link_tick_count = 0;
     }
@@ -547,6 +853,27 @@ impl FramePacer {
     pub fn median_touch_latency_ns(&self) -> Option<u64> {
         median(self.latencies.iter().filter_map(|l| l.touch_to_frame_ns))
     }
+
+    /// Attribute one guest flush interval (previous flush
+    /// to this flush) against the slow-frame budget.
+    /// Attribution only: it never changes a pacing
+    /// decision. See `SlowFrameTracker`.
+    pub fn record_flush_interval(&mut self, sample: FlushIntervalSample) -> SlowFrameOutcome {
+        self.slow_frames.record_flush_interval(sample)
+    }
+
+    pub fn slow_frame_report(&self) -> SlowFrameReport {
+        self.slow_frames.report()
+    }
+
+    /// Report the current slow-frame window and reset it.
+    pub fn take_slow_frame_report(&mut self) -> SlowFrameReport {
+        self.slow_frames.take_report()
+    }
+
+    pub fn reset_slow_frame_window(&mut self) {
+        self.slow_frames.reset_window();
+    }
 }
 
 fn median(values: impl Iterator<Item = u64>) -> Option<u64> {
@@ -677,6 +1004,208 @@ mod tests {
         assert_eq!(pacer.link_fires_skipped(), 1);
     }
 
+    // Synthetic-clock slow-frame probe. All timestamps are
+    // plain monotonic ns fed by hand; no wall clock.
+    fn flush(
+        start_ns: u64,
+        end_ns: u64,
+        first_submit_ns: Option<u64>,
+        fence_retire_ns: Option<u64>,
+    ) -> FlushIntervalSample {
+        FlushIntervalSample {
+            start_ns,
+            end_ns,
+            first_submit_ns,
+            fence_retire_ns,
+        }
+    }
+
+    #[test]
+    fn slow_frame_classification() {
+        let mut tracker = SlowFrameTracker::new();
+        assert_eq!(tracker.budget_ns(), 8_333_000);
+        // 20 ms interval, submit at 15 ms: mostly pre.
+        assert_eq!(
+            tracker.record_flush_interval(flush(0, 20 * MS, Some(15 * MS), Some(18 * MS))),
+            SlowFrameOutcome::Classified(SlowFrameClass::MostlyPreSubmit)
+        );
+        // 20 ms interval, submit at 3 ms: mostly after.
+        assert_eq!(
+            tracker.record_flush_interval(flush(20 * MS, 40 * MS, Some(23 * MS), None)),
+            SlowFrameOutcome::Classified(SlowFrameClass::MostlySubmitToFlush)
+        );
+        // 12 ms interval, no submit observed: unattributed.
+        assert_eq!(
+            tracker.record_flush_interval(flush(40 * MS, 52 * MS, None, None)),
+            SlowFrameOutcome::Classified(SlowFrameClass::NoInWindowSubmit)
+        );
+        // Submit outside the window does not split it.
+        assert_eq!(
+            tracker.record_flush_interval(flush(52 * MS, 64 * MS, Some(50 * MS), None)),
+            SlowFrameOutcome::Classified(SlowFrameClass::NoInWindowSubmit)
+        );
+        let report = tracker.report();
+        assert_eq!(report.slow_count, 4);
+        assert_eq!(report.mostly_pre_submit, 1);
+        assert_eq!(report.mostly_submit_to_flush, 1);
+        assert_eq!(report.unattributed, 2);
+        assert_eq!(report.burst_excluded, 0);
+    }
+
+    #[test]
+    fn slow_frame_under_budget_and_burst_excluded() {
+        let mut tracker = SlowFrameTracker::new();
+        // At the budget exactly: not over it, ignored.
+        assert_eq!(
+            tracker.record_flush_interval(flush(0, SLOW_FRAME_BUDGET_NS, Some(MS), None)),
+            SlowFrameOutcome::UnderBudget
+        );
+        // 8 ms: under the 8,333 us budget, ignored even
+        // with a late submit.
+        assert_eq!(
+            tracker.record_flush_interval(flush(0, 8 * MS, Some(7 * MS), None)),
+            SlowFrameOutcome::UnderBudget
+        );
+        // At the burst ceiling: a stall, excluded.
+        assert_eq!(
+            tracker.record_flush_interval(flush(
+                0,
+                SLOW_FRAME_BURST_CEILING_NS,
+                Some(90 * MS),
+                None
+            )),
+            SlowFrameOutcome::BurstExcluded
+        );
+        // Well past the ceiling: excluded, never the worst.
+        assert_eq!(
+            tracker.record_flush_interval(flush(0, 900 * MS, None, None)),
+            SlowFrameOutcome::BurstExcluded
+        );
+        // Degenerate interval: invalid, not counted.
+        assert_eq!(
+            tracker.record_flush_interval(flush(10 * MS, 10 * MS, None, None)),
+            SlowFrameOutcome::Invalid
+        );
+        let report = tracker.report();
+        assert_eq!(report.slow_count, 0);
+        assert_eq!(report.burst_excluded, 2);
+        assert_eq!(report.worst, None);
+        assert!(report.report_line().contains("worst_us=-"));
+    }
+
+    #[test]
+    fn slow_frame_worst_retained_with_split() {
+        let mut tracker = SlowFrameTracker::new();
+        tracker.record_flush_interval(flush(0, 12 * MS, Some(9 * MS), None));
+        // Worst so far: 30 ms, split 10 pre / 20 after,
+        // fence retired 25 ms into the interval.
+        tracker.record_flush_interval(flush(100 * MS, 130 * MS, Some(110 * MS), Some(125 * MS)));
+        // Shorter slow interval must not displace it.
+        tracker.record_flush_interval(flush(200 * MS, 215 * MS, Some(214 * MS), None));
+        // A burst stall must not displace it either.
+        tracker.record_flush_interval(flush(300 * MS, 800 * MS, None, None));
+        let worst = tracker.report().worst.expect("worst retained");
+        assert_eq!(worst.interval_ns, 30 * MS);
+        assert_eq!(worst.class, SlowFrameClass::MostlySubmitToFlush);
+        assert_eq!(worst.pre_submit_ns, Some(10 * MS));
+        assert_eq!(worst.submit_to_flush_ns, Some(20 * MS));
+        assert_eq!(worst.fence_retire_offset_ns, Some(25 * MS));
+        let line = tracker.report().report_line();
+        assert!(line.contains("budget_us=8333"), "{line}");
+        assert!(line.contains("worst_us=30000"), "{line}");
+        assert!(line.contains("worst_pre_us=10000"), "{line}");
+        assert!(line.contains("worst_after_us=20000"), "{line}");
+        assert!(line.contains("worst_fence_us=25000"), "{line}");
+        assert!(line.contains("class=mostly-submit-to-flush"), "{line}");
+    }
+
+    #[test]
+    fn slow_frame_missing_stages_unknown_not_zero() {
+        let mut tracker = SlowFrameTracker::new();
+        // Worst interval has neither submit nor fence.
+        tracker.record_flush_interval(flush(0, 25 * MS, None, None));
+        let worst = tracker.report().worst.expect("worst");
+        assert_eq!(worst.class, SlowFrameClass::NoInWindowSubmit);
+        assert_eq!(worst.pre_submit_ns, None);
+        assert_eq!(worst.submit_to_flush_ns, None);
+        assert_eq!(worst.fence_retire_offset_ns, None);
+        let line = tracker.report().report_line();
+        assert!(line.contains("worst_pre_us=-"), "{line}");
+        assert!(line.contains("worst_after_us=-"), "{line}");
+        assert!(line.contains("worst_fence_us=-"), "{line}");
+        assert!(!line.contains("worst_pre_us=0"), "{line}");
+        // A submit exactly at interval start is a measured
+        // zero pre-submit stage, distinct from unknown.
+        let mut tracker = SlowFrameTracker::new();
+        tracker.record_flush_interval(flush(50 * MS, 70 * MS, Some(50 * MS), None));
+        let worst = tracker.report().worst.expect("worst");
+        assert_eq!(worst.pre_submit_ns, Some(0));
+        assert_eq!(worst.submit_to_flush_ns, Some(20 * MS));
+        assert!(tracker.report().report_line().contains("worst_pre_us=0"));
+    }
+
+    #[test]
+    fn slow_frame_fence_outside_interval_ignored() {
+        let mut tracker = SlowFrameTracker::new();
+        // Fence retired before the interval started.
+        tracker.record_flush_interval(flush(100 * MS, 120 * MS, Some(105 * MS), Some(90 * MS)));
+        let worst = tracker.report().worst.expect("worst");
+        assert_eq!(worst.fence_retire_offset_ns, None);
+        // Fence retired after the flush: also ignored, and
+        // this longer interval becomes the worst.
+        tracker.record_flush_interval(flush(200 * MS, 230 * MS, Some(210 * MS), Some(240 * MS)));
+        let worst = tracker.report().worst.expect("worst");
+        assert_eq!(worst.interval_ns, 30 * MS);
+        assert_eq!(worst.fence_retire_offset_ns, None);
+        assert!(tracker.report().report_line().contains("worst_fence_us=-"));
+    }
+
+    #[test]
+    fn slow_frame_window_reset() {
+        let mut tracker = SlowFrameTracker::new();
+        tracker.record_flush_interval(flush(0, 20 * MS, Some(15 * MS), None));
+        tracker.record_flush_interval(flush(0, 500 * MS, None, None));
+        let report = tracker.take_report();
+        assert_eq!(report.slow_count, 1);
+        assert_eq!(report.burst_excluded, 1);
+        assert!(report.worst.is_some());
+        // Window is empty after taking the report; budget
+        // and ceiling survive the reset.
+        let empty = tracker.report();
+        assert_eq!(empty.slow_count, 0);
+        assert_eq!(empty.mostly_pre_submit, 0);
+        assert_eq!(empty.burst_excluded, 0);
+        assert_eq!(empty.worst, None);
+        assert_eq!(empty.budget_ns, SLOW_FRAME_BUDGET_NS);
+        assert_eq!(empty.burst_ceiling_ns, SLOW_FRAME_BURST_CEILING_NS);
+        // New samples count into the fresh window only.
+        tracker.record_flush_interval(flush(0, 10 * MS, None, None));
+        assert_eq!(tracker.report().slow_count, 1);
+        assert_eq!(tracker.report().unattributed, 1);
+        tracker.reset_window();
+        assert_eq!(tracker.report().slow_count, 0);
+        assert_eq!(tracker.report().worst, None);
+    }
+
+    #[test]
+    fn slow_frame_wired_into_pacer() {
+        let mut pacer = FramePacer::new(PacerMode::CommitVsync, 0);
+        assert_eq!(
+            pacer.record_flush_interval(flush(0, 20 * MS, Some(16 * MS), None)),
+            SlowFrameOutcome::Classified(SlowFrameClass::MostlyPreSubmit)
+        );
+        assert_eq!(pacer.slow_frame_report().slow_count, 1);
+        // Pacing decisions are untouched by attribution.
+        pacer.post_commit(5 * MS, None);
+        assert_eq!(pacer.decide(5 * MS, false), Decision::FireNow);
+        // Mode switch resets the window with the other stats.
+        pacer.set_mode(PacerMode::LegacyGrid);
+        assert_eq!(pacer.slow_frame_report().slow_count, 0);
+        assert_eq!(pacer.slow_frame_report().worst, None);
+        pacer.record_flush_interval(flush(0, 20 * MS, None, None));
+        let report = pacer.take_slow_frame_report();
+        assert_eq!(report.unattributed, 1);
+        assert_eq!(pacer.slow_frame_report().slow_count, 0);
     #[test]
     fn link_fire_numbers_grid_ticks() {
         let mut pacer = FramePacer::new(PacerMode::CommitVsync, 0);
