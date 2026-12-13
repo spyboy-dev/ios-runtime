@@ -508,12 +508,115 @@ pub enum SignalHandler {
     Host(Arc<dyn Fn(i32) + Send + Sync>),
 }
 
-/// A value returned by `sysctl`: a string or an integer. The
-/// values are fixed test values, not read from the host.
+/// A value returned by `sysctl`: a string or an integer.
+/// Most values are fixed test values; `hw.optional.*`
+/// answers come from the host feature words in [`HwCaps`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SysctlValue {
     String(String),
     Integer(i64),
+}
+
+/// Host AArch64 feature words behind the `hw.optional.*`
+/// sysctls: Linux `AT_HWCAP` / `AT_HWCAP2` (bit values in
+/// `arch/arm64/include/uapi/asm/hwcap.h`). Guests gate
+/// crypto, atomics, and LRCPC code paths on these answers,
+/// so they must describe the silicon the guest code will
+/// actually run on: a hardcoded 1 sends it down a path
+/// that traps, and an error reads as absent. The default
+/// is the real host (via `guest_memory::pac::host_hwcaps`,
+/// the same detector PAuth gating uses); tests inject
+/// synthetic words. Both words are 0 off AArch64, so every
+/// ARM feature answers 0 there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HwCaps {
+    pub hwcap: u64,
+    pub hwcap2: u64,
+}
+
+impl HwCaps {
+    /// The host's own feature words.
+    pub fn host() -> Self {
+        let (hwcap, hwcap2) = guest_memory::pac::host_hwcaps();
+        Self { hwcap, hwcap2 }
+    }
+
+    /// Answer for a known `hw.optional.*` name: `Some(1)` /
+    /// `Some(0)` from the feature's hwcap bit (absent is 0,
+    /// not an error — that is how Darwin answers a feature
+    /// the silicon lacks). `None` for names this table does
+    /// not know, which stay typed sysctl errors.
+    pub fn hw_optional(&self, name: &str) -> Option<i64> {
+        // Bit positions are asm/hwcap.h: HWCAP_* in hwcap,
+        // HWCAP2_* in hwcap2.
+        let present = match name {
+            // Legacy names guests still query.
+            "hw.optional.floatingpoint" => self.hwcap & (1 << 0) != 0, // HWCAP_FP
+            "hw.optional.neon" => self.hwcap & (1 << 1) != 0,          // HWCAP_ASIMD
+            "hw.optional.neon_hpfp" | "hw.optional.neon_fp16" => {
+                self.hwcap & (1 << 10) != 0 // HWCAP_ASIMDHP
+            }
+            "hw.optional.armv8_crc32" => self.hwcap & (1 << 7) != 0, // HWCAP_CRC32
+            "hw.optional.armv8_1_atomics" => self.hwcap & (1 << 8) != 0, // HWCAP_ATOMICS
+            "hw.optional.armv8_2_fhm" => self.hwcap & (1 << 23) != 0, // HWCAP_ASIMDFHM
+            "hw.optional.armv8_2_sha3" => self.hwcap & (1 << 17) != 0, // HWCAP_SHA3
+            "hw.optional.armv8_2_sha512" => self.hwcap & (1 << 21) != 0, // HWCAP_SHA512
+            // Complex-number arithmetic is FEAT_FCMA.
+            "hw.optional.armv8_3_compnum" => self.hwcap & (1 << 14) != 0, // HWCAP_FCMA
+            // FEAT_* names (hw.optional.arm.FEAT_*).
+            "hw.optional.arm.FEAT_FP" => self.hwcap & (1 << 0) != 0, // HWCAP_FP
+            "hw.optional.arm.FEAT_AdvSIMD" => self.hwcap & (1 << 1) != 0, // HWCAP_ASIMD
+            "hw.optional.arm.FEAT_AES" => self.hwcap & (1 << 3) != 0, // HWCAP_AES
+            "hw.optional.arm.FEAT_PMULL" => self.hwcap & (1 << 4) != 0, // HWCAP_PMULL
+            "hw.optional.arm.FEAT_SHA1" => self.hwcap & (1 << 5) != 0, // HWCAP_SHA1
+            "hw.optional.arm.FEAT_SHA256" => self.hwcap & (1 << 6) != 0, // HWCAP_SHA2
+            "hw.optional.arm.FEAT_CRC32" => self.hwcap & (1 << 7) != 0, // HWCAP_CRC32
+            "hw.optional.arm.FEAT_LSE" => self.hwcap & (1 << 8) != 0, // HWCAP_ATOMICS
+            // Half precision in both FP and SIMD.
+            "hw.optional.arm.FEAT_FP16" => {
+                self.hwcap & ((1 << 9) | (1 << 10)) == (1 << 9) | (1 << 10)
+                // HWCAP_FPHP | HWCAP_ASIMDHP
+            }
+            "hw.optional.arm.FEAT_AdvSIMD_HPFPCvt" => self.hwcap & (1 << 10) != 0,
+            "hw.optional.arm.FEAT_RDM" => self.hwcap & (1 << 12) != 0, // HWCAP_ASIMDRDM
+            "hw.optional.arm.FEAT_JSCVT" => self.hwcap & (1 << 13) != 0, // HWCAP_JSCVT
+            "hw.optional.arm.FEAT_FCMA" => self.hwcap & (1 << 14) != 0, // HWCAP_FCMA
+            "hw.optional.arm.FEAT_LRCPC" => self.hwcap & (1 << 15) != 0, // HWCAP_LRCPC
+            "hw.optional.arm.FEAT_DPB" => self.hwcap & (1 << 16) != 0, // HWCAP_DCPOP
+            "hw.optional.arm.FEAT_SHA3" => self.hwcap & (1 << 17) != 0, // HWCAP_SHA3
+            "hw.optional.arm.FEAT_SM3" => self.hwcap & (1 << 18) != 0, // HWCAP_SM3
+            "hw.optional.arm.FEAT_SM4" => self.hwcap & (1 << 19) != 0, // HWCAP_SM4
+            "hw.optional.arm.FEAT_DotProd" => self.hwcap & (1 << 20) != 0, // HWCAP_ASIMDDP
+            "hw.optional.arm.FEAT_SHA512" => self.hwcap & (1 << 21) != 0, // HWCAP_SHA512
+            "hw.optional.arm.FEAT_SVE" => self.hwcap & (1 << 22) != 0, // HWCAP_SVE
+            "hw.optional.arm.FEAT_FHM" => self.hwcap & (1 << 23) != 0, // HWCAP_ASIMDFHM
+            "hw.optional.arm.FEAT_DIT" => self.hwcap & (1 << 24) != 0, // HWCAP_DIT
+            // Unaligned atomics are the FEAT_LSE2 marker Linux
+            // exports; there is no separate LSE2 bit.
+            "hw.optional.arm.FEAT_LSE2" => self.hwcap & (1 << 25) != 0, // HWCAP_USCAT
+            "hw.optional.arm.FEAT_LRCPC2" => self.hwcap & (1 << 26) != 0, // HWCAP_ILRCPC
+            "hw.optional.arm.FEAT_FlagM" => self.hwcap & (1 << 27) != 0, // HWCAP_FLAGM
+            "hw.optional.arm.FEAT_SSBS" => self.hwcap & (1 << 28) != 0, // HWCAP_SSBS
+            "hw.optional.arm.FEAT_SB" => self.hwcap & (1 << 29) != 0, // HWCAP_SB
+            // Either authentication group means the PAC
+            // instruction group executes (same rule as
+            // guest_memory::pac::pauth_available).
+            "hw.optional.arm.FEAT_PAuth" => {
+                self.hwcap & ((1 << 30) | (1 << 31)) != 0 // HWCAP_PACA | HWCAP_PACG
+            }
+            // AT_HWCAP2 features.
+            "hw.optional.arm.FEAT_DPB2" => self.hwcap2 & (1 << 0) != 0, // HWCAP2_DCPODP
+            "hw.optional.arm.FEAT_SVE2" => self.hwcap2 & (1 << 1) != 0, // HWCAP2_SVE2
+            "hw.optional.arm.FEAT_FRINTTS" => self.hwcap2 & (1 << 8) != 0, // HWCAP2_FRINT
+            "hw.optional.arm.FEAT_I8MM" => self.hwcap2 & (1 << 13) != 0, // HWCAP2_I8MM
+            "hw.optional.arm.FEAT_BF16" => self.hwcap2 & (1 << 14) != 0, // HWCAP2_BF16
+            "hw.optional.arm.FEAT_RNG" => self.hwcap2 & (1 << 16) != 0, // HWCAP2_RNG
+            "hw.optional.arm.FEAT_BTI" => self.hwcap2 & (1 << 17) != 0, // HWCAP2_BTI
+            "hw.optional.arm.FEAT_ECV" => self.hwcap2 & (1 << 19) != 0, // HWCAP2_ECV
+            _ => return None,
+        };
+        Some(i64::from(present))
+    }
 }
 
 /// The Darwin compatibility layer. Live anonymous mappings are
@@ -565,6 +668,8 @@ pub struct DarwinLayer {
     /// kqueues created by `kqueue()`, by id.
     kqueues: HashMap<u32, events::Kqueue>,
     next_kq: u32,
+    /// Feature words behind `hw.optional.*` sysctls.
+    hw_caps: HwCaps,
 }
 
 impl DarwinLayer {
@@ -615,6 +720,7 @@ impl DarwinLayer {
             madvise_log: Vec::new(),
             kqueues: HashMap::new(),
             next_kq: 1,
+            hw_caps: HwCaps::host(),
         }
     }
 
@@ -1253,8 +1359,17 @@ impl DarwinLayer {
 
     // ------------------------------------------------------------ sysctl
 
+    /// Replace the feature words behind `hw.optional.*`
+    /// (tests inject synthetic silicon; production keeps
+    /// the host words from `new`).
+    pub fn set_hw_caps(&mut self, caps: HwCaps) {
+        self.hw_caps = caps;
+    }
+
     /// `sysctlbyname`: fixed test values for the names a guest
-    /// actually queries. Unknown names are invalid arguments.
+    /// actually queries, except `hw.optional.*`, which
+    /// answers 1/0 from the host feature words. Unknown
+    /// names are invalid arguments.
     pub fn sysctl(&self, name: &str) -> Result<SysctlValue, DarwinError> {
         match name {
             "hw.machine" => Ok(SysctlValue::String("arm64".to_string())),
@@ -1264,10 +1379,13 @@ impl DarwinLayer {
             "kern.osrelease" => Ok(SysctlValue::String("23.0.0".to_string())),
             "kern.ostype" => Ok(SysctlValue::String("Darwin".to_string())),
             "kern.hostname" => Ok(SysctlValue::String("iphone".to_string())),
-            _ => Err(DarwinError::InvalidArgument {
-                call: "sysctl unknown name",
-                value: 0,
-            }),
+            _ => match self.hw_caps.hw_optional(name) {
+                Some(value) => Ok(SysctlValue::Integer(value)),
+                None => Err(DarwinError::InvalidArgument {
+                    call: "sysctl unknown name",
+                    value: 0,
+                }),
+            },
         }
     }
 
@@ -3832,6 +3950,86 @@ mod tests {
             layer.sysctl("kern.nonexistent"),
             Err(DarwinError::InvalidArgument { .. })
         ));
+    }
+
+    #[test]
+    fn sysctl_hw_optional_answers_from_injected_hwcap() {
+        // asm/hwcap.h bits: CRC32 7, ATOMICS/LSE 8,
+        // LRCPC 15, PACA 30; HWCAP2 BF16 14.
+        let mut layer = DarwinLayer::new();
+        layer.set_hw_caps(HwCaps {
+            hwcap: (1 << 7) | (1 << 8) | (1 << 30),
+            hwcap2: 1 << 14,
+        });
+        for (name, want) in [
+            ("hw.optional.armv8_crc32", 1),
+            ("hw.optional.arm.FEAT_CRC32", 1),
+            ("hw.optional.arm.FEAT_LSE", 1),
+            ("hw.optional.armv8_1_atomics", 1),
+            ("hw.optional.arm.FEAT_PAuth", 1),
+            ("hw.optional.arm.FEAT_BF16", 1),
+            // Known names, absent feature: 0, not an error.
+            ("hw.optional.arm.FEAT_LRCPC", 0),
+            ("hw.optional.arm.FEAT_LRCPC2", 0),
+            ("hw.optional.arm.FEAT_LSE2", 0),
+            ("hw.optional.armv8_3_compnum", 0),
+            ("hw.optional.arm.FEAT_SHA512", 0),
+            ("hw.optional.arm.FEAT_FP16", 0),
+        ] {
+            assert_eq!(
+                layer.sysctl(name).unwrap(),
+                SysctlValue::Integer(want),
+                "{name}"
+            );
+        }
+        // Flipping the injected words flips the answers:
+        // no bits means every known feature is absent.
+        layer.set_hw_caps(HwCaps::default());
+        for name in [
+            "hw.optional.armv8_crc32",
+            "hw.optional.arm.FEAT_LSE",
+            "hw.optional.arm.FEAT_PAuth",
+            "hw.optional.arm.FEAT_BF16",
+        ] {
+            assert_eq!(
+                layer.sysctl(name).unwrap(),
+                SysctlValue::Integer(0),
+                "{name}"
+            );
+        }
+        // FP16 needs both half-precision bits.
+        layer.set_hw_caps(HwCaps {
+            hwcap: 1 << 9,
+            hwcap2: 0,
+        });
+        assert_eq!(
+            layer.sysctl("hw.optional.arm.FEAT_FP16").unwrap(),
+            SysctlValue::Integer(0)
+        );
+        layer.set_hw_caps(HwCaps {
+            hwcap: (1 << 9) | (1 << 10),
+            hwcap2: 0,
+        });
+        assert_eq!(
+            layer.sysctl("hw.optional.arm.FEAT_FP16").unwrap(),
+            SysctlValue::Integer(1)
+        );
+        // Unknown hw.optional names stay typed errors.
+        for name in ["hw.optional.bogus", "hw.optional.arm.FEAT_NOPE"] {
+            assert!(
+                matches!(
+                    layer.sysctl(name),
+                    Err(DarwinError::InvalidArgument { .. })
+                ),
+                "{name}"
+            );
+        }
+        // Existing answers are unchanged by injection.
+        assert_eq!(
+            layer.sysctl("hw.machine").unwrap(),
+            SysctlValue::String("arm64".to_string())
+        );
+        assert_eq!(layer.sysctl("hw.ncpu").unwrap(), SysctlValue::Integer(8));
     }
 
     #[test]
