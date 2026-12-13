@@ -708,9 +708,6 @@ pub struct DarwinLayer {
     /// Guest task / processor-set introspection registry:
     /// flavor rights, purgeable registrations, pset rights.
     task_introspection: task_introspection::TaskIntrospection,
-    /// kqueues created by `kqueue()`, by id.
-    kqueues: HashMap<u32, events::Kqueue>,
-    next_kq: u32,
     /// The three interval timers (`setitimer`/`getitimer`),
     /// driven by the controlled clock; see `itimer`.
     itimers: itimer::ItimerCore,

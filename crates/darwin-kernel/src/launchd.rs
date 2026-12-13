@@ -308,7 +308,6 @@ impl ExtensionJobRecord {
     }
 }
 
-#[derive(Debug, Default)]
 /// Starter for an advertised on-demand service: called on the
 /// first `ensure_started` (and again on the first after a
 /// stop). Retained across starts, so it must be callable more
