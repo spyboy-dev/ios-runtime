@@ -11,6 +11,97 @@ use coreanimation::{DragStep, DragTracker};
 use coregraphics::CGPoint;
 use uikit::{UIKitError, UIKitRuntime, ViewId, WindowId};
 
+/// Cycling identity allocator for injected touches.
+///
+/// Guest-visible touch identities (the UITouch handle written
+/// at object addr+8, and the object slot keyed by it) cycle
+/// through 1..=31 instead of climbing without bound. Some
+/// guests key tap handling on a small identity and silently
+/// ignore identities >= 64, so an unbounded counter makes
+/// every tap after the 63rd dead; cycling keeps every tap in
+/// the accepted range and bounds the UITouch object slots to
+/// 31. A live identity is never handed out again: allocation
+/// scans forward from the cycle cursor, skipping live ids.
+///
+/// Overflow, named honestly: if all 31 primary ids are live
+/// at once (far past any real multitouch count), allocation
+/// extends into a secondary 32..=63 cycle, still below the
+/// >= 64 dead zone. Only with all 63 live does it extend to
+/// 64 and beyond, preferring a distinct identity over
+/// colliding with a live touch.
+#[derive(Debug)]
+pub struct TouchIdentityAllocator {
+    /// Next primary candidate, always in 1..=31.
+    cursor: u64,
+    /// Next secondary candidate, always in 32..=63.
+    overflow_cursor: u64,
+    live: std::collections::HashSet<u64>,
+}
+
+impl Default for TouchIdentityAllocator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TouchIdentityAllocator {
+    /// Primary identities cycle through 1..=PRIMARY_MAX.
+    pub const PRIMARY_MAX: u64 = 31;
+    /// Secondary (overflow) identities cycle through
+    /// PRIMARY_MAX+1..=SECONDARY_MAX.
+    pub const SECONDARY_MAX: u64 = 63;
+
+    pub fn new() -> Self {
+        Self {
+            cursor: 1,
+            overflow_cursor: Self::PRIMARY_MAX + 1,
+            live: std::collections::HashSet::new(),
+        }
+    }
+
+    /// Allocate an identity for a beginning touch. The id is
+    /// live until `release`; no live id is ever returned.
+    pub fn alloc(&mut self) -> u64 {
+        for step in 0..Self::PRIMARY_MAX {
+            let id = (self.cursor - 1 + step) % Self::PRIMARY_MAX + 1;
+            if self.live.insert(id) {
+                self.cursor = id % Self::PRIMARY_MAX + 1;
+                return id;
+            }
+        }
+        let secondary = Self::SECONDARY_MAX - Self::PRIMARY_MAX;
+        for step in 0..secondary {
+            let id = Self::PRIMARY_MAX
+                + 1
+                + (self.overflow_cursor - Self::PRIMARY_MAX - 1 + step) % secondary;
+            if self.live.insert(id) {
+                self.overflow_cursor = Self::PRIMARY_MAX + 1 + (id - Self::PRIMARY_MAX) % secondary;
+                return id;
+            }
+        }
+        let mut id = Self::SECONDARY_MAX + 1;
+        while !self.live.insert(id) {
+            id += 1;
+        }
+        id
+    }
+
+    /// End a touch's claim on its identity, making it
+    /// reusable by a later cycle. Releasing an id that is
+    /// not live is a no-op.
+    pub fn release(&mut self, id: u64) {
+        self.live.remove(&id);
+    }
+
+    pub fn is_live(&self, id: u64) -> bool {
+        self.live.contains(&id)
+    }
+
+    pub fn live_count(&self) -> usize {
+        self.live.len()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TouchPhase {
     Down,
@@ -144,6 +235,65 @@ mod tests {
         let window = ui.create_window();
         ui.make_key_and_visible(window, vc).unwrap();
         (ui, window, button)
+    }
+
+    #[test]
+    fn touch_identities_cycle_1_to_31_over_200_taps() {
+        let mut ids = TouchIdentityAllocator::new();
+        for tap in 0..200u64 {
+            let id = ids.alloc();
+            assert!((1..=31).contains(&id), "tap {tap} got id {id}");
+            assert_eq!(id, tap % 31 + 1, "tap {tap} broke the cycle");
+            ids.release(id);
+        }
+        assert_eq!(ids.live_count(), 0);
+    }
+
+    #[test]
+    fn concurrent_touches_get_distinct_ids() {
+        let mut ids = TouchIdentityAllocator::new();
+        let live: Vec<u64> = (0..31).map(|_| ids.alloc()).collect();
+        let mut sorted = live.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (1..=31).collect::<Vec<_>>());
+        assert_eq!(ids.live_count(), 31);
+    }
+
+    #[test]
+    fn freed_id_is_the_one_reused_when_pool_is_full() {
+        let mut ids = TouchIdentityAllocator::new();
+        let live: Vec<u64> = (0..31).map(|_| ids.alloc()).collect();
+        ids.release(17);
+        assert!(!ids.is_live(17));
+        assert_eq!(ids.alloc(), 17);
+        assert!(live.iter().all(|id| ids.is_live(*id)));
+    }
+
+    #[test]
+    fn overflow_extends_below_64_then_beyond_only_when_exhausted() {
+        let mut ids = TouchIdentityAllocator::new();
+        let live: Vec<u64> = (0..63).map(|_| ids.alloc()).collect();
+        let mut sorted = live.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (1..=63).collect::<Vec<_>>());
+        // All 63 live: distinct identity wins over collision.
+        assert_eq!(ids.alloc(), 64);
+        // A freed secondary id is reused before extending.
+        ids.release(40);
+        assert_eq!(ids.alloc(), 40);
+        ids.release(64);
+        ids.release(40);
+        assert_eq!(ids.alloc(), 40);
+    }
+
+    #[test]
+    fn releasing_unknown_id_is_a_no_op() {
+        let mut ids = TouchIdentityAllocator::new();
+        let id = ids.alloc();
+        ids.release(999);
+        ids.release(id);
+        ids.release(id);
+        assert_eq!(ids.live_count(), 0);
     }
 
     #[test]
