@@ -62,7 +62,8 @@ use crate::spirv::{compile_psb_probe, PSB_PROBE_LOCAL_SIZE};
 use crate::MTLBuffer;
 use crate::pipeline_cache::{
     default_cache_path, CheckpointOutcome, DriverFingerprint, GenerationInfo,
-    PersistentPipelineCache, QuiesceOutcome, DEFAULT_QUIESCE_BUDGET,
+    PersistentPipelineCache, PrewarmProgress, PrewarmReport, PrewarmStatus, QuiesceOutcome,
+    DEFAULT_QUIESCE_BUDGET,
 };
 use crate::framebuffer_fetch::{
     plan_fetch, precision_notes, FetchError, FetchPlan, FetchRequest, FetchTargetFormat,
@@ -1538,9 +1539,13 @@ impl VulkanSoftwareDevice {
         // vendor/device, driver version), so a blob written
         // by the other driver (system vs Turnip fallback) is
         // never offered as initial data, and stale
-        // generations are pruned around the open. A driver
-        // refusal falls back to the null cache: rendering
-        // still works, it just recompiles.
+        // generations are pruned around the open. The open
+        // also prewarms the stored generations (validate,
+        // drop bad entries for self-heal, X-of-Y progress on
+        // the status handle) before the blob loads; every
+        // cache path is best-effort and cannot fail device
+        // start. A driver refusal falls back to the null
+        // cache: rendering still works, it just recompiles.
         let fingerprint = DriverFingerprint::new(
             props.pipeline_cache_uuid,
             props.vendor_id,
@@ -2109,6 +2114,9 @@ impl VulkanSoftwareDevice {
         }
         if let Ok(data) = unsafe { self.device.get_pipeline_cache_data(self.pipeline_cache) } {
             if let Ok(mut persistent) = self.persistent_cache.lock() {
+                // First-run overlay counts live creation
+                // batches; a no-op once a warmed cache loaded.
+                persistent.note_live_compile();
                 let _ = persistent.maybe_persist(&data);
                 let _ = persistent.checkpoint_if_idle(&data);
             }
@@ -2192,6 +2200,37 @@ impl VulkanSoftwareDevice {
             .lock()
             .map(|p| p.inspect_generations())
             .unwrap_or_default()
+    }
+
+    /// Outcome of the prewarm pass device start ran over the
+    /// stored pipeline-cache generations (warmed vs
+    /// self-heal entries, dropped files, first-run flag).
+    pub fn pipeline_cache_prewarm_report(&self) -> PrewarmReport {
+        self.persistent_cache
+            .lock()
+            .map(|p| p.prewarm_report().clone())
+            .unwrap_or_default()
+    }
+
+    /// Cloneable prewarm / first-run status handle for a
+    /// launch overlay polling from another thread.
+    pub fn pipeline_cache_prewarm_status(&self) -> PrewarmStatus {
+        self.persistent_cache
+            .lock()
+            .map(|p| p.prewarm_status())
+            .unwrap_or_default()
+    }
+
+    /// Current prewarm progress (`Precompiling shaders X of
+    /// Y` while warming, live compile count on first run,
+    /// idle when done).
+    pub fn pipeline_cache_prewarm_progress(&self) -> PrewarmProgress {
+        self.pipeline_cache_prewarm_status().snapshot()
+    }
+
+    /// Current launch-overlay text; empty when idle.
+    pub fn pipeline_cache_prewarm_status_text(&self) -> String {
+        self.pipeline_cache_prewarm_status().status_text()
     }
 
     /// Render a triangle over a clear color with the built-in

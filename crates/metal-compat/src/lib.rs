@@ -139,9 +139,11 @@ pub fn effective_driver() -> EffectiveDriver {
 }
 pub use pipeline_cache::{
     default_cache_path, default_keyed_cache_path, generation_path, inspect_generations,
-    keyed_cache_path, prune_stale_generations, CacheFileInfo, DriverFingerprint,
-    EntryValidity, GenerationInfo, PersistentPipelineCache, PruneReport, QuiesceOutcome,
-    DEFAULT_QUIESCE_BUDGET, LEGACY_GENERATION_KEY,
+    keyed_cache_path, prewarm_generations, prewarm_generations_with_progress,
+    prune_stale_generations, CacheFileInfo, DriverFingerprint, EntryValidity, GenerationInfo,
+    PersistentPipelineCache, PrewarmAction, PrewarmEntry, PrewarmPhase, PrewarmProgress,
+    PrewarmReport, PrewarmStatus, PruneReport, QuiesceOutcome, DEFAULT_QUIESCE_BUDGET,
+    LEGACY_GENERATION_KEY,
 };
 pub use spirv::{
     compile_msl_to_spirv, compile_psb_probe, psb_emission_supported, push_constant_bytes,
