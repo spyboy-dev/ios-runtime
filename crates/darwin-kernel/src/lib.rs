@@ -13,6 +13,7 @@
 
 pub mod audit_session;
 pub mod audit_auid;
+pub mod bootstrap_namespace;
 pub mod configd;
 pub mod encryption;
 pub mod eventlink;
