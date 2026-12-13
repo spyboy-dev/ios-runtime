@@ -2030,3 +2030,40 @@ unknown-name error, so a guest probing features either
 falls back blind or fails. Slice: verify/hw-optional-arm
 (hw.optional answers grounded in AT_HWCAP/AT_HWCAP2,
 absent features answer 0, unknown names stay errors).
+
+## Round 76 update (2026-12-13)
+
+iDroid fd20e02 (#1317, GPL-3.0, oracle only): the
+workqueue event manager is reset after fork. The child
+inherits manager state naming a thread that exists only
+in the parent; without the reset, libdispatch waits on a
+manager that will never run in the child. Resetting lets
+the child recreate its manager on first use.
+
+Our Workq8 (darwin-kernel round8) models workq
+thread-request queues with no fork path: no event-manager
+reset and no clearing of inherited thread records on
+fork. Slice: verify/workq-fork-reset (fork clears
+inherited workq thread/manager state; child requests bind
+fresh threads).
+
+iDroid 693e940 (#649, GPL-3.0, oracle only): Android
+ended the app process soon after it left the screen
+(seen on a Galaxy S24 Ultra), ending guest notifications,
+timers and music and forcing a cold restart on return. A
+foreground service with an IMPORTANCE_LOW notification
+keeps the process alive; MIN importance makes the system
+post a louder notice of its own. The service starts only
+while the app is foreground (a background start is
+refused; the refusal is logged and changes nothing
+else), is tied to the running system (starts once it is
+running, stops when it ends), and is START_NOT_STICKY
+because a new process has no system to keep.
+
+Our AndroidManifest declares only MainActivity: no
+service and no FOREGROUND_SERVICE permission, so a
+backgrounded guest session is exposed to Android process
+reclaim. Slice: verify/foreground-service (foreground
+service tied to the guest session, low-importance
+notification, foreground-only start with logged refusal,
+not sticky).
