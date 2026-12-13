@@ -49,13 +49,14 @@ use crate::argument_encoder::{
 use crate::driver_floor::{
     active_workarounds, apply_turnip_env_defaults, attempt_order, check_draw_requirements,
     core_features_to_enable, creation_extensions_to_enable, default_driver_record_path,
-    evaluate_floor,
-    evaluate_psb_gate, extension_placement, floor_table_check, read_driver_selection,
+    evaluate_floor, evaluate_psb_gate, extension_placement, floor_table_check,
+    r32_float_blend_verdict, read_driver_selection,
     timing_mode, turnip_loader_path, write_driver_selection, CreationConditions,
     CreationExtension, DrawRefusal, DrawRequirements, DriverChoice, DriverFeatures, DriverId,
     DriverIdentity, EffectiveDriver, ExtensionPlacement, FloorEvaluation, FloorTableEntry,
-    FloorTier, PipelineRefusal, PipelineRequirements, PsbGateVerdict, TimingMode,
-    CREATION_EXTENSIONS, FLOOR_TABLE,
+    BlendFormatSupport, DummyDescriptorSupport, FloorTier, PipelineRefusal,
+    PipelineRequirements, PsbGateVerdict, TimingMode, CREATION_EXTENSIONS, DUMMY_BUFFER_BYTES,
+    FLOOR_TABLE,
 };
 use crate::render_pass::InPlaceAttachmentReadGate;
 use crate::spirv::{compile_psb_probe, PSB_PROBE_LOCAL_SIZE};
@@ -558,10 +559,22 @@ impl GpuCapabilityReport {
                     floor.missing_names()
                 )
             });
+            // Pass-with-fallback is never reported as full
+            // capability: the dummy-descriptor plan standing
+            // in for nullDescriptor is named in the verdict.
+            let fallback = floor.passes_with_fallback().then(|| {
+                format!(
+                    "nullDescriptor absent; unbound resources bind {}",
+                    floor.null_descriptor.compact_token()
+                )
+            });
             match depth_format {
                 Some(f) if f.full_precision() => {
                     let mut reasons: Vec<String> = Vec::new();
                     if let Some(reason) = &small {
+                        reasons.push(reason.clone());
+                    }
+                    if let Some(reason) = &fallback {
                         reasons.push(reason.clone());
                     }
                     if !optional_note.is_empty() {
@@ -582,6 +595,9 @@ impl GpuCapabilityReport {
                     if let Some(reason) = &small {
                         reasons.push(reason.clone());
                     }
+                    if let Some(reason) = &fallback {
+                        reasons.push(reason.clone());
+                    }
                     reasons.push(depth);
                     GpuVerdict::Limited(format!("{}{}", reasons.join("; "), optional_note))
                 }
@@ -589,6 +605,9 @@ impl GpuCapabilityReport {
                     let depth = "no depth attachment format; depth passes use CPU";
                     let mut reasons: Vec<String> = Vec::new();
                     if let Some(reason) = &small {
+                        reasons.push(reason.clone());
+                    }
+                    if let Some(reason) = &fallback {
                         reasons.push(reason.clone());
                     }
                     reasons.push(depth.to_string());
@@ -632,12 +651,17 @@ impl GpuCapabilityReport {
     /// or depth passes fall back to the CPU. Extra `depth=`,
     /// `detail=`, `floor=`, `tier=`, `optional=`, `driver=`,
     /// `driverid=`, `workarounds=`, `timing=`, `fetch=`,
-    /// `roa=`, `tile=`, `ext=`, and `psb=` fields ride along
+    /// `roa=`, `tile=`, `ext=`, `psb=`, `nulldesc=`, and
+    /// `r32blend=` fields ride along
     /// for logs; the parser ignores unknown keys. `ext=`
     /// lists the enabled creation extensions by name,
     /// comma-joined, or `none`. `psb=` is the PSB gate
     /// verdict (`supported` or `missing:<features>`); it
-    /// never affects the launcher verdict.
+    /// never affects the launcher verdict. `nulldesc=` is
+    /// the unbound-resource binding verdict (`native`,
+    /// the dummy-descriptor plan, or
+    /// `unavailable:<blockers>`); `r32blend=` is the
+    /// R32Float blend verdict for a blend request.
     pub fn compact(&self) -> String {
         let name = self.device_name.replace([';', '='], "/");
         let vulkan = match self.verdict {
@@ -688,7 +712,7 @@ impl GpuCapabilityReport {
                 .join(",")
         };
         format!(
-            "device={name};vulkan={vulkan};d32={};verdict={verdict};depth={format};detail={};floor={floor};tier={};optional={optional};driver={};driverid={};workarounds={workarounds};timing={};fetch={};roa={};tile={};ext={ext};psb={}",
+            "device={name};vulkan={vulkan};d32={};verdict={verdict};depth={format};detail={};floor={floor};tier={};optional={optional};driver={};driverid={};workarounds={workarounds};timing={};fetch={};roa={};tile={};ext={ext};psb={};nulldesc={};r32blend={}",
             u8::from(d32),
             self.verdict.detail(),
             self.floor.tier.name(),
@@ -698,7 +722,9 @@ impl GpuCapabilityReport {
             self.fetch.compact_token(),
             u8::from(self.fetch.rasterization_order_color),
             u8::from(self.fetch.tile.coherent_color_read()),
-            self.psb.verdict_line()
+            self.psb.verdict_line(),
+            self.floor.null_descriptor.compact_token(),
+            r32_float_blend_verdict(&self.features, true).compact_token()
         )
     }
 }
@@ -1041,6 +1067,28 @@ fn query_driver_features(
         || offered.contains(&CreationExtension::BufferDeviceAddressExt);
     let api_12 = device_api_version >= vk::make_api_version(0, 1, 2, 0);
     let limits = unsafe { instance.get_physical_device_properties(physical) }.limits;
+    // Dummy-descriptor fallback viability and R32Float
+    // blend support, queried from format properties and
+    // limits, never assumed from the device name.
+    let dummy_image = unsafe {
+        instance.get_physical_device_format_properties(physical, vk::Format::R8G8B8A8_UNORM)
+    }
+    .optimal_tiling_features;
+    let dummy_descriptor_support = DummyDescriptorSupport {
+        dummy_buffer: u64::from(limits.max_uniform_buffer_range) >= DUMMY_BUFFER_BYTES
+            && u64::from(limits.max_storage_buffer_range) >= DUMMY_BUFFER_BYTES,
+        dummy_sampled_image: dummy_image.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE),
+        dummy_storage_image: dummy_image.contains(vk::FormatFeatureFlags::STORAGE_IMAGE),
+        dummy_sampler: limits.max_sampler_allocation_count > 0,
+    };
+    let r32 = unsafe {
+        instance.get_physical_device_format_properties(physical, vk::Format::R32_SFLOAT)
+    }
+    .optimal_tiling_features;
+    let r32_float_blend_support = BlendFormatSupport {
+        color_attachment: r32.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT),
+        color_attachment_blend: r32.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND),
+    };
     let mut features = DriverFeatures {
         shader_int64: core.shader_int64 != vk::FALSE,
         large_points: core.large_points != vk::FALSE,
@@ -1062,6 +1110,8 @@ fn query_driver_features(
         // BDA extension pre-1.2 and the core promotion from
         // 1.2 on.
         physical_storage_buffer: bda_offered || api_12,
+        dummy_descriptor_support,
+        r32_float_blend_support,
         ..DriverFeatures::default()
     };
     if instance_api_version >= vk::make_api_version(0, 1, 1, 0) {
@@ -6142,7 +6192,7 @@ mod tests {
         assert_eq!(full.verdict, GpuVerdict::Full);
         assert_eq!(
             full.compact(),
-            "device=Test GPU;vulkan=1.3;d32=1;verdict=ready;depth=D32_SFLOAT;detail=full;floor=pass;tier=full;optional=none;driver=system;driverid=qualcomm-proprietary;workarounds=adreno840-flexrender-two-subpass;timing=calibrated;fetch=none;roa=0;tile=0;ext=VK_EXT_calibrated_timestamps;psb=missing:bufferDeviceAddress,physicalStorageBuffer"
+            "device=Test GPU;vulkan=1.3;d32=1;verdict=ready;depth=D32_SFLOAT;detail=full;floor=pass;tier=full;optional=none;driver=system;driverid=qualcomm-proprietary;workarounds=adreno840-flexrender-two-subpass;timing=calibrated;fetch=none;roa=0;tile=0;ext=VK_EXT_calibrated_timestamps;psb=missing:bufferDeviceAddress,physicalStorageBuffer;nulldesc=native;r32blend=fallback-no-blend"
         );
 
         let packed = GpuCapabilityReport::from_device(
