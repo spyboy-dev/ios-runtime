@@ -241,3 +241,14 @@ advertised, or synchronous clients deadlock on it.
   hard guard: overflow faults instead of growing (unlike
   the main-thread stack) or corrupting the pthread struct.
   verify/workq-stack-guard adopts the layout + fault rule.
+
+## Round 72 update (2026-12-13): task exit cancels name requests
+
+ipswrun 3e945ce (MIT, oracle): on task exit, detach the exiting
+IPC space and release receive rights before the remaining
+entries (XNU order); outstanding dead-name and send-possible
+requests are cancelled and PORT_DELETED is delivered to
+surviving notification ports. Compared against native macOS on
+both restore images there. Our mach-notify slice covers name
+removal and task_destroy send drop, not exit-time cancellation
+of requests other tasks hold. Slice: verify/task-exit-notify.

@@ -1896,3 +1896,13 @@ carries the real auid in word 0.
 Our syscalls 353/354 are named only; AuditToken11 has
 no -1 default and no task_info flavor. Adoption:
 verify/audit-auid.
+
+## Round 72 update (2026-12-13): PROC_PIDTASKALLINFO
+
+iDroid bc3d328 (#1237, GPL-3.0, oracle only):
+proc_pidinfo(PROC_PIDTASKALLINFO) returns proc_bsdinfo
+followed by proc_taskinfo, 232 bytes, built by the same code
+as the single flavors so they agree; a buffer a byte short is
+ENOMEM. ENOTSUP there broke replayd capture-thread setup. We
+have no proc_pidinfo surface yet. Slice:
+verify/proc-taskallinfo.
