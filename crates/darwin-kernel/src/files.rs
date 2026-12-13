@@ -209,6 +209,48 @@ impl GuestFdTable {
         self.fds.contains_key(&fd)
     }
 
+    /// Clone a descriptor's target (and append flag) without
+    /// minting a descriptor: the fileport endpoint copy. The
+    /// clone shares the file description, offset included, and
+    /// stays alive after the descriptor is closed.
+    pub fn target_clone(&self, fd: i32) -> Option<(FdTarget, bool)> {
+        self.fds
+            .get(&fd)
+            .map(|entry| (entry.target.clone(), entry.append))
+    }
+
+    /// Install a cloned target as a fresh descriptor
+    /// (`fileport_makefd`): the new descriptor shares the
+    /// description the target points at.
+    pub fn install_target(&mut self, target: FdTarget, append: bool) -> i32 {
+        self.alloc_fd(FdEntry { target, append })
+    }
+
+    /// A child table for spawn modeling: descriptor numbers
+    /// and registered files/directories carry over, targets
+    /// are shared by reference, and closing or duplicating in
+    /// the child does not touch the parent's table.
+    pub fn fork(&self) -> Self {
+        Self {
+            next_fd: self.next_fd,
+            fds: self
+                .fds
+                .iter()
+                .map(|(fd, entry)| {
+                    (
+                        *fd,
+                        FdEntry {
+                            target: entry.target.clone(),
+                            append: entry.append,
+                        },
+                    )
+                })
+                .collect(),
+            files: self.files.clone(),
+            dirs: self.dirs.clone(),
+        }
+    }
+
     fn alloc_fd(&mut self, entry: FdEntry) -> i32 {
         let fd = self.next_fd;
         self.next_fd += 1;

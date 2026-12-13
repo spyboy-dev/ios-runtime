@@ -15,6 +15,7 @@ pub mod configd;
 pub mod encryption;
 pub mod events;
 pub mod exceptions;
+pub mod fileport;
 pub mod files;
 pub mod iokit;
 pub mod launchd;
