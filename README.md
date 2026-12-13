@@ -4,7 +4,7 @@ Runs 64-bit iOS app binaries on ARM64 Android. The guest code executes natively 
 
 ## Install
 
-Download the APK from [Releases](https://github.com/spyboi-dev/ios-runtime/releases). Android 14 or later, ARM64.
+Download the APK from [Releases](https://github.com/spyboy-dev/ios-runtime/releases). Android 14 or later, ARM64.
 
 Open the app, tap **Import IPA**, and pick an IPA file.
 
