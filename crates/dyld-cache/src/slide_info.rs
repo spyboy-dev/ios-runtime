@@ -4,8 +4,10 @@
 //! that range is refused with a typed error naming the version.
 //! Nothing is guessed from an unknown version. Accepting a
 //! version here is the gate only: page-chain application for
-//! v1/v2/v4/v5 bodies is follow-up work behind it (v2/v3 chains
-//! live in `round3`, v3-style chains with extras in `round11`).
+//! v1/v2/v4 bodies is follow-up work behind it (v2/v3 chains
+//! live in `round3`, v3-style chains with extras in `round11`,
+//! and the v5 chain walker with per-step page bounds in
+//! `slide_chain`).
 //!
 //! An authenticated arm64e pointer is rewritten to its plain
 //! target, and the signing is kept on the record: key
