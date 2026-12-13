@@ -19,6 +19,7 @@ pub mod eventlink;
 pub mod events;
 pub mod exceptions;
 pub mod files;
+pub mod guest_clock;
 pub mod iokit;
 pub mod jetsam;
 pub mod itimer;

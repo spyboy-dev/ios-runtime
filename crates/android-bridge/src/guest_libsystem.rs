@@ -2,7 +2,7 @@
 //! and guest Foundation bind against (malloc, pthread, file
 //! IO, stdio, time, dlopen, dyld image APIs, dispatch extras,
 //! math, CMTime). Indices continue the C_FN table after the
-//! guest UIKit bridge (275-395) and the QuartzCore bridge (990-1019); libSystem sits between them at 396-989, with swift_once at 1023 past the QuartzCore table and the socket family at 1024-1053 (see guest_sockets).
+//! guest UIKit bridge (275-395) and the QuartzCore bridge (990-1019); libSystem sits between them at 396-989, with swift_once at 1023 past the QuartzCore table, the socket family at 1024-1053 (see guest_sockets), strtok at 1054-1055, and the guest wall-clock setters at 1056-1058.
 //!
 //! Honest limits: one guest thread (pthread_create returns
 //! EAGAIN; cond waits return immediately), file IO is real
@@ -313,6 +313,12 @@ pub mod libsys_fn {
     // (1024-1053) in the 1536-slot C_FN table.
     pub const STRTOK: u32 = 1054;
     pub const STRTOK_R: u32 = 1055;
+    // Guest wall-clock setters (round 83): the offset core
+    // is darwin_kernel::guest_clock; these sit past strtok
+    // in the same 1536-slot C_FN table.
+    pub const SETTIMEOFDAY: u32 = 1056;
+    pub const CLOCK_SETTIME: u32 = 1057;
+    pub const ADJTIME: u32 = 1058;
     pub const MATH_BASE: u32 = 718;
     pub const SINCOS_STRET: u32 = 672;
     pub const SINCOSF_STRET: u32 = 673;
@@ -511,7 +517,10 @@ pub mod libsys_fn {
     pub const SC_REACH_UNSCHEDULE: u32 = 1052;
     pub const GAI_STRERROR: u32 = 1053;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1053;
+    // 1058, not 1053: strtok (1054-1055) and the wall-clock
+    // setters (1056-1058) dispatch through this range, and
+    // a LAST below them leaves them unreachable.
+    pub const LAST: u32 = 1058;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -606,6 +615,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_clock_getres" => f::CLOCK_GETRES,
         "_gettimeofday" => f::GETTIMEOFDAY,
         "_time" => f::TIME,
+        "_settimeofday" => f::SETTIMEOFDAY,
+        "_clock_settime" => f::CLOCK_SETTIME,
+        "_adjtime" => f::ADJTIME,
         "_mach_absolute_time" => f::MACH_ABSOLUTE_TIME,
         // No sleep model: continuous time (which counts
         // sleep on hardware) coincides with absolute time.
@@ -1378,6 +1390,10 @@ impl Default for MachClock {
     }
 }
 
+/// The guest wall-clock offset core (round 83), re-exported
+/// for the probe the way `MachClock` is exposed.
+pub use darwin_kernel::guest_clock::GuestClockOffset;
+
 pub struct LibSysState {
     heap_free: Vec<(u64, u64)>,
     heap_used: HashMap<u64, (u64, u64, u64)>,
@@ -1446,6 +1462,11 @@ pub struct LibSysState {
     io_objects: HashMap<u64, IoState>,
     /// Session mach clock (24 MHz virtual counter).
     pub clock: MachClock,
+    /// Guest wall-clock offset from the host (round 83):
+    /// `settimeofday`/`clock_settime`/`adjtime` move this,
+    /// wall-clock reads follow host + offset, the host
+    /// clock and the monotonic family are untouched.
+    pub wall_clock: GuestClockOffset,
     pub stack_base: u64,
     pub stack_size: u64,
     pub progname: String,
@@ -1629,6 +1650,7 @@ impl LibSysState {
             queue_labels: HashMap::new(),
             io_objects: HashMap::new(),
             clock: MachClock::new(),
+            wall_clock: GuestClockOffset::new(),
             stack_base: 0,
             stack_size: 0,
             progname: String::new(),
@@ -3047,6 +3069,22 @@ fn now_realtime() -> (i64, i64) {
         Ok(d) => (d.as_secs() as i64, d.subsec_nanos() as i64),
         Err(_) => (0, 0),
     }
+}
+
+/// Host wall time in nanoseconds since the epoch, the
+/// injected instant the guest-clock core computes against.
+fn host_now_ns() -> i64 {
+    let (sec, nsec) = now_realtime();
+    sec.saturating_mul(1_000_000_000).saturating_add(nsec)
+}
+
+/// Guest wall time `(sec, nsec)`: host + the saved offset.
+/// Every libSystem wall-clock read goes through here; the
+/// monotonic family reads the mach clock instead and never
+/// sees the offset.
+fn guest_wall_now(state: &LibSysState) -> (i64, i64) {
+    let (sec, nsec) = now_realtime();
+    state.wall_clock.wall_now(sec, nsec)
 }
 
 fn fill_stat(core: &mut BridgeCore, addr: u64, meta: &std::fs::Metadata) {
@@ -4632,7 +4670,9 @@ pub fn call_libsys_fn(
         f::CLOCK_GETTIME => {
             let clk = x[0] as i32;
             let (sec, nsec) = if clk == 0 {
-                now_realtime()
+                // CLOCK_REALTIME: host + the guest offset.
+                let state = cell.borrow();
+                guest_wall_now(&state.libsys)
             } else {
                 // Monotonic family (CLOCK_MONOTONIC and the
                 // raw/uptime variants): same elapsed source
@@ -4659,7 +4699,10 @@ pub fn call_libsys_fn(
             ret(gate, 0);
         }
         f::GETTIMEOFDAY => {
-            let (sec, nsec) = now_realtime();
+            let (sec, nsec) = {
+                let state = cell.borrow();
+                guest_wall_now(&state.libsys)
+            };
             let mut b = [0u8; 16];
             b[0..8].copy_from_slice(&sec.to_le_bytes());
             b[8..12].copy_from_slice(&((nsec / 1000) as i32).to_le_bytes());
@@ -4667,11 +4710,111 @@ pub fn call_libsys_fn(
             ret(gate, 0);
         }
         f::TIME => {
-            let (sec, _) = now_realtime();
+            let (sec, _) = {
+                let state = cell.borrow();
+                guest_wall_now(&state.libsys)
+            };
             if x[0] != 0 {
                 core.write_u64(x[0], sec as u64);
             }
             ret_i64(gate, sec);
+        }
+        // --- guest wall-clock setters (round 83) ---
+        // The host clock is never set: each setter records
+        // the guest offset from the host, and the reads
+        // above follow host + offset. The core
+        // (darwin_kernel::guest_clock) owns validation and
+        // the typed EINVAL refusals.
+        f::SETTIMEOFDAY => {
+            // struct timeval { i64 sec; i32 usec; i32 pad }
+            // The obsolete timezone argument is ignored.
+            let bytes = if x[0] != 0 {
+                guest_bytes(core, x[0], 16)
+            } else {
+                Vec::new()
+            };
+            let mut state = cell.borrow_mut();
+            if bytes.len() != 16 {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                let sec = i64::from_le_bytes(bytes[0..8].try_into().unwrap());
+                let usec = i32::from_le_bytes(bytes[8..12].try_into().unwrap());
+                match state
+                    .libsys
+                    .wall_clock
+                    .settimeofday(sec, usec, host_now_ns())
+                {
+                    Ok(_) => ret(gate, 0),
+                    Err(e) => fail(core, &mut state, gate, e.errno()),
+                }
+            }
+        }
+        f::CLOCK_SETTIME => {
+            // struct timespec { i64 sec; i64 nsec }. Only
+            // CLOCK_REALTIME sets; the monotonic family is
+            // refused EINVAL by the core.
+            let bytes = if x[1] != 0 {
+                guest_bytes(core, x[1], 16)
+            } else {
+                Vec::new()
+            };
+            let mut state = cell.borrow_mut();
+            if bytes.len() != 16 {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                let sec = i64::from_le_bytes(bytes[0..8].try_into().unwrap());
+                let nsec = i64::from_le_bytes(bytes[8..16].try_into().unwrap());
+                match state.libsys.wall_clock.clock_settime(
+                    x[0] as i32 as u32,
+                    sec,
+                    nsec,
+                    host_now_ns(),
+                ) {
+                    Ok(_) => ret(gate, 0),
+                    Err(e) => fail(core, &mut state, gate, e.errno()),
+                }
+            }
+        }
+        f::ADJTIME => {
+            // adjtime(delta, old): a NULL delta is a pure
+            // query. The core steps, so the outstanding
+            // adjustment written to old is always zero.
+            let bytes = if x[0] != 0 {
+                guest_bytes(core, x[0], 16)
+            } else {
+                Vec::new()
+            };
+            let mut state = cell.borrow_mut();
+            let outcome = if x[0] == 0 {
+                Ok(state.libsys.wall_clock.remaining_adjtime_ns())
+            } else if bytes.len() != 16 {
+                Err(EFAULT)
+            } else {
+                let sec = i64::from_le_bytes(bytes[0..8].try_into().unwrap());
+                let usec = i32::from_le_bytes(bytes[8..12].try_into().unwrap());
+                state
+                    .libsys
+                    .wall_clock
+                    .adjtime(sec, usec, host_now_ns())
+                    .map_err(|e| e.errno())
+            };
+            match outcome {
+                Ok(remaining_ns) => {
+                    if x[1] != 0 {
+                        let mut b = [0u8; 16];
+                        b[0..8].copy_from_slice(
+                            &remaining_ns.div_euclid(1_000_000_000).to_le_bytes(),
+                        );
+                        b[8..12].copy_from_slice(
+                            &((remaining_ns.rem_euclid(1_000_000_000) / 1_000) as i32)
+                                .to_le_bytes(),
+                        );
+                        put_bytes(core, x[1], &b);
+                    }
+                    ret(gate, 0);
+                }
+                Err(errno) => fail(core, &mut state, gate, errno),
+            }
         }
         f::MACH_ABSOLUTE_TIME => {
             let state = cell.borrow();
@@ -10244,6 +10387,30 @@ mod tests {
         }
         assert_eq!(libsys_fn_for_symbol("_pipe2"), Some(libsys_fn::PIPE2));
         assert_eq!(libsys_fn_for_symbol("_dup3"), Some(libsys_fn::DUP3));
+    }
+
+    #[test]
+    fn wall_clock_setters_resolve_inside_dispatch_range() {
+        // call_c_fn routes FIRST..=LAST to call_libsys_fn:
+        // the round 83 setters (and strtok just below them)
+        // must sit inside that range or they never dispatch.
+        for (symbol, index) in [
+            ("_settimeofday", libsys_fn::SETTIMEOFDAY),
+            ("_clock_settime", libsys_fn::CLOCK_SETTIME),
+            ("_adjtime", libsys_fn::ADJTIME),
+            ("_strtok", libsys_fn::STRTOK),
+            ("_strtok_r", libsys_fn::STRTOK_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "index {index} inside the libSystem range"
+            );
+        }
+        // A fresh session starts automatic with no offset.
+        let state = LibSysState::new();
+        assert!(state.wall_clock.is_automatic());
+        assert_eq!(state.wall_clock.offset_ns(), 0);
     }
 
     fn write_cstr(core: &mut BridgeCore, text: &str) -> u64 {
