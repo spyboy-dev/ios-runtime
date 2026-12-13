@@ -646,12 +646,19 @@ pub struct BridgeCore {
     /// category registration, class_addMethod, IMP swaps);
     /// the dispatch resolution cache keys off it.
     pub method_epoch: u64,
-    /// Memoized dispatch resolutions: (start class id,
-    /// selector id, is class method, bridge receiver) ->
-    /// resolution, valid for `dispatch_cache_epoch`.
-    pub dispatch_cache: HashMap<(u32, u32, bool, bool), CachedResolution>,
+    /// Memoized dispatch resolutions, keyed by
+    /// `DispatchCacheKey`, valid for `dispatch_cache_epoch`.
+    pub dispatch_cache: HashMap<DispatchCacheKey, CachedResolution>,
     /// Epoch the dispatch cache was built under.
     pub dispatch_cache_epoch: u64,
+    /// Dispatches that found a memoized resolution under
+    /// the current epoch (a host hint that then falls
+    /// through to the walk still counts: the entry was
+    /// found). Probe/diagnostic counter.
+    pub dispatch_cache_hits: u64,
+    /// Dispatches with no memoized resolution under the
+    /// current epoch; these ran the chain walks.
+    pub dispatch_cache_misses: u64,
     /// Dispatches that found no implementation: (class, selector).
     pub unknown_dispatches: Vec<(String, String)>,
     /// Typed trap messages (stack check, stub binder, ...).
@@ -713,6 +720,27 @@ pub struct BridgeCore {
 /// selector) pair routes, so repeat dispatches skip the
 /// superclass-chain walks. Valid until the method epoch
 /// moves (see `BridgeCore::method_epoch`).
+/// Memo key for one dispatch resolution: (start class id,
+/// receiver class id, selector id, is class method, bridge
+/// receiver, mirrored receiver). The start class is the
+/// superclass for a super send, so a super send never
+/// shares the plain-send entry; the receiver class is also
+/// keyed because host routing reads it (guest-controller
+/// and guest-view mirroring follow the receiver class, not
+/// the start class), which separates two subclasses
+/// super-sending to the same superclass. Bridge receivers
+/// skip guest IMPs in phase 1 and mirrored receivers
+/// (guest view/controller mirrors) change which host step
+/// applies, so both split the key.
+pub type DispatchCacheKey = (u32, u32, u32, bool, bool, bool);
+
+/// Resolution-cache bound. Class and selector counts are
+/// finite per process, but a long session dispatching
+/// generated selectors could still grow the map without
+/// limit; at the cap the map clears (entries re-memoize
+/// on next dispatch) rather than evicting one by one.
+pub const DISPATCH_CACHE_CAP: usize = 16384;
+
 #[derive(Debug, Clone)]
 pub enum CachedResolution {
     /// A guest IMP serves the pair. `stub` records that the
@@ -727,6 +755,14 @@ pub enum CachedResolution {
     /// class's routing and falls back to the full walk when
     /// it no longer applies.
     HostClass(u32),
+    /// No guest IMP and no host step serves the pair. The
+    /// dispatcher only records this when no UIKit or
+    /// Foundation registry step (other than NSObject) was
+    /// tried: registry routing can answer UnknownSelector
+    /// for one receiver's state and succeed for another,
+    /// while a guest/placeholder chain's unknown is a
+    /// class-level fact until registration bumps the epoch.
+    Unknown,
 }
 
 /// One loaded image as the dyld image APIs report it.
@@ -884,6 +920,8 @@ impl BridgeCore {
             method_epoch: 0,
             dispatch_cache: HashMap::new(),
             dispatch_cache_epoch: 0,
+            dispatch_cache_hits: 0,
+            dispatch_cache_misses: 0,
             unknown_dispatches: Vec::new(),
             traps: Vec::new(),
             calls: 0,
@@ -1886,6 +1924,10 @@ impl BridgeCore {
                 class_methods,
             },
         );
+        // A newly realized Swift class adds methods and a
+        // superclass link dispatch may already have memoized
+        // past (unknown or host-routed).
+        self.bump_method_epoch();
         Ok(name)
     }
 
@@ -2202,6 +2244,7 @@ impl BridgeCore {
             if self.dynamic_classes.remove(&name) {
                 self.classes.remove(&name);
                 self.guest_classes.remove(&name);
+                self.bump_method_epoch();
             }
         }
     }
@@ -3213,24 +3256,41 @@ impl BridgeCore {
     }
 
     /// Memoized resolution for a dispatch key, when the
-    /// cache epoch is current.
-    pub fn dispatch_cache_get(&self, key: (u32, u32, bool, bool)) -> Option<CachedResolution> {
+    /// cache epoch is current. Entries from an older epoch
+    /// are never served.
+    pub fn dispatch_cache_get(&mut self, key: DispatchCacheKey) -> Option<CachedResolution> {
         if self.dispatch_cache_epoch != self.method_epoch {
+            self.dispatch_cache_misses += 1;
             return None;
         }
-        self.dispatch_cache.get(&key).cloned()
+        match self.dispatch_cache.get(&key).cloned() {
+            Some(resolution) => {
+                self.dispatch_cache_hits += 1;
+                Some(resolution)
+            }
+            None => {
+                self.dispatch_cache_misses += 1;
+                None
+            }
+        }
     }
 
     /// Memoize a dispatch resolution under the current
-    /// method epoch, clearing stale entries first.
+    /// method epoch, clearing stale entries first and
+    /// clearing the whole map at `DISPATCH_CACHE_CAP`.
     pub fn dispatch_cache_put(
         &mut self,
-        key: (u32, u32, bool, bool),
+        key: DispatchCacheKey,
         resolution: CachedResolution,
     ) {
         if self.dispatch_cache_epoch != self.method_epoch {
             self.dispatch_cache.clear();
             self.dispatch_cache_epoch = self.method_epoch;
+        }
+        if self.dispatch_cache.len() >= DISPATCH_CACHE_CAP
+            && !self.dispatch_cache.contains_key(&key)
+        {
+            self.dispatch_cache.clear();
         }
         self.dispatch_cache.insert(key, resolution);
     }
@@ -4476,6 +4536,9 @@ impl DirectBridge {
                     if let Some(guest) = self.core.guest_classes.get_mut(&name) {
                         guest.superclass_name = super_name;
                     }
+                    // The chain itself moved; memoized
+                    // resolutions walked the old one.
+                    self.core.bump_method_epoch();
                 }
                 self.core.write_u64(x0 + 8, x1);
                 gate.x[0] = old;
@@ -4959,6 +5022,29 @@ mod tests {
         }
         assert!(stub_for_symbol("_UIApplicationMain").is_none());
     }
+
+    #[test]
+    fn dispatch_cache_epoch_and_cap() {
+        let mut core = BridgeCore::new().unwrap();
+        let key = (1, 1, 2, false, false, false);
+        core.dispatch_cache_put(key, CachedResolution::Unknown);
+        assert!(matches!(
+            core.dispatch_cache_get(key),
+            Some(CachedResolution::Unknown)
+        ));
+        assert_eq!(core.dispatch_cache_hits, 1);
+        // An epoch bump (registration, swizzle) retires the
+        // entry: it is never served again.
+        core.bump_method_epoch();
+        assert!(core.dispatch_cache_get(key).is_none());
+        assert_eq!(core.dispatch_cache_misses, 1);
+        // The map is bounded: filling past the cap clears it
+        // instead of growing without limit.
+        for i in 0..(DISPATCH_CACHE_CAP as u32 + 8) {
+            core.dispatch_cache_put((i, i, 2, false, false, false), CachedResolution::Unknown);
+        }
+        assert!(core.dispatch_cache.len() <= DISPATCH_CACHE_CAP);
+    }
 }
 
 #[cfg(all(test, target_arch = "aarch64"))]
@@ -5207,4 +5293,5 @@ mod guest_tests {
         bridge.handle(&mut gate);
         assert_eq!(bridge.core.bulk_trap_hits.get("_missing_two"), Some(&2));
     }
+
 }
