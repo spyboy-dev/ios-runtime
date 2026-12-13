@@ -6,11 +6,15 @@
 //!
 //! - `Shared`: CPU and GPU share one allocation; the CPU may
 //!   read and write it directly.
-//! - `Managed`: separate CPU and GPU copies; the CPU may read
-//!   and write its copy, and the copies reconcile only at an
-//!   explicit synchronize step (`didModifyRange` /
-//!   `synchronizeResource` in Metal). CPU writes mark the
-//!   texture dirty until a synchronize is recorded.
+//! - `Managed`: separate CPU and GPU copies (`ResourceCopies`);
+//!   the CPU may read and write its copy, GPU writes land in
+//!   the GPU copy only, and the copies reconcile only at an
+//!   explicit step: `synchronizeResource` copies GPU to CPU,
+//!   `didModifyRange` copies a CPU range to the GPU. A GPU
+//!   dispatch alone leaves the CPU copy stale; a later
+//!   synchronize alone updates it (oracle: reims-vgpu round
+//!   59, semantics only). `Shared` has no GPU copy, so
+//!   synchronize merges nothing and changes no byte.
 //! - `Private`: GPU-only. The CPU reaches no Private texture.
 //! - `Memoryless`: tile memory only, no backing store. The CPU
 //!   reaches no Memoryless texture.
@@ -98,6 +102,8 @@ impl fmt::Display for MTLStorageMode {
 pub enum CpuTextureOp {
     ReplaceRegion,
     GetBytes,
+    DidModifyRange,
+    Contents,
 }
 
 impl CpuTextureOp {
@@ -105,6 +111,8 @@ impl CpuTextureOp {
         match self {
             Self::ReplaceRegion => "replaceRegion",
             Self::GetBytes => "getBytes",
+            Self::DidModifyRange => "didModifyRange",
+            Self::Contents => "contents",
         }
     }
 }
@@ -136,6 +144,12 @@ pub enum TextureError {
     BytesTooShort { provided: usize, needed: usize },
     /// A zero-sized texture or plane was requested.
     InvalidSize { width: u32, height: u32 },
+    /// A byte range falls outside the resource.
+    RangeOutOfBounds {
+        offset: usize,
+        length: usize,
+        total: usize,
+    },
     /// Plane index outside the surface's plane count.
     UnknownPlane { plane: usize, plane_count: usize },
 }
@@ -179,6 +193,15 @@ impl fmt::Display for TextureError {
             Self::InvalidSize { width, height } => {
                 write!(f, "invalid texture size {width}x{height}")
             }
+            Self::RangeOutOfBounds {
+                offset,
+                length,
+                total,
+            } => write!(
+                f,
+                "range {offset}..{} exceeds resource length {total}",
+                offset + length
+            ),
             Self::UnknownPlane { plane, plane_count } => {
                 write!(
                     f,
@@ -367,6 +390,194 @@ pub(crate) fn copy_out_of_region(
         out[dst..dst + row_bytes].copy_from_slice(&backing[src..src + row_bytes]);
     }
     Ok(())
+}
+
+
+// ---------------------------------------------------------------
+// Two-copy Managed resource core
+// ---------------------------------------------------------------
+
+/// The byte storage behind a buffer, texture, or plane.
+///
+/// `Managed` holds two copies: `primary` is the CPU copy and
+/// `gpu` is the GPU copy. GPU writes are invisible to CPU
+/// reads until `synchronize` copies GPU to CPU; CPU writes
+/// are invisible to GPU reads until `did_modify_range`
+/// copies that range CPU to GPU. `Shared` holds one copy
+/// (`gpu` is `None`), so synchronize merges nothing.
+/// `Private`/`Memoryless` hold the sole GPU copy in
+/// `primary` and refuse every CPU access typed.
+#[derive(Debug, Clone)]
+pub struct ResourceCopies {
+    mode: MTLStorageMode,
+    primary: Vec<u8>,
+    gpu: Option<Vec<u8>>,
+    cpu_dirty: Vec<(usize, usize)>,
+    gpu_dirty: Vec<(usize, usize)>,
+    synchronize_count: u64,
+}
+
+impl ResourceCopies {
+    pub fn new(mode: MTLStorageMode, length: usize) -> Self {
+        Self {
+            mode,
+            primary: vec![0; length],
+            gpu: (mode == MTLStorageMode::Managed).then(|| vec![0; length]),
+            cpu_dirty: Vec::new(),
+            gpu_dirty: Vec::new(),
+            synchronize_count: 0,
+        }
+    }
+
+    pub fn storage_mode(&self) -> MTLStorageMode {
+        self.mode
+    }
+
+    pub fn len(&self) -> usize {
+        self.primary.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.primary.is_empty()
+    }
+
+    /// Whether a separate GPU copy exists (Managed only).
+    pub fn has_gpu_copy(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// CPU copy bytes. Private/Memoryless refuse typed.
+    pub fn cpu_bytes(&self, op: CpuTextureOp) -> Result<&[u8], TextureError> {
+        check_cpu_access(self.mode, op)?;
+        Ok(&self.primary)
+    }
+
+    /// Mutable CPU copy bytes; the caller marks what it
+    /// changed with `mark_cpu_dirty` after a successful write.
+    pub fn cpu_bytes_mut(&mut self, op: CpuTextureOp) -> Result<&mut [u8], TextureError> {
+        check_cpu_access(self.mode, op)?;
+        Ok(&mut self.primary)
+    }
+
+    pub fn mark_cpu_dirty(&mut self, range: std::ops::Range<usize>) {
+        if self.mode == MTLStorageMode::Managed && !range.is_empty() {
+            self.cpu_dirty.push((range.start, range.end));
+        }
+    }
+
+    fn check_range(&self, offset: usize, length: usize) -> Result<usize, TextureError> {
+        let end = offset.checked_add(length).filter(|e| *e <= self.len());
+        end.ok_or(TextureError::RangeOutOfBounds {
+            offset,
+            length,
+            total: self.len(),
+        })
+    }
+
+    /// CPU write at `offset` into the CPU copy.
+    pub fn cpu_write(
+        &mut self,
+        offset: usize,
+        bytes: &[u8],
+        op: CpuTextureOp,
+    ) -> Result<(), TextureError> {
+        check_cpu_access(self.mode, op)?;
+        let end = self.check_range(offset, bytes.len())?;
+        self.primary[offset..end].copy_from_slice(bytes);
+        self.mark_cpu_dirty(offset..end);
+        Ok(())
+    }
+
+    /// GPU copy bytes: the Managed GPU copy, else the sole
+    /// allocation (Shared/Private/Memoryless).
+    pub fn gpu_bytes(&self) -> &[u8] {
+        self.gpu.as_deref().unwrap_or(&self.primary)
+    }
+
+    /// GPU write at `offset` (dispatch, render store, blit
+    /// destination). On Managed this touches only the GPU
+    /// copy; the CPU copy stays stale until `synchronize`.
+    pub fn gpu_write(&mut self, offset: usize, bytes: &[u8]) -> Result<(), TextureError> {
+        let end = self.check_range(offset, bytes.len())?;
+        match &mut self.gpu {
+            Some(gpu) => {
+                gpu[offset..end].copy_from_slice(bytes);
+                if !bytes.is_empty() {
+                    self.gpu_dirty.push((offset, end));
+                }
+            }
+            None => self.primary[offset..end].copy_from_slice(bytes),
+        }
+        Ok(())
+    }
+
+    /// Mutable GPU copy for region copies; caller marks the
+    /// written span with `mark_gpu_dirty`.
+    pub fn gpu_bytes_mut(&mut self) -> &mut [u8] {
+        match &mut self.gpu {
+            Some(gpu) => gpu,
+            None => &mut self.primary,
+        }
+    }
+
+    pub fn mark_gpu_dirty(&mut self, range: std::ops::Range<usize>) {
+        if self.mode == MTLStorageMode::Managed && !range.is_empty() {
+            self.gpu_dirty.push((range.start, range.end));
+        }
+    }
+
+    /// `synchronizeResource:` — copy the GPU copy back over
+    /// the CPU copy. Managed only: Shared has no GPU copy so
+    /// this merges nothing (no byte changes, no count), and
+    /// Private/Memoryless have no CPU copy to update. Any
+    /// un-uploaded CPU writes are superseded by the GPU copy,
+    /// matching the one-direction contract.
+    pub fn synchronize(&mut self) {
+        if let Some(gpu) = &self.gpu {
+            self.primary.copy_from_slice(gpu);
+            self.cpu_dirty.clear();
+            self.gpu_dirty.clear();
+            self.synchronize_count += 1;
+        }
+    }
+
+    /// `didModifyRange:` — upload one CPU range to the GPU
+    /// copy. Shared is already current (no-op); Private and
+    /// Memoryless refuse typed.
+    pub fn did_modify_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+    ) -> Result<(), TextureError> {
+        check_cpu_access(self.mode, CpuTextureOp::DidModifyRange)?;
+        let end = self.check_range(range.start, range.len())?;
+        if let Some(gpu) = &mut self.gpu {
+            gpu[range.start..end].copy_from_slice(&self.primary[range.start..end]);
+            // The uploaded span is no longer CPU-dirty; keep
+            // any dirty parts outside it.
+            let mut kept = Vec::new();
+            for (s, e) in self.cpu_dirty.drain(..) {
+                if s < range.start {
+                    kept.push((s, e.min(range.start)));
+                }
+                if e > end {
+                    kept.push((s.max(end), e));
+                }
+            }
+            self.cpu_dirty = kept;
+        }
+        Ok(())
+    }
+
+    /// Either copy holds bytes the other has not seen.
+    pub fn needs_synchronize(&self) -> bool {
+        !self.cpu_dirty.is_empty() || !self.gpu_dirty.is_empty()
+    }
+
+    /// Managed synchronizes performed. Shared/Private
+    /// synchronizes merge nothing and are not counted.
+    pub fn synchronize_count(&self) -> u64 {
+        self.synchronize_count
+    }
 }
 
 // ---------------------------------------------------------------
@@ -686,9 +897,7 @@ pub struct MTLBiplanarSurface {
     pub height: u32,
     pub form: SurfaceForm,
     pub planes: Vec<MTLPlaneDescriptor>,
-    backing: Vec<Vec<u8>>,
-    synchronize_count: u64,
-    needs_synchronize: bool,
+    backing: Vec<ResourceCopies>,
 }
 
 impl MTLBiplanarSurface {
@@ -711,7 +920,7 @@ impl MTLBiplanarSurface {
         let planes = biplanar_plane_descriptors(format, width, height, plane_mode)?;
         let backing = planes
             .iter()
-            .map(|p| vec![0u8; p.row_pitch * p.height as usize])
+            .map(|p| ResourceCopies::new(p.storage_mode, p.row_pitch * p.height as usize))
             .collect();
         Ok(Self {
             id,
@@ -721,8 +930,6 @@ impl MTLBiplanarSurface {
             form,
             planes,
             backing,
-            synchronize_count: 0,
-            needs_synchronize: false,
         })
     }
 
@@ -750,9 +957,9 @@ impl MTLBiplanarSurface {
         bytes_per_row: usize,
     ) -> Result<(), TextureError> {
         let desc = self.plane(plane)?.clone();
-        check_cpu_access(desc.storage_mode, CpuTextureOp::ReplaceRegion)?;
+        let backing = self.backing[plane].cpu_bytes_mut(CpuTextureOp::ReplaceRegion)?;
         copy_into_region(
-            &mut self.backing[plane],
+            backing,
             desc.row_pitch,
             desc.bytes_per_texel,
             desc.width,
@@ -761,9 +968,34 @@ impl MTLBiplanarSurface {
             bytes,
             bytes_per_row,
         )?;
-        if desc.storage_mode.requires_synchronize() {
-            self.needs_synchronize = true;
-        }
+        let len = self.backing[plane].len();
+        self.backing[plane].mark_cpu_dirty(0..len);
+        Ok(())
+    }
+
+    /// GPU write into one plane (dispatch/render store): on a
+    /// Managed plane only the GPU copy changes; the CPU copy
+    /// stays stale until `synchronize`.
+    pub fn gpu_replace_region_plane(
+        &mut self,
+        plane: usize,
+        region: MTLRegion,
+        bytes: &[u8],
+        bytes_per_row: usize,
+    ) -> Result<(), TextureError> {
+        let desc = self.plane(plane)?.clone();
+        copy_into_region(
+            self.backing[plane].gpu_bytes_mut(),
+            desc.row_pitch,
+            desc.bytes_per_texel,
+            desc.width,
+            desc.height,
+            region,
+            bytes,
+            bytes_per_row,
+        )?;
+        let len = self.backing[plane].len();
+        self.backing[plane].mark_gpu_dirty(0..len);
         Ok(())
     }
 
@@ -776,9 +1008,8 @@ impl MTLBiplanarSurface {
         bytes_per_row: usize,
     ) -> Result<(), TextureError> {
         let desc = self.plane(plane)?.clone();
-        check_cpu_access(desc.storage_mode, CpuTextureOp::GetBytes)?;
         copy_out_of_region(
-            &self.backing[plane],
+            self.backing[plane].cpu_bytes(CpuTextureOp::GetBytes)?,
             desc.row_pitch,
             desc.bytes_per_texel,
             desc.width,
@@ -789,18 +1020,24 @@ impl MTLBiplanarSurface {
         )
     }
 
-    /// Record the Managed synchronize step for this surface.
+    /// `synchronizeResource:` per plane: Managed planes copy
+    /// GPU to CPU; Shared planes merge nothing.
     pub fn synchronize(&mut self) {
-        self.synchronize_count += 1;
-        self.needs_synchronize = false;
+        for plane in &mut self.backing {
+            plane.synchronize();
+        }
     }
 
     pub fn synchronize_count(&self) -> u64 {
-        self.synchronize_count
+        self.backing
+            .iter()
+            .map(|p| p.synchronize_count())
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn needs_synchronize(&self) -> bool {
-        self.needs_synchronize
+        self.backing.iter().any(|p| p.needs_synchronize())
     }
 }
 
@@ -1216,6 +1453,196 @@ mod tests {
             .filter(|c| matches!(c, VulkanCommand::StagingCopy { .. }))
             .collect();
         assert_eq!(staging.len(), 2);
+    }
+
+    #[test]
+    fn managed_buffer_gpu_write_stale_until_synchronize() {
+        use crate::MTLBuffer;
+        let mut buf = MTLBuffer::with_storage_mode(1, 8, MTLStorageMode::Managed).unwrap();
+        buf.write(0, &[1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        // CPU write alone: GPU copy still zeros.
+        assert_eq!(buf.gpu_contents(), &[0; 8]);
+        assert!(buf.needs_synchronize());
+        buf.did_modify_range(0..8).unwrap();
+        assert_eq!(buf.gpu_contents(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(!buf.needs_synchronize());
+        // Dispatch (GPU write) alone: CPU copy stale, exact old bytes.
+        buf.gpu_write(2, &[0xaa, 0xbb]).unwrap();
+        assert_eq!(buf.contents(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(buf.needs_synchronize());
+        // A later synchronize alone updates the CPU copy exactly.
+        buf.synchronize();
+        assert_eq!(buf.contents(), &[1, 2, 0xaa, 0xbb, 5, 6, 7, 8]);
+        assert_eq!(buf.synchronize_count(), 1);
+        assert!(!buf.needs_synchronize());
+    }
+
+    #[test]
+    fn managed_did_modify_range_uploads_only_that_range() {
+        use crate::MTLBuffer;
+        let mut buf = MTLBuffer::with_storage_mode(2, 6, MTLStorageMode::Managed).unwrap();
+        buf.gpu_write(0, &[9; 6]).unwrap();
+        buf.synchronize();
+        buf.write(0, &[1, 2, 3, 4, 5, 6]).unwrap();
+        buf.did_modify_range(2..4).unwrap();
+        // Only bytes 2..4 uploaded; the rest of the GPU copy
+        // keeps its exact prior bytes.
+        assert_eq!(buf.gpu_contents(), &[9, 9, 3, 4, 9, 9]);
+        assert!(buf.needs_synchronize());
+        buf.did_modify_range(0..6).unwrap();
+        assert_eq!(buf.gpu_contents(), &[1, 2, 3, 4, 5, 6]);
+        assert!(!buf.needs_synchronize());
+    }
+
+    #[test]
+    fn shared_synchronize_merges_nothing() {
+        use crate::MTLBuffer;
+        let mut buf = MTLBuffer::with_storage_mode(3, 4, MTLStorageMode::Shared).unwrap();
+        buf.gpu_write(0, &[7, 7, 7, 7]).unwrap();
+        // One copy: GPU write is CPU-visible with no synchronize.
+        assert_eq!(buf.contents(), &[7, 7, 7, 7]);
+        let before = buf.contents().to_vec();
+        buf.synchronize();
+        assert_eq!(buf.contents(), &before[..]);
+        assert_eq!(buf.synchronize_count(), 0);
+        assert!(!buf.needs_synchronize());
+    }
+
+    #[test]
+    fn private_and_memoryless_buffer_cpu_access_refused_typed() {
+        use crate::{MTLBuffer, MetalError};
+        for mode in [MTLStorageMode::Private, MTLStorageMode::Memoryless] {
+            let mut buf = MTLBuffer::with_storage_mode(4, 4, mode).unwrap();
+            buf.gpu_write(0, &[5, 6, 7, 8]).unwrap();
+            assert!(matches!(
+                buf.write(0, &[1]),
+                Err(MetalError::CpuAccessRefused(TextureError::CpuAccessRefused {
+                    storage_mode,
+                    ..
+                })) if storage_mode == mode
+            ));
+            assert!(matches!(
+                buf.cpu_contents(),
+                Err(MetalError::CpuAccessRefused(_))
+            ));
+            assert!(matches!(
+                buf.did_modify_range(0..4),
+                Err(MetalError::CpuAccessRefused(_))
+            ));
+            assert_eq!(buf.contents(), &[] as &[u8]);
+            // Synchronize creates no CPU copy and counts nothing.
+            buf.synchronize();
+            assert_eq!(buf.synchronize_count(), 0);
+            assert_eq!(buf.gpu_contents(), &[5, 6, 7, 8]);
+        }
+    }
+
+    #[test]
+    fn managed_texture_two_copies_exact_bytes() {
+        use crate::{MTLDevice, MTLTextureDescriptor};
+        let device = MTLDevice::default_device();
+        let desc = MTLTextureDescriptor::new(2, 1, "RGBA8Unorm")
+            .with_storage_mode(MTLStorageMode::Managed);
+        let mut tex = device.new_texture_with_descriptor(10, &desc).unwrap();
+        tex.replace_region(MTLRegion::full(2, 1), &[1, 2, 3, 4, 5, 6, 7, 8], 8)
+            .unwrap();
+        // CPU upload pending: GPU copy still zeros.
+        assert_eq!(tex.raw_pixels(), &[0; 8]);
+        tex.did_modify_range(0..8).unwrap();
+        assert_eq!(tex.raw_pixels(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+        // GPU write alone: CPU read stale.
+        tex.gpu_replace_region(MTLRegion::full(2, 1), &[9, 9, 9, 9, 8, 8, 8, 8], 8)
+            .unwrap();
+        let mut out = [0u8; 8];
+        tex.get_bytes(MTLRegion::full(2, 1), &mut out, 8).unwrap();
+        assert_eq!(out, [1, 2, 3, 4, 5, 6, 7, 8]);
+        tex.synchronize();
+        tex.get_bytes(MTLRegion::full(2, 1), &mut out, 8).unwrap();
+        assert_eq!(out, [9, 9, 9, 9, 8, 8, 8, 8]);
+        assert_eq!(tex.cpu_pixels().unwrap(), &[9, 9, 9, 9, 8, 8, 8, 8]);
+    }
+
+    #[test]
+    fn blit_write_routes_land_in_gpu_copy() {
+        use crate::{MTLBuffer, MTLDevice, MTLTextureDescriptor, VulkanCommand};
+        let device = MTLDevice::default_device();
+        let mut queue = device.new_command_queue();
+        // Fill (dispatch-class write) without synchronize: stale.
+        let mut buf = MTLBuffer::with_storage_mode(20, 4, MTLStorageMode::Managed).unwrap();
+        buf.write(0, &[1, 1, 1, 1]).unwrap();
+        buf.did_modify_range(0..4).unwrap();
+        let mut cmd = queue.make_command_buffer();
+        {
+            let mut blit = cmd.blit_command_encoder();
+            blit.fill_buffer(&mut buf, 0, 4, 0x5a).unwrap();
+            blit.end_encoding();
+        }
+        assert_eq!(buf.contents(), &[1, 1, 1, 1]);
+        // Fill + synchronize in one command buffer: updated.
+        let mut cmd = queue.make_command_buffer();
+        {
+            let mut blit = cmd.blit_command_encoder();
+            blit.fill_buffer(&mut buf, 0, 4, 0xa5).unwrap();
+            blit.synchronize_buffer(&mut buf);
+            blit.end_encoding();
+        }
+        assert_eq!(buf.contents(), &[0xa5; 4]);
+        assert!(cmd
+            .commands()
+            .contains(&VulkanCommand::SynchronizeBuffer { buffer_id: 20 }));
+        // Copy Managed buffer -> Managed texture: texture CPU
+        // copy stale until its own synchronize.
+        let desc = MTLTextureDescriptor::new(1, 1, "RGBA8Unorm")
+            .with_storage_mode(MTLStorageMode::Managed);
+        let mut tex = device.new_texture_with_descriptor(21, &desc).unwrap();
+        let mut cmd = queue.make_command_buffer();
+        {
+            let mut blit = cmd.blit_command_encoder();
+            blit.copy_buffer_to_texture(&buf, &mut tex).unwrap();
+            blit.end_encoding();
+        }
+        assert_eq!(tex.cpu_pixels().unwrap(), &[0; 4]);
+        tex.synchronize();
+        assert_eq!(tex.cpu_pixels().unwrap(), &[0xa5; 4]);
+        // Copy Managed -> Managed buffer (rebound slots): the
+        // destination CPU copy is stale until synchronize.
+        let mut dst = MTLBuffer::with_storage_mode(22, 4, MTLStorageMode::Managed).unwrap();
+        let mut cmd = queue.make_command_buffer();
+        {
+            let mut blit = cmd.blit_command_encoder();
+            blit.copy_buffer_to_buffer(&buf, 0, &mut dst, 0, 4).unwrap();
+            blit.end_encoding();
+        }
+        assert_eq!(dst.contents(), &[0; 4]);
+        dst.synchronize();
+        assert_eq!(dst.contents(), &[0xa5; 4]);
+    }
+
+    #[test]
+    fn managed_biplanar_plane_gpu_write_stale_until_synchronize() {
+        let mut surface = MTLBiplanarSurface::new(
+            30,
+            BiplanarFormat::Video420v,
+            4,
+            4,
+            MTLStorageMode::Managed,
+            true,
+        )
+        .unwrap();
+        surface
+            .gpu_replace_region_plane(0, MTLRegion::full(4, 4), &[3u8; 16], 4)
+            .unwrap();
+        let mut out = [0xffu8; 16];
+        surface
+            .get_bytes_plane(0, MTLRegion::full(4, 4), &mut out, 4)
+            .unwrap();
+        assert_eq!(out, [0; 16]);
+        surface.synchronize();
+        surface
+            .get_bytes_plane(0, MTLRegion::full(4, 4), &mut out, 4)
+            .unwrap();
+        assert_eq!(out, [3u8; 16]);
+        assert_eq!(surface.synchronize_count(), 1);
     }
 
     #[test]

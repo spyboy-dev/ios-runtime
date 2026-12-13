@@ -141,8 +141,8 @@ impl<'a> MTLBlitCommandEncoder<'a> {
                 length: src.length,
             });
         }
-        let bytes = src.contents()[src_offset..end].to_vec();
-        dst.write(dst_offset, &bytes)?;
+        let bytes = src.gpu_contents()[src_offset..end].to_vec();
+        dst.gpu_write(dst_offset, &bytes)?;
         self.buffer.note_buffer_placement(src);
         self.buffer.note_buffer_placement(dst);
         if let Some(range) = src.shared_subrange(src_offset, size) {
@@ -166,7 +166,7 @@ impl<'a> MTLBlitCommandEncoder<'a> {
         length: usize,
         value: u8,
     ) -> Result<(), MetalError> {
-        buffer.write(offset, &vec![value; length])?;
+        buffer.gpu_write(offset, &vec![value; length])?;
         self.buffer.note_buffer_placement(buffer);
         if let Some(range) = buffer.shared_subrange(offset, length) {
             self.buffer.record_shared_write(range);
@@ -184,7 +184,7 @@ impl<'a> MTLBlitCommandEncoder<'a> {
         src: &MTLBuffer,
         dst: &mut MTLTexture,
     ) -> Result<(), MetalError> {
-        let bytes = src.contents().to_vec();
+        let bytes = src.gpu_contents().to_vec();
         dst.write_raw(&bytes)?;
         self.buffer.note_buffer_placement(src);
         self.buffer.note_texture_placement(dst);
@@ -255,12 +255,20 @@ impl<'a> MTLBlitCommandEncoder<'a> {
         }
     }
 
-    /// Record a Managed-storage synchronize for `texture`
-    /// and reconcile its CPU copy.
+    /// `synchronizeResource:` for `texture`: Managed copies
+    /// GPU to CPU; Shared merges nothing.
     pub fn synchronize_texture(&mut self, texture: &mut MTLTexture) {
         texture.synchronize();
         self.buffer.record_translated(VulkanCommand::SynchronizeTexture {
             texture_id: texture.id,
+        });
+    }
+
+    /// `synchronizeResource:` for a buffer, same contract.
+    pub fn synchronize_buffer(&mut self, buffer: &mut MTLBuffer) {
+        buffer.synchronize();
+        self.buffer.replay_command(VulkanCommand::SynchronizeBuffer {
+            buffer_id: buffer.id,
         });
     }
 

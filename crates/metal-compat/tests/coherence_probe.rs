@@ -177,7 +177,7 @@ fn written_ranges_sync_exactly_and_read_back() {
     let private = device
         .new_buffer(26, 256)
         .unwrap()
-        .with_storage_mode(MTLStorageMode::Private);
+        .with_storage_mode_builder(MTLStorageMode::Private);
     assert_eq!(private.shared_block(), None);
     let mut compute = cmd.compute_command_encoder();
     compute.set_buffer(&input, false);
