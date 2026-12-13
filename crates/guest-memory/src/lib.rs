@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
+pub mod cache;
 pub mod pac;
 pub mod round2;
 pub mod round3;
@@ -1557,7 +1558,8 @@ impl RealMapping {
             std::ptr::write_bytes(ptr.add(bytes.len()), 0, host_len - bytes.len());
         }
         if final_prot & PROT_EXEC != 0 {
-            #[cfg(target_arch = "aarch64")]
+            // Flush at write time, before the bytes can
+            // execute (see cache::flush_after_code_write).
             unsafe {
                 clear_instruction_cache(ptr, ptr.add(host_len));
             }
@@ -1658,7 +1660,8 @@ impl RealMapping {
             std::ptr::write_bytes(ptr.add(bytes.len()), 0, host_len - bytes.len());
         }
         if final_prot & PROT_EXEC != 0 {
-            #[cfg(target_arch = "aarch64")]
+            // Flush at write time, before the bytes can
+            // execute (see cache::flush_after_code_write).
             unsafe {
                 clear_instruction_cache(ptr, ptr.add(host_len));
             }
@@ -1819,7 +1822,8 @@ impl RealMapping {
         let base = base as *mut u8;
         let ptr = unsafe { base.add(delta) };
         if prot & PROT_EXEC != 0 {
-            #[cfg(target_arch = "aarch64")]
+            // Flush at write time, before the bytes can
+            // execute (see cache::flush_after_code_write).
             unsafe {
                 clear_instruction_cache(ptr, ptr.add(mapped_len));
             }
@@ -1850,7 +1854,8 @@ impl RealMapping {
             });
         }
         if prot & PROT_EXEC != 0 {
-            #[cfg(target_arch = "aarch64")]
+            // Flush at write time, before the bytes can
+            // execute (see cache::flush_after_code_write).
             unsafe {
                 clear_instruction_cache(self.ptr, self.ptr.add(self.len));
             }
@@ -1912,7 +1917,8 @@ impl RealMapping {
             });
         }
         if prot & PROT_EXEC != 0 {
-            #[cfg(target_arch = "aarch64")]
+            // Flush at write time, before the bytes can
+            // execute (see cache::flush_after_code_write).
             unsafe {
                 clear_instruction_cache(
                     self.ptr.add(offset),
@@ -1990,6 +1996,72 @@ impl RealMapping {
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
     }
+
+    /// Flush the instruction cache for `[offset, offset + len)`
+    /// inside this mapping. The seam every runtime code write
+    /// goes through before the written bytes can execute (see
+    /// [`cache::flush_after_code_write`]); mapping creation and
+    /// protect-to-executable already flush, so this is for
+    /// writes into a mapping that is already live.
+    pub fn flush_code_range(
+        &self,
+        offset: usize,
+        len: usize,
+    ) -> Result<cache::CacheOutcome, MemoryError> {
+        if offset.checked_add(len).is_none_or(|end| end > self.len) {
+            return Err(MemoryError::OutOfBounds {
+                addr: self.ptr as u64 + offset as u64,
+                size: len as u64,
+            });
+        }
+        if len == 0 {
+            return Err(MemoryError::InvalidRange {
+                addr: self.ptr as u64 + offset as u64,
+                size: 0,
+            });
+        }
+        // SAFETY: the range is inside this live mapping.
+        unsafe { cache::flush_after_code_write(self.ptr as u64 + offset as u64, len as u64) }
+            .map_err(|_| MemoryError::InvalidRange {
+                addr: self.ptr as u64 + offset as u64,
+                size: len as u64,
+            })
+    }
+
+    /// Write executable bytes at `offset` and flush their range
+    /// before returning, so no caller can publish a stub whose
+    /// cache lines are stale. The mapping must be writable at
+    /// write time (W^X still holds: write while RW, then
+    /// `protect` to RX, which flushes again). This is the
+    /// allocation-time flush a late-allocated stub pool needs;
+    /// flushing only at image load is the failure it prevents.
+    pub fn write_code_bytes(
+        &mut self,
+        offset: usize,
+        bytes: &[u8],
+    ) -> Result<cache::CacheOutcome, MemoryError> {
+        if offset
+            .checked_add(bytes.len())
+            .is_none_or(|end| end > self.len)
+        {
+            return Err(MemoryError::OutOfBounds {
+                addr: self.ptr as u64 + offset as u64,
+                size: bytes.len() as u64,
+            });
+        }
+        if bytes.is_empty() {
+            return Err(MemoryError::InvalidRange {
+                addr: self.ptr as u64 + offset as u64,
+                size: 0,
+            });
+        }
+        // SAFETY: bounds checked above; the caller holds the
+        // mapping writable, per the contract in the doc comment.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.ptr.add(offset), bytes.len());
+        }
+        self.flush_code_range(offset, bytes.len())
+    }
 }
 
 impl Drop for RealMapping {
@@ -2017,32 +2089,21 @@ impl Drop for RealMapping {
     }
 }
 
-/// Flush the instruction cache for `[start, end)`. On AArch64 the
-/// mechanism is cache maintenance by address, which EL0 can do: clean
-/// the data cache to the point of unification, then invalidate the
-/// instruction cache, line by line, then a barrier. Real hardware
-/// needs this after writing code that is about to execute. The step
-/// is 64 bytes, the architected minimum cache line size, so no
-/// `CTR_EL0` read is needed. Under QEMU user mode these instructions
-/// are no-ops: QEMU invalidates translated blocks on writes.
-#[cfg(target_arch = "aarch64")]
+/// Flush the instruction cache for `[start, end)` through
+/// the cache-maintenance core ([`cache::flush_after_code_write`]):
+/// real `dc cvau` / `ic ivau` maintenance on AArch64, typed
+/// no-op elsewhere. Callers pass ranges inside a live mapping
+/// they just wrote, which is the core's safety contract; the
+/// length is mapping-bounded, far under the core's refusal
+/// bound, so a refusal here is a programming error.
 unsafe fn clear_instruction_cache(start: *mut u8, end: *mut u8) {
-    let mut addr = start as usize & !63;
-    let end = end as usize;
-    while addr < end {
-        unsafe {
-            core::arch::asm!(
-                "dc cvau, {addr}",
-                "ic ivau, {addr}",
-                addr = in(reg) addr,
-                options(nostack, preserves_flags),
-            );
-        }
-        addr += 64;
+    let len = (end as usize).saturating_sub(start as usize) as u64;
+    if len == 0 {
+        return;
     }
-    unsafe {
-        core::arch::asm!("dsb ish", "isb", options(nostack, preserves_flags));
-    }
+    // SAFETY: [start, end) is inside the caller's live mapping.
+    let outcome = unsafe { cache::flush_after_code_write(start as u64, len) };
+    debug_assert!(outcome.is_ok(), "mapping flush refused: {outcome:?}");
 }
 
 #[cfg(test)]
@@ -2206,6 +2267,39 @@ mod tests {
         assert!(mapping.len() >= 8 && mapping.len() % PAGE_SIZE as usize == 0);
         // The rest of the page is zero-filled.
         assert!(mapping.as_slice()[8..].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn write_code_bytes_flushes_and_bounds() {
+        // Late-allocated stub shape: write into a live RW
+        // mapping, flush at write time, then protect to RX.
+        let mut mapping =
+            RealMapping::new_with_prot(&[0u8; 4096], PROT_READ | PROT_WRITE).unwrap();
+        let stub = [0xc0u8, 0x03, 0x5f, 0xd6]; // ret
+        let outcome = mapping.write_code_bytes(64, &stub).unwrap();
+        assert_eq!(outcome.op, cache::CacheOp::InvalidateICache);
+        assert_eq!(outcome.performed, cfg!(target_arch = "aarch64"));
+        assert_eq!(&mapping.as_slice()[64..68], &stub);
+        mapping.protect(PROT_READ | PROT_EXEC).unwrap();
+        // Bounds and empty writes refuse before touching bytes.
+        let mut mapping =
+            RealMapping::new_with_prot(&[0u8; 4096], PROT_READ | PROT_WRITE).unwrap();
+        assert!(matches!(
+            mapping.write_code_bytes(mapping.len() - 2, &stub),
+            Err(MemoryError::OutOfBounds { .. })
+        ));
+        assert!(matches!(
+            mapping.write_code_bytes(0, &[]),
+            Err(MemoryError::InvalidRange { .. })
+        ));
+        assert!(matches!(
+            mapping.flush_code_range(mapping.len(), 64),
+            Err(MemoryError::OutOfBounds { .. })
+        ));
+        assert!(matches!(
+            mapping.flush_code_range(0, 0),
+            Err(MemoryError::InvalidRange { .. })
+        ));
     }
 
     #[test]

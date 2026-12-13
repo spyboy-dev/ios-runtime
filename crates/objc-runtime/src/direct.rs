@@ -766,6 +766,25 @@ pub struct BridgeCore {
     writable_ranges: Vec<(u64, u64)>,
     /// Last writable span `writable_room` matched.
     last_writable: std::cell::Cell<Option<(u64, u64)>>,
+    /// Guest spans that hold executable code: the stub region
+    /// plus every registered image's executable segments.
+    /// Guest method IMPs validate against these (round 84): a
+    /// method-list entry whose IMP lands outside every known
+    /// executable span is skipped instead of registered as a
+    /// callable wild jump.
+    executable_ranges: Vec<(u64, u64)>,
+    /// True once an image's executable segments are known.
+    /// Before that (unit fixtures, no image registered yet)
+    /// IMP validation stays off: unknown is not wild.
+    imp_validation_armed: bool,
+    /// Method-list entries skipped by IMP validation.
+    pub rejected_imp_count: u64,
+    /// Guest cache-maintenance calls served
+    /// (`sys_icache_invalidate` / `sys_dcache_flush`).
+    pub cache_maintenance_count: u64,
+    /// Guest cache-maintenance calls refused (bad bounds or
+    /// a range outside every known guest mapping).
+    pub cache_refusal_count: u64,
     classes: HashMap<String, ClassInfo>,
     class_by_addr: HashMap<u64, String>,
     metaclass_addrs: HashSet<u64>,
@@ -1043,6 +1062,11 @@ impl BridgeCore {
             last_span: std::cell::Cell::new(None),
             writable_ranges: Vec::new(),
             last_writable: std::cell::Cell::new(None),
+            executable_ranges: Vec::new(),
+            imp_validation_armed: false,
+            rejected_imp_count: 0,
+            cache_maintenance_count: 0,
+            cache_refusal_count: 0,
             classes: HashMap::new(),
             class_by_addr: HashMap::new(),
             metaclass_addrs: HashSet::new(),
@@ -1102,6 +1126,8 @@ impl BridgeCore {
             load_image_funcs: Vec::new(),
         };
         core.add_range(stub_base, stub_base, STUB_REGION_BYTES as u64);
+        core.executable_ranges
+            .push((stub_base, STUB_REGION_BYTES as u64));
         core.add_range(data_base, data_base, DATA_REGION_BYTES as u64);
         core.add_range(object_base, object_base, OBJECT_REGION_BYTES as u64);
         core.add_range(
@@ -1153,6 +1179,123 @@ impl BridgeCore {
     pub fn add_writable_range(&mut self, guest: u64, len: u64) {
         self.writable_ranges.push((guest, len));
         self.last_writable.set(None);
+    }
+
+    /// Mark a guest span executable and arm IMP validation:
+    /// from here, method-list entries whose IMP lands outside
+    /// every known executable span are skipped and counted
+    /// instead of registered. The launch materialization
+    /// calls this for each executable segment; image class
+    /// registration notes its own segments the same way.
+    pub fn add_executable_range(&mut self, guest: u64, len: u64) {
+        if len == 0 {
+            return;
+        }
+        if !self.executable_ranges.contains(&(guest, len)) {
+            self.executable_ranges.push((guest, len));
+        }
+        self.imp_validation_armed = true;
+    }
+
+    /// Note an image's executable segments for IMP validation.
+    fn note_image_executable_segments(&mut self, image: &MachOImage, slide: u64) {
+        for segment in &image.segments {
+            if segment.initprot & guest_memory::PROT_EXEC != 0 && segment.vmsize > 0 {
+                self.add_executable_range(segment.vmaddr.wrapping_add(slide), segment.vmsize);
+            }
+        }
+    }
+
+    /// Whether `imp` may be registered as a callable guest
+    /// method. Unarmed (no image segments known yet) accepts
+    /// everything: fixtures fabricate IMPs, and unknown is not
+    /// wild. Armed, the IMP must land in a known executable
+    /// span, or inside a loaded image whose executable
+    /// segments were never noted (a Swift class realized from
+    /// an image class registration never saw): that image is
+    /// real, only its segment map is missing. Anything else —
+    /// a misread section, a data address, null — is a wild
+    /// jump and refuses.
+    pub fn imp_is_executable(&self, imp: u64) -> bool {
+        let imp = guest_memory::pac::strip_pac(imp);
+        if imp == 0 {
+            return false;
+        }
+        if !self.imp_validation_armed {
+            return true;
+        }
+        if self
+            .executable_ranges
+            .iter()
+            .any(|&(g, len)| imp >= g && imp < g.saturating_add(len))
+        {
+            return true;
+        }
+        self.dyld_images.iter().any(|img| {
+            imp >= img.header
+                && imp < img.end.max(img.header.saturating_add(1))
+                && !self.executable_ranges.iter().any(|&(g, len)| {
+                    g < img.end && img.header < g.saturating_add(len)
+                })
+        })
+    }
+
+    /// Serve a guest cache-maintenance call
+    /// (`sys_icache_invalidate` / `sys_dcache_flush`) over a
+    /// guest range. Bounds are checked by the core; the range
+    /// must resolve inside known guest mappings chunk by
+    /// chunk (guest-adjacent ranges can sit in separate host
+    /// mappings), and only the resolved host chunks reach the
+    /// maintenance instructions, so a guest-invented address
+    /// never does. Refusals are typed and counted; the guest
+    /// calls return void either way.
+    pub fn guest_cache_maintenance(
+        &mut self,
+        op: guest_memory::cache::CacheOp,
+        guest_start: u64,
+        len: u64,
+    ) -> Result<guest_memory::cache::CacheOutcome, guest_memory::cache::CacheRefusal> {
+        use guest_memory::cache::CacheRefusal;
+        let result = (|| {
+            guest_memory::cache::validate_cache_range(guest_start, len)?;
+            // Resolve every chunk before maintaining any, so a
+            // range that runs off the known mappings refuses
+            // whole instead of flushing a prefix.
+            let mut chunks: Vec<(u64, u64)> = Vec::new();
+            let mut done = 0u64;
+            while done < len {
+                let at = guest_start + done;
+                let (host, room) = self.resolve_span(at).ok_or(
+                    CacheRefusal::UnknownGuestRange {
+                        start: guest_start,
+                        len,
+                    },
+                )?;
+                let take = (room as u64).min(len - done);
+                chunks.push((host, take));
+                done += take;
+            }
+            let mut lines = 0u64;
+            let mut performed = false;
+            for (host, take) in chunks {
+                // SAFETY: resolve_span only returns ranges the
+                // core mapped for guest memory, sized `take`
+                // from `host`.
+                let outcome = unsafe { guest_memory::cache::maintain_cache(op, host, take) }?;
+                lines += outcome.lines;
+                performed |= outcome.performed;
+            }
+            Ok(guest_memory::cache::CacheOutcome {
+                op,
+                lines,
+                performed,
+            })
+        })();
+        match &result {
+            Ok(_) => self.cache_maintenance_count += 1,
+            Err(_) => self.cache_refusal_count += 1,
+        }
+        result
     }
 
     /// Whether `guest` can be a struct-return buffer: writable
@@ -1751,6 +1894,7 @@ impl BridgeCore {
         image: &MachOImage,
         slide: u64,
     ) -> Result<usize, BridgeError> {
+        self.note_image_executable_segments(image, slide);
         let mut class_addrs: Vec<u64> = Vec::new();
         for segment in &image.segments {
             for section in &segment.sections {
@@ -2111,6 +2255,7 @@ impl BridgeCore {
         image: &MachOImage,
         slide: u64,
     ) -> Result<usize, BridgeError> {
+        self.note_image_executable_segments(image, slide);
         let mut category_addrs: Vec<u64> = Vec::new();
         for segment in &image.segments {
             for section in &segment.sections {
@@ -2218,7 +2363,7 @@ impl BridgeCore {
             _ => self.read_cstr(selref),
         }
     }
-    fn parse_method_list(&self, class_addr: u64) -> Result<Vec<GuestMethod>, BridgeError> {
+    fn parse_method_list(&mut self, class_addr: u64) -> Result<Vec<GuestMethod>, BridgeError> {
         let data = self.read_ptr(class_addr + 32)?;
         let ro = data & !7;
         let methods = self.read_ptr(ro + 32)?;
@@ -2228,7 +2373,7 @@ impl BridgeCore {
     /// Parse one method list (relative or classic) at `methods`
     /// into guest methods with selector names, type encodings,
     /// and IMP addresses.
-    fn parse_method_list_at(&self, methods: u64) -> Result<Vec<GuestMethod>, BridgeError> {
+    fn parse_method_list_at(&mut self, methods: u64) -> Result<Vec<GuestMethod>, BridgeError> {
         if methods == 0 {
             return Ok(Vec::new());
         }
@@ -2277,6 +2422,21 @@ impl BridgeCore {
                 let imp = self.read_ptr(entry + 16)?;
                 GuestMethod { name, types, imp }
             };
+            // IMP validation (round 84): an entry whose IMP
+            // lands outside every known executable span is a
+            // misread section installing a wild jump as a
+            // callable method. Skip and count it; the rest of
+            // the list still registers.
+            if !self.imp_is_executable(method.imp) {
+                self.rejected_imp_count += 1;
+                if trace_enabled() {
+                    eprintln!(
+                        "trace: rejected IMP {:#x} for {} (not executable)",
+                        method.imp, method.name
+                    );
+                }
+                continue;
+            }
             out.push(method);
         }
         Ok(out)
@@ -5177,6 +5337,86 @@ mod tests {
         assert_eq!(methods[1].name, "bounds");
         assert_eq!(methods[1].types, "{CGRect={CGPoint=dd}{CGSize=dd}}@:");
         assert_eq!(methods[1].imp, imp2);
+    }
+
+    #[test]
+    #[test]
+    fn imp_validation_skips_wild_imps_once_armed() {
+        let mut core = BridgeCore::new().unwrap();
+        // Unarmed: no image segments known, fabricated IMPs
+        // pass (unknown is not wild), null never does.
+        assert!(core.imp_is_executable(0x1111));
+        assert!(!core.imp_is_executable(0));
+
+        // Arm with one executable span, as image registration
+        // does from the image's PROT_EXEC segments.
+        core.add_executable_range(0x1_0000_0000, 0x1_0000);
+        assert!(core.imp_is_executable(0x1_0000_4000));
+        assert!(!core.imp_is_executable(0x1_0001_0000));
+        assert!(!core.imp_is_executable(0xdead_0000));
+
+        // Classic list: one real IMP, one data address, one
+        // null, one wild. Only the real one registers.
+        let entries: [(&str, u64); 4] = [
+            ("real", 0x1_0000_4000),
+            ("data", 0),
+            ("null", 0),
+            ("wild", 0xdead_0000),
+        ];
+        let list = core.data_alloc(8 + 4 * 24, 8);
+        core.write_u64(list, 24 | (4u64 << 32));
+        for (i, (name, imp)) in entries.iter().enumerate() {
+            let name_addr = slot_cstr(&mut core, name);
+            let types_addr = slot_cstr(&mut core, "v@:");
+            let entry = list + 8 + i as u64 * 24;
+            core.write_u64(entry, name_addr);
+            core.write_u64(entry + 8, types_addr);
+            // The data case points into the data region.
+            let imp = if *name == "data" { list } else { *imp };
+            core.write_u64(entry + 16, imp);
+        }
+        let methods = core.parse_method_list_at(list).unwrap();
+        assert_eq!(methods.len(), 1);
+        assert_eq!(methods[0].name, "real");
+        assert_eq!(methods[0].imp, 0x1_0000_4000);
+        assert_eq!(core.rejected_imp_count, 3);
+    }
+
+    #[test]
+    fn guest_cache_maintenance_bounds_and_resolution() {
+        use guest_memory::cache::{CacheOp, CacheRefusal};
+        let mut core = BridgeCore::new().unwrap();
+        let buf = core.data_alloc(256, 8);
+        let outcome = core
+            .guest_cache_maintenance(CacheOp::InvalidateICache, buf, 128)
+            .unwrap();
+        assert_eq!(outcome.performed, cfg!(target_arch = "aarch64"));
+        assert!(core
+            .guest_cache_maintenance(CacheOp::FlushDCache, buf, 128)
+            .is_ok());
+        assert_eq!(
+            core.guest_cache_maintenance(CacheOp::InvalidateICache, 0, 128),
+            Err(CacheRefusal::NullStart)
+        );
+        assert_eq!(
+            core.guest_cache_maintenance(CacheOp::InvalidateICache, buf, 0),
+            Err(CacheRefusal::ZeroLength)
+        );
+        assert!(matches!(
+            core.guest_cache_maintenance(
+                CacheOp::InvalidateICache,
+                buf,
+                guest_memory::cache::MAX_CACHE_RANGE + 1
+            ),
+            Err(CacheRefusal::LengthTooLarge { .. })
+        ));
+        // Unmapped guest address refuses whole.
+        assert!(matches!(
+            core.guest_cache_maintenance(CacheOp::FlushDCache, 0xdead_0000, 128),
+            Err(CacheRefusal::UnknownGuestRange { .. })
+        ));
+        assert_eq!(core.cache_maintenance_count, 2);
+        assert_eq!(core.cache_refusal_count, 4);
     }
 
     #[test]

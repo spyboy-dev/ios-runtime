@@ -313,6 +313,10 @@ pub mod libsys_fn {
     // (1024-1053) in the 1536-slot C_FN table.
     pub const STRTOK: u32 = 1054;
     pub const STRTOK_R: u32 = 1055;
+    // Cache maintenance (round 84): real maintenance through
+    // guest_memory::cache, never a no-op stub.
+    pub const SYS_ICACHE_INVALIDATE: u32 = 1056;
+    pub const SYS_DCACHE_FLUSH: u32 = 1057;
     pub const MATH_BASE: u32 = 718;
     pub const SINCOS_STRET: u32 = 672;
     pub const SINCOSF_STRET: u32 = 673;
@@ -511,7 +515,10 @@ pub mod libsys_fn {
     pub const SC_REACH_UNSCHEDULE: u32 = 1052;
     pub const GAI_STRERROR: u32 = 1053;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1053;
+    // LAST covers the strtok family (1054-1055) and cache
+    // maintenance (1056-1057) past the socket range; leaving
+    // it at 1053 made those indices unreachable in call_c_fn.
+    pub const LAST: u32 = 1057;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -734,6 +741,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_strcmp" => f::STRCMP,
         "_strtok" => f::STRTOK,
         "_strtok_r" => f::STRTOK_R,
+        "_sys_icache_invalidate" => f::SYS_ICACHE_INVALIDATE,
+        "_sys_dcache_flush" => f::SYS_DCACHE_FLUSH,
         "_SCNetworkReachabilityCreateWithAddressPair"
         | "_SCNetworkReachabilitySetDispatchQueue"
         | "_SCNetworkReachabilityGetTypeID" => f::NOOP_ZERO,
@@ -4528,6 +4537,21 @@ pub fn call_libsys_fn(
             ret(gate, 0);
         }
         f::MPROTECT | f::MSYNC => {
+            ret(gate, 0);
+        }
+        // Cache maintenance (round 84): real maintenance over
+        // the guest range, bounds-checked and resolved against
+        // known guest mappings by the core. Both Darwin calls
+        // return void; a refusal (null, zero, oversized, or
+        // unmapped range) is counted on the core, never a
+        // silent no-op success.
+        f::SYS_ICACHE_INVALIDATE | f::SYS_DCACHE_FLUSH => {
+            let op = if index == f::SYS_ICACHE_INVALIDATE {
+                guest_memory::cache::CacheOp::InvalidateICache
+            } else {
+                guest_memory::cache::CacheOp::FlushDCache
+            };
+            let _ = core.guest_cache_maintenance(op, x[0], x[1]);
             ret(gate, 0);
         }
         // --- environment / process ---
@@ -10244,6 +10268,74 @@ mod tests {
         }
         assert_eq!(libsys_fn_for_symbol("_pipe2"), Some(libsys_fn::PIPE2));
         assert_eq!(libsys_fn_for_symbol("_dup3"), Some(libsys_fn::DUP3));
+    }
+
+    #[test]
+    fn cache_maintenance_dispatch_reaches_core() {
+        // Symbol routing and index reachability: both calls
+        // sit inside FIRST..=LAST, which call_c_fn checks
+        // before dispatching here (the strtok family at
+        // 1054-1055 was unreachable while LAST stayed 1053).
+        for (symbol, index) in [
+            ("_sys_icache_invalidate", libsys_fn::SYS_ICACHE_INVALIDATE),
+            ("_sys_dcache_flush", libsys_fn::SYS_DCACHE_FLUSH),
+            ("_strtok", libsys_fn::STRTOK),
+            ("_strtok_r", libsys_fn::STRTOK_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index {index} inside the libSystem range"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(RefCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+        };
+
+        // A mapped guest range is served; null, zero-length,
+        // and unmapped ranges refuse. All return void.
+        let buf = core.data_alloc(256, 8);
+        call(
+            &mut core,
+            libsys_fn::SYS_ICACHE_INVALIDATE,
+            [buf, 128, 0, 0, 0, 0, 0, 0, 0],
+        );
+        call(
+            &mut core,
+            libsys_fn::SYS_DCACHE_FLUSH,
+            [buf, 128, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(core.cache_maintenance_count, 2);
+        assert_eq!(core.cache_refusal_count, 0);
+        call(
+            &mut core,
+            libsys_fn::SYS_ICACHE_INVALIDATE,
+            [0, 128, 0, 0, 0, 0, 0, 0, 0],
+        );
+        call(
+            &mut core,
+            libsys_fn::SYS_ICACHE_INVALIDATE,
+            [buf, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        call(
+            &mut core,
+            libsys_fn::SYS_DCACHE_FLUSH,
+            [0xdead_0000, 128, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(core.cache_maintenance_count, 2);
+        assert_eq!(core.cache_refusal_count, 3);
     }
 
     fn write_cstr(core: &mut BridgeCore, text: &str) -> u64 {
