@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+Interval timers (round 69): `setitimer`/`getitimer` core in darwin-kernel with real/virtual/prof timers and expiry delivery.
+
+On-demand XPC services (round 69): advertised launchd/XPC services start on first connect instead of reading as absent, so clients do not reconnect-spin.
+
 NECP route monitor (round 68): guest network route/path monitoring core with route-change delivery to registered monitors.
 
 Coverage verdicts and keep-screen-on (round 57): the api-registry gains a verdict overlay (supported/refused/wrong/untested, placeholder counts as wrong, score supported/(supported+refused+wrong)); guest `idleTimerDisabled` drives the host keep-screen-on flag through the bridge.
