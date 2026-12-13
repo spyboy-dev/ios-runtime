@@ -1882,3 +1882,17 @@ flag and starts nothing; xpc.rs connect fails with
 UnknownService unless a handler is already registered. There
 is no advertised-but-unstarted state. Adoption:
 verify/on-demand-xpc.
+
+## Round 70 update (2026-12-13): audit uid
+
+iDroid be45f12 (#1191, GPL-3.0, oracle only).
+getauid/setauid: NULL or bad pointer is EFAULT; setauid
+with euid != 0 is EPERM; an unset audit uid reads -1,
+including as the first word of getaudit_addr output.
+TASK_AUDIT_TOKEN (task_info flavor 15) returns 0 when
+the output capacity is under 8 words and otherwise
+carries the real auid in word 0.
+
+Our syscalls 353/354 are named only; AuditToken11 has
+no -1 default and no task_info flavor. Adoption:
+verify/audit-auid.
