@@ -41,6 +41,7 @@ pub mod classic;
 pub mod closure;
 pub mod interpose;
 pub mod nopauth;
+pub mod pauth_rewrite;
 pub mod round2;
 pub mod round3;
 pub mod round4;
