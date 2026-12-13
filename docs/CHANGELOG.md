@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+First-message activation (round 70): Mach jobs advertise idle ports at registration and the provider starts on the first queued message; lookup and check-in never launch the job.
+
 Interval timers (round 69): `setitimer`/`getitimer` core in darwin-kernel with real/virtual/prof timers and expiry delivery.
 
 On-demand XPC services (round 69): advertised launchd/XPC services start on first connect instead of reading as absent, so clients do not reconnect-spin.

@@ -532,6 +532,9 @@ impl Default for LaunchdRegistry {
             lookup_log: Vec::new(),
             monitors: HashMap::new(),
             job_reports: Vec::new(),
+            extensions: HashMap::new(),
+            extension_pids: HashMap::new(),
+            extension_handles: HashMap::new(),
             mach_jobs: HashMap::new(),
             mach_services: HashMap::new(),
             // Idle ports start clear of MACH_PORT_NULL (0).
@@ -2216,7 +2219,6 @@ mod tests {
 // guest bootstrap/MIG dispatch and real socket readiness into it is
 // parent follow-up.
 
-use std::collections::VecDeque;
 use std::fmt;
 
 /// Identity of one running provider instance of a job.
@@ -2377,7 +2379,7 @@ pub struct RestartEvent {
 }
 
 #[derive(Debug)]
-struct MachServiceState {
+struct RestartMachServiceState {
     job: String,
     port: PortIdentity,
     reset_at_close: bool,
@@ -2405,7 +2407,7 @@ struct JobState {
 #[derive(Debug)]
 pub struct LaunchdRestartCore {
     jobs: HashMap<String, JobState>,
-    services: HashMap<String, MachServiceState>,
+    services: HashMap<String, RestartMachServiceState>,
     sockets: HashMap<String, SocketState>,
     next_port: u64,
     next_provider: u64,
@@ -2510,7 +2512,7 @@ impl LaunchdRestartCore {
         let port = self.fresh_port();
         self.services.insert(
             service,
-            MachServiceState {
+            RestartMachServiceState {
                 job: job_label.to_string(),
                 port,
                 reset_at_close,

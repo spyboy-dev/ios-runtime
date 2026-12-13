@@ -717,9 +717,6 @@ pub struct DarwinLayer {
     /// The three interval timers (`setitimer`/`getitimer`),
     /// driven by the controlled clock; see `itimer`.
     itimers: itimer::ItimerCore,
-    /// kqueues created by `kqueue()`, by id.
-    kqueues: HashMap<u32, events::Kqueue>,
-    next_kq: u32,
     /// This process's audit uid state (`getauid`/`setauid`,
     /// `getaudit_addr`, `TASK_AUDIT_TOKEN`).
     audit: audit_auid::ProcessAuditState,
@@ -1814,6 +1811,8 @@ impl DarwinLayer {
         right: task_introspection::PsetRight,
     ) -> Result<(), task_introspection::TaskIntrospectionError> {
         self.task_introspection.require_pset_right(pset, right)
+    }
+
     /// This process's audit uid state.
     pub fn audit_state(&self) -> &audit_auid::ProcessAuditState {
         &self.audit
@@ -3462,6 +3461,8 @@ impl DarwinLayer {
     /// yet; callers drive exit/reap/tick explicitly.
     pub fn launchd_restart_core(&mut self) -> &mut launchd::LaunchdRestartCore {
         &mut self.launchd_restart
+    }
+
     /// Register a Mach job: services advertised with idle
     /// ports, provider starts on the first queued message
     /// (RunAtLoad/prewarm start immediately). See
