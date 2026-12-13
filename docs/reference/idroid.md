@@ -1791,3 +1791,52 @@ Our state at audit (7af3199): darwin-kernel events.rs has
 EV_CLEAR/EV_EOF constants but no unconnected-socket quiet
 rule and no EV_CLEAR no-replay guard. Adoption:
 verify/kevent-socket-quiet.
+
+## Round 68 update (2026-12-13)
+
+Source: tiann/iDroid commits 3bf3777 (#1139) and 2578e0c
+(#1176). GPL-3.0, oracle only: semantics below, our own code.
+
+### NECP monitors wake on route change
+
+Network.framework path monitors sit on NECP descriptors. The
+descriptor stays readable while any client holds an unread
+path result; wildcard copies are supported and the result
+TLVs name the client and interface. Route replacements are
+observed as they publish, and the IPv4 route is also
+rechecked on a timer, so an idle monitor wakes even when the
+publisher has stopped. Results are shared across descriptor
+aliases and across fork; close-on-exec applies after spawn
+file actions.
+
+Our state at audit: no NECP surface in crates. Reachability
+flags (verify/strtok-reachability) answer a poll, but nothing
+wakes a guest blocked on a path monitor when connectivity
+changes. Adoption: verify/necp-route-monitor.
+
+### Frame hint session ranks threads under a cap
+
+When the platform refuses the full thread set for a frame
+hint session, threads are ranked before truncation: the
+window/draw thread first (its name shares a prefix with the
+shader compile pool, so name-based grouping ranked it with
+background workers and a cap of five could drop it), then
+submit and completion threads, then service and display
+threads, then remaining host threads and workers.
+
+Our state at audit: verify/adpf-hints is single-tid; no
+ranking exists for a multi-thread session under a cap.
+Adoption: verify/adpf-thread-ranking, stacked on
+verify/adpf-hints.
+
+### Recorded, deferred
+
+- 1f8fd85: AppleKeyStore selector 17 answers device lock
+  state (DER set, integer "sls"; 3 = no passcode). Zeroed
+  bytes read as state 0 and Settings prompts for a passcode
+  that never existed. Our registry records AppleKeyStore as
+  an unlocked stub; selector answer deferred.
+- 0eb1224: macOS AppKit launch stalls 5 s in
+  libMobileGestalt when IODeviceTree:/chosen lacks
+  housing-color and syscfg-v2-data. macOS path; we have no
+  MobileGestalt surface yet.
