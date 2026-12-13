@@ -2116,3 +2116,40 @@ stores. Our floor never included it and device creation
 never requests it; keep it that way and gate any future
 8-bit storage shader on the queried feature with the
 32-bit lowering as the fallback.
+
+## Round 78 update (2026-12-13)
+
+Memory-entry sub-range views (88b4b97, #1292): a sub-range
+mach_make_memory_entry shares the root backing at a base
+offset instead of copying. Nested views flatten to
+root + accumulated offset with overflow checks; a
+whole-object request retains the root entry directly rather
+than minting a view; base/length are bounds-checked against
+the root size; an immutable (copy-on-write snapshot) entry
+refuses mutable views and a mutable entry refuses immutable
+ones; a view holds a reference on its backing, and the
+collector frees unreferenced views before roots in the same
+pass so backing refs drop together. Ours has
+_mach_make_memory_entry(_64) as registry entries only, with
+no memory-entry table in darwin-kernel. Slice:
+verify/memobj-subrange.
+
+Padded texture transfer sync ranges (090d756, #1194):
+copied buffer ranges are accounted in 4 KiB chunks; one
+short padded row per range previously exhausted the
+64-entry sync limit for a rectangle spanning two chunks.
+Consecutive chunks merge separately for reads and writes,
+short row and image gaps fold when the sync is recorded so
+a tall image needs no per-row walk, and the whole-copy
+fallback stays for unbounded uses and more than 64 disjoint
+runs. Ours has no chunk-range sync accounting in
+metal-compat yet. Slice: verify/texture-sync-ranges.
+
+Also folded, no slice: pace panel transactions for half a
+host refresh after a single-finger fling, coalescing queued
+frames and returning their fences, a new touch cancelling
+the wait, and a MOVE within 40 ms of lift required so a
+held drag does not start the pacing window (77526ed);
+refresh-rate setting Auto/60/30 replacing a fixed 60 Hz
+limit (2f7a773); disk I/O, interface packet/byte counters
+and per-process ntstat reporting (cafd372).
