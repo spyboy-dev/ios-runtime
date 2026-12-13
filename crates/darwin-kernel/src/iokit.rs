@@ -306,8 +306,18 @@ pub fn classify_iosurface_format(pixel_format: u32) -> IOSurfaceFormatClass {
 }
 
 /// One plane of an allocated surface: its geometry and its
-/// place in the allocation. `bytes_per_row` and `offset`
-/// are 64-byte aligned.
+/// place in the allocation. In the derived layout
+/// `bytes_per_row` and `offset` are 64-byte aligned and
+/// `size` is the plane's full extent. In a caller layout
+/// (see [`iosurface_allocate_with_caller_layout`]) `offset`
+/// is where visible pixel (0, 0) sits, `size` is the full
+/// extended plane measured from `base`, and `base` is the
+/// start of that extended backing: `Some(0)` when the
+/// caller supplied an explicit zero base, `None` when it
+/// supplied none. The two are not interchangeable: an
+/// absent base defaults to `offset` (no border before the
+/// visible pixels), an explicit zero anchors the extended
+/// range at the start of the allocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IOSurfacePlane {
     pub index: usize,
@@ -315,8 +325,17 @@ pub struct IOSurfacePlane {
     pub height: usize,
     pub bytes_per_element: usize,
     pub bytes_per_row: usize,
+    pub base: Option<usize>,
     pub offset: usize,
     pub size: usize,
+}
+
+impl IOSurfacePlane {
+    /// Start of the plane's backing range: the explicit
+    /// base when supplied, otherwise the visible offset.
+    pub fn effective_base(&self) -> usize {
+        self.base.unwrap_or(self.offset)
+    }
 }
 
 /// A surface allocation: the geometry a caller backs with
@@ -328,6 +347,8 @@ pub struct IOSurfaceAllocation {
     pub height: usize,
     pub pixel_format: u32,
     pub planes: Vec<IOSurfacePlane>,
+    /// Derived layout: end of the last plane. Caller
+    /// layout: the caller's `alloc_size`, borders included.
     pub total_size: usize,
 }
 
@@ -343,6 +364,19 @@ impl IOSurfaceAllocation {
     /// Bytes per row of plane 0.
     pub fn bytes_per_row(&self) -> usize {
         self.planes[0].bytes_per_row
+    }
+
+    /// Direct present reads the backing from byte 0, so it
+    /// requires visible pixel (0, 0) of plane 0 at offset 0.
+    /// An extended-border surface (visible pixels behind a
+    /// motion-compensation border) must go through a path
+    /// that honours the offset instead.
+    pub fn validate_presentable(&self) -> Result<(), IOSurfaceAllocError> {
+        let offset = self.planes[0].offset;
+        if offset != 0 {
+            return Err(IOSurfaceAllocError::PresentOffsetNonZero { offset });
+        }
+        Ok(())
     }
 }
 
@@ -368,6 +402,40 @@ pub enum IOSurfaceAllocError {
         expected: usize,
         got: usize,
     },
+    /// A caller layout named a different number of planes
+    /// than the format has.
+    CallerPlaneCountMismatch { expected: usize, got: usize },
+    /// A caller bytes-per-row cannot hold one visible row.
+    BytesPerRowTooSmall {
+        index: usize,
+        minimum: usize,
+        got: usize,
+    },
+    /// A caller plane's extended range
+    /// `[base, base + size)` does not cover the visible
+    /// range `[offset, offset + min_extent)`.
+    PlaneLayoutNotCovering {
+        index: usize,
+        base: Option<usize>,
+        offset: usize,
+        size: usize,
+        min_extent: usize,
+    },
+    /// A caller plane reaches past `alloc_size`: either its
+    /// extended range ends beyond it, or (single-plane) its
+    /// visible range does.
+    PlaneExceedsAllocSize {
+        index: usize,
+        end: usize,
+        alloc_size: usize,
+    },
+    /// Two caller planes' extended ranges overlap. Checked
+    /// over `[base, base + size)`, borders included, not
+    /// just the visible ranges.
+    PlanesOverlap { first: usize, second: usize },
+    /// Direct present of a surface whose visible pixel
+    /// (0, 0) is not at offset 0.
+    PresentOffsetNonZero { offset: usize },
     /// The geometry's byte size overflows `usize`.
     Overflow {
         width: usize,
@@ -389,9 +457,14 @@ impl IOSurfaceAllocError {
     pub fn io_return(&self) -> i32 {
         match self {
             Self::LosslessUnsupported { .. } | Self::UnknownFormat { .. } => IO_RETURN_UNSUPPORTED,
-            Self::InvalidGeometry { .. } | Self::BytesPerElementMismatch { .. } => {
-                IO_RETURN_BAD_ARGUMENT
-            }
+            Self::InvalidGeometry { .. }
+            | Self::BytesPerElementMismatch { .. }
+            | Self::CallerPlaneCountMismatch { .. }
+            | Self::BytesPerRowTooSmall { .. }
+            | Self::PlaneLayoutNotCovering { .. }
+            | Self::PlaneExceedsAllocSize { .. }
+            | Self::PlanesOverlap { .. }
+            | Self::PresentOffsetNonZero { .. } => IO_RETURN_BAD_ARGUMENT,
             Self::Overflow { .. } => IO_RETURN_NO_MEMORY,
         }
     }
@@ -419,6 +492,50 @@ impl std::fmt::Display for IOSurfaceAllocError {
                 f,
                 "IOSurface format {:#010x} takes {} bytes per element, got {}",
                 pixel_format, expected, got
+            ),
+            Self::CallerPlaneCountMismatch { expected, got } => write!(
+                f,
+                "IOSurface caller layout names {} planes, format has {}",
+                got, expected
+            ),
+            Self::BytesPerRowTooSmall {
+                index,
+                minimum,
+                got,
+            } => write!(
+                f,
+                "IOSurface plane {} bytes per row {} is below the {} a visible row needs",
+                index, got, minimum
+            ),
+            Self::PlaneLayoutNotCovering {
+                index,
+                base,
+                offset,
+                size,
+                min_extent,
+            } => write!(
+                f,
+                "IOSurface plane {} extended range from base {:?} of {} bytes does not cover visible offset {} plus {} bytes",
+                index, base, size, offset, min_extent
+            ),
+            Self::PlaneExceedsAllocSize {
+                index,
+                end,
+                alloc_size,
+            } => write!(
+                f,
+                "IOSurface plane {} ends at {}, past alloc size {}",
+                index, end, alloc_size
+            ),
+            Self::PlanesOverlap { first, second } => write!(
+                f,
+                "IOSurface planes {} and {} extended ranges overlap",
+                first, second
+            ),
+            Self::PresentOffsetNonZero { offset } => write!(
+                f,
+                "IOSurface present requires visible offset 0, got {}",
+                offset
             ),
             Self::Overflow {
                 width,
@@ -493,12 +610,17 @@ fn iosurface_plane_specs(
 /// allocation carries 64-byte aligned bytes-per-row and
 /// plane offsets, computed with the alignment helpers
 /// above under checked arithmetic.
-pub fn iosurface_allocate(
+/// Shared front half of both allocation forms: classify
+/// and normalize the format, refuse zero geometry, and
+/// check the caller's bytes-per-element. Returns the
+/// effective (linear) format, its plane specs, and the
+/// first plane's bytes per element.
+fn iosurface_resolve(
     width: usize,
     height: usize,
     pixel_format: u32,
     bytes_per_element: usize,
-) -> Result<IOSurfaceAllocation, IOSurfaceAllocError> {
+) -> Result<(u32, Vec<(usize, usize, usize)>, usize), IOSurfaceAllocError> {
     let (effective_format, normalized) = match classify_iosurface_format(pixel_format) {
         IOSurfaceFormatClass::Lossless => {
             match iosurface_lossless_linear_equivalent(pixel_format) {
@@ -532,6 +654,17 @@ pub fn iosurface_allocate(
             got: bytes_per_element,
         });
     }
+    Ok((effective_format, specs, expected_bpe))
+}
+
+pub fn iosurface_allocate(
+    width: usize,
+    height: usize,
+    pixel_format: u32,
+    bytes_per_element: usize,
+) -> Result<IOSurfaceAllocation, IOSurfaceAllocError> {
+    let (effective_format, specs, expected_bpe) =
+        iosurface_resolve(width, height, pixel_format, bytes_per_element)?;
     let overflow = IOSurfaceAllocError::Overflow {
         width,
         height,
@@ -555,6 +688,7 @@ pub fn iosurface_allocate(
             height: plane_height,
             bytes_per_element: plane_bpe,
             bytes_per_row,
+            base: None,
             offset: plane_offset,
             size,
         });
@@ -568,6 +702,172 @@ pub fn iosurface_allocate(
         pixel_format: effective_format,
         planes,
         total_size: offset,
+    })
+}
+
+/// One plane of a caller-supplied layout, as CoreVideo
+/// describes an extended-border surface: `base` is
+/// `IOSurfacePlaneBase`, the start of the plane's extended
+/// backing (`None` when the caller supplied no base;
+/// `Some(0)` is an explicit zero and is kept distinct);
+/// `offset` is `IOSurfacePlaneOffset`, where visible pixel
+/// (0, 0) sits; `size` is `IOSurfacePlaneSize`, the full
+/// extended plane measured from the base, borders
+/// included. `bytes_per_row` is the caller's stride when
+/// it differs from the derived aligned stride (border
+/// columns widen it); `None` derives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IOSurfaceCallerPlaneLayout {
+    pub base: Option<usize>,
+    pub offset: usize,
+    pub size: usize,
+    pub bytes_per_row: Option<usize>,
+}
+
+/// A caller-supplied surface layout: one entry per plane
+/// of the format, plus `alloc_size`, the size of the whole
+/// backing allocation the planes live in. A single-plane
+/// extended surface carries its top-level `IOSurfaceOffset`
+/// as plane 0's `offset` with no base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IOSurfaceCallerLayout {
+    pub planes: Vec<IOSurfaceCallerPlaneLayout>,
+    pub alloc_size: usize,
+}
+
+/// Allocate a surface in a caller-supplied layout instead
+/// of deriving one from width and height. 10-bit HEVC
+/// VideoToolbox allocates `x420` buffers with extended
+/// motion-compensation borders around the visible pixels;
+/// deriving layout from geometry alone places the planes
+/// as if the borders were visible pixels, which overruns
+/// `alloc_size` and trips false plane-overlap refusals, so
+/// those creates fail. Here the caller's ranges are taken
+/// as given and validated:
+///
+/// - each plane's extended range `[base, base + size)`
+///   covers its visible range
+///   `[offset, offset + min_extent)`, where `min_extent`
+///   is the smallest backing the visible rows need at the
+///   plane's stride (full rows but the last, which needs
+///   only its visible bytes). An absent base defaults to
+///   `offset`; an explicit `Some(0)` anchors at 0, so the
+///   same `offset`/`size` pair can pass with no base and
+///   fail with an explicit zero;
+/// - no plane's extended range ends past `alloc_size`,
+///   and a single-plane surface's visible range satisfies
+///   `offset + min_extent <= alloc_size`;
+/// - planes' extended ranges do not overlap each other,
+///   borders included; merely adjacent ranges are fine.
+///
+/// Format classification, lossless normalization, geometry
+/// and bytes-per-element checks match
+/// [`iosurface_allocate`]. The allocation reports the
+/// caller's base, offset, size and stride per plane and
+/// `alloc_size` as its total size.
+pub fn iosurface_allocate_with_caller_layout(
+    width: usize,
+    height: usize,
+    pixel_format: u32,
+    bytes_per_element: usize,
+    layout: &IOSurfaceCallerLayout,
+) -> Result<IOSurfaceAllocation, IOSurfaceAllocError> {
+    let (effective_format, specs, expected_bpe) =
+        iosurface_resolve(width, height, pixel_format, bytes_per_element)?;
+    if layout.planes.len() != specs.len() {
+        return Err(IOSurfaceAllocError::CallerPlaneCountMismatch {
+            expected: specs.len(),
+            got: layout.planes.len(),
+        });
+    }
+    let overflow = IOSurfaceAllocError::Overflow {
+        width,
+        height,
+        bytes_per_element: expected_bpe,
+    };
+    let single_plane = specs.len() == 1;
+    let mut planes = Vec::with_capacity(specs.len());
+    for (index, ((plane_width, plane_height, plane_bpe), caller)) in
+        specs.into_iter().zip(layout.planes.iter()).enumerate()
+    {
+        let raw_row = plane_width.checked_mul(plane_bpe).ok_or(overflow)?;
+        let bytes_per_row = match caller.bytes_per_row {
+            Some(got) => {
+                if got < raw_row {
+                    return Err(IOSurfaceAllocError::BytesPerRowTooSmall {
+                        index,
+                        minimum: raw_row,
+                        got,
+                    });
+                }
+                got
+            }
+            None => {
+                raw_row.checked_add(IOSURFACE_ALIGN_MASK).ok_or(overflow)?;
+                iosurface_bytes_per_row(plane_width, plane_bpe)
+            }
+        };
+        // Visible rows at this stride: every row but the
+        // last spans the full stride, the last needs only
+        // its visible bytes.
+        let min_extent = bytes_per_row
+            .checked_mul(plane_height - 1)
+            .and_then(|rows| rows.checked_add(raw_row))
+            .ok_or(overflow)?;
+        let visible_end = caller.offset.checked_add(min_extent).ok_or(overflow)?;
+        if single_plane && visible_end > layout.alloc_size {
+            return Err(IOSurfaceAllocError::PlaneExceedsAllocSize {
+                index,
+                end: visible_end,
+                alloc_size: layout.alloc_size,
+            });
+        }
+        let effective_base = caller.base.unwrap_or(caller.offset);
+        let extended_end = effective_base.checked_add(caller.size).ok_or(overflow)?;
+        if effective_base > caller.offset || visible_end > extended_end {
+            return Err(IOSurfaceAllocError::PlaneLayoutNotCovering {
+                index,
+                base: caller.base,
+                offset: caller.offset,
+                size: caller.size,
+                min_extent,
+            });
+        }
+        if extended_end > layout.alloc_size {
+            return Err(IOSurfaceAllocError::PlaneExceedsAllocSize {
+                index,
+                end: extended_end,
+                alloc_size: layout.alloc_size,
+            });
+        }
+        planes.push(IOSurfacePlane {
+            index,
+            width: plane_width,
+            height: plane_height,
+            bytes_per_element: plane_bpe,
+            bytes_per_row,
+            base: caller.base,
+            offset: caller.offset,
+            size: caller.size,
+        });
+    }
+    for first in 0..planes.len() {
+        for second in first + 1..planes.len() {
+            let a = &planes[first];
+            let b = &planes[second];
+            let a_end = a.effective_base() + a.size;
+            let b_end = b.effective_base() + b.size;
+            if a.effective_base() < b_end && b.effective_base() < a_end {
+                return Err(IOSurfaceAllocError::PlanesOverlap { first, second });
+            }
+        }
+    }
+    Ok(IOSurfaceAllocation {
+        width,
+        height,
+        pixel_format: effective_format,
+        planes,
+        total_size: layout.alloc_size,
     })
 }
 
@@ -1337,6 +1637,249 @@ mod tests {
                 expected: 4,
                 got: 16
             }
+        );
+    }
+
+    #[test]
+    fn probe_iosurface_extended_x420_two_plane() {
+        // Probe gate (verify/iosurface-extended-border):
+        // 10-bit HEVC x420 with motion-compensation borders.
+        // Each plane's base starts its extended backing,
+        // offset is visible pixel (0, 0) behind the border,
+        // size spans the whole extended plane, and the
+        // stride is wider than the visible row. Adjacent
+        // extended ranges are not an overlap.
+        let (width, height) = (3840usize, 2160usize);
+        let luma_bpr = 8192usize;
+        let luma_offset = 32 * luma_bpr + 64 * 2;
+        let luma_size = luma_bpr * (height + 64);
+        let chroma_base = luma_size;
+        let chroma_bpr = 8192usize;
+        let chroma_offset = chroma_base + 16 * chroma_bpr + 32 * 4;
+        let chroma_size = chroma_bpr * (height / 2 + 32);
+        let alloc_size = chroma_base + chroma_size;
+        let surface = iosurface_allocate_with_caller_layout(
+            width,
+            height,
+            IOSURFACE_FORMAT_X420,
+            2,
+            &IOSurfaceCallerLayout {
+                planes: vec![
+                    IOSurfaceCallerPlaneLayout {
+                        base: Some(0),
+                        offset: luma_offset,
+                        size: luma_size,
+                        bytes_per_row: Some(luma_bpr),
+                    },
+                    IOSurfaceCallerPlaneLayout {
+                        base: Some(chroma_base),
+                        offset: chroma_offset,
+                        size: chroma_size,
+                        bytes_per_row: Some(chroma_bpr),
+                    },
+                ],
+                alloc_size,
+            },
+        )
+        .unwrap();
+        assert_eq!(surface.plane_count(), 2);
+        assert_eq!(surface.total_size, alloc_size);
+        let luma = surface.plane(0).unwrap();
+        assert_eq!(luma.base, Some(0));
+        assert!(luma.effective_base() < luma.offset);
+        assert_eq!(luma.bytes_per_row, luma_bpr);
+        assert_eq!(luma.size, luma_size);
+        let chroma = surface.plane(1).unwrap();
+        assert_eq!(chroma.base, Some(chroma_base));
+        assert!(chroma.effective_base() < chroma.offset);
+        assert_eq!(chroma.width, width / 2);
+        // Direct present cannot honour the border offset.
+        assert_eq!(
+            surface.validate_presentable(),
+            Err(IOSurfaceAllocError::PresentOffsetNonZero {
+                offset: luma_offset
+            })
+        );
+    }
+
+    #[test]
+    fn probe_iosurface_extended_single_plane_offset() {
+        // Probe gate (verify/iosurface-extended-border): a
+        // single-plane extended surface carries a top-level
+        // offset and no base; the visible range sits behind
+        // it inside alloc_size.
+        let derived = iosurface_allocate(100, 50, IOSURFACE_FORMAT_BGRA, 4).unwrap();
+        let min_extent = derived.bytes_per_row() * 49 + 100 * 4;
+        let offset = 4096usize;
+        let layout = |alloc_size| IOSurfaceCallerLayout {
+            planes: vec![IOSurfaceCallerPlaneLayout {
+                base: None,
+                offset,
+                size: min_extent,
+                bytes_per_row: None,
+            }],
+            alloc_size,
+        };
+        let surface = iosurface_allocate_with_caller_layout(
+            100,
+            50,
+            IOSURFACE_FORMAT_BGRA,
+            4,
+            &layout(offset + min_extent),
+        )
+        .unwrap();
+        assert_eq!(surface.plane(0).unwrap().base, None);
+        assert_eq!(surface.plane(0).unwrap().offset, offset);
+        assert_eq!(surface.total_size, offset + min_extent);
+        // offset + min_extent past alloc_size is refused.
+        assert_eq!(
+            iosurface_allocate_with_caller_layout(
+                100,
+                50,
+                IOSURFACE_FORMAT_BGRA,
+                4,
+                &layout(offset + min_extent - 1),
+            ),
+            Err(IOSurfaceAllocError::PlaneExceedsAllocSize {
+                index: 0,
+                end: offset + min_extent,
+                alloc_size: offset + min_extent - 1,
+            })
+        );
+        // Present requires offset 0; the derived surface
+        // qualifies, the extended one does not.
+        assert_eq!(derived.validate_presentable(), Ok(()));
+        assert_eq!(
+            surface.validate_presentable(),
+            Err(IOSurfaceAllocError::PresentOffsetNonZero { offset })
+        );
+    }
+
+    #[test]
+    fn probe_iosurface_extended_explicit_zero_base_distinct() {
+        // Probe gate (verify/iosurface-extended-border): an
+        // explicit zero base anchors the extended range at
+        // 0, so size must cover offset + min_extent; with
+        // no base the range starts at the offset and the
+        // same size covers. The stored base keeps the two
+        // apart.
+        let derived = iosurface_allocate(100, 50, IOSURFACE_FORMAT_BGRA, 4).unwrap();
+        let min_extent = derived.bytes_per_row() * 49 + 100 * 4;
+        let offset = 4096usize;
+        let layout = |base, size, alloc_size| IOSurfaceCallerLayout {
+            planes: vec![IOSurfaceCallerPlaneLayout {
+                base,
+                offset,
+                size,
+                bytes_per_row: None,
+            }],
+            alloc_size,
+        };
+        assert!(iosurface_allocate_with_caller_layout(
+            100,
+            50,
+            IOSURFACE_FORMAT_BGRA,
+            4,
+            &layout(None, min_extent, offset + min_extent),
+        )
+        .is_ok());
+        assert_eq!(
+            iosurface_allocate_with_caller_layout(
+                100,
+                50,
+                IOSURFACE_FORMAT_BGRA,
+                4,
+                &layout(Some(0), min_extent, offset + min_extent),
+            ),
+            Err(IOSurfaceAllocError::PlaneLayoutNotCovering {
+                index: 0,
+                base: Some(0),
+                offset,
+                size: min_extent,
+                min_extent,
+            })
+        );
+        let surface = iosurface_allocate_with_caller_layout(
+            100,
+            50,
+            IOSURFACE_FORMAT_BGRA,
+            4,
+            &layout(Some(0), offset + min_extent, offset + min_extent),
+        )
+        .unwrap();
+        assert_eq!(surface.plane(0).unwrap().base, Some(0));
+    }
+
+    #[test]
+    fn probe_iosurface_extended_overlap_over_extended_ranges() {
+        // Probe gate (verify/iosurface-extended-border):
+        // overlap is judged over the extended ranges,
+        // borders included. Here the visible ranges are
+        // disjoint but plane 1's border starts inside
+        // plane 0's extended tail.
+        let (width, height) = (640usize, 480usize);
+        let luma_bpr = iosurface_bytes_per_row(width, 2);
+        let luma_min = luma_bpr * (height - 1) + width * 2;
+        let luma_size = luma_min + 8192;
+        let chroma_bpr = iosurface_bytes_per_row(width / 2, 4);
+        let chroma_min = chroma_bpr * (height / 2 - 1) + (width / 2) * 4;
+        let chroma_base = luma_min + 4096;
+        let chroma_offset = luma_size + 4096;
+        let chroma_size = chroma_offset - chroma_base + chroma_min;
+        let layout = IOSurfaceCallerLayout {
+            planes: vec![
+                IOSurfaceCallerPlaneLayout {
+                    base: Some(0),
+                    offset: 0,
+                    size: luma_size,
+                    bytes_per_row: None,
+                },
+                IOSurfaceCallerPlaneLayout {
+                    base: Some(chroma_base),
+                    offset: chroma_offset,
+                    size: chroma_size,
+                    bytes_per_row: None,
+                },
+            ],
+            alloc_size: chroma_base + chroma_size,
+        };
+        assert_eq!(
+            iosurface_allocate_with_caller_layout(width, height, IOSURFACE_FORMAT_X420, 2, &layout,),
+            Err(IOSurfaceAllocError::PlanesOverlap {
+                first: 0,
+                second: 1
+            })
+        );
+        // A base after the visible offset cannot cover it.
+        let mut bad = layout.clone();
+        bad.planes[0].base = Some(64);
+        bad.planes[1].base = Some(luma_size);
+        bad.planes[1].offset = luma_size;
+        bad.planes[1].size = chroma_min;
+        bad.alloc_size = luma_size + chroma_min;
+        assert!(matches!(
+            iosurface_allocate_with_caller_layout(width, height, IOSURFACE_FORMAT_X420, 2, &bad,),
+            Err(IOSurfaceAllocError::PlaneLayoutNotCovering { index: 0, .. })
+        ));
+        // Plane count and stride are validated typed.
+        let mut short = layout.clone();
+        short.planes.pop();
+        assert_eq!(
+            iosurface_allocate_with_caller_layout(width, height, IOSURFACE_FORMAT_X420, 2, &short,),
+            Err(IOSurfaceAllocError::CallerPlaneCountMismatch {
+                expected: 2,
+                got: 1
+            })
+        );
+        let mut tight = layout;
+        tight.planes[0].bytes_per_row = Some(width * 2 - 1);
+        assert_eq!(
+            iosurface_allocate_with_caller_layout(width, height, IOSURFACE_FORMAT_X420, 2, &tight,),
+            Err(IOSurfaceAllocError::BytesPerRowTooSmall {
+                index: 0,
+                minimum: width * 2,
+                got: width * 2 - 1,
+            })
         );
     }
 }
