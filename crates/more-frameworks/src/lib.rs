@@ -15,6 +15,7 @@ pub mod contacts;
 pub mod eventkit;
 pub mod gamecenter;
 pub mod mapkit;
+pub mod opengles;
 pub mod round2;
 pub mod round3;
 pub mod round4;
@@ -26,6 +27,12 @@ pub use contacts::{CNContact, CNContactStore};
 pub use eventkit::{EKCalendar, EKEvent, EKEventStore, EKReminder};
 pub use gamecenter::{GKAchievement, GKGameCenter, GKGameCenterViewController, GKLeaderboard, GKScore};
 pub use mapkit::{CLLocationCoordinate2D, MKCoordinateRegion, MKCoordinateSpan, MKMapType, MKMapView, MKPointAnnotation};
+pub use opengles::{
+    prepare_texture_upload, PreparedUpload, TextureUploadRequest, UploadError,
+    ES2_CORE_FORWARDER_ENTRY_POINTS, GL_BGRA, GL_RGBA, GL_UNSIGNED_BYTE,
+    GL_UNSIGNED_INT_8_8_8_8, GL_UNSIGNED_INT_8_8_8_8_REV, GL_UNPACK_ALIGNMENT,
+    GL_UNPACK_ROW_LENGTH,
+};
 pub use scenekit::{SCNCamera, SCNGeometry, SCNLight, SCNLightType, SCNNode, SCNScene, SCNVector3};
 pub use spritekit::{ActionRunner, SKAction, SKPhysicsBody, SKScene, SKSpriteNode};
 pub use round2::{
