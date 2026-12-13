@@ -1982,3 +1982,51 @@ made Activity Monitor exit before showing its window.
 entries only in our tree, with no implementation, and
 `host_info` returns fixed test values. Slice:
 verify/host-processor-info.
+
+## Round 75 update (2026-12-13)
+
+iDroid c7086b9 (#1050, GPL-3.0, oracle only): IOSurface
+formats whose name starts with `&` are Apple's
+lossless-compressed variants (`&BGA`, `&RhA`, `&w3r`,
+`&b38`). Answering kIOReturnUnsupported only works for
+callers that retry with a linear surface, as WebKit does
+through CVPixelBufferCreate's fallback. Callers that ask
+first and give up do not retry: poster snapshots failed
+with "cannot save wallpaper" and a WebKit GPU process
+that got no `&w3r` surface left the page blank. The fix
+serves the known lossless formats as their linear
+equivalents: the surface is backed linearly and reported
+to its creator as the linear format, so the guest's Metal
+and the GPU host agree on it. The compressed tile
+geometry guests attach (16x16 planes, compressed
+alloc_size estimates) must be stripped, or layout derives
+tiled strides the host refuses. An unmapped `&` format
+still answers kIOReturnUnsupported before layout
+validation, preserving the retry-as-linear signal instead
+of a BadArgument from an unsatisfiable compressed size.
+
+Our iokit.rs classifies every lossless format and refuses
+it with LosslessUnsupported: the give-up shape above.
+Slice: verify/lossless-iosurface (known lossless formats
+normalize to linear with tile geometry stripped and
+linear strides; unmapped `&` formats keep the typed
+refusal).
+
+iDroid 58bf915 (#1282, GPL-3.0, oracle only):
+`hw.optional.*` ARM feature sysctls are answered from the
+host's AT_HWCAP/AT_HWCAP2. Previously
+`hw.optional.armv8_crc32`, `hw.optional.arm.FEAT_LSE` and
+`hw.optional.arm.FEAT_PAuth` were hardcoded 1 and no
+other ARM features were reported, so guests gating
+crypto, atomics or LRCPC code paths on feature presence
+got answers independent of the host. The reported set
+grows to armv8_1_atomics, armv8_2_fhm/sha3/sha512,
+armv8_3_compnum and FEAT_LSE2/FP16/FHM/DotProd/FCMA/
+JSCVT/LRCPC/LRCPC2/SHA3 and kin, each from its hwcap bit.
+
+Our sysctl answers hw.machine, hw.model, hw.ncpu and
+hw.memsize only; every `hw.optional.*` name is an
+unknown-name error, so a guest probing features either
+falls back blind or fails. Slice: verify/hw-optional-arm
+(hw.optional answers grounded in AT_HWCAP/AT_HWCAP2,
+absent features answer 0, unknown names stay errors).
