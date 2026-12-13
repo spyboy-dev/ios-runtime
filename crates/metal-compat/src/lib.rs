@@ -33,6 +33,7 @@ pub mod round16;
 pub mod round17;
 pub mod spirv;
 pub mod states;
+pub mod sync_ranges;
 pub mod textures;
 #[cfg(any(target_arch = "x86_64", target_os = "android"))]
 pub mod vulkan;
@@ -104,6 +105,10 @@ pub use states::{
     MTLStencilDescriptor, MTLStencilOperation,
 };
 pub use rasterizer::{Framebuffer, SoftwareRenderer, Triangle, Vertex};
+pub use sync_ranges::{
+    ChunkRun, SyncAccess, SyncRangeRecorder, SyncVerdict, WholeCopyReason,
+    MAX_SYNC_RUNS, SYNC_CHUNK_BYTES,
+};
 pub use textures::{
     biplanar_plane_descriptors, check_cpu_access, texture_capabilities, BiplanarFormat,
     CpuTextureOp, MTLBiplanarSurface, MTLPlaneDescriptor, MTLRegion, MTLStorageMode,
