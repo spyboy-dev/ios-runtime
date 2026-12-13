@@ -16,6 +16,7 @@ pub mod driver_floor;
 pub mod encoders;
 pub mod framebuffer_fetch;
 pub mod metallib;
+pub mod mip_fill;
 pub mod mps;
 pub mod msl;
 pub mod own_inputs;
@@ -171,6 +172,10 @@ pub use two_plane::{
     chroma_sample_texels, planes420_to_rgba32f, rgba32f_to_planes420, two_plane_backing_plan,
     Rgb8420Pass, Rgb8420Texture, TwoPlaneBackingPlan, TwoPlaneError, TwoPlaneStats,
     RGB8_420_2P_METAL_FORMAT,
+};
+pub use mip_fill::{
+    full_mip_count, level_dimensions, FillReport, LevelOrigin, MipFillError, MipFillResult,
+    MipTrackedTexture, SamplerSlot, SamplerSlotTable,
 };
 pub use textures::{
     biplanar_plane_descriptors, check_cpu_access, texture_capabilities, BiplanarFormat,
