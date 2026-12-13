@@ -29,6 +29,13 @@ pub mod round13;
 pub mod round14;
 pub mod round15;
 pub mod round16;
+pub mod image_renderer;
+
+pub use image_renderer::{
+    explicit_content_size, invalid_size, is_invalid_size, CGImageDescriptor, GeometryChange,
+    GeometrySizeObserver, ImageRenderer, ImageRendererError, ProposedSize, RenderedImage,
+    UIImageDescriptor, DEFAULT_RENDER_SCALE,
+};
 
 pub use mask::{
     apply_alpha_mask, apply_alpha_mask_straight, mask_layout_size, AlphaMask, MaskAlignment,
