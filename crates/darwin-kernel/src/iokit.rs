@@ -1164,8 +1164,11 @@ impl IOService {
     /// answer from this same table, so the two paths
     /// cannot disagree: a key absent here is absent on a
     /// direct read, never fabricated.
-    pub fn property_table(&self) -> &HashMap<String, String> {
-        &self.properties
+    pub fn property_table(&self) -> HashMap<String, String> {
+        self.properties
+            .iter()
+            .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+            .collect()
     }
 }
 
@@ -1219,7 +1222,7 @@ impl IORegistryRootEntry {
     /// The root property table. Holds exactly the keys a
     /// provider set; device-only keys are never inserted,
     /// so table and direct reads agree on absence.
-    pub fn property_table(&self) -> &HashMap<String, String> {
+    pub fn property_table(&self) -> HashMap<String, String> {
         self.entry.property_table()
     }
 
@@ -1239,7 +1242,10 @@ impl IORegistryRootEntry {
     /// Clear a provider-set key, returning it to absent
     /// on both read paths.
     pub fn remove_property(&mut self, key: &str) -> Option<String> {
-        self.entry.properties.remove(key)
+        self.entry
+            .properties
+            .remove(key)
+            .and_then(|v| v.as_str().map(str::to_string))
     }
 }
 
@@ -1277,7 +1283,7 @@ impl IORegistry {
 
     /// The root property table, agreeing with
     /// `root_property` on every key.
-    pub fn root_property_table(&self) -> &HashMap<String, String> {
+    pub fn root_property_table(&self) -> HashMap<String, String> {
         self.root.property_table()
     }
 

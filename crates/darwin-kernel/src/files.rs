@@ -19,7 +19,7 @@
 use super::DarwinError;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// Darwin `open` flags (`sys/fcntl.h`).
 pub const O_RDONLY: i32 = 0x0000;
@@ -174,6 +174,55 @@ pub struct PipeState {
     writers: usize,
 }
 
+/// Connection phase of a guest stream socket. A socket that
+/// has neither connected nor listened is `Unconnected`: its
+/// `EVFILT_READ`/`EVFILT_WRITE` kevent filters stay quiet (no
+/// readiness, no `EV_EOF`) until `connect` or `listen` arms
+/// them, the way XNU's filt_soread_common/filt_sowrite_common
+/// behave. Network.framework arms its filters before
+/// connecting, and an immediate EOF there reads as offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocketPhase {
+    Unconnected,
+    Connected,
+    Listening,
+}
+
+/// One guest socket. The state lives behind a shared
+/// reference, so every `dup` of the descriptor shares the
+/// phase: a `connect`/`listen` through any dup arms filters
+/// registered on all of them. In-memory only: `connect`
+/// pairs with a listening socket bound to the same address
+/// bytes, and bytes written land in the peer's receive queue.
+#[derive(Debug)]
+pub struct SocketState {
+    pub stream: bool,
+    pub phase: SocketPhase,
+    bound: Option<Vec<u8>>,
+    peer: Option<Weak<RefCell<SocketState>>>,
+    pending: VecDeque<Rc<RefCell<SocketState>>>,
+    recv: VecDeque<u8>,
+    /// The peer's last descriptor closed (or it shut down
+    /// writing): reads report EOF, kevent reports `EV_EOF`.
+    peer_closed: bool,
+    write_shutdown: bool,
+}
+
+impl SocketState {
+    fn new(stream: bool) -> Self {
+        Self {
+            stream,
+            phase: SocketPhase::Unconnected,
+            bound: None,
+            peer: None,
+            pending: VecDeque::new(),
+            recv: VecDeque::new(),
+            peer_closed: false,
+            write_shutdown: false,
+        }
+    }
+}
+
 /// What a guest file descriptor points at. A regular file is
 /// shared by reference, so `dup` aliases share one offset.
 #[derive(Debug, Clone)]
@@ -186,6 +235,13 @@ pub enum FdTarget {
     /// A registered directory: readable only through
     /// `getdirentries64`.
     Dir(Rc<RefCell<DirState>>),
+    /// A guest socket; dups share the one `SocketState`.
+    Socket(Rc<RefCell<SocketState>>),
+    /// A kqueue descriptor, by generation. The queue itself
+    /// lives in the layer; the generation keeps a close of an
+    /// old queue from disturbing a replacement that reused
+    /// the descriptor number.
+    Kqueue(u64),
 }
 
 #[derive(Debug)]
@@ -308,6 +364,20 @@ pub enum HeldTarget {
     Null,
 }
 
+/// Two targets are the same open description when they share
+/// the underlying state. Separate `/dev/null` opens are not.
+pub fn same_target(a: &FdTarget, b: &FdTarget) -> bool {
+    match (a, b) {
+        (FdTarget::File(x), FdTarget::File(y)) => Rc::ptr_eq(x, y),
+        (FdTarget::PipeRead(x), FdTarget::PipeRead(y)) => Rc::ptr_eq(x, y),
+        (FdTarget::PipeWrite(x), FdTarget::PipeWrite(y)) => Rc::ptr_eq(x, y),
+        (FdTarget::Dir(x), FdTarget::Dir(y)) => Rc::ptr_eq(x, y),
+        (FdTarget::Socket(x), FdTarget::Socket(y)) => Rc::ptr_eq(x, y),
+        (FdTarget::Kqueue(x), FdTarget::Kqueue(y)) => x == y,
+        _ => false,
+    }
+}
+
 impl GuestFdTable {
     pub fn new() -> Self {
         Self {
@@ -388,7 +458,51 @@ impl GuestFdTable {
             Some(FdTarget::PipeWrite(_)) => false,
             Some(FdTarget::Null) => true,
             Some(FdTarget::Dir(_)) => false,
+            Some(FdTarget::Socket(sock)) => {
+                let sock = sock.borrow();
+                match sock.phase {
+                    // Unconnected stream socket: quiet. No
+                    // readiness and no EOF until connect or
+                    // listen arms the filters.
+                    SocketPhase::Unconnected => {
+                        !sock.stream && !sock.recv.is_empty()
+                    }
+                    SocketPhase::Connected => {
+                        !sock.recv.is_empty() || sock.peer_closed
+                    }
+                    SocketPhase::Listening => !sock.pending.is_empty(),
+                }
+            }
+            Some(FdTarget::Kqueue(_)) => false,
             None => false,
+        }
+    }
+
+    /// `EV_EOF` for kevent: a connected socket whose peer is
+    /// gone. Never true for an unconnected socket.
+    pub fn is_eof(&self, fd: i32) -> bool {
+        match self.fds.get(&fd).map(|e| &e.target) {
+            Some(FdTarget::Socket(sock)) => {
+                let sock = sock.borrow();
+                sock.phase == SocketPhase::Connected && sock.peer_closed
+            }
+            _ => false,
+        }
+    }
+
+    /// Bytes (or pending connections) behind a readable
+    /// descriptor, for the kevent `data` field.
+    pub fn available(&self, fd: i32) -> i64 {
+        match self.fds.get(&fd).map(|e| &e.target) {
+            Some(FdTarget::PipeRead(buffer)) => buffer.borrow().buf.len() as i64,
+            Some(FdTarget::Socket(sock)) => {
+                let sock = sock.borrow();
+                match sock.phase {
+                    SocketPhase::Listening => sock.pending.len() as i64,
+                    _ => sock.recv.len() as i64,
+                }
+            }
+            _ => 0,
         }
     }
 
@@ -402,6 +516,20 @@ impl GuestFdTable {
             Some(FdTarget::PipeWrite(_)) => true,
             Some(FdTarget::Null) => true,
             Some(FdTarget::Dir(_)) => false,
+            Some(FdTarget::Socket(sock)) => {
+                let sock = sock.borrow();
+                match sock.phase {
+                    // Unconnected stream socket: quiet, as on
+                    // the read side. A datagram socket can
+                    // send without connecting.
+                    SocketPhase::Unconnected => !sock.stream,
+                    SocketPhase::Connected => {
+                        !sock.write_shutdown && !sock.peer_closed
+                    }
+                    SocketPhase::Listening => false,
+                }
+            }
+            Some(FdTarget::Kqueue(_)) => false,
             None => false,
         }
     }
@@ -434,10 +562,6 @@ impl GuestFdTable {
     }
 
     fn alloc_fd(&mut self, entry: FdEntry) -> i32 {
-        // A closed standard slot is reused first, as on
-        // Darwin; then skip numbers a `dup2`/`dup3` already
-        // claimed ahead of the counter, so an allocation can
-        // never overwrite a live descriptor.
         for fd in 0..3 {
             if self.closed_std[fd as usize] && !self.fds.contains_key(&fd) {
                 self.closed_std[fd as usize] = false;
@@ -445,13 +569,32 @@ impl GuestFdTable {
                 return fd;
             }
         }
-        while self.fds.contains_key(&self.next_fd) {
-            self.next_fd += 1;
+        let mut fd = 3;
+        while self.fds.contains_key(&fd) {
+            fd += 1;
         }
-        let fd = self.next_fd;
-        self.next_fd += 1;
+        self.next_fd = fd + 1;
         self.fds.insert(fd, entry);
         fd
+    }
+
+    /// Allocate a descriptor for a kqueue generation.
+    pub fn alloc_kqueue(&mut self, generation: u64) -> i32 {
+        self.alloc_fd(FdEntry::new(FdTarget::Kqueue(generation)))
+    }
+
+    /// The target behind a descriptor, cloned.
+    pub fn target_of(&self, fd: i32) -> Option<FdTarget> {
+        self.fds.get(&fd).map(|e| e.target.clone())
+    }
+
+    /// A surviving descriptor aliasing the same target as
+    /// `target` (a dup), if one is still open.
+    pub fn alias_of(&self, target: &FdTarget) -> Option<i32> {
+        self.fds
+            .iter()
+            .find(|(_, e)| same_target(&e.target, target))
+            .map(|(fd, _)| *fd)
     }
 
     fn entry(&self, fd: i32) -> Result<&FdEntry, DarwinError> {
@@ -644,7 +787,7 @@ impl GuestFdTable {
             FdTarget::File(file) => Ok(HeldTarget::File(Rc::clone(file))),
             FdTarget::Dir(dir) => Ok(HeldTarget::Dir(dir.borrow().path.clone())),
             FdTarget::Null => Ok(HeldTarget::Null),
-            FdTarget::PipeRead(_) | FdTarget::PipeWrite(_) => {
+            FdTarget::PipeRead(_) | FdTarget::PipeWrite(_) | FdTarget::Socket(_) | FdTarget::Kqueue(_) => {
                 Err(Self::sys_errno("fsetattrlist", 22)) // EINVAL
             }
         }
@@ -781,6 +924,21 @@ impl GuestFdTable {
                 call: "read from a directory fd",
                 value: fd as u64,
             }),
+            FdTarget::Socket(sock) => {
+                let mut sock = sock.borrow_mut();
+                if sock.phase == SocketPhase::Listening {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "read from a listening socket",
+                        value: fd as u64,
+                    });
+                }
+                let n = len.min(sock.recv.len());
+                Ok(sock.recv.drain(..n).collect())
+            }
+            FdTarget::Kqueue(_) => Err(DarwinError::InvalidArgument {
+                call: "read from a kqueue fd",
+                value: fd as u64,
+            }),
         }
     }
 
@@ -909,6 +1067,36 @@ impl GuestFdTable {
                 call: "write to a directory fd",
                 value: fd as u64,
             }),
+            FdTarget::Socket(sock) => {
+                let peer = {
+                    let sock = sock.borrow();
+                    if sock.phase != SocketPhase::Connected
+                        || sock.write_shutdown
+                    {
+                        return Err(DarwinError::InvalidArgument {
+                            call: "write to an unconnected socket",
+                            value: 57, // ENOTCONN
+                        });
+                    }
+                    sock.peer.as_ref().and_then(Weak::upgrade)
+                };
+                match peer {
+                    Some(peer) => {
+                        peer.borrow_mut()
+                            .recv
+                            .extend(bytes.iter().copied());
+                        Ok(bytes.len())
+                    }
+                    None => Err(DarwinError::InvalidArgument {
+                        call: "write to a socket whose peer is gone",
+                        value: 32, // EPIPE
+                    }),
+                }
+            }
+            FdTarget::Kqueue(_) => Err(DarwinError::InvalidArgument {
+                call: "write to a kqueue fd",
+                value: fd as u64,
+            }),
         }
     }
 
@@ -916,18 +1104,41 @@ impl GuestFdTable {
     /// on a pipe end. Closing an unknown descriptor is an
     /// error.
     pub fn close(&mut self, fd: i32) -> Result<(), DarwinError> {
-        match self.fds.remove(&fd) {
-            Some(entry) => {
-                release_target(&entry.target);
-                if (0..3).contains(&fd) {
-                    self.closed_std[fd as usize] = true;
-                }
-                Ok(())
+        self.close_target(fd).map(|_| ())
+    }
+
+    /// `close(fd)`, returning the target that was dropped so
+    /// the layer can retire state keyed by it (a kqueue
+    /// generation, kevent registrations). When the last
+    /// descriptor of a socket closes, its peer sees EOF.
+    pub fn close_target(&mut self, fd: i32) -> Result<FdTarget, DarwinError> {
+        let entry = self.fds.remove(&fd).ok_or(DarwinError::InvalidArgument {
+            call: "close unknown guest fd",
+            value: fd as u64,
+        })?;
+        release_target(&entry.target);
+        if (0..3).contains(&fd) {
+            self.closed_std[fd as usize] = true;
+        }
+        self.teardown(&entry.target);
+        Ok(entry.target)
+    }
+
+    /// Last-descriptor teardown for a dropped target: a
+    /// socket with no surviving dup tells its peer EOF.
+    fn teardown(&self, target: &FdTarget) {
+        if self.alias_of(target).is_some() {
+            return;
+        }
+        if let FdTarget::Socket(sock) = target {
+            let peer = sock
+                .borrow()
+                .peer
+                .as_ref()
+                .and_then(Weak::upgrade);
+            if let Some(peer) = peer {
+                peer.borrow_mut().peer_closed = true;
             }
-            None => Err(DarwinError::InvalidArgument {
-                call: "close unknown guest fd",
-                value: fd as u64,
-            }),
         }
     }
 
@@ -1040,23 +1251,32 @@ impl GuestFdTable {
     }
 
     /// `dup2(from, to)`: `to` becomes an alias of `from`,
-    /// closing whatever `to` held first. `from == to` is a no-op
-    /// that still checks `from` exists.
-    pub fn dup2(&mut self, from: i32, to: i32) -> Result<i32, DarwinError> {
+    /// closing whatever `to` held first; the replaced target
+    /// is returned for the layer's teardown. `from == to` is
+    /// a no-op that still checks `from` exists.
+    pub fn dup2(
+        &mut self,
+        from: i32,
+        to: i32,
+    ) -> Result<(i32, Option<FdTarget>), DarwinError> {
         if from == to {
             self.entry(from)?;
-            return Ok(to);
+            return Ok((to, None));
         }
         let cloned = Self::alias_entry(self.entry(from)?);
         retain_target(&cloned.target);
-        if let Some(replaced) = self.fds.remove(&to) {
-            release_target(&replaced.target);
+        let replaced = self.fds.remove(&to).map(|e| e.target);
+        if let Some(old) = &replaced {
+            release_target(old);
         }
         if (0..3).contains(&to) {
             self.closed_std[to as usize] = false;
         }
         self.fds.insert(to, cloned);
-        Ok(to)
+        if let Some(old) = &replaced {
+            self.teardown(old);
+        }
+        Ok((to, replaced))
     }
 
     /// `dup3(from, to, flags)` (Darwin 27): `dup2` with
@@ -1073,7 +1293,7 @@ impl GuestFdTable {
         from: i32,
         to: i32,
         flags: i32,
-    ) -> Result<i32, DarwinError> {
+    ) -> Result<(i32, Option<FdTarget>), DarwinError> {
         if flags & !(O_CLOEXEC | O_CLOFORK) != 0 {
             return Err(errno("dup3", EINVAL));
         }
@@ -1090,11 +1310,18 @@ impl GuestFdTable {
         cloned.cloexec = flags & O_CLOEXEC != 0;
         cloned.clofork = flags & O_CLOFORK != 0;
         retain_target(&cloned.target);
-        if let Some(replaced) = self.fds.remove(&to) {
-            release_target(&replaced.target);
+        let replaced = self.fds.remove(&to).map(|e| e.target);
+        if let Some(old) = &replaced {
+            release_target(old);
+        }
+        if (0..3).contains(&to) {
+            self.closed_std[to as usize] = false;
         }
         self.fds.insert(to, cloned);
-        Ok(to)
+        if let Some(old) = &replaced {
+            self.teardown(old);
+        }
+        Ok((to, replaced))
     }
 
     /// `pipe()`: a read end and a write end over one shared
@@ -1167,6 +1394,202 @@ impl GuestFdTable {
         }
     }
 
+    fn socket_of(
+        &self,
+        fd: i32,
+    ) -> Result<Rc<RefCell<SocketState>>, DarwinError> {
+        match self.fds.get(&fd).map(|e| &e.target) {
+            Some(FdTarget::Socket(sock)) => Ok(Rc::clone(sock)),
+            _ => Err(DarwinError::InvalidArgument {
+                call: "socket operation on a non-socket fd",
+                value: fd as u64,
+            }),
+        }
+    }
+
+    /// `socket(domain, type)`: a new unconnected socket.
+    /// Domains are AF_UNIX (1), AF_INET (2), AF_INET6 (30);
+    /// types SOCK_STREAM (1) and SOCK_DGRAM (2).
+    pub fn socket(&mut self, domain: i32, type_: i32) -> Result<i32, DarwinError> {
+        if !matches!(domain, 1 | 2 | 30) {
+            return Err(DarwinError::InvalidArgument {
+                call: "socket unknown domain",
+                value: 47, // EAFNOSUPPORT
+            });
+        }
+        let stream = match type_ {
+            1 => true,
+            2 => false,
+            _ => {
+                return Err(DarwinError::InvalidArgument {
+                    call: "socket unknown type",
+                    value: type_ as u64,
+                })
+            }
+        };
+        Ok(self.alloc_fd(FdEntry::new(FdTarget::Socket(Rc::new(
+            RefCell::new(SocketState::new(stream)),
+        )))))
+    }
+
+    /// `socketpair()`: two connected stream sockets.
+    pub fn socketpair(&mut self) -> (i32, i32) {
+        let a = Rc::new(RefCell::new(SocketState::new(true)));
+        let b = Rc::new(RefCell::new(SocketState::new(true)));
+        a.borrow_mut().phase = SocketPhase::Connected;
+        b.borrow_mut().phase = SocketPhase::Connected;
+        a.borrow_mut().peer = Some(Rc::downgrade(&b));
+        b.borrow_mut().peer = Some(Rc::downgrade(&a));
+        let fa = self.alloc_fd(FdEntry::new(FdTarget::Socket(a)));
+        let fb = self.alloc_fd(FdEntry::new(FdTarget::Socket(b)));
+        (fa, fb)
+    }
+
+    /// `bind(fd, addr)`: record the address bytes a later
+    /// `connect` matches against. Binding does not arm the
+    /// kevent filters; only connect/listen do.
+    pub fn bind(&mut self, fd: i32, addr: &[u8]) -> Result<(), DarwinError> {
+        let sock = self.socket_of(fd)?;
+        let mut sock = sock.borrow_mut();
+        if sock.bound.is_some() {
+            return Err(DarwinError::InvalidArgument {
+                call: "bind on a bound socket",
+                value: 22, // EINVAL
+            });
+        }
+        sock.bound = Some(addr.to_vec());
+        Ok(())
+    }
+
+    /// `listen(fd, backlog)`: arm the socket as a listener.
+    /// From here its read filter reports pending connections.
+    pub fn listen(&mut self, fd: i32) -> Result<(), DarwinError> {
+        let sock = self.socket_of(fd)?;
+        let mut sock = sock.borrow_mut();
+        if sock.phase == SocketPhase::Connected {
+            return Err(DarwinError::InvalidArgument {
+                call: "listen on a connected socket",
+                value: 22, // EINVAL
+            });
+        }
+        sock.phase = SocketPhase::Listening;
+        Ok(())
+    }
+
+    /// `connect(fd, addr)`: pair with the listening socket
+    /// bound to the same address bytes. The listener queues
+    /// a fresh accepted socket; both sides are connected, so
+    /// filters armed before the connect now report writable.
+    /// No listener is ECONNREFUSED and the socket stays
+    /// unconnected (and quiet).
+    pub fn connect(&mut self, fd: i32, addr: &[u8]) -> Result<(), DarwinError> {
+        let sock = self.socket_of(fd)?;
+        {
+            let state = sock.borrow();
+            if state.phase == SocketPhase::Connected {
+                return Err(DarwinError::InvalidArgument {
+                    call: "connect on a connected socket",
+                    value: 56, // EISCONN
+                });
+            }
+            if state.phase == SocketPhase::Listening {
+                return Err(DarwinError::InvalidArgument {
+                    call: "connect on a listening socket",
+                    value: 22, // EINVAL
+                });
+            }
+        }
+        let listener = self
+            .fds
+            .values()
+            .filter_map(|e| match &e.target {
+                FdTarget::Socket(s) => Some(Rc::clone(s)),
+                _ => None,
+            })
+            .find(|s| {
+                let s = s.borrow();
+                s.phase == SocketPhase::Listening
+                    && s.bound.as_deref() == Some(addr)
+            })
+            .ok_or(DarwinError::InvalidArgument {
+                call: "connect with no listener at the address",
+                value: 61, // ECONNREFUSED
+            })?;
+        let accepted = Rc::new(RefCell::new(SocketState::new(
+            sock.borrow().stream,
+        )));
+        accepted.borrow_mut().phase = SocketPhase::Connected;
+        accepted.borrow_mut().peer = Some(Rc::downgrade(&sock));
+        {
+            let mut state = sock.borrow_mut();
+            state.phase = SocketPhase::Connected;
+            state.peer = Some(Rc::downgrade(&accepted));
+        }
+        listener.borrow_mut().pending.push_back(accepted);
+        Ok(())
+    }
+
+    /// `accept(fd)`: take the next pending connection as a
+    /// new descriptor. None pending is EAGAIN (35).
+    pub fn accept(&mut self, fd: i32) -> Result<i32, DarwinError> {
+        let sock = self.socket_of(fd)?;
+        let accepted = {
+            let mut state = sock.borrow_mut();
+            if state.phase != SocketPhase::Listening {
+                return Err(DarwinError::InvalidArgument {
+                    call: "accept on a non-listening socket",
+                    value: 22, // EINVAL
+                });
+            }
+            state.pending.pop_front().ok_or(DarwinError::InvalidArgument {
+                call: "accept with no pending connection",
+                value: 35, // EAGAIN
+            })?
+        };
+        Ok(self.alloc_fd(FdEntry::new(FdTarget::Socket(accepted))))
+    }
+
+    /// `shutdown(fd, how)`: 0 read, 1 write, 2 both. A write
+    /// shutdown gives the peer EOF; a read shutdown drains
+    /// what is queued.
+    pub fn shutdown(&mut self, fd: i32, how: i32) -> Result<(), DarwinError> {
+        let sock = self.socket_of(fd)?;
+        let peer = {
+            let mut state = sock.borrow_mut();
+            match how {
+                0 => state.recv.clear(),
+                1 => state.write_shutdown = true,
+                2 => {
+                    state.recv.clear();
+                    state.write_shutdown = true;
+                }
+                _ => {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "shutdown unknown how",
+                        value: how as u64,
+                    })
+                }
+            }
+            if how == 0 {
+                None
+            } else {
+                state.peer.as_ref().and_then(Weak::upgrade)
+            }
+        };
+        if let Some(peer) = peer {
+            peer.borrow_mut().peer_closed = true;
+        }
+        Ok(())
+    }
+
+    /// The connection phase behind a descriptor, for probes.
+    pub fn socket_phase(&self, fd: i32) -> Option<SocketPhase> {
+        match self.fds.get(&fd).map(|e| &e.target) {
+            Some(FdTarget::Socket(sock)) => Some(sock.borrow().phase),
+            _ => None,
+        }
+    }
+
     /// `fstat(fd)`: size and mode of the descriptor's file.
     /// The mode's permission bits are the stored
     /// attributes, so a `setattrlist` mode change reads
@@ -1199,6 +1622,14 @@ impl GuestFdTable {
                         .get(&dir.borrow().path)
                         .map(|a| a.mode)
                         .unwrap_or(0o755),
+            }),
+            FdTarget::Socket(sock) => Ok(GuestStat {
+                size: sock.borrow().recv.len() as u64,
+                mode: 0o140666, // S_IFSOCK | 0666
+            }),
+            FdTarget::Kqueue(_) => Ok(GuestStat {
+                size: 0,
+                mode: 0o020666, // character device shape
             }),
         }
     }
@@ -1299,7 +1730,7 @@ mod tests {
         // continues at 3, not at 0.
         assert_eq!(table.read(dup, 3).unwrap(), b"345");
         let target = table.open("/other.txt", O_CREAT | O_RDWR).unwrap();
-        table.dup2(fd, target).unwrap();
+        assert_eq!(table.dup2(fd, target).unwrap().0, target);
         assert_eq!(table.read(target, 2).unwrap(), b"67");
         table.close(fd).unwrap();
         table.close(dup).unwrap();
