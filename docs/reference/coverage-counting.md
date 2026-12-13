@@ -181,3 +181,31 @@ isOn, UITableView reloadData/dequeueReusableCell...,
 UITableViewCell textLabel, UIView addSubview:/setFrame:,
 UIViewController view/setTabBarItem:,
 GuestFoundationInfo initializerRan.
+
+## Verdict overlay (round 57)
+
+Presence says behavior exists, not that it is right. The
+overlay in `crates/api-registry/src/verdict.rs` adds a
+per-entry verdict from probe evidence, following the
+CrossGL/crosstl coverage method (Apache-2.0, semantics
+only):
+
+- `probe-verified`: probe result matched documented
+  behavior.
+- `refused-typed`: rejected with a typed diagnostic.
+- `wrong`: wrong result, failure with no diagnostic, or
+  placeholder behavior (placeholder class, zero-return
+  selector, trap function, zeroed slot) in place of the
+  feature. Placeholder is `wrong` by classification, no
+  probe needed.
+- `untested`: no probe yet, or the probe itself invalid.
+  Shown separately, excluded from the score denominator.
+
+Score = probe-verified / (probe-verified + refused-typed +
+wrong) over classified entries; report the untested count
+beside it. The adjusted real count keeps presence for
+untested entries and drops `wrong` and `refused-typed`
+entries presence counted real. Until a probe feed classifies
+entries at registry scale, the presence percentages above
+remain the headline number and the overlay is the audit
+tier over probed subsets.
