@@ -10,6 +10,8 @@
 //! the AAudio create/start/stop state machine, a sine generator,
 //! and a WAV file sink for verification.
 
+pub mod audio_codecs;
+pub mod audio_file;
 pub mod audio_output;
 pub mod audio_played;
 pub mod audio_queue;
@@ -65,11 +67,13 @@ pub use round2::{
 };
 pub use route_picker::AVRoutePickerView;
 pub use speech::{AVSpeechSynthesizer, AVSpeechUtterance, SpeechEvent};
+pub use audio_codecs::AudioCodec;
+pub use audio_file::{AudioFile, AudioFileError, AudioFileFormat, ExtAudioFile};
 pub use system_sounds::{
-    audio_session_property, decode_sound_bytes, fourcc, AudioSessionProperty,
-    CompletionEvent, DecodedAudio, PlayReceipt, RouteDescription, RoutePort, SoundInfo,
-    SystemSoundError, SystemSoundTable, PROPERTY_AUDIO_ROUTE,
-    PROPERTY_CURRENT_HARDWARE_ROUTE,
+    audio_session_property, decode_sound_bytes, decode_sound_bytes_detailed, fourcc,
+    AudioSessionProperty, CompletionEvent, DecodedAudio, DecodedSound, PlayReceipt,
+    RouteDescription, RoutePort, SoundInfo, SystemSoundError, SystemSoundTable,
+    PROPERTY_AUDIO_ROUTE, PROPERTY_CURRENT_HARDWARE_ROUTE,
 };
 pub use video::{
     AVMediaComposition, AVVideoTrack, CapturedPhoto, ExportedComposition, TimeObserver,
