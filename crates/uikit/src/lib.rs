@@ -12,11 +12,13 @@ use std::fmt;
 
 pub mod activity;
 pub mod haptics;
+pub mod keep_screen_on;
 pub mod round2;
 pub mod round3;
 pub mod round4;
 pub mod wave2;
 
+pub use keep_screen_on::IdleTimerState;
 pub use activity::{
     ActionSheetButton, ActionSheetButtonStyle, DragSessionState, DropSessionState, UIActionSheet,
     UIActivity, UIActivityItemProvider, UIActivityItemSource, UIContextMenuActionProvider,

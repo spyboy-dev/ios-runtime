@@ -2359,7 +2359,9 @@ pub struct AppState {
     pub status_bar_hidden: bool,
     pub status_bar_orientation: i64,
     pub network_indicator: bool,
-    pub idle_timer_disabled: bool,
+    /// Guest idle-timer state; `keep_screen_on()` on it is
+    /// the host keep-screen-on request (keep_screen_on.rs).
+    pub idle_timer: crate::IdleTimerState,
     pub background_tasks: HashMap<u64, u64>,
     pub next_task_id: u64,
     pub registered_remote: bool,
@@ -2388,7 +2390,7 @@ impl Default for AppState {
             status_bar_hidden: false,
             status_bar_orientation: 1,
             network_indicator: false,
-            idle_timer_disabled: false,
+            idle_timer: crate::IdleTimerState::new(),
             background_tasks: HashMap::new(),
             next_task_id: 1,
             registered_remote: false,
@@ -2406,6 +2408,23 @@ impl Default for AppState {
             vendor_identifier: String::new(),
             bundle_schemes: Vec::new(),
         }
+    }
+}
+
+impl AppState {
+    /// UIApplicationState values: 0 active, 1 inactive,
+    /// 2 background. Backgrounding clears the keep-screen-on
+    /// request regardless of the guest idle-timer flag;
+    /// active/inactive are foreground for that policy.
+    pub fn set_application_state(&mut self, state: i64) {
+        self.state = state;
+        self.idle_timer.set_foreground(state != 2);
+    }
+
+    /// Whether the host must keep its screen on for this
+    /// guest (idle timer disabled, foreground, not exited).
+    pub fn keep_screen_on(&self) -> bool {
+        self.idle_timer.keep_screen_on()
     }
 }
 

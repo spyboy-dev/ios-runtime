@@ -95,6 +95,11 @@ public class RuntimeBridge {
     public native int nativePullHaptic(int[] out);
     /** Audio-played summary line for the diagnostics card. */
     public native String nativeAudioPlayedSummary();
+     * 1 when the guest requests keep-screen-on
+     * (UIApplication.idleTimerDisabled set and guest
+     * foreground), 0 otherwise, including no live guest.
+     */
+    public native int nativeKeepScreenOn();
 
     public native int nativeTouchDown(float x, float y);
 
