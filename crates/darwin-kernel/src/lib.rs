@@ -17,6 +17,7 @@ pub mod events;
 pub mod exceptions;
 pub mod files;
 pub mod iokit;
+pub mod itimer;
 pub mod launchd;
 pub mod mach_ports;
 pub mod mach_vm;
@@ -93,6 +94,9 @@ pub const SYS_THREAD_SELFID: u32 = 372;
 /// `pthread_create` syscall; the old value 104 was `bind`.
 pub const SYS_BSDTHREAD_CREATE: u32 = 360;
 pub const SYS_GETPID: u32 = 20;
+/// `setitimer`/`getitimer` are 83/86 in syscalls.master.
+pub const SYS_SETITIMER: u32 = 83;
+pub const SYS_GETITIMER: u32 = 86;
 pub const SYS_KILL: u32 = 37;
 pub const SYS_SIGACTION: u32 = 46;
 pub const SYS_GETTIMEOFDAY: u32 = 116;
@@ -155,6 +159,10 @@ pub const SIGTERM: i32 = 15;
 pub const SIGSTOP: i32 = 19;
 pub const SIGUSR1: i32 = 30;
 pub const SIGUSR2: i32 = 31;
+/// Interval-timer signals, delivered by `setitimer` timers.
+pub const SIGALRM: i32 = itimer::SIGALRM;
+pub const SIGVTALRM: i32 = itimer::SIGVTALRM;
+pub const SIGPROF: i32 = itimer::SIGPROF;
 
 /// `clock_gettime` clock ids.
 pub const CLOCK_REALTIME: u32 = 0;
@@ -270,6 +278,18 @@ impl std::error::Error for DarwinError {}
 impl From<mach_ports::MachPortError> for DarwinError {
     fn from(e: mach_ports::MachPortError) -> Self {
         DarwinError::MachPort(e.to_string())
+    }
+}
+
+/// Map an itimer core failure to its Darwin errno:
+/// `EINVAL` 22, `EFAULT` 14.
+fn itimer_errno(call: &'static str, e: itimer::ItimerError) -> DarwinError {
+    DarwinError::SystemCall {
+        call,
+        errno: match e {
+            itimer::ItimerError::Invalid => 22,
+            itimer::ItimerError::Fault => 14,
+        },
     }
 }
 
@@ -565,6 +585,9 @@ pub struct DarwinLayer {
     /// kqueues created by `kqueue()`, by id.
     kqueues: HashMap<u32, events::Kqueue>,
     next_kq: u32,
+    /// The three interval timers (`setitimer`/`getitimer`),
+    /// driven by the controlled clock; see `itimer`.
+    itimers: itimer::ItimerCore,
 }
 
 impl DarwinLayer {
@@ -615,6 +638,7 @@ impl DarwinLayer {
             madvise_log: Vec::new(),
             kqueues: HashMap::new(),
             next_kq: 1,
+            itimers: itimer::ItimerCore::new(),
         }
     }
 
@@ -654,6 +678,26 @@ impl DarwinLayer {
         Ok(unsafe {
             std::slice::from_raw_parts(mapping.as_ptr().add(offset), len)
                 .to_vec()
+        })
+    }
+
+    /// Resolve `addr..addr+len` inside a live mapping to a
+    /// host pointer, or `None` when unmapped. Resolution
+    /// alone reads and writes nothing; callers that must
+    /// preserve a copy order (itimer) resolve first and let
+    /// the core decide when each copy faults.
+    fn guest_ptr(&self, addr: u64, len: usize) -> Option<*mut u8> {
+        self.mappings.values().find_map(|m| {
+            let base = m.as_ptr() as u64;
+            if addr >= base
+                && addr
+                    .checked_add(len as u64)
+                    .map_or(false, |end| end <= base + m.len() as u64)
+            {
+                Some(unsafe { m.as_ptr().add((addr - base) as usize) })
+            } else {
+                None
+            }
         })
     }
 
@@ -1313,13 +1357,18 @@ impl DarwinLayer {
     pub fn set_time(&mut self, secs: u64, nsecs: u32) {
         self.clock_secs = secs;
         self.clock_nsecs = nsecs % 1_000_000_000;
+        self.poll_itimers();
     }
 
-    /// Advance the caller-controlled clock.
+    /// Advance the caller-controlled clock. Interval timers
+    /// due at the new time deliver their signals here, so a
+    /// guest `nanosleep` past a deadline observes the signal
+    /// on wake, as on a real kernel.
     pub fn advance_time(&mut self, secs: u64, nsecs: u32) {
         let total = self.clock_nsecs as u64 + nsecs as u64;
         self.clock_secs += secs + total / 1_000_000_000;
         self.clock_nsecs = (total % 1_000_000_000) as u32;
+        self.poll_itimers();
     }
 
     /// `gettimeofday`: (seconds, microseconds) on the controlled
@@ -1344,6 +1393,116 @@ impl DarwinLayer {
     /// The controlled clock in milliseconds, for kqueue timers.
     fn now_ms(&self) -> u64 {
         self.clock_secs * 1000 + (self.clock_nsecs / 1_000_000) as u64
+    }
+
+    /// The controlled clock in microseconds, for interval
+    /// timers.
+    fn now_us(&self) -> u64 {
+        self.clock_secs * 1_000_000 + (self.clock_nsecs / 1_000) as u64
+    }
+
+    // ------------------------------------------------------------ itimers
+
+    /// Deliver every interval-timer signal due on the
+    /// controlled clock. Delivery goes through
+    /// `raise_signal`, so counts and host/guest handlers see
+    /// it exactly like a `kill`. A handler error (guest
+    /// handler on a non-ARM64 host) does not stop the other
+    /// due timers; the count was already recorded.
+    pub fn poll_itimers(&mut self) {
+        let now = self.now_us();
+        for signum in self.itimers.poll(now) {
+            let _ = self.raise_signal(signum);
+        }
+    }
+
+    /// `setitimer(which, new, old)` through guest memory.
+    /// `new_ptr` 0 is a pure query; `old_ptr` 0 discards the
+    /// previous setting. Copy order, validation, and errno
+    /// shape are the core's (see `itimer`): an unmapped
+    /// buffer is `EFAULT` (14), a bad selector or timeval
+    /// is `EINVAL` (22).
+    pub fn setitimer(
+        &mut self,
+        which: u32,
+        new_ptr: u64,
+        old_ptr: u64,
+    ) -> Result<(), DarwinError> {
+        self.poll_itimers();
+        let now = self.now_us();
+        // Resolve both buffers without touching them; the
+        // core still decides the copy order and which fault
+        // is reported first.
+        let new_host = if new_ptr == 0 {
+            None
+        } else {
+            Some(self.guest_ptr(new_ptr, itimer::ITIMERVAL_SIZE))
+        };
+        let old_host = if old_ptr == 0 {
+            None
+        } else {
+            Some(self.guest_ptr(old_ptr, itimer::ITIMERVAL_SIZE))
+        };
+        let copy_in = new_host.map(|host| {
+            move || {
+                let host = host.ok_or(itimer::ItimerError::Fault)?;
+                let mut bytes = [0u8; itimer::ITIMERVAL_SIZE];
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        host,
+                        bytes.as_mut_ptr(),
+                        itimer::ITIMERVAL_SIZE,
+                    );
+                }
+                Ok(itimer::Itimerval::from_bytes(&bytes))
+            }
+        });
+        let copy_out = old_host.map(|host| {
+            move |old: itimer::Itimerval| {
+                let host = host.ok_or(itimer::ItimerError::Fault)?;
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        old.to_bytes().as_ptr(),
+                        host,
+                        itimer::ITIMERVAL_SIZE,
+                    );
+                }
+                Ok(())
+            }
+        });
+        self.itimers
+            .setitimer(which, now, copy_in, copy_out)
+            .map_err(|e| itimer_errno("setitimer", e))
+    }
+
+    /// `getitimer(which, old)` through guest memory. A NULL
+    /// `old_ptr` is `EFAULT`.
+    pub fn getitimer(
+        &mut self,
+        which: u32,
+        old_ptr: u64,
+    ) -> Result<(), DarwinError> {
+        self.poll_itimers();
+        let now = self.now_us();
+        let copy_out = if old_ptr == 0 {
+            None
+        } else {
+            let host = self.guest_ptr(old_ptr, itimer::ITIMERVAL_SIZE);
+            Some(move |old: itimer::Itimerval| {
+                let host = host.ok_or(itimer::ItimerError::Fault)?;
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        old.to_bytes().as_ptr(),
+                        host,
+                        itimer::ITIMERVAL_SIZE,
+                    );
+                }
+                Ok(())
+            })
+        };
+        self.itimers
+            .getitimer_opt(which, now, copy_out)
+            .map_err(|e| itimer_errno("getitimer", e))
     }
 
     // ------------------------------------------------------------ events
@@ -2893,6 +3052,29 @@ impl DarwinCompat for DarwinLayer {
                         value: addr,
                     }
                 })?;
+                Ok(0)
+            }
+            SYS_SETITIMER => {
+                if args.len() < 3 {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "setitimer",
+                        value: args.len() as u64,
+                    });
+                }
+                // The selector is an unsigned int: a negative
+                // guest value arrives as a large u32 and the
+                // core rejects it with EINVAL.
+                self.setitimer(args[0] as u32, args[1], args[2])?;
+                Ok(0)
+            }
+            SYS_GETITIMER => {
+                if args.len() < 2 {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "getitimer",
+                        value: args.len() as u64,
+                    });
+                }
+                self.getitimer(args[0] as u32, args[1])?;
                 Ok(0)
             }
             SYS_SELECT => {
