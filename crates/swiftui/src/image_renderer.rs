@@ -118,13 +118,13 @@ pub fn explicit_content_size(node: &ViewNode) -> CGSize {
         ViewNode::Modified { child, modifier } => {
             let inner = explicit_content_size(child);
             match modifier {
-                Modifier::Frame { width, height } => {
+                Modifier::Frame { width, height, .. } => {
                     CGSize::new(width.unwrap_or(inner.width), height.unwrap_or(inner.height))
                 }
                 _ => inner,
             }
         }
-        ViewNode::VStack { spacing, children } => {
+        ViewNode::VStack { spacing, children, .. } => {
             let mut width = 0.0f32;
             let mut height = 0.0f32;
             for (i, child) in children.iter().enumerate() {
@@ -132,12 +132,12 @@ pub fn explicit_content_size(node: &ViewNode) -> CGSize {
                 width = width.max(s.width);
                 height += s.height;
                 if i + 1 < children.len() {
-                    height += spacing;
+                    height += crate::stack_gaps(children, crate::StackAxis::Vertical, *spacing)[i];
                 }
             }
             CGSize::new(width, height)
         }
-        ViewNode::HStack { spacing, children } => {
+        ViewNode::HStack { spacing, children, .. } => {
             let mut width = 0.0f32;
             let mut height = 0.0f32;
             for (i, child) in children.iter().enumerate() {
@@ -145,7 +145,7 @@ pub fn explicit_content_size(node: &ViewNode) -> CGSize {
                 width += s.width;
                 height = height.max(s.height);
                 if i + 1 < children.len() {
-                    width += spacing;
+                    width += crate::stack_gaps(children, crate::StackAxis::Horizontal, *spacing)[i];
                 }
             }
             CGSize::new(width, height)
@@ -612,6 +612,7 @@ mod tests {
             Modifier::Frame {
                 width: Some(80.0),
                 height: Some(24.0),
+                alignment: crate::FrameAlignment::Center,
             },
         );
         assert_eq!(explicit_content_size(&framed), CGSize::new(80.0, 24.0));
