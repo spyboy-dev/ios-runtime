@@ -2468,6 +2468,10 @@ fn write_cstr(core: &mut BridgeCore, addr: u64, text: &str, max: usize) -> usize
     bytes.len()
 }
 
+fn guest_byte(core: &BridgeCore, addr: u64) -> u8 {
+    guest_bytes(core, addr, 1).first().copied().unwrap_or(0)
+}
+
 fn guest_bytes(core: &BridgeCore, addr: u64, len: usize) -> Vec<u8> {
     if addr == 0 || len == 0 {
         return Vec::new();
