@@ -258,3 +258,22 @@ touch-to-frame medians/p95 only. No submit or fence
 timestamps, no worst-interval split, so a slow frame cannot be
 attributed to guest work before submission versus GPU/present
 after it. Adopted as verify/frame-slow-attribution.
+
+## Round 66 update (2026-12-13, 375d99d)
+
+Radeon Metal reuses shader stages and persists compiled
+shaders, adapted from obviouslyvoid/obviouslydarwin (f182d8b,
+a new upstream worth watching) without changing the plugin ABI
+and without logging shader data. Stage reuse means identical
+shader stages shared across pipelines are compiled/held once,
+not once per pipeline.
+
+Our audit: metal-compat's vulkan.rs creates a fresh
+VkShaderModule at every pipeline creation (vertex, fragment,
+and compute sites); there is no content-keyed stage reuse.
+PersistentPipelineCache persists the driver blob across boots,
+but within a session identical SPIR-V stages still re-create
+modules and re-feed the driver. Adopted as
+verify/shader-stage-cache: SPIR-V content-hash keyed stage
+cache with reuse statistics and bounded eviction at the
+module-creation sites.
