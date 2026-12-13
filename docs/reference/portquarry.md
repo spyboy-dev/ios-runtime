@@ -364,3 +364,17 @@ Our audit: touch handles are max+1 from 0x7000_0000, unbounded,
 guest-visible, each minting a new object slot. Adopted as
 verify/touch-identity-cycle. Audio-underrun restart and
 Container restore recorded, deferred.
+
+## Round 83 update (2026-12-13, 0fa84a3, v0.6.8)
+
+Guest calendar clock. Changing date/time crashed on missing
+settimeofday. The guest now keeps a saved offset from the host
+clock; every guest time source follows host+offset and the host
+clock is untouched. timed's XPC service keeps the Set
+Automatically switches; turning automatic time back on clears
+the offset. symlink() is allowed on the data volume for the
+timezone link.
+
+Ours: _settimeofday/_clock_settime/_adjtime are registry-only;
+wall-clock sources read the host directly, no offset exists.
+Adopted: verify/guest-clock-offset.
