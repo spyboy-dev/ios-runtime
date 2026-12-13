@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+NECP route monitor (round 68): guest network route/path monitoring core with route-change delivery to registered monitors.
+
 Coverage verdicts and keep-screen-on (round 57): the api-registry gains a verdict overlay (supported/refused/wrong/untested, placeholder counts as wrong, score supported/(supported+refused+wrong)); guest `idleTimerDisabled` drives the host keep-screen-on flag through the bridge.
 
 Guest LongPressGesture backport (round 58): the guest OpenSwiftUI patch set carries LongPressGesture from upstream d940c19 until the 0.26.0 pin lands.
@@ -53,7 +55,6 @@ Shadow layout semantics and the buttonless-move drag rule. A layer's shadow (rad
 
 RGBA16F IOSurface scanout (verify/iosurface-rgba16f, stacked on verify/iosurface-lossless; semantics from iDroid 530e5e5, round 20, no code copied): the IOSurface allocation core now allocates `RGhA` at eight bytes per pixel with the same 64-byte aligned single-plane geometry as the 8-bit formats, and the `&`-led lossless family refusal is unchanged (`&RhA` still refuses typed; `RGhA` allocates). A front-buffer validation helper gates scanout: non-planar, 1×1 element, `bytes_per_row` covering `width * bytes_per_element`, and the final visible row inside the allocation, computed with checked arithmetic so overflowing geometry refuses typed rather than wrapping in bounds. The present path converts RGBA16F rows to opaque RGBA8 (half channels clamped to [0, 1], scaled by 255 rounded to nearest, alpha forced to 255, NaN as 0) with unaligned-safe byte-copy reads; the BGRA8 path is retained as a channel-order conversion and RGBA copies its visible rows. The damage-present canvas is not in this base, so the conversion is wired into the frame sink (`FrameSink::deliver_iosurface`), where a refused front buffer delivers nothing and the retained frame stays the last good one. Gates: darwin-kernel `iokit` probes for RGhA geometry, validation refusals including overflow, and the half-conversion table; `iosurface_rgba16f_probe` in the qemu matrix for end-to-end present, truncated-buffer refusal, and the retained BGRA8 path.
 
->>>>>>> origin/verify/swiftui-shadow-layout
 
 Parallel damage hashing: tile hashing now fans horizontal tile-row bands across a persistent thread pool instead of running as one sequential loop on the present thread, with hash output bit-identical to the serial path; small tile counts and `IOS_RUNTIME_PARALLEL_DAMAGE_HASH=0` keep the serial loop. An active-motion bypass tracks frame gap and changed-pixel fraction: a frame arriving <40 ms after the previous and changing >=50% of pixels skips hashing for the next 24 frames and copies full damage directly, probing again when the gap reaches >=40 ms; bypass state is visible in `present_stats`. Verification: `parallel_damage_hash_probe` asserts banded hashes equal serial hashes frame for frame, presents stay byte-identical to the serial path, the motion sequence enters bypass and the pause exits it, and a full-frame hash timing comparison (serial vs parallel, relative under qemu); `damage_present_probe` and `damage_tiles_probe` gates unchanged, 0 unknown. Oracle: OneiOS PR #241 (`docs/reference/oneios.md`, round 27).
 
@@ -170,6 +171,7 @@ Framebuffer-fetch own-inputs reads on the Qualcomm proprietary driver use a two-
 
 Present format selection follows Android 16 surface format rules, so the presented surface matches what the compositor accepts on newer Android.
 
+ADPF hint-session thread ranking under a cap (`crates/android-bridge/src/adpf.rs`, stacked on the ADPF hints slice): `select_hint_threads` ranks multi-thread candidates frame/draw, submit/completion, service/display, other, worker (stable within a tier) and keeps the top `cap`, reporting every drop with a reason (cap, platform-refused, excluded, duplicate, invalid tid); `HintSession::create_ranked` creates over the ranked set, excludes other/worker threads even with cap room, and on platform refusal drops the lowest-ranked thread and retries down to one. Explicit role beats name classification; names classify by role keyword token, never shared prefix, so the window/draw thread is not grouped with the shader compile pool it shares a prefix with and a cap of five cannot truncate it away. Verification: `adpf` unit tests (ranking order, cap of five, prefix trap, explicit-beats-name, stable order, dropped reasons, refusal shrink against a fake cap-of-five platform) plus the `adpf_probe` ranking section. Limits: no caller feeds `create_ranked` yet — the present path remains single-tid and GPU submit/complete/service are not separate host threads, so there is no thread registry to rank; on-device cap behavior unmeasured. Oracle: iDroid 2578e0c (#1176), GPL-3.0, semantics only (`docs/reference/idroid.md`, round 68).
 
 ## v0.144.0 (2026-12-11)
 
