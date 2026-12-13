@@ -497,6 +497,25 @@ pub struct AuditToken11 {
     pub pidversion: u32,
 }
 
+impl Default for AuditToken11 {
+    /// An unset token: the audit uid word is
+    /// `AU_DEFAUDITID` (`(uid_t)-1`), never an invented
+    /// identity. The remaining words are zero until a
+    /// process state fills them.
+    fn default() -> Self {
+        Self {
+            auid: u32::MAX,
+            euid: 0,
+            egid: 0,
+            ruid: 0,
+            rgid: 0,
+            pid: 0,
+            asid: 0,
+            pidversion: 0,
+        }
+    }
+}
+
 impl AuditToken11 {
     pub fn to_words11(&self) -> [u32; 8] {
         [

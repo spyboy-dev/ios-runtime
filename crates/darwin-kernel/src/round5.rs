@@ -35,6 +35,7 @@ use super::mach_ports::{MachPortError, MachPortRegistry};
 use super::notifyd::Notifyd;
 use super::round4::GuestStatfs;
 use super::sandbox::{Sandbox, SandboxOperation};
+use super::audit_auid::{audit_ptr_is_bad, ProcessAuditState, EFAULT};
 use super::DarwinError;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -132,6 +133,12 @@ pub struct IpcArgs5 {
     pub len: usize,
     pub mtype: i64,
     pub mask: u64,
+    /// Guest pointer for the audit calls (353/354/357).
+    /// `None` is the batch value form, where the dispatch
+    /// return carries the value; `Some(addr)` is the real
+    /// pointer form and a NULL or misaligned `addr` fails
+    /// `EFAULT`.
+    pub audit_ptr: Option<u64>,
 }
 
 fn errno(call: &'static str, errno: i32) -> DarwinError {
@@ -462,13 +469,25 @@ impl NamedSemWorld5 {
 // Audit state
 // ---------------------------------------------------------------
 
-/// `struct auditinfo_addr` fields the batch keeps: the audit
-/// user id and the success/failure preselection masks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// `struct auditinfo_addr` fields the batch reports: the
+/// audit user id and the success/failure preselection
+/// masks. The default audit uid is unset: `AU_DEFAUDITID`
+/// (`(uid_t)-1`), not an invented identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuditInfo5 {
     pub auid: u32,
     pub mask_success: u32,
     pub mask_failure: u32,
+}
+
+impl Default for AuditInfo5 {
+    fn default() -> Self {
+        Self {
+            auid: super::audit_auid::AU_DEFAUDITID,
+            mask_success: 0,
+            mask_failure: 0,
+        }
+    }
 }
 
 // ---------------------------------------------------------------
@@ -512,7 +531,7 @@ pub struct IpcBatch5 {
     inherit_ranges: Vec<(u64, u64, i32)>,
     mlock_flags: i32,
     pending_signals: VecDeque<i32>,
-    audit: AuditInfo5,
+    audit: ProcessAuditState,
     audit_policy: u32,
     audit_class: u32,
     audit_records: Vec<Vec<u8>>,
@@ -565,11 +584,9 @@ impl IpcBatch5 {
             inherit_ranges: Vec::new(),
             mlock_flags: 0,
             pending_signals: VecDeque::new(),
-            audit: AuditInfo5 {
-                auid: 501,
-                mask_success: 0,
-                mask_failure: 0,
-            },
+            // Audit uid unset (-1) until a root setauid;
+            // credentials are the guest identity (501/20).
+            audit: ProcessAuditState::new(),
             audit_policy: 0,
             audit_class: 0,
             audit_records: Vec::new(),
@@ -1360,12 +1377,37 @@ impl IpcBatch5 {
                 }
                 _ => Err(errno("auditon", EINVAL)),
             },
-            353 => Ok(self.audit.auid as i64),
+            353 => {
+                // getauid: batch form returns the audit uid
+                // sign-extended (-1 while unset); a supplied
+                // guest pointer is validated first.
+                if let Some(addr) = args.audit_ptr {
+                    self.audit.getauid_at(addr)?;
+                }
+                Ok(self.audit.auid() as i64)
+            }
             354 => {
-                self.audit.auid = args.value as u32;
+                // setauid: `value` carries the new audit uid
+                // in batch form. Bad pointer is EFAULT,
+                // non-root euid is EPERM.
+                match args.audit_ptr {
+                    Some(addr) => self.audit.setauid_at(addr, Some(args.value as u32))?,
+                    None => self.audit.setauid_value(args.value as u32)?,
+                }
                 Ok(0)
             }
-            357 => Ok(((self.audit.mask_failure as i64) << 32) | self.audit.mask_success as i64),
+            357 => {
+                // getaudit_addr: batch form returns word 0
+                // of the struct (the audit uid, -1 while
+                // unset); the full struct is
+                // `getaudit_addr_words`.
+                if let Some(addr) = args.audit_ptr {
+                    if audit_ptr_is_bad(addr) {
+                        return Err(errno("getaudit_addr", EFAULT));
+                    }
+                }
+                Ok(self.audit.auid() as i64)
+            }
             358 => {
                 self.audit.mask_success = (args.value & 0xffff_ffff) as u32;
                 self.audit.mask_failure = (args.value >> 32) as u32;
@@ -1402,7 +1444,33 @@ impl IpcBatch5 {
 
     /// Audit state snapshot.
     pub fn audit_info(&self) -> AuditInfo5 {
-        self.audit
+        AuditInfo5 {
+            auid: self.audit.auid_word(),
+            mask_success: self.audit.mask_success,
+            mask_failure: self.audit.mask_failure,
+        }
+    }
+
+    /// This process's full audit state.
+    pub fn audit_state(&self) -> &ProcessAuditState {
+        &self.audit
+    }
+
+    /// Mutable audit state, for credential transitions.
+    pub fn audit_state_mut(&mut self) -> &mut ProcessAuditState {
+        &mut self.audit
+    }
+
+    /// Set the process effective uid the audit privilege
+    /// check reads (guest default 501; 0 is root).
+    pub fn set_process_euid(&mut self, euid: u32) {
+        self.audit.euid = euid;
+    }
+
+    /// The `struct auditinfo_addr` words `getaudit_addr`
+    /// fills; word 0 is the audit uid, -1 while unset.
+    pub fn getaudit_addr_words(&self) -> [u32; super::audit_auid::AUDITINFO_ADDR_WORDS] {
+        self.audit.auditinfo_addr_words()
     }
 
     /// Audit records submitted through `audit`.
@@ -2374,6 +2442,12 @@ mod tests {
         let mut batch = IpcBatch5::new();
         let mut table = GuestFdTable::new();
         table.add_file("/owned", b"x");
+        // Unset audit uid reads -1; setauid needs root.
+        assert_eq!(batch.dispatch(&mut table, 353, &args()).unwrap(), -1);
+        assert!(batch
+            .dispatch(&mut table, 354, &IpcArgs5 { value: 777, ..args() })
+            .is_err());
+        batch.set_process_euid(0);
         batch.dispatch(&mut table, 354, &IpcArgs5 { value: 777, ..args() }).unwrap();
         assert_eq!(batch.dispatch(&mut table, 353, &args()).unwrap(), 777);
         batch

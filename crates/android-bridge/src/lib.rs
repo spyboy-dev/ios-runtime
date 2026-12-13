@@ -5811,7 +5811,12 @@ mod tests {
         batch
             .dispatch(&mut table, 267, &args(&|a| a.name = "/m78shm".into()))
             .unwrap();
-        batch.dispatch(&mut table, 353, &IpcArgs5::default()).unwrap();
+        // Unset audit uid reads -1; setauid needs root.
+        assert_eq!(
+            batch.dispatch(&mut table, 353, &IpcArgs5::default()).unwrap(),
+            -1
+        );
+        batch.set_process_euid(0);
         batch
             .dispatch(&mut table, 354, &args(&|a| a.value = 501))
             .unwrap();
