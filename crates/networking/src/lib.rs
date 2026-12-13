@@ -36,6 +36,7 @@ pub mod multipeer;
 pub mod networkextension;
 pub mod nw;
 pub mod path;
+pub mod reachability;
 pub mod round2;
 pub mod round3;
 pub mod round4;
@@ -76,6 +77,7 @@ pub use networkextension::{
     NEAppProxyProvider, NEDNSProxyManager, NEDNSSettings, NEVPNManager, NEVPNProtocol, NEVPNStatus,
 };
 pub use path::{InterfaceType, NWPath, NWPathMonitor, PathStatus};
+pub use reachability::{is_reachable, reachability_flags, ReachabilityTarget};
 pub use cache::{CachedResponse, UrlCache, UrlCachePolicy};
 pub use cookies::{domain_matches, parse_http_date, path_matches, HttpCookie, HttpCookieStorage};
 pub use stream::{
