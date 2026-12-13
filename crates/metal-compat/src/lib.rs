@@ -15,6 +15,7 @@ pub mod mps;
 pub mod msl;
 pub mod pipeline_cache;
 pub mod rasterizer;
+pub mod shader_stage_cache;
 pub mod round2;
 pub mod round3;
 pub mod round4;
@@ -92,6 +93,11 @@ pub use pipeline_cache::{
     keyed_cache_path, prune_stale_generations, CacheFileInfo, DriverFingerprint,
     EntryValidity, GenerationInfo, PersistentPipelineCache, PruneReport, QuiesceOutcome,
     DEFAULT_QUIESCE_BUDGET, LEGACY_GENERATION_KEY,
+};
+pub use shader_stage_cache::{
+    spirv_content_hash, validate_spirv_header, AcquireStageError, ShaderStageCache,
+    ShaderStageCacheStats, ShaderStageError, StageLease, DEFAULT_MAX_CACHED_WORDS,
+    DEFAULT_MAX_STAGE_ENTRIES, SPIRV_HEADER_WORDS, SPIRV_MAGIC,
 };
 pub use spirv::{
     compile_msl_to_spirv, push_constant_bytes, validate_spirv, CompiledShaders,

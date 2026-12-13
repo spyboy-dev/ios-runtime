@@ -37,6 +37,9 @@ use crate::pipeline_cache::{
     QuiesceOutcome, DEFAULT_QUIESCE_BUDGET,
 };
 use crate::rasterizer::{BlendState, DepthState};
+use crate::shader_stage_cache::{
+    AcquireStageError, ShaderStageCache, ShaderStageCacheStats, ShaderStageError, StageLease,
+};
 
 const VERT_SPV: &[u8] = include_bytes!("../shaders/triangle.vert.spv");
 const FRAG_SPV: &[u8] = include_bytes!("../shaders/triangle.frag.spv");
@@ -47,6 +50,9 @@ pub enum VulkanError {
     NoDevice,
     NoGraphicsQueue,
     NoMemoryType,
+    /// SPIR-V refused by the shader stage cache before any
+    /// module creation (empty, truncated, or bad magic).
+    InvalidSpirv(ShaderStageError),
     Vulkan(vk::Result),
 }
 
@@ -57,6 +63,7 @@ impl fmt::Display for VulkanError {
             Self::NoDevice => write!(f, "no Vulkan physical device found"),
             Self::NoGraphicsQueue => write!(f, "no graphics queue family found"),
             Self::NoMemoryType => write!(f, "no suitable Vulkan memory type found"),
+            Self::InvalidSpirv(e) => write!(f, "invalid SPIR-V stage: {e}"),
             Self::Vulkan(r) => write!(f, "Vulkan error: {r:?}"),
         }
     }
@@ -504,6 +511,14 @@ pub struct VulkanSoftwareDevice {
     /// stop, stale generations pruned (see
     /// `pipeline_cache.rs`).
     persistent_cache: Mutex<PersistentPipelineCache>,
+    /// Content-keyed shader stage cache: identical SPIR-V
+    /// stages reuse one `vk::ShaderModule` across pipelines
+    /// within the session (the persistent pipeline cache
+    /// covers compiled pipelines across boots). Leases are
+    /// released only after the pipeline built from a module
+    /// is destroyed, and eviction never destroys a referenced
+    /// module (see `shader_stage_cache.rs`).
+    shader_stage_cache: Mutex<ShaderStageCache<vk::ShaderModule>>,
 }
 
 /// The process-wide Vulkan device, created on first use
@@ -715,6 +730,7 @@ impl VulkanSoftwareDevice {
             submit_lock: Mutex::new(()),
             pipeline_cache,
             persistent_cache: Mutex::new(persistent_cache),
+            shader_stage_cache: Mutex::new(ShaderStageCache::default()),
         })
     }
 
@@ -806,6 +822,60 @@ impl VulkanSoftwareDevice {
         self.persistent_cache
             .lock()
             .map(|p| p.inspect_generations())
+            .unwrap_or_default()
+    }
+
+    /// Acquire a lease on the shader module for `spv`,
+    /// reusing the cached module when identical SPIR-V was
+    /// already created on this device. Release the lease with
+    /// `release_shader_module` after the pipeline built from
+    /// it has been destroyed.
+    fn acquire_shader_module(
+        &self,
+        spv: &[u32],
+    ) -> Result<StageLease<vk::ShaderModule>, VulkanError> {
+        let device = &self.device;
+        let mut cache = self
+            .shader_stage_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache
+            .acquire(
+                spv,
+                |words| unsafe {
+                    device.create_shader_module(
+                        &vk::ShaderModuleCreateInfo::default().code(words),
+                        None,
+                    )
+                },
+                |module| unsafe { device.destroy_shader_module(module, None) },
+            )
+            .map_err(|e| match e {
+                AcquireStageError::Invalid(e) => VulkanError::InvalidSpirv(e),
+                AcquireStageError::Create(e) => VulkanError::Vulkan(e),
+            })
+    }
+
+    /// Release a stage lease after its pipeline has been
+    /// destroyed. May evict idle modules over the cache bound;
+    /// never destroys a module another live pipeline holds.
+    fn release_shader_module(&self, lease: StageLease<vk::ShaderModule>) {
+        let device = &self.device;
+        let mut cache = self
+            .shader_stage_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache.release(lease, |module| unsafe {
+            device.destroy_shader_module(module, None)
+        });
+    }
+
+    /// Shader stage cache counters (hits, misses, creations,
+    /// evictions, occupancy) for diagnostics.
+    pub fn shader_stage_cache_stats(&self) -> ShaderStageCacheStats {
+        self.shader_stage_cache
+            .lock()
+            .map(|cache| cache.stats())
             .unwrap_or_default()
     }
 
@@ -931,18 +1001,16 @@ impl VulkanSoftwareDevice {
             .layers(1);
         let framebuffer = unsafe { device.create_framebuffer(&fb_info, None) }?;
 
-        let vert_module = unsafe {
-            device.create_shader_module(
-                &vk::ShaderModuleCreateInfo::default().code(vert_spv),
-                None,
-            )
-        }?;
-        let frag_module = unsafe {
-            device.create_shader_module(
-                &vk::ShaderModuleCreateInfo::default().code(frag_spv),
-                None,
-            )
-        }?;
+        let vert_lease = self.acquire_shader_module(vert_spv)?;
+        let frag_lease = match self.acquire_shader_module(frag_spv) {
+            Ok(lease) => lease,
+            Err(e) => {
+                self.release_shader_module(vert_lease);
+                return Err(e);
+            }
+        };
+        let vert_module = vert_lease.handle();
+        let frag_module = frag_lease.handle();
         let entry_name = CString::new("main").unwrap();
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
@@ -995,7 +1063,15 @@ impl VulkanSoftwareDevice {
         if !push_constants.is_empty() {
             layout_info = layout_info.push_constant_ranges(std::slice::from_ref(&push_range));
         }
-        let pipeline_layout = unsafe { device.create_pipeline_layout(&layout_info, None) }?;
+        let pipeline_layout = match unsafe { device.create_pipeline_layout(&layout_info, None) }
+        {
+            Ok(layout) => layout,
+            Err(e) => {
+                self.release_shader_module(vert_lease);
+                self.release_shader_module(frag_lease);
+                return Err(VulkanError::Vulkan(e));
+            }
+        };
         let pipeline_info = vk::GraphicsPipelineCreateInfo::default()
             .stages(&stages)
             .vertex_input_state(&vertex_input)
@@ -1016,7 +1092,11 @@ impl VulkanSoftwareDevice {
         };
         let pipeline = match pipelines {
             Ok(p) => p.into_iter().next().unwrap(),
-            Err((_, e)) => return Err(VulkanError::Vulkan(e)),
+            Err((_, e)) => {
+                self.release_shader_module(vert_lease);
+                self.release_shader_module(frag_lease);
+                return Err(VulkanError::Vulkan(e));
+            }
         };
         self.note_pipelines_created();
 
@@ -1148,8 +1228,12 @@ impl VulkanSoftwareDevice {
             device.free_memory(vb_mem, None);
             device.destroy_pipeline(pipeline, None);
             device.destroy_pipeline_layout(pipeline_layout, None);
-            device.destroy_shader_module(vert_module, None);
-            device.destroy_shader_module(frag_module, None);
+        }
+        // Pipeline gone: leases may now be released (eviction
+        // can only destroy modules no live pipeline holds).
+        self.release_shader_module(vert_lease);
+        self.release_shader_module(frag_lease);
+        unsafe {
             device.destroy_framebuffer(framebuffer, None);
             device.destroy_render_pass(render_pass, None);
             device.destroy_image_view(image_view, None);
@@ -1378,12 +1462,8 @@ impl VulkanSoftwareDevice {
             .collect();
         unsafe { device.update_descriptor_sets(&writes, &[]) };
 
-        let module = unsafe {
-            device.create_shader_module(
-                &vk::ShaderModuleCreateInfo::default().code(compute_spv),
-                None,
-            )
-        }?;
+        let module_lease = self.acquire_shader_module(compute_spv)?;
+        let module = module_lease.handle();
         let entry_name = CString::new("main").unwrap();
         let mut spec_data = Vec::new();
         let mut spec_entries = Vec::new();
@@ -1407,7 +1487,13 @@ impl VulkanSoftwareDevice {
         let pipeline_layout_info =
             vk::PipelineLayoutCreateInfo::default().set_layouts(std::slice::from_ref(&set_layout));
         let pipeline_layout =
-            unsafe { device.create_pipeline_layout(&pipeline_layout_info, None) }?;
+            match unsafe { device.create_pipeline_layout(&pipeline_layout_info, None) } {
+                Ok(layout) => layout,
+                Err(e) => {
+                    self.release_shader_module(module_lease);
+                    return Err(VulkanError::Vulkan(e));
+                }
+            };
         let pipeline_info = vk::ComputePipelineCreateInfo::default()
             .stage(stage)
             .layout(pipeline_layout);
@@ -1420,7 +1506,10 @@ impl VulkanSoftwareDevice {
         };
         let pipeline = match pipelines {
             Ok(p) => p.into_iter().next().unwrap(),
-            Err((_, e)) => return Err(VulkanError::Vulkan(e)),
+            Err((_, e)) => {
+                self.release_shader_module(module_lease);
+                return Err(VulkanError::Vulkan(e));
+            }
         };
         self.note_pipelines_created();
 
@@ -1478,7 +1567,9 @@ impl VulkanSoftwareDevice {
             device.destroy_command_pool(cmd_pool, None);
             device.destroy_pipeline(pipeline, None);
             device.destroy_pipeline_layout(pipeline_layout, None);
-            device.destroy_shader_module(module, None);
+        }
+        self.release_shader_module(module_lease);
+        unsafe {
             device.destroy_descriptor_pool(pool, None);
             device.destroy_descriptor_set_layout(set_layout, None);
             for (buffer, memory) in buffers.iter().zip(memories.iter()) {
@@ -1899,18 +1990,16 @@ impl VulkanSoftwareDevice {
         }?;
 
         // --- Pipeline -------------------------------------------------
-        let vert_module = unsafe {
-            device.create_shader_module(
-                &vk::ShaderModuleCreateInfo::default().code(scene.vert_spv),
-                None,
-            )
-        }?;
-        let frag_module = unsafe {
-            device.create_shader_module(
-                &vk::ShaderModuleCreateInfo::default().code(scene.frag_spv),
-                None,
-            )
-        }?;
+        let vert_lease = self.acquire_shader_module(scene.vert_spv)?;
+        let frag_lease = match self.acquire_shader_module(scene.frag_spv) {
+            Ok(lease) => lease,
+            Err(e) => {
+                self.release_shader_module(vert_lease);
+                return Err(e);
+            }
+        };
+        let vert_module = vert_lease.handle();
+        let frag_module = frag_lease.handle();
         let entry_name = CString::new("main").unwrap();
         let stages = [
             vk::PipelineShaderStageCreateInfo::default()
@@ -1996,7 +2085,15 @@ impl VulkanSoftwareDevice {
         if let Some((_, _, _, _, set_layout, _, _)) = &tex_resources {
             layout_info = layout_info.set_layouts(std::slice::from_ref(set_layout));
         }
-        let pipeline_layout = unsafe { device.create_pipeline_layout(&layout_info, None) }?;
+        let pipeline_layout = match unsafe { device.create_pipeline_layout(&layout_info, None) }
+        {
+            Ok(layout) => layout,
+            Err(e) => {
+                self.release_shader_module(vert_lease);
+                self.release_shader_module(frag_lease);
+                return Err(VulkanError::Vulkan(e));
+            }
+        };
         let pipeline_info = vk::GraphicsPipelineCreateInfo::default()
             .stages(&stages)
             .vertex_input_state(&vertex_input)
@@ -2018,7 +2115,11 @@ impl VulkanSoftwareDevice {
         };
         let pipeline = match pipelines {
             Ok(p) => p.into_iter().next().unwrap(),
-            Err((_, e)) => return Err(VulkanError::Vulkan(e)),
+            Err((_, e)) => {
+                self.release_shader_module(vert_lease);
+                self.release_shader_module(frag_lease);
+                return Err(VulkanError::Vulkan(e));
+            }
         };
         self.note_pipelines_created();
 
@@ -2383,8 +2484,12 @@ impl VulkanSoftwareDevice {
             device.destroy_command_pool(pool, None);
             device.destroy_pipeline(pipeline, None);
             device.destroy_pipeline_layout(pipeline_layout, None);
-            device.destroy_shader_module(vert_module, None);
-            device.destroy_shader_module(frag_module, None);
+        }
+        // Pipeline gone: leases may now be released (eviction
+        // can only destroy modules no live pipeline holds).
+        self.release_shader_module(vert_lease);
+        self.release_shader_module(frag_lease);
+        unsafe {
             device.destroy_framebuffer(framebuffer, None);
             device.destroy_render_pass(render_pass, None);
             device.destroy_image_view(color_view, None);
@@ -2440,6 +2545,14 @@ impl Drop for VulkanSoftwareDevice {
         // away; the growth-triggered writes during the run
         // already cover the SIGKILL case.
         self.quiesce_pipeline_cache_default();
+        // Device is idle and about to be destroyed: cached
+        // modules go first, referenced or not.
+        if let Ok(mut cache) = self.shader_stage_cache.lock() {
+            let device = &self.device;
+            cache.drain_all(|module| unsafe {
+                device.destroy_shader_module(module, None)
+            });
+        }
         unsafe {
             if self.pipeline_cache != vk::PipelineCache::null() {
                 self.device
