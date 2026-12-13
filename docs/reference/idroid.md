@@ -2067,3 +2067,52 @@ reclaim. Slice: verify/foreground-service (foreground
 service tied to the guest session, low-importance
 notification, foreground-only start with logged refusal,
 not sticky).
+
+## Round 77 update (2026-12-13)
+
+Source: tiann/iDroid e3c0e36 (#1310), 36d84ed (#922),
+fa37cf8 (#1336). GPL-3.0, oracle only.
+
+Extended-border IOSurface: 10-bit HEVC VideoToolbox
+allocates 'x420' CVPixelBuffers with extended
+motion-compensation borders. CoreVideo supplies
+IOSurfacePlaneBase (start of the plane's extended backing),
+IOSurfacePlaneOffset (visible pixel 0,0) and
+IOSurfacePlaneSize (full extended plane from base);
+single-plane extended surfaces supply top-level
+IOSurfaceOffset. Ignoring base/offset makes layout exceed
+alloc_size and trips false plane-overlap checks; 4K 10-bit
+HEVC creates failed there. Validation shape: [base,
+base+size) covers [offset, offset+min_extent); single-plane
+offset+min_extent <= alloc_size; overlap checked over
+[base, base+size); explicit-zero base is distinct from
+absent; present requires offset 0. Ours derives layout from
+width/height only and has no caller base/offset form.
+Slice: verify/iosurface-extended-border. Same commit maps
+MTLPixelFormatYCBCR10_420_2P (505) over x420 (video range)
+and xf20 (full range) as two-plane [R16Unorm, RG16Unorm]
+with BT.601/709/2020, defaulting BT.601 when unmatrixed;
+and integer YCbCr conversion stores positive green-lane
+magnitudes and subtracts, because Adreno zero-extends
+negative 16-bit coefficients in OpIMul and corrupts green.
+
+Guest locale follows Android: AppleLocale from the first
+LocaleList entry, not Locale.getDefault() (which can be a
+later language the app has resources for); AppleLanguages
+in order; 12/24-hour, dark mode, text-size category nearest
+the Android font scale, Reduce Motion from animator scale
+0, Bold Text from fontWeightAdjustment. Each value is
+rewritten only when the Android side changed since the
+last write, so a guest-side choice survives until Android
+changes; an undecodable preference file is left untouched.
+Ours hardcodes en_US for current/system locale and
+preferred languages. Slice: verify/guest-locale.
+
+storageBuffer8BitAccess is not a floor feature: Adreno 6xx
+Turnip lacks native 8-bit descriptor storage access and
+was refused for that single feature, while 8-bit buffer
+accesses lower to 32-bit word loads and masked atomic
+stores. Our floor never included it and device creation
+never requests it; keep it that way and gate any future
+8-bit storage shader on the queried feature with the
+32-bit lowering as the fallback.
