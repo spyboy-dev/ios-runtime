@@ -3306,6 +3306,25 @@ impl DarwinLayer {
         xpc::XpcConnection::new(service, std::rc::Rc::clone(&self.xpc_registry))
     }
 
+    /// Reserve an XPC service by lookup; starts nothing.
+    pub fn xpc_lookup_service(
+        &self,
+        service: &str,
+    ) -> Result<xpc::XpcReservation, DarwinError> {
+        self.xpc_registry.borrow().lookup(service)
+    }
+
+    /// Queue a message to an XPC service's idle port; the
+    /// first queued message starts an advertised service
+    /// once and the queue is delivered in order.
+    pub fn xpc_queue_message(
+        &mut self,
+        service: &str,
+        msg: xpc::XpcMessage,
+    ) -> Result<Vec<xpc::XpcMessage>, DarwinError> {
+        self.xpc_registry.borrow_mut().queue_message(service, msg)
+    }
+
     // ------------------------------------------------------------ launchd
 
     pub fn launchd_register(
@@ -3406,6 +3425,50 @@ impl DarwinLayer {
     /// yet; callers drive exit/reap/tick explicitly.
     pub fn launchd_restart_core(&mut self) -> &mut launchd::LaunchdRestartCore {
         &mut self.launchd_restart
+    /// Register a Mach job: services advertised with idle
+    /// ports, provider starts on the first queued message
+    /// (RunAtLoad/prewarm start immediately). See
+    /// `launchd::LaunchdRegistry::register_mach_job`.
+    pub fn launchd_register_mach_job(
+        &mut self,
+        spec: launchd::MachJobSpec,
+        starter: Option<launchd::LaunchdStarter>,
+    ) -> Result<Vec<String>, DarwinError> {
+        self.launchd.register_mach_job(spec, starter)
+    }
+
+    /// Reserve a Mach service by lookup; starts nothing.
+    pub fn launchd_lookup_mach_service(
+        &mut self,
+        name: &str,
+    ) -> Result<launchd::MachServiceReservation, DarwinError> {
+        self.launchd.lookup_mach_service(name)
+    }
+
+    /// Queue a message to a Mach service's idle port; the
+    /// first queued message starts the job once.
+    pub fn launchd_enqueue_mach_message(
+        &mut self,
+        name: &str,
+        message: Vec<u8>,
+    ) -> Result<launchd::MachEnqueueOutcome, DarwinError> {
+        self.launchd.enqueue_mach_message(name, message)
+    }
+
+    /// Provider check-in; never launches the job.
+    pub fn launchd_check_in(
+        &mut self,
+        label: &str,
+    ) -> Result<launchd::MachCheckIn, DarwinError> {
+        self.launchd.check_in(label)
+    }
+
+    /// Legacy check-in: receive right once per incarnation.
+    pub fn launchd_legacy_check_in(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<u32>, DarwinError> {
+        self.launchd.legacy_check_in(name)
     }
 
     // ------------------------------------------------------------ dispatch sources

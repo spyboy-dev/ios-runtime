@@ -22,9 +22,17 @@
 //! service records (see `launchd.rs`); the two registries are
 //! independent, so a service that wants both advertises in
 //! both.
+//!
+//! First-message activation is the other trigger:
+//! `lookup` reserves the name and its idle port without
+//! starting anything, and `queue_message` queues to that
+//! port — the first queued message starts an advertised
+//! service once and is then delivered, in queue order with
+//! anything queued before it. A failed start leaves the
+//! message queued for the next attempt instead of losing it.
 
 use crate::DarwinError;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// One XPC message: a name plus an opaque payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,17 +78,33 @@ pub type XpcHandler = Box<dyn Fn(&XpcMessage) -> Result<XpcMessage, DarwinError>
 /// this registry.
 pub type XpcStarter = Box<dyn FnMut() -> Result<XpcHandler, DarwinError> + Send>;
 
+/// What an XPC lookup reserves: the service name and its
+/// idle port, preserved across lookups and incarnations.
+/// Lookup starts nothing; the first queued message does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XpcReservation {
+    pub service: String,
+    pub port: u32,
+    pub running: bool,
+    pub queued: usize,
+}
+
 /// One directory entry. Eager: handler only. Advertised:
 /// starter retained, handler present only while running.
+/// Either way the entry owns an idle port and the queue of
+/// messages waiting for a handler.
 struct ServiceEntry {
     starter: Option<XpcStarter>,
     handler: Option<XpcHandler>,
+    port: u32,
+    queue: VecDeque<XpcMessage>,
 }
 
 /// The service directory: service name to entry (eager handler
 /// or advertised on-demand starter).
 pub struct XpcRegistry {
     services: HashMap<String, ServiceEntry>,
+    next_port: u32,
 }
 
 impl Default for XpcRegistry {
@@ -93,7 +117,15 @@ impl XpcRegistry {
     pub fn new() -> Self {
         Self {
             services: HashMap::new(),
+            // Idle ports start clear of MACH_PORT_NULL (0).
+            next_port: 0x2000,
         }
+    }
+
+    fn alloc_port(&mut self) -> u32 {
+        let port = self.next_port;
+        self.next_port += 1;
+        port
     }
 
     /// Register an eager handler, running immediately.
@@ -107,11 +139,14 @@ impl XpcRegistry {
         if self.services.contains_key(&service) {
             return Err(DarwinError::ServiceAlreadyRegistered(service));
         }
+        let port = self.alloc_port();
         self.services.insert(
             service,
             ServiceEntry {
                 starter: None,
                 handler: Some(handler),
+                port,
+                queue: VecDeque::new(),
             },
         );
         Ok(())
@@ -130,14 +165,87 @@ impl XpcRegistry {
         if self.services.contains_key(&service) {
             return Err(DarwinError::ServiceAlreadyRegistered(service));
         }
+        let port = self.alloc_port();
         self.services.insert(
             service,
             ServiceEntry {
                 starter: Some(starter),
                 handler: None,
+                port,
+                queue: VecDeque::new(),
             },
         );
         Ok(())
+    }
+
+    /// Look a service up: reserves the name and returns its
+    /// idle port, the same port across lookups and
+    /// incarnations. Lookup never starts anything — the
+    /// first queued message (or a connect) does. Unknown
+    /// names are `UnknownService`.
+    pub fn lookup(&self, service: &str) -> Result<XpcReservation, DarwinError> {
+        let entry = self
+            .services
+            .get(service)
+            .ok_or_else(|| DarwinError::UnknownService(service.to_string()))?;
+        Ok(XpcReservation {
+            service: service.to_string(),
+            port: entry.port,
+            running: entry.handler.is_some(),
+            queued: entry.queue.len(),
+        })
+    }
+
+    /// Messages queued on a service's idle port, waiting for
+    /// a handler (after a failed start or handler error).
+    pub fn queued_len(&self, service: &str) -> usize {
+        self.services.get(service).map_or(0, |e| e.queue.len())
+    }
+
+    /// Queue a message to a service's idle port and deliver
+    /// the queue in order, returning every reply. The
+    /// message is queued first, so it is never lost: for an
+    /// advertised-unstarted service this first queued
+    /// message starts it once, then delivery proceeds. A
+    /// starter failure is `ServiceStartFailed` with the
+    /// message still queued; the next queued message (or
+    /// connect) retries and delivers the backlog in order. A
+    /// handler error re-queues the failed message at the
+    /// front and returns the error.
+    pub fn queue_message(
+        &mut self,
+        service: &str,
+        msg: XpcMessage,
+    ) -> Result<Vec<XpcMessage>, DarwinError> {
+        let entry = self
+            .services
+            .get_mut(service)
+            .ok_or_else(|| DarwinError::UnknownService(service.to_string()))?;
+        entry.queue.push_back(msg);
+        self.ensure_started(service)?;
+        let mut replies = Vec::new();
+        loop {
+            let next = self
+                .services
+                .get_mut(service)
+                .expect("entry exists")
+                .queue
+                .pop_front();
+            let Some(next) = next else {
+                return Ok(replies);
+            };
+            match self.dispatch(service, &next) {
+                Ok(reply) => replies.push(reply),
+                Err(e) => {
+                    self.services
+                        .get_mut(service)
+                        .expect("entry exists")
+                        .queue
+                        .push_front(next);
+                    return Err(e);
+                }
+            }
+        }
     }
 
     /// Whether the name is known: eager, advertised-unstarted,
@@ -215,7 +323,8 @@ impl XpcRegistry {
     /// starter to re-arm and cannot be stopped this way;
     /// unknown names are `UnknownService`. Connections opened
     /// before the stop are invalidated: their sends fail with
-    /// `ConnectionClosed` until they reconnect.
+    /// `ConnectionClosed` until they reconnect. The idle port
+    /// and any queued messages are preserved.
     pub fn stop(&mut self, service: &str) -> Result<(), DarwinError> {
         let entry = self
             .services
@@ -599,5 +708,88 @@ mod tests {
             Err(DarwinError::ServiceAlreadyRegistered(_))
         ));
         assert_eq!(registry.service_count(), 1);
+    }
+
+    #[test]
+    fn probe_first_queued_message_starts_once_and_delivers() {
+        // Probe gate (verify/first-message-activation):
+        // lookup reserves the idle port without starting; the
+        // first queued message starts the service once and is
+        // delivered; later messages reuse the handler. A
+        // failed start keeps the message queued for retry.
+        use std::sync::atomic::Ordering;
+        let starts = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut registry = XpcRegistry::new();
+        registry
+            .register_advertised("com.spyboy.lazy", echo_starter(starts.clone()))
+            .unwrap();
+        let first = registry.lookup("com.spyboy.lazy").unwrap();
+        let second = registry.lookup("com.spyboy.lazy").unwrap();
+        assert_eq!(first.port, second.port, "idle port is preserved");
+        assert_ne!(first.port, 0);
+        assert!(!first.running);
+        assert_eq!(starts.load(Ordering::SeqCst), 0, "lookup must not start");
+        assert!(matches!(
+            registry.lookup("com.spyboy.missing"),
+            Err(DarwinError::UnknownService(_))
+        ));
+
+        let replies = registry
+            .queue_message("com.spyboy.lazy", XpcMessage::new("ping", b"hi".to_vec()))
+            .unwrap();
+        assert_eq!(
+            starts.load(Ordering::SeqCst),
+            1,
+            "first message starts once"
+        );
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].name, "ping-reply");
+        assert_eq!(replies[0].payload, b"hi");
+        assert_eq!(registry.queued_len("com.spyboy.lazy"), 0);
+        assert!(registry.lookup("com.spyboy.lazy").unwrap().running);
+
+        registry
+            .queue_message("com.spyboy.lazy", XpcMessage::new("ping", vec![]))
+            .unwrap();
+        assert_eq!(starts.load(Ordering::SeqCst), 1, "no restart while running");
+
+        // Failed start: message stays queued, next message
+        // retries and the backlog delivers in order.
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = attempts.clone();
+        registry
+            .register_advertised(
+                "com.spyboy.flaky",
+                Box::new(move || {
+                    if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                        Err(DarwinError::Persistence("not ready".to_string()))
+                    } else {
+                        Ok(Box::new(|msg: &XpcMessage| {
+                            Ok(XpcMessage::new(
+                                format!("{}-reply", msg.name),
+                                msg.payload.clone(),
+                            ))
+                        }) as XpcHandler)
+                    }
+                }),
+            )
+            .unwrap();
+        assert!(matches!(
+            registry.queue_message("com.spyboy.flaky", XpcMessage::new("one", vec![]),),
+            Err(DarwinError::ServiceStartFailed { .. })
+        ));
+        assert_eq!(registry.queued_len("com.spyboy.flaky"), 1);
+        let replies = registry
+            .queue_message("com.spyboy.flaky", XpcMessage::new("two", vec![]))
+            .unwrap();
+        assert_eq!(
+            replies.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            vec!["one-reply", "two-reply"],
+            "queued backlog delivers in order"
+        );
+        assert!(matches!(
+            registry.queue_message("com.spyboy.missing", XpcMessage::new("x", vec![])),
+            Err(DarwinError::UnknownService(_))
+        ));
     }
 }
