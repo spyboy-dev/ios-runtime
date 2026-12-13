@@ -562,9 +562,12 @@ pub struct DarwinLayer {
     heap_break: u64,
     /// Recorded `madvise` calls: (addr, len, advice).
     madvise_log: Vec<(u64, u64, u32)>,
-    /// kqueues created by `kqueue()`, by id.
-    kqueues: HashMap<u32, events::Kqueue>,
-    next_kq: u32,
+    /// kqueues created by `kqueue()`, by generation. The
+    /// guest holds a real descriptor for each queue; the
+    /// generation keeps a close of an old queue from
+    /// disturbing a replacement that reused its number.
+    kqueues: HashMap<u64, events::Kqueue>,
+    next_kq: u64,
 }
 
 impl DarwinLayer {
@@ -930,9 +933,77 @@ impl DarwinLayer {
         Ok(n as u64)
     }
 
-    /// `close(fd)`.
+    /// `close(fd)`. Closing a kqueue descriptor retires its
+    /// generation only; closing the last dup of a descriptor
+    /// drops its kevent registrations, and closing one dup
+    /// moves them to a surviving dup.
     pub fn close(&mut self, fd: i32) -> Result<(), DarwinError> {
-        self.fds.close(fd)
+        let target = self.fds.close_target(fd)?;
+        self.retire_closed(fd, &target);
+        Ok(())
+    }
+
+    /// Bookkeeping after a descriptor number was dropped
+    /// (close, or dup2 replacement): kevent registrations on
+    /// the number follow a surviving dup or die with the
+    /// description; a kqueue generation with no descriptor
+    /// left is removed, and only that generation.
+    fn retire_closed(&mut self, fd: i32, target: &files::FdTarget) {
+        match self.fds.alias_of(target) {
+            Some(alias) => {
+                for queue in self.kqueues.values_mut() {
+                    queue.rename_ident(fd as u64, alias as u64);
+                }
+            }
+            None => {
+                for queue in self.kqueues.values_mut() {
+                    queue.remove_ident(fd as u64);
+                }
+                if let files::FdTarget::Kqueue(generation) = target {
+                    self.kqueues.remove(generation);
+                }
+            }
+        }
+    }
+
+    /// `socket(domain, type)`: a new unconnected socket
+    /// descriptor. Its kevent filters stay quiet until
+    /// `connect` or `listen`.
+    pub fn socket(&mut self, domain: i32, type_: i32) -> Result<i32, DarwinError> {
+        self.fds.socket(domain, type_)
+    }
+
+    /// `bind(fd, addr)` over raw sockaddr bytes.
+    pub fn bind(&mut self, fd: i32, addr: &[u8]) -> Result<(), DarwinError> {
+        self.fds.bind(fd, addr)
+    }
+
+    /// `listen(fd, backlog)`: arms the read filter for
+    /// pending connections.
+    pub fn listen(&mut self, fd: i32) -> Result<(), DarwinError> {
+        self.fds.listen(fd)
+    }
+
+    /// `connect(fd, addr)` over raw sockaddr bytes: pairs
+    /// with the listener bound to the same bytes and arms
+    /// the write filter.
+    pub fn connect(&mut self, fd: i32, addr: &[u8]) -> Result<(), DarwinError> {
+        self.fds.connect(fd, addr)
+    }
+
+    /// `accept(fd)`: the next pending connection.
+    pub fn accept(&mut self, fd: i32) -> Result<i32, DarwinError> {
+        self.fds.accept(fd)
+    }
+
+    /// `socketpair()`: two connected stream sockets.
+    pub fn socketpair(&mut self) -> (i32, i32) {
+        self.fds.socketpair()
+    }
+
+    /// `shutdown(fd, how)`.
+    pub fn shutdown(&mut self, fd: i32, how: i32) -> Result<(), DarwinError> {
+        self.fds.shutdown(fd, how)
     }
 
     /// `lseek(fd, offset, whence)`.
@@ -986,9 +1057,14 @@ impl DarwinLayer {
         self.fds.dup(fd)
     }
 
-    /// `dup2(from, to)`.
+    /// `dup2(from, to)`. A replaced descriptor is retired
+    /// exactly as if it had been closed.
     pub fn dup2(&mut self, from: i32, to: i32) -> Result<i32, DarwinError> {
-        self.fds.dup2(from, to)
+        let (fd, replaced) = self.fds.dup2(from, to)?;
+        if let Some(target) = replaced {
+            self.retire_closed(to, &target);
+        }
+        Ok(fd)
     }
 
     /// `pipe(fds)`: writes the read end then the write end as
@@ -1348,12 +1424,26 @@ impl DarwinLayer {
 
     // ------------------------------------------------------------ events
 
-    /// `kqueue()`: create a new event queue and return its id.
+    /// `kqueue()`: create a new event queue and return its
+    /// descriptor. The descriptor is a real guest fd:
+    /// `close` retires the queue, `dup` shares it.
     pub fn kqueue_create(&mut self) -> u32 {
-        let id = self.next_kq;
+        let generation = self.next_kq;
         self.next_kq += 1;
-        self.kqueues.insert(id, events::Kqueue::new());
-        id
+        self.kqueues.insert(generation, events::Kqueue::new());
+        self.fds.alloc_kqueue(generation) as u32
+    }
+
+    /// Resolve a guest kqueue descriptor to its generation.
+    fn kqueue_generation(&self, kq: u32) -> Option<u64> {
+        match self.fds.target_of(kq as i32) {
+            Some(files::FdTarget::Kqueue(generation))
+                if self.kqueues.contains_key(&generation) =>
+            {
+                Some(generation)
+            }
+            _ => None,
+        }
     }
 
     /// `kevent(kq, changelist)`: apply the changelist, then
@@ -1365,36 +1455,42 @@ impl DarwinLayer {
         kq: u32,
         changes: &[events::Kevent],
     ) -> Result<Vec<events::Kevent>, DarwinError> {
-        if !self.kqueues.contains_key(&kq) {
-            return Err(DarwinError::InvalidArgument {
+        let generation = self.kqueue_generation(kq).ok_or(
+            DarwinError::InvalidArgument {
                 call: "kevent unknown kqueue",
                 value: kq as u64,
-            });
-        }
+            },
+        )?;
         let now_ms = self.now_ms();
-        self.kqueues.get_mut(&kq).unwrap().register(changes, now_ms);
-        let readiness: std::collections::HashMap<u64, (bool, bool)> = self
-            .kqueues
-            .get(&kq)
+        self.kqueues
+            .get_mut(&generation)
             .unwrap()
-            .registrations()
-            .iter()
-            .map(|(ident, _)| {
-                let fd = *ident as i32;
-                (
-                    *ident,
-                    (self.fds.is_readable(fd), self.fds.is_writable(fd)),
-                )
-            })
-            .collect();
+            .register(changes, now_ms);
+        let registrations = self
+            .kqueues
+            .get(&generation)
+            .unwrap()
+            .registrations();
+        let readiness: std::collections::HashMap<u64, (bool, bool, bool, i64)> =
+            registrations
+                .iter()
+                .map(|(ident, _)| {
+                    let fd = *ident as i32;
+                    (
+                        *ident,
+                        (
+                            self.fds.is_readable(fd),
+                            self.fds.is_writable(fd),
+                            self.fds.is_eof(fd),
+                            self.fds.available(fd),
+                        ),
+                    )
+                })
+                .collect();
         // EVFILT_MACHPORT readiness: a port ident answers with
         // its queued count; a port-set ident answers with the
         // members' counts together.
-        let machport_ready: std::collections::HashMap<u64, i64> = self
-            .kqueues
-            .get(&kq)
-            .unwrap()
-            .registrations()
+        let machport_ready: std::collections::HashMap<u64, i64> = registrations
             .iter()
             .filter(|(_, filter)| *filter == events::EVFILT_MACHPORT)
             .filter_map(|(ident, _)| {
@@ -1406,11 +1502,15 @@ impl DarwinLayer {
                 }
             })
             .collect();
-        Ok(self.kqueues.get_mut(&kq).unwrap().pending_machport(
+        Ok(self.kqueues.get_mut(&generation).unwrap().pending_full(
             now_ms,
             &|ident| readiness.get(&ident).map(|r| r.0).unwrap_or(false),
             &|ident| readiness.get(&ident).map(|r| r.1).unwrap_or(false),
             &|ident| machport_ready.get(&ident).copied(),
+            &|ident, _filter| {
+                readiness.get(&ident).map(|r| r.2).unwrap_or(false)
+            },
+            &|ident| readiness.get(&ident).map(|r| r.3).unwrap_or(0),
         ))
     }
 
@@ -1421,9 +1521,12 @@ impl DarwinLayer {
         ident: u64,
         data: i64,
     ) -> Result<(), DarwinError> {
-        match self.kqueues.get_mut(&kq) {
-            Some(queue) => {
-                queue.trigger_user(ident, data);
+        match self.kqueue_generation(kq) {
+            Some(generation) => {
+                self.kqueues
+                    .get_mut(&generation)
+                    .unwrap()
+                    .trigger_user(ident, data);
                 Ok(())
             }
             None => Err(DarwinError::InvalidArgument {
@@ -2925,6 +3028,83 @@ impl DarwinCompat for DarwinLayer {
                 }
                 self.poll_guest(args[0], args[1] as usize)
             }
+            SYS_SOCKET => {
+                if args.len() < 2 {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "socket",
+                        value: args.len() as u64,
+                    });
+                }
+                let fd = self.socket(args[0] as i32, args[1] as i32)?;
+                Ok(fd as u64)
+            }
+            SYS_BIND => {
+                if args.len() < 3 {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "bind",
+                        value: args.len() as u64,
+                    });
+                }
+                let addr = self.read_guest_bytes(args[1], args[2] as usize)?;
+                self.bind(args[0] as i32, &addr)?;
+                Ok(0)
+            }
+            SYS_LISTEN => {
+                if args.is_empty() {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "listen",
+                        value: 0,
+                    });
+                }
+                self.listen(args[0] as i32)?;
+                Ok(0)
+            }
+            SYS_CONNECT => {
+                if args.len() < 3 {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "connect",
+                        value: args.len() as u64,
+                    });
+                }
+                let addr = self.read_guest_bytes(args[1], args[2] as usize)?;
+                self.connect(args[0] as i32, &addr)?;
+                Ok(0)
+            }
+            SYS_ACCEPT => {
+                if args.is_empty() {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "accept",
+                        value: 0,
+                    });
+                }
+                let fd = self.accept(args[0] as i32)?;
+                Ok(fd as u64)
+            }
+            SYS_SOCKETPAIR => {
+                // (domain, type, protocol, fds[2])
+                if args.len() < 4 {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "socketpair",
+                        value: args.len() as u64,
+                    });
+                }
+                let (a, b) = self.socketpair();
+                let mut buf = [0u8; 8];
+                buf[0..4].copy_from_slice(&a.to_le_bytes());
+                buf[4..8].copy_from_slice(&b.to_le_bytes());
+                self.write_guest_bytes(args[3], &buf)?;
+                Ok(0)
+            }
+            SYS_SHUTDOWN => {
+                if args.len() < 2 {
+                    return Err(DarwinError::InvalidArgument {
+                        call: "shutdown",
+                        value: args.len() as u64,
+                    });
+                }
+                self.shutdown(args[0] as i32, args[1] as i32)?;
+                Ok(0)
+            }
             SYS_KQUEUE => Ok(self.kqueue_create() as u64),
             SYS_KEVENT => {
                 if args.len() < 6 {
@@ -3756,6 +3936,202 @@ mod tests {
             layer.port_rights().set_members(set.0).unwrap(),
             order_before
         );
+    }
+
+
+    #[test]
+    fn probe_kevent_unconnected_socket_quiet_until_connect_and_listen() {
+        // Round 67 oracle semantics: an unconnected stream
+        // socket delivers nothing on EVFILT_READ/EVFILT_WRITE
+        // (in particular no EV_EOF); connect/listen arm them.
+        let mut layer = DarwinLayer::new();
+        let addr: &[u8] = b"\x10\x02\x1f\x90\x7f\x00\x00\x01";
+        let listener = layer.socket(2, 1).unwrap();
+        layer.bind(listener, addr).unwrap();
+        let client = layer.socket(2, 1).unwrap();
+        let kq = layer.kqueue_create();
+        let arm = |fd: i32| {
+            [
+                events::Kevent::new(fd as u64, events::EVFILT_READ, events::EV_ADD),
+                events::Kevent::new(fd as u64, events::EVFILT_WRITE, events::EV_ADD),
+            ]
+        };
+        let mut changes = arm(client).to_vec();
+        changes.extend(arm(listener));
+        let fired = layer.kevent(kq, &changes).unwrap();
+        assert!(fired.is_empty(), "unconnected sockets stay quiet: {fired:?}");
+        assert!(layer.kevent(kq, &[]).unwrap().is_empty());
+
+        // Listen arms the listener; with nothing pending it
+        // still reports nothing. Connect arms the client:
+        // writable fires, read stays quiet, listener read
+        // fires with one pending connection.
+        layer.listen(listener).unwrap();
+        assert!(layer.kevent(kq, &[]).unwrap().is_empty());
+        layer.connect(client, addr).unwrap();
+        let fired = layer.kevent(kq, &[]).unwrap();
+        let client_write = fired
+            .iter()
+            .find(|e| e.ident == client as u64 && e.filter == events::EVFILT_WRITE)
+            .expect("connect arms the write filter");
+        assert_eq!(client_write.flags & events::EV_EOF, 0);
+        assert!(
+            !fired
+                .iter()
+                .any(|e| e.ident == client as u64 && e.filter == events::EVFILT_READ),
+            "no data yet, read stays quiet: {fired:?}"
+        );
+        let listener_read = fired
+            .iter()
+            .find(|e| e.ident == listener as u64 && e.filter == events::EVFILT_READ)
+            .expect("pending connection arms listener read");
+        assert_eq!(listener_read.data, 1);
+
+        // Accept + write: the client read filter fires with
+        // the byte count; peer close then reports EV_EOF.
+        let accepted = layer.accept(listener).unwrap();
+        layer.fds.write(accepted, b"hello").unwrap();
+        let fired = layer.kevent(kq, &[]).unwrap();
+        let client_read = fired
+            .iter()
+            .find(|e| e.ident == client as u64 && e.filter == events::EVFILT_READ)
+            .expect("data arms the read filter");
+        assert_eq!(client_read.data, 5);
+        assert_eq!(client_read.flags & events::EV_EOF, 0);
+        layer.close(accepted).unwrap();
+        let fired = layer.kevent(kq, &[]).unwrap();
+        let eof = fired
+            .iter()
+            .find(|e| e.ident == client as u64 && e.filter == events::EVFILT_READ)
+            .expect("peer close reports on the read filter");
+        assert_ne!(eof.flags & events::EV_EOF, 0);
+    }
+
+    #[test]
+    fn probe_kevent_unconnected_state_shared_across_dup() {
+        // The unconnected state belongs to the socket, not
+        // the fd: filters on every dup stay quiet, and a
+        // connect through one dup wakes filters on all.
+        let mut layer = DarwinLayer::new();
+        let addr: &[u8] = b"\x10\x02\x1f\x91\x7f\x00\x00\x01";
+        let listener = layer.socket(2, 1).unwrap();
+        layer.bind(listener, addr).unwrap();
+        layer.listen(listener).unwrap();
+        let client = layer.socket(2, 1).unwrap();
+        let dup = layer.dup(client).unwrap();
+        let kq = layer.kqueue_create();
+        let changes = [
+            events::Kevent::new(client as u64, events::EVFILT_WRITE, events::EV_ADD),
+            events::Kevent::new(dup as u64, events::EVFILT_WRITE, events::EV_ADD),
+            events::Kevent::new(dup as u64, events::EVFILT_READ, events::EV_ADD),
+        ];
+        assert!(layer.kevent(kq, &changes).unwrap().is_empty());
+        layer.connect(dup, addr).unwrap();
+        let fired = layer.kevent(kq, &[]).unwrap();
+        for fd in [client, dup] {
+            assert!(
+                fired.iter().any(|e| {
+                    e.ident == fd as u64 && e.filter == events::EVFILT_WRITE
+                }),
+                "connect via dup wakes filter on fd {fd}: {fired:?}"
+            );
+        }
+        // Closing the original keeps the dup's registration
+        // (moved, not dropped) and the socket connected.
+        layer.close(client).unwrap();
+        let fired = layer.kevent(kq, &[]).unwrap();
+        assert!(fired.iter().any(|e| {
+            e.ident == dup as u64 && e.filter == events::EVFILT_WRITE
+        }));
+    }
+
+    #[test]
+    fn probe_kevent_clear_no_replay_when_other_side_armed() {
+        // Persistent EV_CLEAR readiness delivers once. Arming
+        // the read side afterwards must not replay the
+        // writable event EV_CLEAR already delivered.
+        let mut layer = DarwinLayer::new();
+        let (a, _b) = layer.socketpair();
+        let kq = layer.kqueue_create();
+        let write = events::Kevent::new(
+            a as u64,
+            events::EVFILT_WRITE,
+            events::EV_ADD | events::EV_CLEAR,
+        );
+        let fired = layer.kevent(kq, &[write]).unwrap();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].filter, events::EVFILT_WRITE);
+        // Still writable, but EV_CLEAR already delivered it.
+        assert!(layer.kevent(kq, &[]).unwrap().is_empty());
+        // Arming the other side does not replay it.
+        let read = events::Kevent::new(
+            a as u64,
+            events::EVFILT_READ,
+            events::EV_ADD | events::EV_CLEAR,
+        );
+        assert!(layer.kevent(kq, &[read]).unwrap().is_empty());
+        assert!(layer.kevent(kq, &[]).unwrap().is_empty());
+        // Re-adding the write filter does not replay either.
+        assert!(layer.kevent(kq, &[write]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn probe_kqueue_close_does_not_disturb_replacement() {
+        // Closing a kqueue retires only its generation: a
+        // replacement reusing the descriptor number keeps its
+        // registrations, and a dup keeps the queue alive.
+        let mut layer = DarwinLayer::new();
+        let (a, b) = layer.socketpair();
+        layer.fds.write(b, b"x").unwrap();
+        let kq1 = layer.kqueue_create();
+        let read = events::Kevent::new(a as u64, events::EVFILT_READ, events::EV_ADD);
+        assert_eq!(layer.kevent(kq1, &[read]).unwrap().len(), 1);
+        layer.close(kq1 as i32).unwrap();
+        assert!(layer.kevent(kq1, &[]).is_err());
+        let kq2 = layer.kqueue_create();
+        assert_eq!(kq2, kq1, "descriptor number is reused");
+        assert_eq!(layer.kevent(kq2, &[read]).unwrap().len(), 1);
+        assert_eq!(layer.kevent(kq2, &[]).unwrap().len(), 1);
+        // A dup shares the queue; closing the original number
+        // leaves the queue working through the dup.
+        let kq_dup = layer.dup(kq2 as i32).unwrap();
+        layer.close(kq2 as i32).unwrap();
+        assert_eq!(layer.kevent(kq_dup as u32, &[]).unwrap().len(), 1);
+        layer.close(kq_dup).unwrap();
+        assert!(layer.kevent(kq_dup as u32, &[]).is_err());
+    }
+
+    #[test]
+    fn probe_socket_syscalls_and_kqueue_close_through_dispatch() {
+        let mut layer = DarwinLayer::new();
+        let page = mmap_page(&mut layer);
+        let addr: &[u8] = b"\x10\x02\x1f\x92\x7f\x00\x00\x01";
+        layer.write_guest_bytes(page, addr).unwrap();
+        let listener = layer.syscall(SYS_SOCKET, &[2, 1, 0]).unwrap();
+        layer
+            .syscall(SYS_BIND, &[listener, page, addr.len() as u64])
+            .unwrap();
+        let client = layer.syscall(SYS_SOCKET, &[2, 1, 0]).unwrap();
+        let kq = layer.syscall(SYS_KQUEUE, &[]).unwrap();
+        let change = events::Kevent::new(client, events::EVFILT_WRITE, events::EV_ADD);
+        layer.write_guest_bytes(page + 0x100, &change.to_bytes()).unwrap();
+        let n = layer
+            .syscall(SYS_KEVENT, &[kq, page + 0x100, 1, page + 0x200, 4, 0])
+            .unwrap();
+        assert_eq!(n, 0, "unconnected socket is quiet through dispatch");
+        layer.syscall(SYS_LISTEN, &[listener, 5]).unwrap();
+        layer
+            .syscall(SYS_CONNECT, &[client, page, addr.len() as u64])
+            .unwrap();
+        let n = layer
+            .syscall(SYS_KEVENT, &[kq, 0, 0, page + 0x200, 4, 0])
+            .unwrap();
+        assert_eq!(n, 1, "connect arms the write filter");
+        // Closing the kqueue descriptor retires the queue.
+        layer.syscall(SYS_CLOSE, &[kq]).unwrap();
+        assert!(layer
+            .syscall(SYS_KEVENT, &[kq, 0, 0, page + 0x200, 4, 0])
+            .is_err());
     }
 
     #[test]

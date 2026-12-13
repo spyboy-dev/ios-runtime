@@ -118,6 +118,12 @@ struct Registration {
     disabled: bool,
     /// Latched trigger payload for USER and SIGNAL filters.
     triggered: Option<i64>,
+    /// EV_CLEAR: readiness has been delivered and has not
+    /// dropped since. While set, the same persistent
+    /// readiness must not replay — arming the other side of
+    /// the descriptor (or re-adding this filter) does not
+    /// clear it; readiness dropping, or EV_ENABLE, does.
+    clear_delivered: bool,
 }
 
 /// One kqueue: a set of event registrations and their latched
@@ -165,6 +171,9 @@ impl Kqueue {
             if change.flags & EV_ENABLE != 0 {
                 if let Some(reg) = self.find(change.ident, change.filter) {
                     reg.disabled = false;
+                    // An explicit re-arm: readiness may report
+                    // again even under EV_CLEAR.
+                    reg.clear_delivered = false;
                 }
                 continue;
             }
@@ -182,7 +191,7 @@ impl Kqueue {
             } else {
                 0
             };
-            let reg = Registration {
+            let mut reg = Registration {
                 ident: change.ident,
                 filter: change.filter,
                 flags: change.flags,
@@ -192,8 +201,16 @@ impl Kqueue {
                 next_fire_ms: now_ms + interval_ms,
                 disabled: false,
                 triggered: None,
+                clear_delivered: false,
             };
             if let Some(existing) = self.find(change.ident, change.filter) {
+                // Re-adding an EV_CLEAR filter does not replay
+                // readiness it already delivered.
+                if existing.flags & EV_CLEAR != 0
+                    && change.flags & EV_CLEAR != 0
+                {
+                    reg.clear_delivered = existing.clear_delivered;
+                }
                 *existing = reg;
             } else {
                 self.registrations.push(reg);
@@ -214,6 +231,36 @@ impl Kqueue {
         if let Some(reg) = self.find(signum as u64, EVFILT_SIGNAL) {
             let count = reg.triggered.unwrap_or(0) + 1;
             reg.triggered = Some(count);
+        }
+    }
+
+    /// Drop every registration on `ident`: the descriptor's
+    /// last dup closed, so its knotes die with it and a
+    /// replacement descriptor reusing the number starts clean.
+    pub fn remove_ident(&mut self, ident: u64) {
+        self.registrations.retain(|r| r.ident != ident);
+    }
+
+    /// Move registrations from a closed descriptor to a
+    /// surviving dup of the same description. A registration
+    /// the dup already has wins; the moved one is dropped
+    /// rather than duplicated.
+    pub fn rename_ident(&mut self, old: u64, new: u64) {
+        if old == new {
+            return;
+        }
+        let existing: Vec<i16> = self
+            .registrations
+            .iter()
+            .filter(|r| r.ident == new)
+            .map(|r| r.filter)
+            .collect();
+        self.registrations
+            .retain(|r| !(r.ident == old && existing.contains(&r.filter)));
+        for reg in self.registrations.iter_mut() {
+            if reg.ident == old {
+                reg.ident = new;
+            }
         }
     }
 
@@ -245,22 +292,51 @@ impl Kqueue {
         writable: &dyn Fn(u64) -> bool,
         machport: &dyn Fn(u64) -> Option<i64>,
     ) -> Vec<Kevent> {
+        self.pending_full(now_ms, readable, writable, machport, &|_, _| false, &|_| 0)
+    }
+
+    /// `pending_machport` plus socket EOF and available-byte
+    /// counts: `eof(ident, filter)` reports a connected
+    /// socket whose peer is gone (the event carries EV_EOF
+    /// and fires even with nothing queued), and
+    /// `available(ident)` fills the read event's `data`.
+    /// EV_CLEAR registrations deliver persistent readiness
+    /// once; they re-arm only when readiness drops (or on
+    /// EV_ENABLE), never because the other side was armed.
+    pub fn pending_full(
+        &mut self,
+        now_ms: u64,
+        readable: &dyn Fn(u64) -> bool,
+        writable: &dyn Fn(u64) -> bool,
+        machport: &dyn Fn(u64) -> Option<i64>,
+        eof: &dyn Fn(u64, i16) -> bool,
+        available: &dyn Fn(u64) -> i64,
+    ) -> Vec<Kevent> {
         let mut out = Vec::new();
         let mut remove: Vec<(u64, i16)> = Vec::new();
         for reg in self.registrations.iter_mut() {
             if reg.disabled {
                 continue;
             }
+            let mut out_flags: u16 = 0;
             let fired: Option<i64> = match reg.filter {
                 EVFILT_READ => {
-                    if readable(reg.ident) {
-                        Some(0)
+                    let eof = eof(reg.ident, EVFILT_READ);
+                    if eof {
+                        out_flags |= EV_EOF;
+                    }
+                    if readable(reg.ident) || eof {
+                        Some(available(reg.ident))
                     } else {
                         None
                     }
                 }
                 EVFILT_WRITE => {
-                    if writable(reg.ident) {
+                    let eof = eof(reg.ident, EVFILT_WRITE);
+                    if eof {
+                        out_flags |= EV_EOF;
+                    }
+                    if writable(reg.ident) || eof {
                         Some(0)
                     } else {
                         None
@@ -279,11 +355,26 @@ impl Kqueue {
                 EVFILT_MACHPORT => machport(reg.ident),
                 _ => None,
             };
-            if let Some(data) = fired {
+            // EV_CLEAR edge discipline for readiness filters:
+            // deliver persistent readiness once, re-arm when
+            // it drops. Timer/user/signal consume their own
+            // state and are exempt.
+            let readiness_filter = matches!(
+                reg.filter,
+                EVFILT_READ | EVFILT_WRITE | EVFILT_MACHPORT
+            );
+            let mut deliver = fired;
+            if readiness_filter && reg.flags & EV_CLEAR != 0 {
+                if fired.is_some() && reg.clear_delivered {
+                    deliver = None;
+                }
+                reg.clear_delivered = fired.is_some();
+            }
+            if let Some(data) = deliver {
                 out.push(Kevent {
                     ident: reg.ident,
                     filter: reg.filter,
-                    flags: 0,
+                    flags: out_flags,
                     fflags: reg.fflags,
                     data,
                     udata: reg.udata,
