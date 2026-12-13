@@ -205,3 +205,22 @@ Directory ACLs (1431226) and the limits inventory refresh
 clone, and rename, with temporary backing modes restored
 through pinned directory descriptors. Our files.rs has no ACL
 surface; recorded for oracle-probes expectations, no slice.
+
+## Round 70 update (2026-12-13): first-message Mach activation
+
+ipswrun 0bfb6d9 + d3a7cf4 (MIT, oracle). A Mach provider
+starts on the first queued message, not at lookup. Lookup
+reserves the service name and preserves the idle port;
+when one sibling service triggers, the job's other
+triggers disarm together; disabled and duplicate names
+are excluded; RunAtLoad and prewarming stay immediate.
+Hidden services keep their queues without being visible,
+check-in does not launch the job, and legacy check-in
+never hands out the receive right twice.
+
+Our verify/on-demand-xpc starts on connect; it has no
+queued-message trigger, sibling disarm, hidden queue, or
+check-in semantics. Adoption: verify/first-message-activation,
+stacked on verify/on-demand-xpc. Related rule from iDroid
+092e93f: a service that can never answer must not stay
+advertised, or synchronous clients deadlock on it.
