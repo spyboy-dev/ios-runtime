@@ -33,6 +33,7 @@ pub mod audio_out;
 pub mod damage_present;
 pub mod audit;
 pub mod frame;
+pub mod fast_core;
 pub mod frame_pacer;
 pub mod guest_image;
 pub mod prebind;

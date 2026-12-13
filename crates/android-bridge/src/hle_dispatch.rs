@@ -19327,6 +19327,13 @@ pub fn launch_real_ipa_session_with_system(
     timer.mark("libsys_wiring");
     let dispatches_before_run = bridge.core.calls;
 
+    // This thread is about to run guest code (initializers,
+    // then main): pin it to the fast cluster and try to
+    // raise priority. Scheduling hints only; every failure
+    // is a typed no-op inside fast_core and the report is
+    // deliberately dropped so guest execution never depends
+    // on it. Repeat launches re-pin harmlessly.
+    let _pin = crate::fast_core::pin_current_thread();
     let _guard = bridge.activate();
     let mut initializers_run = 0usize;
     let mut executed = true;
