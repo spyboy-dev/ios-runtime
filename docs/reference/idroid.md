@@ -1840,3 +1840,45 @@ verify/adpf-hints.
   libMobileGestalt when IODeviceTree:/chosen lacks
   housing-color and syscfg-v2-data. macOS path; we have no
   MobileGestalt surface yet.
+
+## Round 69 update (2026-12-13)
+
+Source: tiann/iDroid commits 4ccb628 (#1092) and cf4c80a
+(#1127). GPL-3.0, oracle only: semantics below, our own code.
+
+### Darwin setitimer/getitimer
+
+Host REAL/VIRTUAL/PROF timers back the guest timers. Darwin
+arm64 timeval is a 64-bit second, a 32-bit microsecond, and
+padding; the padding is never time. The selector is unsigned,
+so a negative selector is out of range (EINVAL), as is any
+selector past ITIMER_PROF. Copy order follows XNU: copy the
+new value in, copy the old value out, validate the new value,
+only then arm. A fault or an invalid value leaves the timer
+as it was, and the old value is still returned on a validation
+failure. setitimer(which, NULL, old) queries without
+disarming. Validation (itimerfix): seconds 0..=100000000,
+microseconds 0..<1000000, for both value and interval.
+getitimer with a null output pointer is EFAULT.
+
+Our state at audit: syscall table names 83/86 and the registry
+lists _setitimer/_getitimer; no implementation. Adoption:
+verify/itimer.
+
+### Absent Mach services make clients retry-spin
+
+Disabling a daemon outright removes its MachServices from
+launchd, and clients that hold a session to it reconnect
+immediately on invalidation, forever: mediaremoted, launchd
+and logd together held about one processor while Control
+Center showed, and Settings plus launchd held 1.7 processors
+even with Settings backgrounded. The fix is not eager
+startup: keep the MachServices advertised with on-demand
+startup, so the first connect starts the service and
+succeeds instead of failing in a loop.
+
+Our state at audit: launchd.rs stores on_demand as a record
+flag and starts nothing; xpc.rs connect fails with
+UnknownService unless a handler is already registered. There
+is no advertised-but-unstarted state. Adoption:
+verify/on-demand-xpc.
