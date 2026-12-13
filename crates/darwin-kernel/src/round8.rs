@@ -25,7 +25,9 @@
 use std::collections::HashMap;
 
 use crate::events::{Kevent, EV_ADD, EV_DELETE};
+use crate::round15::FaultOutcome15;
 use crate::round7::FilterBatch7;
+use crate::workq_stack::{WorkqStackLayout, WorkqStacks, DEFAULT_WORKQ_STACK_SIZE};
 use crate::DarwinError;
 
 const EINVAL: i32 = 22;
@@ -897,6 +899,13 @@ pub struct WorkqThread8 {
     pub bucket: usize,
     pub bound_req: Option<u64>,
     pub events_delivered: u64,
+    /// Fixed-size stack allocation (guard page + RW stack +
+    /// pthread struct page, `workq_stack`), taken at thread
+    /// creation, kept across park/reuse, released at process
+    /// exit. `None` once the thread is dying.
+    pub stack: Option<WorkqStackLayout>,
+    /// Allocation id inside the workq stack allocator.
+    pub stack_id: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -925,6 +934,7 @@ pub struct Workq8 {
     ncpu: u32,
     reqs: Vec<ThreadReq8>,
     threads: Vec<WorkqThread8>,
+    stacks: WorkqStacks,
     next_req: u64,
     next_tid: u64,
     event_manager_priority: i32,
@@ -938,6 +948,7 @@ impl Workq8 {
             ncpu: ncpu.max(1),
             reqs: Vec::new(),
             threads: Vec::new(),
+            stacks: WorkqStacks::new(),
             next_req: 1,
             next_tid: 1,
             event_manager_priority: 0,
@@ -956,6 +967,43 @@ impl Workq8 {
 
     pub fn thread8(&self, tid: u64) -> Option<WorkqThread8> {
         self.threads.iter().find(|t| t.tid == tid).copied()
+    }
+
+    /// The thread's stack layout, while it is live.
+    pub fn thread_stack8(&self, tid: u64) -> Option<WorkqStackLayout> {
+        self.thread8(tid).and_then(|t| t.stack)
+    }
+
+    /// Live stack allocations / ledger regions: three
+    /// regions per live thread stack, zero after exit.
+    pub fn live_stacks8(&self) -> usize {
+        self.stacks.live_count()
+    }
+
+    pub fn stack_region_count8(&self) -> usize {
+        self.stacks.region_count()
+    }
+
+    /// Write into a thread's stack or pthread struct page.
+    /// A write into its guard page faults (`GuardFault`) and
+    /// the fixed stack does not grow.
+    pub fn stack_write8(&mut self, tid: u64, addr: u64, bytes: &[u8]) -> FaultOutcome15 {
+        match self.thread8(tid) {
+            Some(t) if t.stack.is_some() => self.stacks.write(t.stack_id, addr, bytes),
+            _ => FaultOutcome15::InvalidAddress,
+        }
+    }
+
+    pub fn stack_read8(
+        &mut self,
+        tid: u64,
+        addr: u64,
+        len: usize,
+    ) -> Result<Vec<u8>, FaultOutcome15> {
+        match self.thread8(tid) {
+            Some(t) if t.stack.is_some() => self.stacks.read(t.stack_id, addr, len),
+            _ => Err(FaultOutcome15::InvalidAddress),
+        }
     }
 
     pub fn thread_count8(&self) -> usize {
@@ -1094,12 +1142,22 @@ impl Workq8 {
                 if overcommit {
                     flags |= UT_WORKQ_OVERCOMMIT8;
                 }
+                // Thread creation takes its fixed-size stack:
+                // guard page below, pthread struct page above
+                // (workq_create_threadstack shape). The model
+                // allocation cannot fail at the default size.
+                let (stack_id, stack) = self
+                    .stacks
+                    .alloc(DEFAULT_WORKQ_STACK_SIZE)
+                    .expect("default workqueue stack allocation");
                 self.threads.push(WorkqThread8 {
                     tid,
                     flags,
                     bucket,
                     bound_req: Some(req_id),
                     events_delivered: 0,
+                    stack: Some(stack),
+                    stack_id,
                 });
                 self.stats.creations += 1;
                 tid
@@ -1188,6 +1246,11 @@ impl Workq8 {
             t.flags |= UT_WORKQ_DYING8;
             t.flags &= !UT_WORKQ_RUNNING8;
             t.bound_req = None;
+            // Teardown releases the whole stack mapping:
+            // guard, stack, and pthread struct page together.
+            if t.stack.take().is_some() {
+                self.stacks.free(t.stack_id);
+            }
         }
     }
 
@@ -1879,6 +1942,54 @@ mod tests {
         // Requests after exit come back canceled.
         let late = wq.reqthreads8(THREAD_QOS_DEFAULT8, 1, false, false);
         assert_eq!(wq.req_state8(late[0]), Some(WORKQ_TR_STATE_CANCELED8));
+    }
+
+    #[test]
+    fn workq_thread_stack_guard_faults_and_exit_releases() {
+        use crate::round15::FaultOutcome15;
+        let mut wq = Workq8::new(4);
+        let ids = wq.reqthreads8(THREAD_QOS_DEFAULT8, 2, false, false);
+        assert_eq!(ids.len(), 2);
+        // Creation allocated one fixed stack per thread.
+        assert_eq!(wq.live_stacks8(), 2);
+        assert_eq!(wq.stack_region_count8(), 6);
+        let layout = wq.thread_stack8(1).unwrap();
+        assert_eq!(layout.stack_base, layout.guard_base + 4096);
+        assert_eq!(layout.struct_base, layout.stack_top);
+        // Stack top and pthread struct page are writable.
+        let top = layout.stack_top - 8;
+        assert!(matches!(
+            wq.stack_write8(1, top, &[0xaa; 8]),
+            FaultOutcome15::ZeroFilled | FaultOutcome15::Resident
+        ));
+        wq.stack_write8(1, layout.struct_base, &[0xbb; 16]);
+        // One word past the stack base is the hard guard:
+        // GuardFault, never StackGrown, struct intact.
+        assert_eq!(
+            wq.stack_write8(1, layout.stack_base - 8, &[0xff; 8]),
+            FaultOutcome15::GuardFault
+        );
+        assert_eq!(
+            wq.stack_read8(1, layout.struct_base, 16).unwrap(),
+            vec![0xbb; 16]
+        );
+        assert_eq!(wq.thread_stack8(1), Some(layout));
+        // Park and reuse keep the same stack allocation.
+        assert!(wq.thread_return8(1));
+        let ids2 = wq.reqthreads8(THREAD_QOS_DEFAULT8, 1, false, false);
+        assert_eq!(wq.thread8(1).unwrap().bound_req, Some(ids2[0]));
+        assert_eq!(wq.stats().creations, 2);
+        assert_eq!(wq.thread_stack8(1), Some(layout));
+        assert_eq!(wq.live_stacks8(), 2);
+        // Exit releases every stack mapping; no regions leak.
+        wq.process_exit8();
+        assert_eq!(wq.live_stacks8(), 0);
+        assert_eq!(wq.stack_region_count8(), 0);
+        assert_eq!(wq.thread_stack8(1), None);
+        assert_eq!(
+            wq.stack_write8(1, layout.stack_base, &[1; 8]),
+            FaultOutcome15::InvalidAddress
+        );
     }
 
     #[test]

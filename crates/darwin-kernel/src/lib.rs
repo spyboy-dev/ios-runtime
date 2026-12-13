@@ -42,6 +42,7 @@ pub mod securityd;
 pub mod sources;
 pub mod sync;
 pub mod syscalls;
+pub mod workq_stack;
 pub mod xpc;
 
 use guest_memory::{RealMapping, PROT_EXEC, PROT_READ, PROT_WRITE};
