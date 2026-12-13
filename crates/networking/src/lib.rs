@@ -311,14 +311,252 @@ fn ca_dir_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+/// Why one CA entry was not used. Typed so a skipped
+/// entry is never indistinguishable from a missing one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaSkipReason {
+    Empty,
+    Unreadable,
+    NoPemBlock,
+    NotDerSequence,
+    DerIndefiniteLength,
+    DerLengthOverflow,
+    DerTruncated,
+    DerTrailingBytes,
+    DerMissingTbsSequence,
+    DerTooLarge,
+    DerRejectedByParser,
+}
+
+impl fmt::Display for CaSkipReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            Self::Empty => "empty entry",
+            Self::Unreadable => "unreadable entry",
+            Self::NoPemBlock => "no PEM certificate block",
+            Self::NotDerSequence => "not a DER SEQUENCE",
+            Self::DerIndefiniteLength => "DER indefinite length",
+            Self::DerLengthOverflow => "DER length overflow",
+            Self::DerTruncated => "DER truncated",
+            Self::DerTrailingBytes => "trailing bytes after DER certificate",
+            Self::DerMissingTbsSequence => "DER certificate without tbsCertificate SEQUENCE",
+            Self::DerTooLarge => "DER certificate too large",
+            Self::DerRejectedByParser => "DER certificate rejected by parser",
+        };
+        f.write_str(text)
+    }
+}
+
+/// Counts for one CA scan. `scanned > 0` with no usable
+/// certificate is a different state from `scanned == 0`
+/// (no source present) and is logged as such.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct CaScanStats {
+    scanned: usize,
+    pem_entries: usize,
+    der_converted: usize,
+    skipped: usize,
+    skip_reasons: Vec<CaSkipReason>,
+}
+
+impl CaScanStats {
+    fn record_skip(&mut self, reason: CaSkipReason) {
+        self.skipped += 1;
+        self.skip_reasons.push(reason);
+    }
+
+    fn usable(&self) -> usize {
+        self.pem_entries + self.der_converted
+    }
+
+    fn entries_existed_but_none_usable(&self) -> bool {
+        self.scanned > 0 && self.usable() == 0
+    }
+
+    fn log_if_skips(&self, what: &str) {
+        if self.skipped == 0 {
+            return;
+        }
+        let reasons: Vec<String> = self.skip_reasons.iter().map(ToString::to_string).collect();
+        eprintln!(
+            "[networking] {what}: scanned={} pem={} der_converted={} skipped={} usable={} none_usable={} reasons=[{}]",
+            self.scanned,
+            self.pem_entries,
+            self.der_converted,
+            self.skipped,
+            self.usable(),
+            self.entries_existed_but_none_usable(),
+            reasons.join(", ")
+        );
+    }
+}
+
+/// Length of one DER TLV starting at `bytes[0]`, with the
+/// content range. Only the framing is checked here.
+fn der_tlv_len(bytes: &[u8]) -> Result<(usize, std::ops::Range<usize>), CaSkipReason> {
+    if bytes.len() < 2 {
+        return Err(CaSkipReason::DerTruncated);
+    }
+    let first_len = bytes[1];
+    let (content_len, header_len) = if first_len < 0x80 {
+        (first_len as usize, 2)
+    } else if first_len == 0x80 {
+        return Err(CaSkipReason::DerIndefiniteLength);
+    } else {
+        let n = (first_len & 0x7f) as usize;
+        if n > 4 {
+            return Err(CaSkipReason::DerLengthOverflow);
+        }
+        if bytes.len() < 2 + n {
+            return Err(CaSkipReason::DerTruncated);
+        }
+        let mut len: usize = 0;
+        for &b in &bytes[2..2 + n] {
+            len = len
+                .checked_mul(256)
+                .and_then(|v| v.checked_add(b as usize))
+                .ok_or(CaSkipReason::DerLengthOverflow)?;
+        }
+        (len, 2 + n)
+    };
+    let total = header_len
+        .checked_add(content_len)
+        .ok_or(CaSkipReason::DerLengthOverflow)?;
+    if total > bytes.len() {
+        return Err(CaSkipReason::DerTruncated);
+    }
+    Ok((total, header_len..total))
+}
+
+/// Split `bytes` into DER certificates. Minimal X.509
+/// framing check: each certificate is one SEQUENCE whose
+/// declared length exactly fills its slice and whose
+/// first element (tbsCertificate) is itself a SEQUENCE.
+/// Random binary files fail this instead of being wrapped
+/// as certificates. Full parsing stays with rustls /
+/// the guest TLS stack.
+fn der_certificates(bytes: &[u8]) -> Result<Vec<&[u8]>, CaSkipReason> {
+    const MAX_DER_CERT: usize = 1024 * 1024;
+    let mut rest = bytes;
+    while rest.first().is_some_and(|b| b.is_ascii_whitespace()) {
+        rest = &rest[1..];
+    }
+    while rest.last().is_some_and(|b| b.is_ascii_whitespace()) {
+        rest = &rest[..rest.len() - 1];
+    }
+    if rest.is_empty() {
+        return Err(CaSkipReason::Empty);
+    }
+    let mut certs = Vec::new();
+    while !rest.is_empty() {
+        if rest[0] != 0x30 {
+            return Err(if certs.is_empty() {
+                CaSkipReason::NotDerSequence
+            } else {
+                CaSkipReason::DerTrailingBytes
+            });
+        }
+        let (total, content) = der_tlv_len(rest)?;
+        if total > MAX_DER_CERT {
+            return Err(CaSkipReason::DerTooLarge);
+        }
+        let inner = &rest[content];
+        if inner.first() != Some(&0x30) {
+            return Err(CaSkipReason::DerMissingTbsSequence);
+        }
+        // The tbsCertificate SEQUENCE must itself be
+        // well-framed inside the outer SEQUENCE.
+        der_tlv_len(inner)?;
+        certs.push(&rest[..total]);
+        rest = &rest[total..];
+        while rest.first().is_some_and(|b| b.is_ascii_whitespace()) {
+            rest = &rest[1..];
+        }
+    }
+    Ok(certs)
+}
+
+/// One DER certificate as PEM, base64 wrapped at 64
+/// columns.
+fn der_to_pem(der: &[u8]) -> Result<String, CaSkipReason> {
+    let certs = der_certificates(der)?;
+    if certs.len() != 1 || certs[0].len() != der.trim_ascii().len() {
+        return Err(CaSkipReason::DerTrailingBytes);
+    }
+    let b64 = base64_encode(certs[0]);
+    let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
+    for line in b64.as_bytes().chunks(64) {
+        out.push_str(std::str::from_utf8(line).expect("base64 is ASCII"));
+        out.push('\n');
+    }
+    out.push_str("-----END CERTIFICATE-----\n");
+    Ok(out)
+}
+
+enum CaEntry {
+    Pem(String),
+    Der(Vec<Vec<u8>>),
+}
+
+/// Classify one CA file: PEM text kept as-is, DER
+/// certificates (Android hashed stores ship both
+/// flavours) kept as bytes for conversion / direct
+/// root-store insertion, anything else a typed skip.
+fn parse_ca_entry(bytes: &[u8]) -> Result<CaEntry, CaSkipReason> {
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Err(CaSkipReason::Empty);
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        if text.contains("-----BEGIN CERTIFICATE-----") {
+            return Ok(CaEntry::Pem(text.to_string()));
+        }
+    }
+    match der_certificates(bytes) {
+        Ok(certs) => Ok(CaEntry::Der(certs.iter().map(|c| c.to_vec()).collect())),
+        Err(reason) => Err(if reason == CaSkipReason::NotDerSequence {
+            CaSkipReason::NoPemBlock
+        } else {
+            reason
+        }),
+    }
+}
+
 /// Add every root in an Android-style CA directory;
-/// returns how many parsed. A missing directory is 0.
+/// returns how many parsed. PEM and DER entries both
+/// count; garbage is skipped and logged, never fatal.
+/// A missing directory is 0.
 fn load_ca_dir(roots: &mut rustls::RootCertStore, dir: &std::path::Path) -> usize {
-    ca_dir_files(dir)
-        .iter()
-        .filter_map(|f| std::fs::read_to_string(f).ok())
-        .map(|text| add_pem_certs(roots, &text))
-        .sum()
+    let mut stats = CaScanStats::default();
+    let mut added = 0;
+    for file in ca_dir_files(dir) {
+        stats.scanned += 1;
+        let Ok(bytes) = std::fs::read(&file) else {
+            stats.record_skip(CaSkipReason::Unreadable);
+            continue;
+        };
+        match parse_ca_entry(&bytes) {
+            Ok(CaEntry::Pem(text)) => {
+                stats.pem_entries += text.matches("-----BEGIN CERTIFICATE-----").count();
+                added += add_pem_certs(roots, &text);
+            }
+            Ok(CaEntry::Der(certs)) => {
+                for der in certs {
+                    if roots
+                        .add(rustls::pki_types::CertificateDer::from(der))
+                        .is_ok()
+                    {
+                        stats.der_converted += 1;
+                        added += 1;
+                    } else {
+                        stats.record_skip(CaSkipReason::DerRejectedByParser);
+                    }
+                }
+            }
+            Err(reason) => stats.record_skip(reason),
+        }
+    }
+    stats.log_if_skips("ca dir scan");
+    added
 }
 
 /// Add the platform CA bundle to the root store, best
@@ -331,8 +569,20 @@ fn load_ca_dir(roots: &mut rustls::RootCertStore, dir: &std::path::Path) -> usiz
 /// stay as the fallback.
 fn load_system_roots(roots: &mut rustls::RootCertStore) {
     for path in CA_BUNDLE_FILES {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            add_pem_certs(roots, &text);
+        if let Ok(bytes) = std::fs::read(path) {
+            match parse_ca_entry(&bytes) {
+                Ok(CaEntry::Pem(text)) => {
+                    add_pem_certs(roots, &text);
+                }
+                Ok(CaEntry::Der(certs)) => {
+                    for der in certs {
+                        let _ = roots.add(rustls::pki_types::CertificateDer::from(der));
+                    }
+                }
+                Err(reason) => {
+                    eprintln!("[networking] ca bundle {path}: skipped ({reason})");
+                }
+            }
         }
     }
     for dir in ANDROID_CACERT_DIRS {
@@ -340,41 +590,85 @@ fn load_system_roots(roots: &mut rustls::RootCertStore) {
     }
 }
 
+/// A collected PEM bundle plus the scan counts behind
+/// it, so "sources existed but nothing converted" is
+/// distinguishable from "no source present".
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct CaBundleReport {
+    pem: Option<String>,
+    stats: CaScanStats,
+}
+
 /// Concatenate the host CA sources into one PEM bundle:
 /// desktop bundle files, then each Android CA
-/// directory's files in sorted order. `None` when no
-/// source yields any certificate text.
-fn collect_ca_pem(
-    bundle_files: &[&str],
-    ca_dirs: &[&str],
-) -> Option<String> {
+/// directory's files in sorted order. PEM entries are
+/// kept as-is; DER entries are converted to PEM;
+/// garbage entries are skipped with a typed reason and
+/// never fail the whole bundle.
+fn collect_ca_pem_report(bundle_files: &[&str], ca_dirs: &[&str]) -> CaBundleReport {
     let mut out = String::new();
-    let mut push = |text: &str| {
-        if !text.contains("-----BEGIN CERTIFICATE-----") {
-            return;
-        }
-        out.push_str(text);
-        if !out.ends_with('\n') {
-            out.push('\n');
+    let mut stats = CaScanStats::default();
+    let push_entry = |bytes: &[u8], stats: &mut CaScanStats, out: &mut String| {
+        stats.scanned += 1;
+        match parse_ca_entry(bytes) {
+            Ok(CaEntry::Pem(text)) => {
+                stats.pem_entries += text.matches("-----BEGIN CERTIFICATE-----").count();
+                out.push_str(&text);
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            Ok(CaEntry::Der(certs)) => {
+                for der in &certs {
+                    match der_to_pem(der) {
+                        Ok(pem) => {
+                            stats.der_converted += 1;
+                            out.push_str(&pem);
+                        }
+                        Err(reason) => stats.record_skip(reason),
+                    }
+                }
+            }
+            Err(reason) => stats.record_skip(reason),
         }
     };
     for path in bundle_files {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            push(&text);
+        // A missing bundle file is an expected absence,
+        // not a scanned entry; a present but unreadable
+        // or unusable one is counted.
+        match std::fs::read(path) {
+            Ok(bytes) => push_entry(&bytes, &mut stats, &mut out),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                stats.scanned += 1;
+                stats.record_skip(CaSkipReason::Unreadable);
+            }
+            Err(_) => {}
         }
     }
     for dir in ca_dirs {
         for file in ca_dir_files(std::path::Path::new(dir)) {
-            if let Ok(text) = std::fs::read_to_string(&file) {
-                push(&text);
+            match std::fs::read(&file) {
+                Ok(bytes) => push_entry(&bytes, &mut stats, &mut out),
+                Err(_) => {
+                    stats.scanned += 1;
+                    stats.record_skip(CaSkipReason::Unreadable);
+                }
             }
         }
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
+    CaBundleReport {
+        pem: if out.is_empty() { None } else { Some(out) },
+        stats,
     }
+}
+
+/// `collect_ca_pem_report` without the counts; skips
+/// are logged so an empty bundle is never silent when
+/// entries existed.
+fn collect_ca_pem(bundle_files: &[&str], ca_dirs: &[&str]) -> Option<String> {
+    let report = collect_ca_pem_report(bundle_files, ca_dirs);
+    report.stats.log_if_skips("ca bundle scan");
+    report.pem
 }
 
 /// The host CA bundle as one PEM string, built once and
@@ -2051,6 +2345,161 @@ ESprZsvOI8R6eUA0XDxAcmHXqeXDyrl7
             (None, None) => {}
             _ => panic!("cache changed between calls"),
         }
+    }
+
+    /// Minimal DER certificate framing: outer SEQUENCE
+    /// wrapping a tbsCertificate SEQUENCE with `payload`.
+    /// Not a real CA cert; conversion must still
+    /// round-trip the exact bytes.
+    fn synthetic_der(payload_len: usize) -> Vec<u8> {
+        fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+            let mut out = vec![tag];
+            if content.len() < 0x80 {
+                out.push(content.len() as u8);
+            } else if content.len() <= 0xff {
+                out.extend([0x81, content.len() as u8]);
+            } else {
+                out.extend([0x82, (content.len() >> 8) as u8, content.len() as u8]);
+            }
+            out.extend_from_slice(content);
+            out
+        }
+        let tbs = tlv(0x30, &vec![0xa3u8; payload_len]);
+        tlv(0x30, &tbs)
+    }
+
+    fn pem_body_der(pem: &str) -> Vec<u8> {
+        let b64: String = pem
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .collect::<Vec<_>>()
+            .join("");
+        for line in pem.lines().filter(|l| !l.starts_with("-----")) {
+            assert!(line.len() <= 64, "PEM line wider than 64: {line}");
+        }
+        base64_decode(&b64).unwrap()
+    }
+
+    #[test]
+    fn der_to_pem_round_trips_exact_bytes() {
+        // Short-form and long-form (0x81 / 0x82) lengths.
+        for payload in [3usize, 200, 300] {
+            let der = synthetic_der(payload);
+            let pem = der_to_pem(&der).unwrap();
+            assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n"));
+            assert!(pem.ends_with("-----END CERTIFICATE-----\n"));
+            assert_eq!(pem_body_der(&pem), der);
+        }
+        // Concatenated DER entries split into each cert.
+        let mut both = synthetic_der(3);
+        both.extend(synthetic_der(5));
+        assert_eq!(der_certificates(&both).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn der_validation_rejects_garbage_with_typed_reasons() {
+        assert_eq!(der_to_pem(b""), Err(CaSkipReason::Empty));
+        assert_eq!(
+            der_to_pem(b"\x01\x02\x03\x04"),
+            Err(CaSkipReason::NotDerSequence)
+        );
+        // Indefinite length is not DER.
+        assert_eq!(
+            der_to_pem(&[0x30, 0x80, 0x30, 0x00, 0x00, 0x00]),
+            Err(CaSkipReason::DerIndefiniteLength)
+        );
+        // Declared length past the end of the entry.
+        let mut truncated = synthetic_der(10);
+        truncated.truncate(6);
+        assert_eq!(der_to_pem(&truncated), Err(CaSkipReason::DerTruncated));
+        // Valid cert plus trailing garbage.
+        let mut trailing = synthetic_der(3);
+        trailing.extend([0xff, 0x00]);
+        assert_eq!(der_to_pem(&trailing), Err(CaSkipReason::DerTrailingBytes));
+        // SEQUENCE whose first element is not a SEQUENCE.
+        assert_eq!(
+            der_to_pem(&[0x30, 0x03, 0x02, 0x01, 0x05]),
+            Err(CaSkipReason::DerMissingTbsSequence)
+        );
+        assert_eq!(
+            parse_ca_entry(b"notes, no certificates").err(),
+            Some(CaSkipReason::NoPemBlock)
+        );
+        assert_eq!(parse_ca_entry(b"  \n").err(), Some(CaSkipReason::Empty));
+    }
+
+    #[test]
+    fn ca_mixed_pem_der_and_garbage_dir() {
+        let dir = ca_temp_dir("mixed");
+        let real_der = pem_body_der(TEST_ROOT_PEM);
+        std::fs::write(dir.join("a.0"), TEST_ROOT_PEM).unwrap();
+        std::fs::write(dir.join("b.0"), &real_der).unwrap();
+        std::fs::write(dir.join("c.0"), synthetic_der(200)).unwrap();
+        std::fs::write(dir.join("garbage.bin"), [0x00u8, 0xff, 0x13, 0x37]).unwrap();
+        std::fs::write(dir.join("notes.txt"), "no certificates here").unwrap();
+
+        let report = collect_ca_pem_report(&[], &[dir.to_str().unwrap()]);
+        let bundle = report.pem.clone().unwrap();
+        assert_eq!(bundle.matches("-----BEGIN CERTIFICATE-----").count(), 3);
+        assert_eq!(report.stats.scanned, 5);
+        assert_eq!(report.stats.pem_entries, 1);
+        assert_eq!(report.stats.der_converted, 2);
+        assert_eq!(report.stats.skipped, 2);
+        assert!(!report.stats.entries_existed_but_none_usable());
+        // The converted real root round-trips to its DER.
+        assert!(bundle.contains(&der_to_pem(&real_der).unwrap()));
+
+        // The root store takes the real PEM and DER roots;
+        // the synthetic DER is framing-valid but not a
+        // parseable certificate, so it is skipped there.
+        let mut roots = rustls::RootCertStore::empty();
+        assert_eq!(load_ca_dir(&mut roots, &dir), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ca_der_bundle_file_and_pem_only_unchanged() {
+        let dir = ca_temp_dir("bundle");
+        let real_der = pem_body_der(TEST_ROOT_PEM);
+        let der_path = dir.join("roots.der");
+        std::fs::write(&der_path, &real_der).unwrap();
+        let report = collect_ca_pem_report(&[der_path.to_str().unwrap()], &[]);
+        assert_eq!(report.stats.scanned, 1);
+        assert_eq!(report.stats.der_converted, 1);
+        assert_eq!(report.stats.skipped, 0);
+        assert_eq!(pem_body_der(&report.pem.unwrap()), real_der);
+
+        // PEM-only bundle is byte-for-byte the old output.
+        let pem_path = dir.join("roots.pem");
+        std::fs::write(&pem_path, TEST_ROOT_PEM).unwrap();
+        let report = collect_ca_pem_report(&[pem_path.to_str().unwrap()], &[]);
+        assert_eq!(report.pem.as_deref(), Some(TEST_ROOT_PEM));
+        assert_eq!(report.stats.pem_entries, 1);
+        assert_eq!(report.stats.der_converted, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ca_all_garbage_is_distinguishable_from_missing() {
+        let dir = ca_temp_dir("garbage");
+        std::fs::write(dir.join("a.0"), [0xdeu8, 0xad, 0xbe, 0xef]).unwrap();
+        std::fs::write(dir.join("b.0"), "not a certificate").unwrap();
+        let report = collect_ca_pem_report(&[], &[dir.to_str().unwrap()]);
+        assert!(report.pem.is_none());
+        assert_eq!(report.stats.scanned, 2);
+        assert_eq!(report.stats.skipped, 2);
+        assert_eq!(report.stats.usable(), 0);
+        assert!(report.stats.entries_existed_but_none_usable());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let missing = collect_ca_pem_report(
+            &["/nonexistent/ios-runtime/cert.pem"],
+            &["/nonexistent/ios-runtime/cacerts"],
+        );
+        assert!(missing.pem.is_none());
+        assert_eq!(missing.stats.scanned, 0);
+        assert_eq!(missing.stats.skipped, 0);
+        assert!(!missing.stats.entries_existed_but_none_usable());
     }
 
     #[test]
