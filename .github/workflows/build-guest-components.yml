@@ -71,7 +71,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: tools/guest-components/out/swiftui-derived
-          key: swiftui-derived-${{ hashFiles('tools/guest-components/scripts/build-openswiftui.sh', 'tools/guest-components/scripts/rename-openswiftui.py') }}
+          key: swiftui-derived-${{ hashFiles('tools/guest-components/scripts/build-openswiftui.sh', 'tools/guest-components/scripts/rename-openswiftui.py', 'tools/guest-components/scripts/apply-openswiftui-backports.py', 'tools/guest-components/backports/openswiftui-0.20-longpress/*.swift') }}
 
       - name: Build guest SwiftUI (OpenSwiftUI 0.20.0, renamed modules)
         working-directory: tools/guest-components

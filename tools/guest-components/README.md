@@ -75,9 +75,18 @@ OpenSwiftUICore → SwiftUICore, with `-module-abi-name SwiftUI` on Core
 `SwiftUI.framework` in the guest image (the Core target links into
 it statically, ABI name SwiftUI), plus the OpenRenderBox/OpenCoreGraphics
 shim frameworks it loads.
+Upstream fixes after 0.20.0 land as vendored backports under
+`backports/`, applied by `scripts/apply-openswiftui-backports.py`
+before the rename: currently LongPressGesture /
+View.onLongPressGesture / SpatialLongPressGesture /
+DelayedLongPressGesture (upstream d940c196, #1308, MIT; the
+GestureContainerFeature branch is dropped, that feature is hardcoded
+off at 0.20.0). The build fails if the guest SwiftUI exports no
+LongPressGesture symbols.
 `fixture-swiftui/SwiftUIFixture.swift` is the app gate: App +
 WindowGroup + VStack/ForEach rows + @State Button (OpenSwiftUI 0.20.0
-has no List view yet). `proof/verify_bind_swiftui.py` proves every
+has no List view yet), plus LongPressGesture and onLongPressGesture
+rows gating the backport. `proof/verify_bind_swiftui.py` proves every
 fixture/SwiftUI undefined symbol resolves in the image or is attributed
 to the explicit P1/P3 external surface.
 

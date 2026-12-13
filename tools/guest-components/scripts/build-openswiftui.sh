@@ -37,6 +37,9 @@ HEAD_SHA="$(git rev-parse HEAD)"
 echo "OpenSwiftUI HEAD: $HEAD_SHA (pin $PIN_SHA)"
 [ "$HEAD_SHA" = "$PIN_SHA" ] || { echo "FAIL: pin mismatch"; exit 1; }
 
+echo "== guest backports onto the 0.20.0 pin (LongPressGesture, upstream d940c196)"
+python3 "$GC_DIR/scripts/apply-openswiftui-backports.py" "$SRC/OpenSwiftUI"
+
 echo "== module rename OpenSwiftUI -> SwiftUI, OpenSwiftUICore -> SwiftUICore"
 python3 "$GC_DIR/scripts/rename-openswiftui.py" "$SRC/OpenSwiftUI"
 
@@ -112,6 +115,8 @@ for fw in SwiftUI; do
   echo "$fw s7SwiftUI exports: $(nm -gU "$OUT/swiftui/$fw" | grep -c 's7SwiftUI' || true)"
   echo "$fw s11SwiftUICore exports: $(nm -gU "$OUT/swiftui/$fw" | grep -c 's11SwiftUICore' || true)"
   echo "$fw s11OpenSwiftUI exports (must be 0): $(nm -gU "$OUT/swiftui/$fw" | grep -c 's11OpenSwiftUI' || true)"
+  echo "$fw LongPressGesture exports (backport gate, must be > 0): $(nm -gU "$OUT/swiftui/$fw" | grep -c 'LongPressGesture' || true)"
+  [ "$(nm -gU "$OUT/swiftui/$fw" | grep -c 'LongPressGesture' || true)" -gt 0 ] || { echo "FAIL: LongPressGesture backport missing from $fw exports"; exit 1; }
 done
 
 # Compile-time modules for fixture/client builds: SwiftUI's public
