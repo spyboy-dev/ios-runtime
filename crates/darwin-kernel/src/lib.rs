@@ -11,6 +11,7 @@
 //! only, there is no kernel IPC; dispatch queues are backed by
 //! host threads, not by the Darwin kernel.
 
+pub mod audit_auid;
 pub mod configd;
 pub mod encryption;
 pub mod events;
@@ -93,6 +94,11 @@ pub const SYS_THREAD_SELFID: u32 = 372;
 /// `pthread_create` syscall; the old value 104 was `bind`.
 pub const SYS_BSDTHREAD_CREATE: u32 = 360;
 pub const SYS_GETPID: u32 = 20;
+/// Audit uid calls (`bsd/kern/syscalls.master`):
+/// `getauid` 353, `setauid` 354, `getaudit_addr` 357.
+pub const SYS_GETAUID: u32 = 353;
+pub const SYS_SETAUID: u32 = 354;
+pub const SYS_GETAUDIT_ADDR: u32 = 357;
 pub const SYS_KILL: u32 = 37;
 pub const SYS_SIGACTION: u32 = 46;
 pub const SYS_GETTIMEOFDAY: u32 = 116;
@@ -565,6 +571,9 @@ pub struct DarwinLayer {
     /// kqueues created by `kqueue()`, by id.
     kqueues: HashMap<u32, events::Kqueue>,
     next_kq: u32,
+    /// This process's audit uid state (`getauid`/`setauid`,
+    /// `getaudit_addr`, `TASK_AUDIT_TOKEN`).
+    audit: audit_auid::ProcessAuditState,
 }
 
 impl DarwinLayer {
@@ -615,6 +624,7 @@ impl DarwinLayer {
             madvise_log: Vec::new(),
             kqueues: HashMap::new(),
             next_kq: 1,
+            audit: audit_auid::ProcessAuditState::new(),
         }
     }
 
@@ -1231,6 +1241,32 @@ impl DarwinLayer {
     /// single guest process, not read from the host.
     pub fn task_info(&self) -> exceptions::TaskInfo {
         exceptions::TaskInfo::test_values()
+    }
+
+    /// This process's audit uid state.
+    pub fn audit_state(&self) -> &audit_auid::ProcessAuditState {
+        &self.audit
+    }
+
+    /// Mutable audit state, for credential transitions
+    /// (the guest identity is uid 501 until something
+    /// raises it to root).
+    pub fn audit_state_mut(&mut self) -> &mut audit_auid::ProcessAuditState {
+        &mut self.audit
+    }
+
+    /// `task_info` with a flavor. Flavor 15
+    /// (`TASK_AUDIT_TOKEN`) writes the audit token when
+    /// `capacity_words` is at least 8 and reports the word
+    /// count; under 8 words it writes nothing and reports
+    /// 0. Other flavors are not modeled here.
+    pub fn task_info_flavor(
+        &self,
+        flavor: u32,
+        capacity_words: usize,
+        out: &mut [u32],
+    ) -> Result<usize, DarwinError> {
+        self.audit.task_info_flavor(flavor, capacity_words, out)
     }
 
     // ------------------------------------------------------------ os_log
@@ -2609,6 +2645,60 @@ impl DarwinCompat for DarwinLayer {
                 Ok(0)
             }
             SYS_GETPID => Ok(GUEST_PID as u64),
+            SYS_GETAUID => {
+                // getauid(au_id_t *): NULL, misaligned, or
+                // unmapped pointer is EFAULT.
+                let addr = args.first().copied().unwrap_or(0);
+                let word = self.audit.getauid_at(addr)?;
+                self.write_guest_bytes(addr, &word.to_le_bytes())
+                    .map_err(|_| DarwinError::SystemCall {
+                        call: "getauid",
+                        errno: audit_auid::EFAULT,
+                    })?;
+                Ok(0)
+            }
+            SYS_SETAUID => {
+                // setauid(const au_id_t *): bad pointer is
+                // EFAULT, non-root euid is EPERM.
+                let addr = args.first().copied().unwrap_or(0);
+                if audit_auid::audit_ptr_is_bad(addr) {
+                    return Err(DarwinError::SystemCall {
+                        call: "setauid",
+                        errno: audit_auid::EFAULT,
+                    });
+                }
+                let bytes = self.read_guest_bytes(addr, 4).map_err(|_| {
+                    DarwinError::SystemCall {
+                        call: "setauid",
+                        errno: audit_auid::EFAULT,
+                    }
+                })?;
+                let value = u32::from_le_bytes(bytes.try_into().unwrap());
+                self.audit.setauid_at(addr, Some(value))?;
+                Ok(0)
+            }
+            SYS_GETAUDIT_ADDR => {
+                // getaudit_addr(struct auditinfo_addr *):
+                // word 0 is the audit uid, -1 while unset.
+                let addr = args.first().copied().unwrap_or(0);
+                if audit_auid::audit_ptr_is_bad(addr) {
+                    return Err(DarwinError::SystemCall {
+                        call: "getaudit_addr",
+                        errno: audit_auid::EFAULT,
+                    });
+                }
+                let mut buf = [0u8; audit_auid::AUDITINFO_ADDR_WORDS * 4];
+                for (i, word) in self.audit.auditinfo_addr_words().iter().enumerate() {
+                    buf[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+                }
+                self.write_guest_bytes(addr, &buf).map_err(|_| {
+                    DarwinError::SystemCall {
+                        call: "getaudit_addr",
+                        errno: audit_auid::EFAULT,
+                    }
+                })?;
+                Ok(0)
+            }
             SYS_WRITE => {
                 if args.len() < 3 {
                     return Err(DarwinError::InvalidArgument {
