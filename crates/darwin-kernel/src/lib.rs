@@ -630,6 +630,7 @@ pub struct DarwinLayer {
     clock_nsecs: u32,
     xpc_registry: std::rc::Rc<std::cell::RefCell<xpc::XpcRegistry>>,
     launchd: launchd::LaunchdRegistry,
+    launchd_restart: launchd::LaunchdRestartCore,
     next_source: u64,
     timers: HashMap<u64, sources::DispatchSourceTimer>,
     fd_sources: HashMap<u64, sources::DispatchSourceFd>,
@@ -716,6 +717,7 @@ impl DarwinLayer {
             clock_nsecs: 0,
             xpc_registry: std::rc::Rc::new(std::cell::RefCell::new(xpc::XpcRegistry::new())),
             launchd: launchd::LaunchdRegistry::new(),
+            launchd_restart: launchd::LaunchdRestartCore::new(),
             next_source: 1,
             timers: HashMap::new(),
             fd_sources: HashMap::new(),
@@ -3099,6 +3101,13 @@ impl DarwinLayer {
         handle: u64,
     ) -> Result<launchd::JobAttributes, DarwinError> {
         self.launchd.job_attributes_by_handle(handle)
+    /// The launchd restart-on-queued-work core: Mach service and
+    /// socket job providers, queued work preserved across exit,
+    /// ResetAtClose port replacement, one shared restart deadline
+    /// per job. Guest bootstrap/MIG dispatch into it is not wired
+    /// yet; callers drive exit/reap/tick explicitly.
+    pub fn launchd_restart_core(&mut self) -> &mut launchd::LaunchdRestartCore {
+        &mut self.launchd_restart
     }
 
     // ------------------------------------------------------------ dispatch sources
@@ -5715,6 +5724,24 @@ mod tests {
             layer.launchd_lookup("com.spyboy.missing"),
             Err(DarwinError::UnknownService(_))
         ));
+        // The restart core is reachable through the layer.
+        let core = layer.launchd_restart_core();
+        core.register_mach_service(
+            "com.spyboy.helper",
+            "com.spyboy.helper.svc",
+            false,
+            launchd::ProviderId(1),
+        )
+        .unwrap();
+        core.queue_mach_message(
+            "com.spyboy.helper.svc",
+            launchd::QueuedWork::new(1, vec![1]),
+            0,
+        )
+        .unwrap();
+        let exit = core.provider_exit("com.spyboy.helper", 0).unwrap();
+        assert_eq!(exit.preserved_mach, 1);
+        assert!(exit.restart_deadline_ms.is_some());
     }
 
     #[test]
