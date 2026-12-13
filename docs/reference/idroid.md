@@ -1906,3 +1906,36 @@ as the single flavors so they agree; a buffer a byte short is
 ENOMEM. ENOTSUP there broke replayd capture-thread setup. We
 have no proc_pidinfo surface yet. Slice:
 verify/proc-taskallinfo.
+
+## Round 73 update (2026-12-13): PAuth/RCpc rewrite, fileport NOFILE
+
+iDroid 9ca05a1 (#1126, GPL-3.0, oracle only): unsupported
+PAuth and RCpc instructions in private RX images outside the
+dyld cache are rewritten to plain forms on the first eligible
+trap, complete instruction words only, with emulation as the
+fallback for forms that have no plain equivalent. Tracked
+instruction sections and their remaps are forgotten on unmap,
+replacement, protection changes and exec, so a stale range
+never rewrites unrelated bytes; data gaps, unaligned remaps
+and protection transitions are covered cases.
+
+Our verify/arm64e-pac strips PAC before embedding host
+function pointers and signs unauthenticated runtime code
+pointers, but guest code carrying paciasp/autiasp or RCpc
+loads still traps SIGILL on a non-PAuth Android SoC. Slice:
+verify/pauth-rewrite (plain-form decode/rewrite core, range
+tracking with the invalidation rules above, probe-gated).
+
+iDroid b1a4185 (#1129, GPL-3.0, oracle only): the host
+open-file limit is raised before fileports start (before log
+setup), fileport failures are reported once per process, and
+inherited queue endpoints survive guest close, duplication
+and spawn actions. Low soft and hard limits and fileport
+transfers are exercised on both transports.
+
+We have no fileport surface, and guest RLIMIT_NOFILE is a
+fixed 256/1024 pair unrelated to the host descriptor limit
+that actually bounds guest fds. Slice: verify/fileport-nofile
+(fileport_makeport/makefd model, NOFILE grounded in the host
+limit with a raise attempt, once-per-process failure
+reporting, endpoint preservation across close/dup/spawn).
