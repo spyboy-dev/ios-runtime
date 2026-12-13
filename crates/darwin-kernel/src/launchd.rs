@@ -31,6 +31,15 @@
 //! program, or every service disabled/duplicate) is not
 //! advertised at all: an advertised name nobody can answer
 //! deadlocks synchronous clients.
+//!
+//! Bootstrap domains give each user (and the system) its
+//! own service namespace and bootstrap port. A process
+//! inherits its domain through spawn and exec; the domain
+//! is selected before set-ID execution, so credential
+//! changes never switch it, and only an explicit login
+//! transition moves a process to another domain. The
+//! routine-209 send right for a domain is stable across
+//! asks and across snapshot/restore.
 
 use crate::DarwinError;
 use std::collections::{HashMap, VecDeque};
@@ -256,6 +265,11 @@ pub struct LaunchdRegistry {
     mach_services: HashMap<String, MachServiceState>,
     /// Next idle-port id to allocate.
     next_mach_port: u32,
+    /// Bootstrap domains by identity; the system domain
+    /// always exists.
+    domains: HashMap<BootstrapDomainId, BootstrapDomainState>,
+    /// Next bootstrap-port right to allocate.
+    next_bootstrap_port: u32,
 }
 
 impl std::fmt::Debug for LaunchdRegistry {
@@ -274,6 +288,7 @@ impl std::fmt::Debug for LaunchdRegistry {
             .field("lookup_log", &self.lookup_log)
             .field("monitors", &self.monitors)
             .field("job_reports", &self.job_reports)
+            .field("bootstrap_domains", &self.bootstrap_domains())
             .finish()
     }
 }
@@ -290,6 +305,17 @@ impl Default for LaunchdRegistry {
             mach_services: HashMap::new(),
             // Idle ports start clear of MACH_PORT_NULL (0).
             next_mach_port: 0x1000,
+            domains: HashMap::from([(
+                BootstrapDomainId::System,
+                BootstrapDomainState {
+                    // Bootstrap rights start clear of the
+                    // Mach idle-port range.
+                    bootstrap_port: 0x8000,
+                    parent: None,
+                    services: HashMap::new(),
+                },
+            )]),
+            next_bootstrap_port: 0x8001,
         }
     }
 }
@@ -845,6 +871,521 @@ impl LaunchdRegistry {
         self.monitors
             .get(job)
             .is_some_and(|m| m.armed_send_once.is_some())
+    }
+}
+
+// ------------------------------------------------ Bootstrap domains
+//
+// launchd bootstrap domains: the system domain plus one
+// per-user domain, each with its own service namespace and
+// its own bootstrap port. A process carries the domain it
+// was spawned in; that domain, selected before any set-ID
+// execution, serves its parent right and its default service
+// lookup through spawn, exec, and snapshot restore. A
+// credential change (setuid, set-ID exec) never switches
+// domain; only an explicit login transition does, and it is
+// authoritative over whatever credentials the process holds.
+
+/// Identity of one bootstrap domain: the system domain, or
+/// the per-user domain for one uid. `User(0)` is distinct
+/// from `System`: root's user domain is not the system
+/// domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum BootstrapDomainId {
+    System,
+    User(u32),
+}
+
+impl BootstrapDomainId {
+    pub fn user(uid: u32) -> Self {
+        Self::User(uid)
+    }
+
+    /// The uid the domain belongs to (0 for the system
+    /// domain).
+    pub fn uid(self) -> u32 {
+        match self {
+            Self::System => 0,
+            Self::User(uid) => uid,
+        }
+    }
+
+    pub fn is_system(self) -> bool {
+        matches!(self, Self::System)
+    }
+}
+
+impl std::fmt::Display for BootstrapDomainId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::System => write!(f, "system"),
+            Self::User(uid) => write!(f, "user:{uid}"),
+        }
+    }
+}
+
+/// Typed refusals from the bootstrap-domain surface. A
+/// lookup that misses inside a known domain is
+/// `UnknownService`; naming a domain that does not exist is
+/// `UnknownDomain`, never a silent fallthrough to another
+/// domain's namespace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootstrapError {
+    UnknownDomain(BootstrapDomainId),
+    DomainAlreadyExists(BootstrapDomainId),
+    UnknownService(String),
+    ServiceAlreadyRegistered(String),
+    /// A bootstrap right belonging to some other domain was
+    /// presented where the caller's own (or its parent's)
+    /// right was required.
+    CrossDomainBootstrapRight {
+        caller: BootstrapDomainId,
+        presented: u32,
+    },
+    /// The caller's domain has no parent (the system
+    /// domain), so it has no parent right to serve.
+    NoParentDomain(BootstrapDomainId),
+    /// A snapshot carried two domains with one bootstrap
+    /// right; rights are domain identity and must be unique.
+    DuplicateBootstrapRight(u32),
+}
+
+impl std::fmt::Display for BootstrapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownDomain(id) => write!(f, "unknown bootstrap domain {id}"),
+            Self::DomainAlreadyExists(id) => {
+                write!(f, "bootstrap domain {id} already exists")
+            }
+            Self::UnknownService(name) => write!(f, "unknown service {name}"),
+            Self::ServiceAlreadyRegistered(name) => {
+                write!(f, "service {name} is already registered")
+            }
+            Self::CrossDomainBootstrapRight { caller, presented } => write!(
+                f,
+                "bootstrap right {presented:#x} does not belong to domain {caller} or its parent"
+            ),
+            Self::NoParentDomain(id) => {
+                write!(f, "bootstrap domain {id} has no parent domain")
+            }
+            Self::DuplicateBootstrapRight(right) => {
+                write!(f, "duplicate bootstrap right {right:#x}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BootstrapError {}
+
+/// A process's bootstrap identity: the domain it belongs
+/// to, plus its real and effective uids. The domain is
+/// fixed at spawn and survives exec and credential changes;
+/// only `LaunchdRegistry::login_transition` moves it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BootstrapContext {
+    domain: BootstrapDomainId,
+    uid: u32,
+    euid: u32,
+}
+
+impl BootstrapContext {
+    pub fn domain(&self) -> BootstrapDomainId {
+        self.domain
+    }
+
+    pub fn uid(&self) -> u32 {
+        self.uid
+    }
+
+    pub fn euid(&self) -> u32 {
+        self.euid
+    }
+
+    /// Spawn inherits the domain (and credentials) exactly:
+    /// the child's default lookup and parent right are the
+    /// parent's.
+    pub fn spawn_child(&self) -> Self {
+        *self
+    }
+
+    /// Exec keeps the inherited domain. The domain is
+    /// selected before set-ID execution, so a set-ID image
+    /// (`set_id_uid` is the file owner's uid) changes the
+    /// effective uid and nothing about the domain: a
+    /// setuid-root helper spawned from a user domain still
+    /// looks services up in that user domain.
+    pub fn exec(&self, set_id_uid: Option<u32>) -> Self {
+        let mut next = *self;
+        if let Some(owner) = set_id_uid {
+            next.euid = owner;
+        }
+        next
+    }
+
+    /// A credential change alone never switches domain.
+    pub fn apply_setuid(&mut self, euid: u32) {
+        self.euid = euid;
+    }
+}
+
+/// Live state for one bootstrap domain: its stable
+/// bootstrap port, its parent domain, and its own service
+/// namespace.
+struct BootstrapDomainState {
+    /// Stable send-right identity for this domain's
+    /// bootstrap port (routine 209): allocated once at
+    /// domain creation, the same on every ask, preserved
+    /// through snapshot/restore.
+    bootstrap_port: u32,
+    parent: Option<BootstrapDomainId>,
+    services: HashMap<String, LaunchdService>,
+}
+
+/// One domain as captured in a snapshot: identity, stable
+/// bootstrap right, parent, and namespace contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootstrapDomainSnapshot {
+    pub id: BootstrapDomainId,
+    pub bootstrap_port: u32,
+    pub parent: Option<BootstrapDomainId>,
+    /// Services in the domain's namespace, sorted by name.
+    pub services: Vec<LaunchdService>,
+}
+
+/// A snapshot of every bootstrap domain. Restoring it
+/// preserves domain identity exactly, stable rights
+/// included, so contexts taken before the snapshot resolve
+/// the same right and the same namespace afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootstrapSnapshot {
+    /// Domains sorted by identity, system first.
+    pub domains: Vec<BootstrapDomainSnapshot>,
+}
+
+impl LaunchdRegistry {
+    /// Create a bootstrap domain under `parent` (per-user
+    /// domains parent to the system domain) and return its
+    /// stable bootstrap send right. The parent must exist;
+    /// creating a domain that already exists is refused
+    /// rather than re-allocating its right.
+    pub fn create_bootstrap_domain(
+        &mut self,
+        id: BootstrapDomainId,
+        parent: Option<BootstrapDomainId>,
+    ) -> Result<u32, BootstrapError> {
+        if self.domains.contains_key(&id) {
+            return Err(BootstrapError::DomainAlreadyExists(id));
+        }
+        if let Some(parent) = parent {
+            if !self.domains.contains_key(&parent) {
+                return Err(BootstrapError::UnknownDomain(parent));
+            }
+        }
+        let bootstrap_port = self.next_bootstrap_port;
+        self.next_bootstrap_port += 1;
+        self.domains.insert(
+            id,
+            BootstrapDomainState {
+                bootstrap_port,
+                parent,
+                services: HashMap::new(),
+            },
+        );
+        Ok(bootstrap_port)
+    }
+
+    pub fn bootstrap_domain_exists(&self, id: BootstrapDomainId) -> bool {
+        self.domains.contains_key(&id)
+    }
+
+    /// Every domain identity, sorted, system first.
+    pub fn bootstrap_domains(&self) -> Vec<BootstrapDomainId> {
+        let mut ids: Vec<BootstrapDomainId> = self.domains.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// A process context in an existing domain. Unknown
+    /// domains are refused: a context is never silently
+    /// placed in the system domain instead.
+    pub fn bootstrap_context(
+        &self,
+        domain: BootstrapDomainId,
+        uid: u32,
+    ) -> Result<BootstrapContext, BootstrapError> {
+        if !self.domains.contains_key(&domain) {
+            return Err(BootstrapError::UnknownDomain(domain));
+        }
+        Ok(BootstrapContext {
+            domain,
+            uid,
+            euid: uid,
+        })
+    }
+
+    /// The stable send right for a domain's bootstrap port
+    /// (routine 209): the same right identity on every ask,
+    /// distinct per domain.
+    pub fn bootstrap_send_right_for(
+        &self,
+        domain: BootstrapDomainId,
+    ) -> Result<u32, BootstrapError> {
+        self.domains
+            .get(&domain)
+            .map(|state| state.bootstrap_port)
+            .ok_or(BootstrapError::UnknownDomain(domain))
+    }
+
+    /// Routine 209 for a caller: the stable send right of
+    /// the caller's inherited domain, whatever its current
+    /// credentials are.
+    pub fn bootstrap_send_right(&self, caller: &BootstrapContext) -> Result<u32, BootstrapError> {
+        self.bootstrap_send_right_for(caller.domain)
+    }
+
+    /// The parent domain of a domain, if it has one.
+    pub fn bootstrap_parent(
+        &self,
+        domain: BootstrapDomainId,
+    ) -> Result<Option<BootstrapDomainId>, BootstrapError> {
+        self.domains
+            .get(&domain)
+            .map(|state| state.parent)
+            .ok_or(BootstrapError::UnknownDomain(domain))
+    }
+
+    /// The parent right the caller's inherited domain
+    /// serves: the stable send right of its parent domain.
+    /// The system domain has no parent and refuses typed.
+    pub fn parent_bootstrap_right(&self, caller: &BootstrapContext) -> Result<u32, BootstrapError> {
+        let parent = self
+            .bootstrap_parent(caller.domain)?
+            .ok_or(BootstrapError::NoParentDomain(caller.domain))?;
+        self.bootstrap_send_right_for(parent)
+    }
+
+    /// Validate a presented parent right: it must be the
+    /// parent domain's stable right exactly. A sibling
+    /// domain's right, or the caller's own right presented
+    /// as its parent's, is cross-domain misuse.
+    pub fn validate_parent_right(
+        &self,
+        caller: &BootstrapContext,
+        presented: u32,
+    ) -> Result<(), BootstrapError> {
+        if presented == self.parent_bootstrap_right(caller)? {
+            Ok(())
+        } else {
+            Err(BootstrapError::CrossDomainBootstrapRight {
+                caller: caller.domain,
+                presented,
+            })
+        }
+    }
+
+    /// Register a service in one domain's namespace. The
+    /// same name may exist in other domains; a duplicate
+    /// inside this domain is refused.
+    pub fn register_in_domain(
+        &mut self,
+        domain: BootstrapDomainId,
+        service: LaunchdService,
+    ) -> Result<(), BootstrapError> {
+        let state = self
+            .domains
+            .get_mut(&domain)
+            .ok_or(BootstrapError::UnknownDomain(domain))?;
+        if state.services.contains_key(&service.name) {
+            return Err(BootstrapError::ServiceAlreadyRegistered(service.name));
+        }
+        state.services.insert(service.name.clone(), service);
+        Ok(())
+    }
+
+    /// Default service lookup: resolves in the caller's
+    /// inherited domain only. A name registered solely in
+    /// another domain is unknown here, never resolved
+    /// across domains.
+    pub fn lookup_in_domain(
+        &mut self,
+        caller: &BootstrapContext,
+        name: &str,
+    ) -> Result<&LaunchdService, BootstrapError> {
+        let state = self
+            .domains
+            .get(&caller.domain)
+            .ok_or(BootstrapError::UnknownDomain(caller.domain))?;
+        let service = state
+            .services
+            .get(name)
+            .ok_or_else(|| BootstrapError::UnknownService(name.to_string()))?;
+        self.lookup_log.push(name.to_string());
+        Ok(service)
+    }
+
+    /// Lookup through a presented bootstrap right: the
+    /// right must be the caller's own domain right. Using
+    /// another domain's right to reach its namespace is
+    /// cross-domain misuse and refused before any lookup.
+    pub fn lookup_with_bootstrap_right(
+        &mut self,
+        caller: &BootstrapContext,
+        presented: u32,
+        name: &str,
+    ) -> Result<&LaunchdService, BootstrapError> {
+        if presented != self.bootstrap_send_right(caller)? {
+            return Err(BootstrapError::CrossDomainBootstrapRight {
+                caller: caller.domain,
+                presented,
+            });
+        }
+        self.lookup_in_domain(caller, name)
+    }
+
+    /// Visible service names in one domain's namespace,
+    /// sorted.
+    pub fn service_names_in_domain(
+        &self,
+        domain: BootstrapDomainId,
+    ) -> Result<Vec<&str>, BootstrapError> {
+        let state = self
+            .domains
+            .get(&domain)
+            .ok_or(BootstrapError::UnknownDomain(domain))?;
+        let mut names: Vec<&str> = state.services.keys().map(|s| s.as_str()).collect();
+        names.sort_unstable();
+        Ok(names)
+    }
+
+    /// Remove a service from one domain's namespace; other
+    /// domains' records of the same name are untouched.
+    pub fn remove_from_domain(
+        &mut self,
+        domain: BootstrapDomainId,
+        name: &str,
+    ) -> Result<LaunchdService, BootstrapError> {
+        let state = self
+            .domains
+            .get_mut(&domain)
+            .ok_or(BootstrapError::UnknownDomain(domain))?;
+        state
+            .services
+            .remove(name)
+            .ok_or_else(|| BootstrapError::UnknownService(name.to_string()))
+    }
+
+    /// Explicit login transition: authoritative. The
+    /// context moves to `domain` regardless of the
+    /// credentials it currently holds, and its uid/euid
+    /// become the domain's. A per-user domain that does
+    /// not exist yet is created under the system domain,
+    /// as at login; the system domain always exists.
+    /// Returns the domain moved from.
+    pub fn login_transition(
+        &mut self,
+        caller: &mut BootstrapContext,
+        domain: BootstrapDomainId,
+    ) -> Result<BootstrapDomainId, BootstrapError> {
+        if !self.domains.contains_key(&domain) {
+            match domain {
+                BootstrapDomainId::User(_) => {
+                    self.create_bootstrap_domain(domain, Some(BootstrapDomainId::System))?;
+                }
+                BootstrapDomainId::System => {
+                    return Err(BootstrapError::UnknownDomain(domain));
+                }
+            }
+        }
+        let previous = caller.domain;
+        caller.domain = domain;
+        caller.uid = domain.uid();
+        caller.euid = domain.uid();
+        Ok(previous)
+    }
+
+    /// Capture every domain's identity, stable right,
+    /// parent, and namespace for snapshot/restore.
+    pub fn snapshot_bootstrap(&self) -> BootstrapSnapshot {
+        let mut domains: Vec<BootstrapDomainSnapshot> = self
+            .domains
+            .iter()
+            .map(|(id, state)| {
+                let mut services: Vec<LaunchdService> = state.services.values().cloned().collect();
+                services.sort_by(|a, b| a.name.cmp(&b.name));
+                BootstrapDomainSnapshot {
+                    id: *id,
+                    bootstrap_port: state.bootstrap_port,
+                    parent: state.parent,
+                    services,
+                }
+            })
+            .collect();
+        domains.sort_by_key(|domain| domain.id);
+        BootstrapSnapshot { domains }
+    }
+
+    /// Restore a bootstrap snapshot, preserving domain
+    /// identity and stable rights exactly. Validated
+    /// before anything changes: the system domain must be
+    /// present, identities and rights unique, every parent
+    /// inside the snapshot. A refused restore leaves the
+    /// current domains untouched. The right allocator
+    /// moves past every restored right, so domains created
+    /// after a restore never collide with restored ones.
+    pub fn restore_bootstrap(&mut self, snapshot: BootstrapSnapshot) -> Result<(), BootstrapError> {
+        if !snapshot
+            .domains
+            .iter()
+            .any(|domain| domain.id == BootstrapDomainId::System)
+        {
+            return Err(BootstrapError::UnknownDomain(BootstrapDomainId::System));
+        }
+        let mut restored: HashMap<BootstrapDomainId, BootstrapDomainState> = HashMap::new();
+        let mut rights: Vec<u32> = Vec::new();
+        for domain in &snapshot.domains {
+            if restored.contains_key(&domain.id) {
+                return Err(BootstrapError::DomainAlreadyExists(domain.id));
+            }
+            if rights.contains(&domain.bootstrap_port) {
+                return Err(BootstrapError::DuplicateBootstrapRight(
+                    domain.bootstrap_port,
+                ));
+            }
+            rights.push(domain.bootstrap_port);
+            let mut seen: Vec<&str> = Vec::new();
+            for service in &domain.services {
+                if seen.contains(&service.name.as_str()) {
+                    return Err(BootstrapError::ServiceAlreadyRegistered(
+                        service.name.clone(),
+                    ));
+                }
+                seen.push(service.name.as_str());
+            }
+            restored.insert(
+                domain.id,
+                BootstrapDomainState {
+                    bootstrap_port: domain.bootstrap_port,
+                    parent: domain.parent,
+                    services: domain
+                        .services
+                        .iter()
+                        .map(|service| (service.name.clone(), service.clone()))
+                        .collect(),
+                },
+            );
+        }
+        for domain in &snapshot.domains {
+            if let Some(parent) = domain.parent {
+                if !restored.contains_key(&parent) {
+                    return Err(BootstrapError::UnknownDomain(parent));
+                }
+            }
+        }
+        if let Some(max_right) = rights.iter().max() {
+            self.next_bootstrap_port = self.next_bootstrap_port.max(max_right + 1);
+        }
+        self.domains = restored;
+        Ok(())
     }
 }
 
@@ -1457,6 +1998,436 @@ mod tests {
         assert!(matches!(
             registry.check_in("com.spyboy.filtered"),
             Err(DarwinError::UnknownService(_))
+        ));
+    }
+    fn domain_registry() -> LaunchdRegistry {
+        // System domain (built in) plus two per-user domains
+        // under it, each with a same-named service pointing
+        // at a different program, and one user-only service.
+        let mut registry = LaunchdRegistry::new();
+        registry
+            .create_bootstrap_domain(
+                BootstrapDomainId::user(501),
+                Some(BootstrapDomainId::System),
+            )
+            .unwrap();
+        registry
+            .create_bootstrap_domain(
+                BootstrapDomainId::user(502),
+                Some(BootstrapDomainId::System),
+            )
+            .unwrap();
+        for (domain, program) in [
+            (BootstrapDomainId::System, "/usr/libexec/system-agent"),
+            (BootstrapDomainId::user(501), "/Users/a/agent"),
+            (BootstrapDomainId::user(502), "/Users/b/agent"),
+        ] {
+            registry
+                .register_in_domain(domain, LaunchdService::new("com.spyboy.agent", program))
+                .unwrap();
+        }
+        registry
+            .register_in_domain(
+                BootstrapDomainId::user(501),
+                LaunchdService::new("com.spyboy.a-only", "/Users/a/only"),
+            )
+            .unwrap();
+        registry
+    }
+
+    #[test]
+    fn probe_bootstrap_lookup_isolation_between_domains() {
+        // Probe gate (verify/bootstrap-domain): default
+        // lookup resolves in the caller's domain only. The
+        // same name in three domains is three records; a
+        // name registered solely in another domain is
+        // unknown, never resolved across domains.
+        let mut registry = domain_registry();
+        for (domain, uid, program) in [
+            (BootstrapDomainId::System, 0, "/usr/libexec/system-agent"),
+            (BootstrapDomainId::user(501), 501, "/Users/a/agent"),
+            (BootstrapDomainId::user(502), 502, "/Users/b/agent"),
+        ] {
+            let caller = registry.bootstrap_context(domain, uid).unwrap();
+            let found = registry
+                .lookup_in_domain(&caller, "com.spyboy.agent")
+                .unwrap();
+            assert_eq!(found.program_arguments, vec![program]);
+        }
+        let caller_b = registry
+            .bootstrap_context(BootstrapDomainId::user(502), 502)
+            .unwrap();
+        assert!(matches!(
+            registry.lookup_in_domain(&caller_b, "com.spyboy.a-only"),
+            Err(BootstrapError::UnknownService(_))
+        ));
+        let caller_system = registry
+            .bootstrap_context(BootstrapDomainId::System, 0)
+            .unwrap();
+        assert!(matches!(
+            registry.lookup_in_domain(&caller_system, "com.spyboy.a-only"),
+            Err(BootstrapError::UnknownService(_))
+        ));
+        // Namespaces list separately; duplicate inside one
+        // domain refused, same name elsewhere already fine
+        // (registered above in all three).
+        assert_eq!(
+            registry
+                .service_names_in_domain(BootstrapDomainId::user(501))
+                .unwrap(),
+            vec!["com.spyboy.a-only", "com.spyboy.agent"]
+        );
+        assert_eq!(
+            registry
+                .service_names_in_domain(BootstrapDomainId::System)
+                .unwrap(),
+            vec!["com.spyboy.agent"]
+        );
+        assert!(matches!(
+            registry.register_in_domain(
+                BootstrapDomainId::user(501),
+                LaunchdService::new("com.spyboy.agent", "/bin/dup"),
+            ),
+            Err(BootstrapError::ServiceAlreadyRegistered(_))
+        ));
+        // Removal touches only its own domain.
+        registry
+            .remove_from_domain(BootstrapDomainId::user(501), "com.spyboy.agent")
+            .unwrap();
+        let caller_a = registry
+            .bootstrap_context(BootstrapDomainId::user(501), 501)
+            .unwrap();
+        assert!(matches!(
+            registry.lookup_in_domain(&caller_a, "com.spyboy.agent"),
+            Err(BootstrapError::UnknownService(_))
+        ));
+        assert!(registry
+            .lookup_in_domain(&caller_b, "com.spyboy.agent")
+            .is_ok());
+    }
+
+    #[test]
+    fn probe_bootstrap_stable_right_and_parent_right() {
+        // Routine 209: the same send-right identity on every
+        // ask, distinct per domain. The inherited domain
+        // serves its parent's right; a sibling's right (or
+        // the caller's own) presented as the parent right,
+        // or used to reach another namespace, is typed
+        // cross-domain misuse.
+        let mut registry = domain_registry();
+        let caller_a = registry
+            .bootstrap_context(BootstrapDomainId::user(501), 501)
+            .unwrap();
+        let first = registry.bootstrap_send_right(&caller_a).unwrap();
+        for _ in 0..3 {
+            assert_eq!(registry.bootstrap_send_right(&caller_a).unwrap(), first);
+        }
+        assert_ne!(first, 0);
+        let system_right = registry
+            .bootstrap_send_right_for(BootstrapDomainId::System)
+            .unwrap();
+        let sibling_right = registry
+            .bootstrap_send_right_for(BootstrapDomainId::user(502))
+            .unwrap();
+        assert_ne!(first, system_right);
+        assert_ne!(first, sibling_right);
+        assert_ne!(system_right, sibling_right);
+
+        // Parent right is the system domain's stable right.
+        assert_eq!(
+            registry.parent_bootstrap_right(&caller_a).unwrap(),
+            system_right
+        );
+        registry
+            .validate_parent_right(&caller_a, system_right)
+            .unwrap();
+        for presented in [sibling_right, first] {
+            assert!(matches!(
+                registry.validate_parent_right(&caller_a, presented),
+                Err(BootstrapError::CrossDomainBootstrapRight {
+                    caller: BootstrapDomainId::User(501),
+                    presented: p,
+                }) if p == presented
+            ));
+        }
+        // Lookup through another domain's right refused
+        // before lookup; through the caller's own resolves.
+        assert!(matches!(
+            registry.lookup_with_bootstrap_right(&caller_a, sibling_right, "com.spyboy.agent"),
+            Err(BootstrapError::CrossDomainBootstrapRight { .. })
+        ));
+        let found = registry
+            .lookup_with_bootstrap_right(&caller_a, first, "com.spyboy.agent")
+            .unwrap();
+        assert_eq!(found.program_arguments, vec!["/Users/a/agent"]);
+
+        // The system domain has no parent right to serve.
+        let caller_system = registry
+            .bootstrap_context(BootstrapDomainId::System, 0)
+            .unwrap();
+        assert!(matches!(
+            registry.parent_bootstrap_right(&caller_system),
+            Err(BootstrapError::NoParentDomain(BootstrapDomainId::System))
+        ));
+        assert!(matches!(
+            registry.validate_parent_right(&caller_system, system_right),
+            Err(BootstrapError::NoParentDomain(BootstrapDomainId::System))
+        ));
+    }
+
+    #[test]
+    fn probe_bootstrap_setuid_and_exec_keep_domain() {
+        // The domain is selected before set-ID execution:
+        // spawn, set-ID exec, and setuid change credentials
+        // only. A setuid-root helper from user 501's domain
+        // still resolves 501's namespace and 501's right.
+        let mut registry = domain_registry();
+        let caller = registry
+            .bootstrap_context(BootstrapDomainId::user(501), 501)
+            .unwrap();
+        let right = registry.bootstrap_send_right(&caller).unwrap();
+
+        let child = caller.spawn_child();
+        assert_eq!(child.domain(), BootstrapDomainId::user(501));
+
+        let setid_root = child.exec(Some(0));
+        assert_eq!(setid_root.euid(), 0);
+        assert_eq!(setid_root.uid(), 501);
+        assert_eq!(setid_root.domain(), BootstrapDomainId::user(501));
+        assert_eq!(registry.bootstrap_send_right(&setid_root).unwrap(), right);
+        let found = registry
+            .lookup_in_domain(&setid_root, "com.spyboy.agent")
+            .unwrap();
+        assert_eq!(
+            found.program_arguments,
+            vec!["/Users/a/agent"],
+            "set-ID exec must not fall through to the system namespace"
+        );
+        assert!(registry
+            .lookup_in_domain(&setid_root, "com.spyboy.a-only")
+            .is_ok());
+
+        // Set-ID to another user, and plain setuid, same rule.
+        let setid_other = caller.exec(Some(502));
+        assert_eq!(setid_other.domain(), BootstrapDomainId::user(501));
+        let mut setuid = caller;
+        setuid.apply_setuid(0);
+        assert_eq!(setuid.domain(), BootstrapDomainId::user(501));
+        assert_eq!(registry.bootstrap_send_right(&setuid).unwrap(), right);
+        // Non-set-ID exec keeps credentials and domain.
+        let plain = caller.exec(None);
+        assert_eq!(plain, caller);
+    }
+
+    #[test]
+    fn probe_bootstrap_login_transition_switches_authoritatively() {
+        // Only an explicit login transition moves the
+        // domain, and it wins over held credentials: a
+        // root-euid process logging in as 502 lands in 502's
+        // domain with 502's credentials and namespace. A
+        // first login creates the per-user domain.
+        let mut registry = domain_registry();
+        let mut caller = registry
+            .bootstrap_context(BootstrapDomainId::System, 0)
+            .unwrap();
+        let previous = registry
+            .login_transition(&mut caller, BootstrapDomainId::user(501))
+            .unwrap();
+        assert_eq!(previous, BootstrapDomainId::System);
+        assert_eq!(caller.domain(), BootstrapDomainId::user(501));
+        assert_eq!((caller.uid(), caller.euid()), (501, 501));
+        assert_eq!(
+            registry
+                .lookup_in_domain(&caller, "com.spyboy.agent")
+                .unwrap()
+                .program_arguments,
+            vec!["/Users/a/agent"]
+        );
+
+        caller.apply_setuid(0);
+        registry
+            .login_transition(&mut caller, BootstrapDomainId::user(502))
+            .unwrap();
+        assert_eq!(caller.domain(), BootstrapDomainId::user(502));
+        assert_eq!(
+            (caller.uid(), caller.euid()),
+            (502, 502),
+            "login overrides held credentials"
+        );
+        assert!(matches!(
+            registry.lookup_in_domain(&caller, "com.spyboy.a-only"),
+            Err(BootstrapError::UnknownService(_))
+        ));
+
+        // First login for a new user creates the domain
+        // under the system domain, with its own right.
+        assert!(!registry.bootstrap_domain_exists(BootstrapDomainId::user(503)));
+        registry
+            .login_transition(&mut caller, BootstrapDomainId::user(503))
+            .unwrap();
+        assert!(registry.bootstrap_domain_exists(BootstrapDomainId::user(503)));
+        assert_eq!(
+            registry
+                .bootstrap_parent(BootstrapDomainId::user(503))
+                .unwrap(),
+            Some(BootstrapDomainId::System)
+        );
+        let right_503 = registry.bootstrap_send_right(&caller).unwrap();
+        assert_ne!(
+            right_503,
+            registry
+                .bootstrap_send_right_for(BootstrapDomainId::user(502))
+                .unwrap()
+        );
+
+        // Login back to the system domain.
+        registry
+            .login_transition(&mut caller, BootstrapDomainId::System)
+            .unwrap();
+        assert_eq!(caller.domain(), BootstrapDomainId::System);
+        assert_eq!((caller.uid(), caller.euid()), (0, 0));
+    }
+
+    #[test]
+    fn probe_bootstrap_snapshot_restore_preserves_identity() {
+        // Snapshot/restore preserves domain identity: same
+        // domains, same stable rights, same parents, same
+        // namespaces. A context from before the snapshot
+        // resolves identically after restore into a fresh
+        // registry, and new domains never reuse a restored
+        // right.
+        let mut registry = domain_registry();
+        let caller_a = registry
+            .bootstrap_context(BootstrapDomainId::user(501), 501)
+            .unwrap();
+        let right_a = registry.bootstrap_send_right(&caller_a).unwrap();
+        let snapshot = registry.snapshot_bootstrap();
+        assert_eq!(
+            snapshot.domains.iter().map(|d| d.id).collect::<Vec<_>>(),
+            vec![
+                BootstrapDomainId::System,
+                BootstrapDomainId::user(501),
+                BootstrapDomainId::user(502),
+            ]
+        );
+
+        let mut restored = LaunchdRegistry::new();
+        restored.restore_bootstrap(snapshot.clone()).unwrap();
+        assert_eq!(restored.snapshot_bootstrap(), snapshot);
+        assert_eq!(restored.bootstrap_send_right(&caller_a).unwrap(), right_a);
+        assert_eq!(
+            restored
+                .lookup_in_domain(&caller_a, "com.spyboy.agent")
+                .unwrap()
+                .program_arguments,
+            vec!["/Users/a/agent"]
+        );
+        assert_eq!(
+            restored.parent_bootstrap_right(&caller_a).unwrap(),
+            registry
+                .bootstrap_send_right_for(BootstrapDomainId::System)
+                .unwrap()
+        );
+        // Allocator moved past restored rights.
+        let new_right = restored
+            .create_bootstrap_domain(
+                BootstrapDomainId::user(504),
+                Some(BootstrapDomainId::System),
+            )
+            .unwrap();
+        assert!(snapshot
+            .domains
+            .iter()
+            .all(|d| d.bootstrap_port != new_right));
+
+        // Refused restores change nothing: unknown parent,
+        // duplicate right, missing system domain.
+        let before = restored.snapshot_bootstrap();
+        let mut bad_parent = snapshot.clone();
+        bad_parent.domains[1].parent = Some(BootstrapDomainId::user(999));
+        assert!(matches!(
+            restored.restore_bootstrap(bad_parent),
+            Err(BootstrapError::UnknownDomain(BootstrapDomainId::User(999)))
+        ));
+        let mut dup_right = snapshot.clone();
+        dup_right.domains[2].bootstrap_port = dup_right.domains[1].bootstrap_port;
+        assert!(matches!(
+            restored.restore_bootstrap(dup_right),
+            Err(BootstrapError::DuplicateBootstrapRight(_))
+        ));
+        let mut no_system = snapshot.clone();
+        no_system.domains.retain(|d| !d.id.is_system());
+        assert!(matches!(
+            restored.restore_bootstrap(no_system),
+            Err(BootstrapError::UnknownDomain(BootstrapDomainId::System))
+        ));
+        assert_eq!(restored.snapshot_bootstrap(), before);
+    }
+
+    #[test]
+    fn probe_bootstrap_unknown_domain_refusals() {
+        // Unknown domains refuse typed everywhere, including
+        // a stale context whose domain a restore removed;
+        // nothing falls through to the system domain.
+        let mut registry = domain_registry();
+        let unknown = BootstrapDomainId::user(999);
+        assert!(matches!(
+            registry.bootstrap_context(unknown, 999),
+            Err(BootstrapError::UnknownDomain(BootstrapDomainId::User(999)))
+        ));
+        assert!(matches!(
+            registry.bootstrap_send_right_for(unknown),
+            Err(BootstrapError::UnknownDomain(_))
+        ));
+        assert!(matches!(
+            registry.register_in_domain(unknown, LaunchdService::new("com.spyboy.x", "/bin/x")),
+            Err(BootstrapError::UnknownDomain(_))
+        ));
+        assert!(matches!(
+            registry.service_names_in_domain(unknown),
+            Err(BootstrapError::UnknownDomain(_))
+        ));
+        assert!(matches!(
+            registry.remove_from_domain(unknown, "com.spyboy.agent"),
+            Err(BootstrapError::UnknownDomain(_))
+        ));
+        // Creating under an unknown parent, and re-creating
+        // an existing domain, refuse without allocating.
+        assert!(matches!(
+            registry.create_bootstrap_domain(BootstrapDomainId::user(600), Some(unknown)),
+            Err(BootstrapError::UnknownDomain(BootstrapDomainId::User(999)))
+        ));
+        assert!(!registry.bootstrap_domain_exists(BootstrapDomainId::user(600)));
+        assert!(matches!(
+            registry.create_bootstrap_domain(
+                BootstrapDomainId::user(501),
+                Some(BootstrapDomainId::System),
+            ),
+            Err(BootstrapError::DomainAlreadyExists(
+                BootstrapDomainId::User(501)
+            ))
+        ));
+
+        // Stale context after a restore without its domain.
+        let caller_a = registry
+            .bootstrap_context(BootstrapDomainId::user(501), 501)
+            .unwrap();
+        let system_only = BootstrapSnapshot {
+            domains: vec![BootstrapDomainSnapshot {
+                id: BootstrapDomainId::System,
+                bootstrap_port: 0x8000,
+                parent: None,
+                services: Vec::new(),
+            }],
+        };
+        registry.restore_bootstrap(system_only).unwrap();
+        assert!(matches!(
+            registry.bootstrap_send_right(&caller_a),
+            Err(BootstrapError::UnknownDomain(BootstrapDomainId::User(501)))
+        ));
+        assert!(matches!(
+            registry.lookup_in_domain(&caller_a, "com.spyboy.agent"),
+            Err(BootstrapError::UnknownDomain(BootstrapDomainId::User(501)))
         ));
     }
 }

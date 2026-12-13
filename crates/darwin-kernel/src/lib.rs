@@ -2474,6 +2474,78 @@ impl DarwinLayer {
         self.launchd.legacy_check_in(name)
     }
 
+    /// Create a bootstrap domain (system or per-user) under
+    /// a parent domain; returns its stable routine-209 send
+    /// right. See `launchd::LaunchdRegistry` bootstrap
+    /// domain methods.
+    pub fn launchd_create_bootstrap_domain(
+        &mut self,
+        id: launchd::BootstrapDomainId,
+        parent: Option<launchd::BootstrapDomainId>,
+    ) -> Result<u32, launchd::BootstrapError> {
+        self.launchd.create_bootstrap_domain(id, parent)
+    }
+
+    /// A process context in an existing bootstrap domain.
+    pub fn launchd_bootstrap_context(
+        &self,
+        domain: launchd::BootstrapDomainId,
+        uid: u32,
+    ) -> Result<launchd::BootstrapContext, launchd::BootstrapError> {
+        self.launchd.bootstrap_context(domain, uid)
+    }
+
+    /// Register a service in one domain's namespace.
+    pub fn launchd_register_in_domain(
+        &mut self,
+        domain: launchd::BootstrapDomainId,
+        service: launchd::LaunchdService,
+    ) -> Result<(), launchd::BootstrapError> {
+        self.launchd.register_in_domain(domain, service)
+    }
+
+    /// Default lookup: resolves in the caller's inherited
+    /// domain only.
+    pub fn launchd_lookup_in_domain(
+        &mut self,
+        caller: &launchd::BootstrapContext,
+        name: &str,
+    ) -> Result<&launchd::LaunchdService, launchd::BootstrapError> {
+        self.launchd.lookup_in_domain(caller, name)
+    }
+
+    /// Routine 209: the stable send right of the caller's
+    /// inherited domain.
+    pub fn launchd_bootstrap_send_right(
+        &self,
+        caller: &launchd::BootstrapContext,
+    ) -> Result<u32, launchd::BootstrapError> {
+        self.launchd.bootstrap_send_right(caller)
+    }
+
+    /// Explicit login transition: authoritative domain
+    /// switch, creating a per-user domain on first login.
+    pub fn launchd_login_transition(
+        &mut self,
+        caller: &mut launchd::BootstrapContext,
+        domain: launchd::BootstrapDomainId,
+    ) -> Result<launchd::BootstrapDomainId, launchd::BootstrapError> {
+        self.launchd.login_transition(caller, domain)
+    }
+
+    /// Capture bootstrap domains for snapshot/restore;
+    /// restore preserves identity and stable rights.
+    pub fn launchd_snapshot_bootstrap(&self) -> launchd::BootstrapSnapshot {
+        self.launchd.snapshot_bootstrap()
+    }
+
+    pub fn launchd_restore_bootstrap(
+        &mut self,
+        snapshot: launchd::BootstrapSnapshot,
+    ) -> Result<(), launchd::BootstrapError> {
+        self.launchd.restore_bootstrap(snapshot)
+    }
+
     // ------------------------------------------------------------ dispatch sources
 
     /// Create a timer source firing every `interval_ms` on the
