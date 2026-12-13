@@ -11349,6 +11349,18 @@ fn call_c_fn(
             ));
         }
         c_fn::UNWIND_RESUME => {
+            // Guest cleanup landing pads resume through here;
+            // forward with the rest of the exception family
+            // (cxx_eh) or keep the legacy fatal path.
+            if let Some(abi) = crate::cxx_eh::forwarding_abi() {
+                // Release the state borrow first: unwinding
+                // skips destructors on this frame, and a leaked
+                // RefMut would poison every later dispatch.
+                drop(state);
+                // SAFETY: unwind object from the host unwinder;
+                // noreturn.
+                unsafe { (abi.unwind_resume)(x[0] as *mut std::ffi::c_void) }
+            }
             return Err(BridgeError::Dispatch(
                 "_Unwind_Resume: cross-boundary exceptions are not supported".into(),
             ));
@@ -19175,6 +19187,41 @@ pub fn launch_real_ipa_session_with_system(
             });
         }
         bridge.core.dyld_images = dyld_images;
+
+        // C++ exception forwarding (cxx_eh): register each
+        // image's __TEXT,__eh_frame with the host unwinder so
+        // forwarded throws can reach guest landing pads.
+        // Best-effort: a declined host ABI registers nothing
+        // and dispatch keeps the legacy fatal path.
+        {
+            use crate::cxx_eh::ImageRegistration;
+            let mut registered = 0usize;
+            let mut declined: Option<String> = None;
+            let mut offer = |img: &macho_parser::MachOImage, img_slide: u64| {
+                match crate::cxx_eh::register_image_eh_frame(img, img_slide) {
+                    ImageRegistration::Registered(_)
+                    | ImageRegistration::AlreadyRegistered(_) => registered += 1,
+                    ImageRegistration::Declined(reason) => {
+                        declined.get_or_insert(reason);
+                    }
+                    ImageRegistration::NoEhFrameSection => {}
+                    ImageRegistration::Invalid(e) => {
+                        declined.get_or_insert(e.to_string());
+                    }
+                }
+            };
+            offer(image, slide);
+            for shipped in &all_images {
+                offer(&shipped.image, shipped.slide);
+            }
+            let line = match declined {
+                Some(reason) if registered == 0 => {
+                    format!("cxx-eh: forwarding off ({reason})")
+                }
+                _ => format!("cxx-eh: {registered} guest __eh_frame ranges registered"),
+            };
+            state.borrow_mut().log_lines.push(line);
+        }
 
         let mut dl_flat: HashMap<String, u64> = HashMap::new();
         let mut dl_by_image: HashMap<String, HashMap<String, u64>> = HashMap::new();
