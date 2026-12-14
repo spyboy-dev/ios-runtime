@@ -563,7 +563,7 @@ impl FileportRegistry {
         from: i32,
         to: i32,
     ) -> Result<i32, DarwinError> {
-        table.dup2(from, to)
+        table.dup2(from, to).map(|(fd, _closed)| fd)
     }
 
     /// Apply `posix_spawn` file actions to a child descriptor

@@ -644,7 +644,9 @@ impl GuestFdTable {
     /// (`fileport_makefd`): the new descriptor shares the
     /// description the target points at.
     pub fn install_target(&mut self, target: FdTarget, append: bool) -> i32 {
-        self.alloc_fd(FdEntry { target, append })
+        let mut entry = FdEntry::new(target);
+        entry.append = append;
+        self.alloc_fd(entry)
     }
 
     /// A child table for spawn modeling: descriptor numbers
@@ -663,6 +665,10 @@ impl GuestFdTable {
                         FdEntry {
                             target: entry.target.clone(),
                             append: entry.append,
+                            cloexec: entry.cloexec,
+                            clofork: entry.clofork,
+                            nonblock: entry.nonblock,
+                            accmode: entry.accmode,
                         },
                     )
                 })

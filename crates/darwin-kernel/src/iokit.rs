@@ -649,6 +649,34 @@ impl IOSurfaceAllocError {
             | Self::PlaneExceedsAllocSize { .. }
             | Self::PlanesOverlap { .. }
             | Self::PresentOffsetNonZero { .. } => IO_RETURN_BAD_ARGUMENT,
+            Self::Overflow { .. } => IO_RETURN_NO_MEMORY,
+        }
+    }
+}
+
+impl std::fmt::Display for IOSurfaceAllocError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::LosslessUnsupported { pixel_format } => write!(
+                f,
+                "lossless IOSurface format {:#010x} is not supported; retry with a linear format",
+                pixel_format
+            ),
+            Self::UnknownFormat { pixel_format } => {
+                write!(f, "unknown IOSurface format {:#010x}", pixel_format)
+            }
+            Self::InvalidGeometry { width, height } => {
+                write!(f, "invalid IOSurface geometry {}x{}", width, height)
+            }
+            Self::BytesPerElementMismatch {
+                pixel_format,
+                expected,
+                got,
+            } => write!(
+                f,
+                "IOSurface format {:#010x} takes {} bytes per element, got {}",
+                pixel_format, expected, got
+            ),
             Self::CallerPlaneCountMismatch { expected, got } => write!(
                 f,
                 "IOSurface caller layout names {} planes, format has {}",
@@ -692,34 +720,6 @@ impl IOSurfaceAllocError {
                 f,
                 "IOSurface present requires visible offset 0, got {}",
                 offset
-            ),
-            Self::Overflow { .. } => IO_RETURN_NO_MEMORY,
-        }
-    }
-}
-
-impl std::fmt::Display for IOSurfaceAllocError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::LosslessUnsupported { pixel_format } => write!(
-                f,
-                "lossless IOSurface format {:#010x} is not supported; retry with a linear format",
-                pixel_format
-            ),
-            Self::UnknownFormat { pixel_format } => {
-                write!(f, "unknown IOSurface format {:#010x}", pixel_format)
-            }
-            Self::InvalidGeometry { width, height } => {
-                write!(f, "invalid IOSurface geometry {}x{}", width, height)
-            }
-            Self::BytesPerElementMismatch {
-                pixel_format,
-                expected,
-                got,
-            } => write!(
-                f,
-                "IOSurface format {:#010x} takes {} bytes per element, got {}",
-                pixel_format, expected, got
             ),
             Self::Overflow {
                 width,

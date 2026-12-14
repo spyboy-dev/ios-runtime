@@ -1321,6 +1321,7 @@ impl Workq8 {
         }
         self.reqs.clear();
         self.threads.clear();
+        self.stacks = WorkqStacks::new();
         self.next_req = 1;
         self.next_tid = 1;
         self.event_manager = None;
@@ -1348,6 +1349,7 @@ impl Workq8 {
             event_manager_priority: self.event_manager_priority,
             exiting: self.exiting,
             stats: self.stats,
+            stacks: WorkqStacks::new(),
         };
         child.fork_reset8();
         child
