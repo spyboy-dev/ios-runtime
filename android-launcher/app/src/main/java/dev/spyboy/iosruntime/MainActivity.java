@@ -161,6 +161,7 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         haptics = new HapticPlayer(this, bridge);
         haptics.start();
+        haptics.setAudioDelaySource(audio::presentationDelayMillis);
         previousLaunch = StartupTrail.begin(this, bridge);
         try {
             bridge.nativeTrailInit(StartupTrail.file(this).getAbsolutePath());
@@ -2052,6 +2053,9 @@ public class MainActivity extends AppCompatActivity {
         runnerVisible = false;
         applyKeepScreenOn();
         GuestForegroundService.stop(this);
+        if (haptics != null) {
+            haptics.stop();
+        }
         audio.stop();
         worker.execute(bridge::nativeShutdown);
         worker.shutdown();
