@@ -316,6 +316,12 @@ fn gate_report_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, 
 
 #[test]
 fn app_gate() {
+    if !cfg!(target_arch = "aarch64") {
+        // Guest code executes only on aarch64 (device/qemu);
+        // host runs cover binding in the other probes.
+        println!("GATE SKIP (host arch; run under qemu-aarch64)");
+        return;
+    }
     let mut rows: Vec<Row> = Vec::new();
     let system = guest_system();
 
