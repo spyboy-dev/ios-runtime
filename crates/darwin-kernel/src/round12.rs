@@ -112,6 +112,16 @@ pub struct NotifyStats12 {
     pub dropped_dead_notify: usize,
     /// Ports rescued by an armed port-destroyed request.
     pub rescued: usize,
+    /// Armed requests cancelled because their holding
+    /// task exited.
+    pub cancelled_on_task_exit: usize,
+    /// `MACH_NOTIFY_PORT_DELETED` deliveries made for
+    /// dead-name / send-possible requests cancelled by
+    /// task exit.
+    pub port_deleted_on_task_exit: usize,
+    /// Deliveries suppressed because the notify port
+    /// belonged to the exiting (detached) task itself.
+    pub dropped_exiting_notify: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,9 +152,17 @@ struct Port12 {
     /// destroy it a second time.
     receive_held: bool,
     send_refs: u32,
+    /// Task holding the receive right (0 = legacy
+    /// single-task callers).
+    receive_task: u64,
+    /// Send urefs attributed per holding task, so task
+    /// exit releases only that task's entries. The
+    /// unattributed total stays in `send_refs`.
+    send_task_refs: HashMap<u64, u32>,
     /// Reply ports of outstanding send-once rights.
     send_once: Vec<u32>,
     dead_refs: u32,
+    dead_task_refs: HashMap<u64, u32>,
     queue_len: u32,
     queue_limit: u32,
 }
@@ -153,6 +171,9 @@ struct Port12 {
 struct Request12 {
     notify_port: u32,
     sync: u32,
+    /// Task holding the notify port's receive right;
+    /// 0 = infer from the notify port, else legacy.
+    notify_task: u64,
     /// Dead-name detection armed alongside this request:
     /// a send-possible request made with `sync == 0`
     /// registers `dn_notify`, so the port dying before
@@ -161,15 +182,46 @@ struct Request12 {
     dn_notify: bool,
 }
 
+fn drain_task_refs(refs: &mut HashMap<u64, u32>, mut count: u32) {
+    // Deterministic: lowest task id first. Callers that
+    // release one task's entries pass exactly that
+    // task's count after its receive phase, and legacy
+    // drops are single-task, so attribution stays exact
+    // where task exit depends on it.
+    let mut tasks: Vec<u64> = refs.keys().copied().collect();
+    tasks.sort();
+    for task in tasks {
+        if count == 0 {
+            break;
+        }
+        let held = refs.get(&task).copied().unwrap_or(0);
+        let take = held.min(count);
+        if take == held {
+            refs.remove(&task);
+        } else if let Some(entry) = refs.get_mut(&task) {
+            *entry -= take;
+        }
+        count -= take;
+    }
+}
+
 /// Mach port names with one-shot notification
 /// requests, dead-name conversion, and queue-full
 /// send-possible tracking.
 #[derive(Debug, Default)]
 pub struct MachNotify12 {
     ports: HashMap<u32, Port12>,
-    requests: HashMap<(u32, u32), Request12>,
+    /// Armed requests keyed by (watched port, kind,
+    /// holding task): several tasks may watch one port.
+    requests: HashMap<(u32, u32, u64), Request12>,
     deliveries: Vec<NotifyDelivery12>,
     stats: NotifyStats12,
+    /// Tasks whose IPC space has been detached by exit.
+    detached_tasks: Vec<u64>,
+    /// Task-exit teardown order, for probe/host checks:
+    /// detach, receive releases, request cancellations,
+    /// then remaining entry releases.
+    exit_log: Vec<String>,
 }
 
 impl MachNotify12 {
@@ -183,6 +235,21 @@ impl MachNotify12 {
 
     pub fn deliveries12(&self) -> &[NotifyDelivery12] {
         &self.deliveries
+    }
+
+    /// Task-exit teardown events in order.
+    pub fn exit_log12(&self) -> &[String] {
+        &self.exit_log
+    }
+
+    /// Whether `task`'s IPC space has been detached.
+    pub fn is_detached12(&self, task: u64) -> bool {
+        self.detached_tasks.contains(&task)
+    }
+
+    /// Armed requests still outstanding.
+    pub fn armed_requests12(&self) -> usize {
+        self.requests.len()
     }
 
     pub fn state12(&self, port: u32) -> Option<PortState12> {
@@ -203,6 +270,28 @@ impl MachNotify12 {
     }
 
     fn fire12(&mut self, watched: u32, notify_port: u32, kind: u32, sync: u32) {
+        self.fire_to_task12(watched, notify_port, kind, sync, 0);
+    }
+
+    fn fire_to_task12(
+        &mut self,
+        watched: u32,
+        notify_port: u32,
+        kind: u32,
+        sync: u32,
+        notify_task: u64,
+    ) {
+        // No delivery into a detached (exiting) task's
+        // space: its notify ports are being torn down.
+        let owner = if notify_task != 0 {
+            notify_task
+        } else {
+            self.ports.get(&notify_port).map_or(0, |p| p.receive_task)
+        };
+        if owner != 0 && self.detached_tasks.contains(&owner) {
+            self.stats.dropped_exiting_notify += 1;
+            return;
+        }
         // A notification addressed to a port that is
         // itself already dead is dropped: the kernel
         // checks the notify port still holds a receive
@@ -231,18 +320,47 @@ impl MachNotify12 {
     /// Fire and disarm the armed request for
     /// `(port, kind)`, if one exists.
     fn fire_armed12(&mut self, port: u32, kind: u32) -> bool {
-        if let Some(request) = self.requests.remove(&(port, kind)) {
-            self.fire12(port, request.notify_port, kind, request.sync);
-            true
-        } else {
-            false
+        let mut keys: Vec<(u32, u32, u64)> = self
+            .requests
+            .keys()
+            .copied()
+            .filter(|(watched, k, _)| *watched == port && *k == kind)
+            .collect();
+        keys.sort();
+        let mut fired = false;
+        for key in keys {
+            if let Some(request) = self.requests.remove(&key) {
+                self.fire_to_task12(
+                    port,
+                    request.notify_port,
+                    kind,
+                    request.sync,
+                    request.notify_task,
+                );
+                fired = true;
+            }
         }
+        fired
     }
 
     /// Allocate a port name with a receive right and
     /// a message queue limit.
     pub fn allocate12(&mut self, port: u32, queue_limit: u32) -> Result<(), DarwinError> {
-        if queue_limit == 0 || self.ports.contains_key(&port) {
+        self.allocate12_for_task(port, queue_limit, 0)
+    }
+
+    /// Allocate a port whose receive right is held by
+    /// `task`'s IPC space.
+    pub fn allocate12_for_task(
+        &mut self,
+        port: u32,
+        queue_limit: u32,
+        task: u64,
+    ) -> Result<(), DarwinError> {
+        if queue_limit == 0
+            || self.ports.contains_key(&port)
+            || (task != 0 && self.detached_tasks.contains(&task))
+        {
             return Err(errno("mach_port_allocate", EINVAL));
         }
         self.ports.insert(
@@ -251,8 +369,11 @@ impl MachNotify12 {
                 alive: true,
                 receive_held: true,
                 send_refs: 0,
+                receive_task: task,
+                send_task_refs: HashMap::new(),
                 send_once: Vec::new(),
                 dead_refs: 0,
+                dead_task_refs: HashMap::new(),
                 queue_len: 0,
                 queue_limit,
             },
@@ -263,6 +384,16 @@ impl MachNotify12 {
     /// Add send-right references. On a dead port the
     /// references are dead-name references.
     pub fn add_send12(&mut self, port: u32, count: u32) -> Result<(), DarwinError> {
+        self.add_send12_for_task(port, count, 0)
+    }
+
+    /// Add send references held by `task`'s space.
+    pub fn add_send12_for_task(
+        &mut self,
+        port: u32,
+        count: u32,
+        task: u64,
+    ) -> Result<(), DarwinError> {
         // `mach_port_mod_refs` on `MACH_PORT_NULL` or
         // `MACH_PORT_DEAD` for a send right is a no-op
         // success in XNU, not an invalid-name error.
@@ -272,8 +403,10 @@ impl MachNotify12 {
         let record = self.port_mut12(port)?;
         if record.alive {
             record.send_refs += count;
+            *record.send_task_refs.entry(task).or_insert(0) += count;
         } else {
             record.dead_refs += count;
+            *record.dead_task_refs.entry(task).or_insert(0) += count;
         }
         Ok(())
     }
@@ -293,11 +426,13 @@ impl MachNotify12 {
                     return Err(errno("mach_port_mod_refs", EINVAL));
                 }
                 record.send_refs -= count;
+                drain_task_refs(&mut record.send_task_refs, count);
             } else {
                 if count > record.dead_refs {
                     return Err(errno("mach_port_mod_refs", EINVAL));
                 }
                 record.dead_refs -= count;
+                drain_task_refs(&mut record.dead_task_refs, count);
             }
         }
         let (alive, send_refs, dead_refs) = {
@@ -305,9 +440,23 @@ impl MachNotify12 {
             (record.alive, record.send_refs, record.dead_refs)
         };
         if alive {
-            if let Some(request) = self.requests.get(&(port, NOTIFY_NO_SENDERS12)).copied() {
-                if send_refs <= request.sync {
-                    self.fire_armed12(port, NOTIFY_NO_SENDERS12);
+            let due: Vec<(u32, u32, u64)> = self
+                .requests
+                .iter()
+                .filter(|((watched, kind, _), req)| {
+                    *watched == port && *kind == NOTIFY_NO_SENDERS12 && send_refs <= req.sync
+                })
+                .map(|(key, _)| *key)
+                .collect();
+            for key in due {
+                if let Some(request) = self.requests.remove(&key) {
+                    self.fire_to_task12(
+                        port,
+                        request.notify_port,
+                        NOTIFY_NO_SENDERS12,
+                        request.sync,
+                        request.notify_task,
+                    );
                 }
             }
         } else if dead_refs == 0 {
@@ -373,6 +522,25 @@ impl MachNotify12 {
         notify_port: u32,
         sync: u32,
     ) -> Result<RequestOutcome12, DarwinError> {
+        self.request12_for_task(port, kind, notify_port, sync, 0, 0)
+    }
+
+    /// Arm a request held in `holder_task`'s IPC space,
+    /// delivering to a notify port held by
+    /// `notify_task` (0 = infer from the notify port).
+    #[allow(clippy::too_many_arguments)]
+    pub fn request12_for_task(
+        &mut self,
+        port: u32,
+        kind: u32,
+        notify_port: u32,
+        sync: u32,
+        holder_task: u64,
+        notify_task: u64,
+    ) -> Result<RequestOutcome12, DarwinError> {
+        if holder_task != 0 && self.detached_tasks.contains(&holder_task) {
+            return Err(errno("mach_port_request_notification", EINVAL));
+        }
         if !matches!(
             kind,
             NOTIFY_PORT_DELETED12
@@ -438,7 +606,7 @@ impl MachNotify12 {
         self.stats.requests += 1;
         let previous = self
             .requests
-            .remove(&(port, kind))
+            .remove(&(port, kind, holder_task))
             .map(|r| r.notify_port)
             .unwrap_or(0);
         // `notify_port == MACH_PORT_NULL` cancels the
@@ -466,7 +634,7 @@ impl MachNotify12 {
             _ => false,
         };
         if holds {
-            self.fire12(port, notify_port, kind, sync);
+            self.fire_to_task12(port, notify_port, kind, sync, notify_task);
             self.stats.immediate += 1;
             return Ok(RequestOutcome12 {
                 previous,
@@ -474,10 +642,11 @@ impl MachNotify12 {
             });
         }
         self.requests.insert(
-            (port, kind),
+            (port, kind, holder_task),
             Request12 {
                 notify_port,
                 sync,
+                notify_task,
                 dn_notify: kind == NOTIFY_SEND_POSSIBLE12 && sync == 0,
             },
         );
@@ -504,7 +673,8 @@ impl MachNotify12 {
         // dead-name requests do not fire.
         if self
             .requests
-            .contains_key(&(port, NOTIFY_PORT_DESTROYED12))
+            .keys()
+            .any(|(watched, kind, _)| *watched == port && *kind == NOTIFY_PORT_DESTROYED12)
             && self.ports.get(&port).is_some_and(|p| p.alive)
         {
             self.fire_armed12(port, NOTIFY_PORT_DESTROYED12);
@@ -523,6 +693,9 @@ impl MachNotify12 {
             let converted = record.send_refs;
             record.dead_refs += converted;
             record.send_refs = 0;
+            for (task, refs) in std::mem::take(&mut record.send_task_refs) {
+                *record.dead_task_refs.entry(task).or_insert(0) += refs;
+            }
             record.queue_len = 0;
             (std::mem::take(&mut record.send_once), converted)
         };
@@ -536,12 +709,28 @@ impl MachNotify12 {
         // registered dead-name detection: the port
         // dying delivers dead-name to its notify port
         // instead of the request lapsing.
-        if let Some(request) = self.requests.remove(&(port, NOTIFY_SEND_POSSIBLE12)) {
-            if request.dn_notify {
-                self.fire12(port, request.notify_port, NOTIFY_DEAD_NAME12, request.sync);
+        let sp_keys: Vec<(u32, u32, u64)> = self
+            .requests
+            .keys()
+            .copied()
+            .filter(|(watched, kind, _)| {
+                *watched == port
+                    && (*kind == NOTIFY_SEND_POSSIBLE12 || *kind == NOTIFY_NO_SENDERS12)
+            })
+            .collect();
+        for key in sp_keys {
+            if let Some(request) = self.requests.remove(&key) {
+                if key.1 == NOTIFY_SEND_POSSIBLE12 && request.dn_notify {
+                    self.fire_to_task12(
+                        port,
+                        request.notify_port,
+                        NOTIFY_DEAD_NAME12,
+                        request.sync,
+                        request.notify_task,
+                    );
+                }
             }
         }
-        self.requests.remove(&(port, NOTIFY_NO_SENDERS12));
         if self.ports[&port].dead_refs == 0 {
             self.delete_name12(port);
         }
@@ -674,43 +863,130 @@ impl MachNotify12 {
         })
     }
 
-    /// Task teardown: every name the task holds is
-    /// released. Send urefs drop first — including on
-    /// ports a port-destroyed request then rescues,
-    /// whose receive right survives in the requesting
-    /// task with this task's send urefs already gone —
-    /// then receive rights are destroyed and dead
-    /// names deleted (firing port-deleted). Returns
-    /// deliveries fired.
-    pub fn task_destroy12(&mut self) -> usize {
+    /// Task exit, XNU order (ipswrun round-72 oracle,
+    /// semantics only): detach the exiting IPC space,
+    /// release its receive rights before the remaining
+    /// entries, cancel its outstanding dead-name and
+    /// send-possible name requests delivering
+    /// `MACH_NOTIFY_PORT_DELETED` to surviving notify
+    /// ports for both kinds, then release the remaining
+    /// send / dead-name entries. Nothing is delivered
+    /// into the exiting task itself. Returns deliveries
+    /// fired. Exiting twice is a no-op.
+    pub fn task_exit12(&mut self, task: u64) -> usize {
+        if self.detached_tasks.contains(&task) {
+            return 0;
+        }
         let before = self.deliveries.len();
-        let names: Vec<u32> = self.ports.keys().copied().collect();
+        // Detach first: no new entries or requests, and
+        // fire_to_task12 suppresses deliveries to it.
+        self.detached_tasks.push(task);
+        self.exit_log.push(format!("detach task {task}"));
+        // Collect the exiting space's armed requests up
+        // front so destroying its receive rights cannot
+        // fire them as DEAD_NAME / rescue a port for a
+        // dead task; they are cancelled below instead.
+        let mut cancelled: Vec<(u32, u32, Request12)> = Vec::new();
+        let keys: Vec<(u32, u32, u64)> = self
+            .requests
+            .keys()
+            .copied()
+            .filter(|(_, _, holder)| *holder == task)
+            .collect();
+        for key in keys {
+            if let Some(request) = self.requests.remove(&key) {
+                self.stats.cancelled_on_task_exit += 1;
+                if key.1 == NOTIFY_DEAD_NAME12 || key.1 == NOTIFY_SEND_POSSIBLE12 {
+                    cancelled.push((key.0, key.1, request));
+                }
+            }
+        }
+        cancelled.sort_by_key(|(port, kind, _)| (*port, *kind));
+        // Phase 1: receive rights before remaining
+        // entries. Survivor-held dead-name /
+        // send-possible requests on these ports fire
+        // DEAD_NAME here; a survivor's port-destroyed
+        // request may still rescue.
+        let mut receive_ports: Vec<u32> = self
+            .ports
+            .iter()
+            .filter(|(_, p)| p.receive_task == task && p.alive && p.receive_held)
+            .map(|(port, _)| *port)
+            .collect();
+        receive_ports.sort();
+        for port in receive_ports {
+            self.exit_log
+                .push(format!("release receive {port} task {task}"));
+            let _ = self.destroy_receive12(port);
+        }
+        // Phase 2: cancelled dead-name / send-possible
+        // requests deliver PORT_DELETED to surviving
+        // notify ports (both kinds). Notify ports in
+        // the exiting space get nothing.
+        for (port, kind, request) in cancelled {
+            self.exit_log.push(format!(
+                "cancel request {port} kind {kind} task {task}"
+            ));
+            let delivered_before = self.deliveries.len();
+            self.fire_to_task12(
+                port,
+                request.notify_port,
+                NOTIFY_PORT_DELETED12,
+                request.sync,
+                request.notify_task,
+            );
+            if self.deliveries.len() > delivered_before {
+                self.stats.port_deleted_on_task_exit += 1;
+            }
+        }
+        // Phase 3: remaining entries — this task's send
+        // and dead-name urefs (including on rescued
+        // ports, whose receive right now belongs to the
+        // requesting task), then empty dead names.
+        let mut names: Vec<u32> = self.ports.keys().copied().collect();
+        names.sort();
         for port in names {
-            let Some(state) = self.state12(port) else {
-                continue;
+            let (alive, send_refs, dead_refs) = match self.ports.get(&port) {
+                Some(p) => (
+                    p.alive,
+                    p.send_task_refs.get(&task).copied().unwrap_or(0),
+                    p.dead_task_refs.get(&task).copied().unwrap_or(0),
+                ),
+                None => continue,
             };
-            if state.alive {
-                if state.send_refs > 0 {
-                    let _ = self.drop_send12(port, state.send_refs);
-                }
-                // A rescued port's receive right belongs
-                // to the requesting task now; this
-                // task's teardown drops only its sends.
-                if self.ports.get(&port).is_some_and(|p| p.receive_held) {
-                    let _ = self.destroy_receive12(port);
-                }
-            } else if state.dead_refs > 0 {
-                let _ = self.drop_send12(port, state.dead_refs);
-            } else {
+            if alive && send_refs > 0 {
+                self.exit_log
+                    .push(format!("release send {port} task {task}"));
+                let _ = self.drop_send12(port, send_refs);
+            } else if !alive && dead_refs > 0 {
+                self.exit_log
+                    .push(format!("release dead-name {port} task {task}"));
+                let _ = self.drop_send12(port, dead_refs);
+            } else if !alive
+                && self
+                    .ports
+                    .get(&port)
+                    .is_some_and(|p| p.receive_task == task && p.dead_refs == 0)
+            {
+                self.exit_log
+                    .push(format!("release dead-name {port} task {task}"));
                 self.delete_name12(port);
             }
         }
         self.deliveries.len() - before
     }
 
+    /// Legacy single-task teardown: exit of task 0.
+    /// Send urefs on rescued ports drop, receive rights
+    /// are destroyed, dead names deleted (firing
+    /// port-deleted to surviving notify ports).
+    pub fn task_destroy12(&mut self) -> usize {
+        self.task_exit12(0)
+    }
+
     fn delete_name12(&mut self, port: u32) {
         self.fire_armed12(port, NOTIFY_PORT_DELETED12);
-        self.requests.retain(|(watched, _), _| *watched != port);
+        self.requests.retain(|(watched, _, _), _| *watched != port);
         self.ports.remove(&port);
     }
 }
@@ -1834,6 +2110,114 @@ mod tests {
         let state = center.state12(10).unwrap();
         assert!(state.alive);
         assert_eq!(state.send_refs, 0);
+    }
+
+// Probe gate (verify/task-exit-notify): ipswrun
+    // round-72 task-exit cancellation, oracle only.
+
+    #[test]
+    fn probe_task_exit_cancels_dn_and_send_possible_with_port_deleted() {
+        // Exiting task 1 holds dead-name + send-possible
+        // requests; notify ports live in surviving task 2.
+        let mut center = MachNotify12::new12();
+        // Watched ports: receive held by survivor.
+        center.allocate12_for_task(10, 1, 2).unwrap();
+        center.allocate12_for_task(11, 1, 2).unwrap();
+        center.add_send12_for_task(10, 1, 1).unwrap();
+        center.add_send12_for_task(11, 1, 1).unwrap();
+        center.enqueue12(11).unwrap(); // full: send-possible arms
+        // Notify ports in survivor; one in exiting task.
+        center.allocate12_for_task(60, 4, 2).unwrap();
+        center.allocate12_for_task(61, 4, 2).unwrap();
+        center.allocate12_for_task(62, 4, 1).unwrap();
+        // Exiting task's own receive port + a send entry
+        // on a survivor port, to prove release order.
+        center.allocate12_for_task(20, 4, 1).unwrap();
+        center.allocate12_for_task(21, 4, 2).unwrap();
+        center.add_send12_for_task(21, 3, 1).unwrap();
+        center.add_send12_for_task(21, 2, 2).unwrap();
+        // Survivor watches exiting task's receive port:
+        // DEAD_NAME in the receive phase.
+        center
+            .request12_for_task(20, NOTIFY_DEAD_NAME12, 60, 0, 2, 2)
+            .unwrap();
+        // Exiting task's outstanding requests.
+        center
+            .request12_for_task(10, NOTIFY_DEAD_NAME12, 60, 0, 1, 2)
+            .unwrap();
+        let outcome = center
+            .request12_for_task(11, NOTIFY_SEND_POSSIBLE12, 61, 0, 1, 2)
+            .unwrap();
+        assert!(!outcome.fired_immediately);
+        // Same kind, notify port inside exiting task:
+        // must receive nothing.
+        center.enqueue12(10).unwrap(); // full, so it arms
+        center
+            .request12_for_task(10, NOTIFY_SEND_POSSIBLE12, 62, 0, 1, 1)
+            .unwrap();
+
+        let fired = center.task_exit12(1);
+        assert!(center.is_detached12(1));
+        // Both kinds -> PORT_DELETED to survivor notify
+        // ports; survivor's own watch -> DEAD_NAME.
+        let got: Vec<(u32, u32, u32)> = center
+            .deliveries12()
+            .iter()
+            .map(|d| (d.watched, d.notify_port, d.kind))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (20, 60, NOTIFY_DEAD_NAME12),
+                (10, 60, NOTIFY_PORT_DELETED12),
+                (11, 61, NOTIFY_PORT_DELETED12),
+            ]
+        );
+        assert_eq!(fired, 3);
+        // No delivery to the exiting task itself.
+        assert!(center.deliveries12().iter().all(|d| d.notify_port != 62));
+        assert_eq!(center.stats12().dropped_exiting_notify, 1);
+        assert_eq!(center.stats12().port_deleted_on_task_exit, 2);
+        assert_eq!(center.stats12().cancelled_on_task_exit, 3);
+        assert_eq!(center.armed_requests12(), 0);
+        // Receive rights released before remaining entries.
+        let log = center.exit_log12();
+        let pos = |needle: &str| log.iter().position(|l| l.contains(needle)).unwrap();
+        assert!(pos("detach task 1") < pos("release receive 20"));
+        assert!(pos("release receive 20") < pos("cancel request 10"));
+        assert!(pos("cancel request 11") < pos("release send 21"));
+        // Exiting send urefs gone, survivor's remain;
+        // watched ports still alive in survivor.
+        assert_eq!(center.state12(21).unwrap().send_refs, 2);
+        assert!(center.state12(10).unwrap().alive);
+        assert!(center.state12(11).unwrap().alive);
+        // Receive destroyed and empty dead name deleted.
+        assert!(center.state12(20).is_none());
+        // Detached space refuses new entries/requests;
+        // second exit is a no-op.
+        assert!(center.allocate12_for_task(30, 4, 1).is_err());
+        assert!(center
+            .request12_for_task(10, NOTIFY_DEAD_NAME12, 60, 0, 1, 2)
+            .is_err());
+        assert_eq!(center.task_exit12(1), 0);
+        assert_eq!(center.deliveries12().len(), 3);
+    }
+
+    #[test]
+    fn probe_task_exit_own_receive_watch_cancels_not_dead_name() {
+        // Request held by exiting task on its own receive
+        // port: cancelled with PORT_DELETED to survivor,
+        // not DEAD_NAME from the receive release.
+        let mut center = MachNotify12::new12();
+        center.allocate12_for_task(10, 4, 1).unwrap();
+        center.allocate12_for_task(60, 4, 2).unwrap();
+        center
+            .request12_for_task(10, NOTIFY_DEAD_NAME12, 60, 0, 1, 2)
+            .unwrap();
+        center.task_exit12(1);
+        assert_eq!(center.deliveries12().len(), 1);
+        assert_eq!(center.deliveries12()[0].kind, NOTIFY_PORT_DELETED12);
+        assert_eq!(center.deliveries12()[0].notify_port, 60);
     }
 
     #[test]
