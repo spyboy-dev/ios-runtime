@@ -16,6 +16,7 @@ pub mod gradient;
 pub mod group;
 pub mod keyframe;
 pub mod metal_layer;
+pub mod renderer_regions;
 pub mod replicator;
 pub mod round2;
 pub mod round3;
@@ -60,6 +61,10 @@ pub use gradient::{CAGradientLayer, GradientType};
 pub use group::{CAAnimationGroup, GroupAnimation};
 pub use keyframe::{CAKeyframeAnimation, KeyframeCalculationMode, TimingFunction};
 pub use metal_layer::CAMetalLayer;
+pub use renderer_regions::{
+    merge_regions, snapshot_tree, union_rect, AnimationState, AnimationTiming, EffectFlags,
+    EndReport, FramePlan, LayerNodeInput, RenderDecision, RendererCore, RendererError,
+};
 pub use replicator::CAReplicatorLayer;
 pub use round2::{
     AnimationTimeline, EmitterBurst, GradientAnimator, GroupSequencer, InteractiveTransition,
