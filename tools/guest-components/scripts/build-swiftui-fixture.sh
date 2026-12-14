@@ -43,13 +43,14 @@ fi
 # RenderBox's unnamed-struct parameters; name the struct in the
 # built headers (layout unchanged, fixture never calls it).
 python3 - "$OUT" <<'PYEOF'
-import glob, pathlib, sys
+import glob, os, pathlib, stat, sys
 for f in glob.glob(sys.argv[1] + "/swiftui-derived/Build/Products/Release-iphoneos/PackageFrameworks/RenderBox.framework/Headers/*.h"):
     p = pathlib.Path(f); s = p.read_text()
     old = "struct { float x; float y; float z; }"
     if old in s:
         s = s.replace(old, "struct RBVector3 { float x; float y; float z; }", 1)
         s = s.replace(old, "struct RBVector3")
+        os.chmod(f, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
         p.write_text(s); print("patched", f)
 PYEOF
 swiftc -O \
