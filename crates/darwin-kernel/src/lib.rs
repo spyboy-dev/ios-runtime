@@ -28,6 +28,7 @@ pub mod loopback;
 pub mod mach_ports;
 pub mod mach_vm;
 pub mod necp;
+pub mod memory_entry;
 pub mod notifyd;
 pub mod os_log;
 pub mod proc_info;
