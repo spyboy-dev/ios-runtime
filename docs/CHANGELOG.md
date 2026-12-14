@@ -2,7 +2,7 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.148.0 (2026-12-14)
 
 Guest Swift execution restored: plain chained/classic rebases keep their high8 top byte instead of being PAC-stripped (regression from 6274ef5 in v0.143.0; SwiftFixture and CombineFixture segfaulted on launch). Authenticated arm64e entries still sign, binds still strip host targets. swift_fixture_probe joins the CI qemu matrix beside combine_fixture_probe; both probes panic instead of skipping when GUEST_COMPONENTS_DIR/GUEST_IMAGE_DIR are set but the images are missing. CI still cannot provision the guest images, so both skip there and remain local hard gates until image provisioning lands.
 
