@@ -37,6 +37,7 @@ pub mod audit;
 pub mod frame;
 pub mod display_rate;
 pub mod fast_core;
+pub mod drag_pacing;
 pub mod frame_pacer;
 pub mod present_format;
 pub mod guest_image;

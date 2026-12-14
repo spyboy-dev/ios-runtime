@@ -38,6 +38,18 @@
 //! stale frames included. It is selected with
 //! `IOS_RUNTIME_COMMIT_VSYNC=0` or `set_mode`.
 //!
+//! Drag/fling pacing (semantics from iDroid a4bb2f8,
+//! oracle notes in `drag_pacing`): while a drag is
+//! latched at matched high rates a commit may wait one
+//! full refresh, after a flick half a refresh; MOVEs
+//! renew the pace window under its original ticket and
+//! listener deadline, stop/new pace cancels the wait,
+//! and the held (newest) commit is never discarded —
+//! cancelling only releases it. Rates default to
+//! 60 Hz, where the wait is zero and pacing is exactly
+//! as before; `set_drag_rates` plus the `on_touch_*`
+//! feeds arm it. Launcher touch wiring is owed.
+//!
 //! Slow-frame attribution (semantics from OneiOS ae81e8b,
 //! oracle notes: docs/reference/oneios.md): flush
 //! intervals over a 120 Hz reference budget are split at
@@ -46,6 +58,11 @@
 //! GPU/present after it. See `SlowFrameTracker`.
 
 use std::collections::VecDeque;
+
+use crate::drag_pacing::{
+    drag_wait_nanos, flick_wait_nanos, PaceGate, PaceKind, PaceWindow, ScrollPacing,
+    ScrollState, StopDetector, UpOutcome,
+};
 
 /// Fire early only when the next grid vsync is farther
 /// away than this.
@@ -447,6 +464,11 @@ pub struct FramePacer {
     /// Cumulative grid ticks accounted by link fires.
     link_tick_count: u64,
     slow_frames: SlowFrameTracker,
+    scroll: ScrollPacing,
+    pace_gate: PaceGate,
+    stop_detector: StopDetector,
+    guest_millihz: u32,
+    screen_millihz: u32,
 }
 
 impl FramePacer {
@@ -469,6 +491,11 @@ impl FramePacer {
             last_link_tick_index: None,
             link_tick_count: 0,
             slow_frames: SlowFrameTracker::new(),
+            scroll: ScrollPacing::default(),
+            pace_gate: PaceGate::new(),
+            stop_detector: StopDetector::new(),
+            guest_millihz: 60_000,
+            screen_millihz: 60_000,
         }
     }
 
@@ -497,6 +524,9 @@ impl FramePacer {
         self.slow_frames.reset_window();
         self.last_link_tick_index = None;
         self.link_tick_count = 0;
+        self.scroll.stop();
+        self.pace_gate.stop();
+        self.stop_detector.reset();
     }
 
     pub fn period_ns(&self) -> u64 {
@@ -649,6 +679,14 @@ impl FramePacer {
         }
         let next_grid = self.next_grid_after(now_ns);
         if self.has_pending() {
+            // Drag/flick pace hold: at matched high
+            // rates the newest commit may wait out the
+            // pace window (one refresh dragging, half
+            // after a flick) instead of early-firing.
+            // The commit stays pending, never discarded.
+            if let Some(until) = self.pace_gate.holding_until(now_ns) {
+                return Decision::WaitUntil(until);
+            }
             // Early fire: the commit should not wait out
             // most of a refresh when spacing allows.
             if next_grid - now_ns > EARLY_FIRE_MIN_GAP_NS && self.spacing_ok(now_ns) {
@@ -695,6 +733,9 @@ impl FramePacer {
             PacerMode::LegacyGrid => self.queue.pop_front(),
         };
         if let Some(commit) = commit {
+            // Presenting satisfies any pace wait; the
+            // next drag MOVE arms a fresh ticket.
+            self.pace_gate.stop();
             self.presented_seq = commit.seq;
             self.presented_count += 1;
             self.latencies.push_back(FrameLatency {
@@ -852,6 +893,104 @@ impl FramePacer {
 
     pub fn median_touch_latency_ns(&self) -> Option<u64> {
         median(self.latencies.iter().filter_map(|l| l.touch_to_frame_ns))
+    }
+
+    /// Guest/screen rates for drag/fling pacing, in
+    /// millihertz. The wait only applies at matched
+    /// high rates (see `drag_pacing::drag_wait_nanos`);
+    /// grid period stays `set_period_ns`'s business.
+    pub fn set_drag_rates(&mut self, guest_millihz: u32, screen_millihz: u32) {
+        self.guest_millihz = guest_millihz;
+        self.screen_millihz = screen_millihz;
+    }
+
+    pub fn scroll_state(&self) -> ScrollState {
+        self.scroll.state()
+    }
+
+    /// Armed pace window, if any (ticket, original
+    /// listener deadline, effective release).
+    pub fn pace_window(&self) -> Option<PaceWindow> {
+        self.pace_gate.window()
+    }
+
+    /// Pointer DOWN: a new gesture cancels any flick
+    /// pace wait left from the previous one.
+    pub fn on_touch_down(&mut self, x: f32, y: f32, now_ns: u64) {
+        self.pace_gate.stop();
+        self.scroll.on_down(x, y, now_ns);
+    }
+
+    /// Pointer MOVE. Once drag latches past slop, arm
+    /// the drag pace wait; further MOVEs renew it
+    /// under the same ticket and original listener
+    /// deadline. Returns whether dragging is latched.
+    pub fn on_touch_move(&mut self, x: f32, y: f32, now_ns: u64) -> bool {
+        let dragging = self.scroll.on_move(x, y, now_ns);
+        if dragging {
+            let wait = drag_wait_nanos(self.guest_millihz, self.screen_millihz);
+            let armed_drag = self
+                .pace_gate
+                .window()
+                .map(|w| w.kind == PaceKind::Drag)
+                .unwrap_or(false);
+            if armed_drag {
+                self.pace_gate.renew(now_ns, wait);
+            } else {
+                self.pace_gate.begin(PaceKind::Drag, now_ns, wait);
+            }
+        }
+        dragging
+    }
+
+    /// Pointer UP. A fling arms the half-refresh flick
+    /// wait as a new pace (cancelling the drag wait);
+    /// a non-fling release is a stop and cancels the
+    /// wait, releasing the held last frame at once.
+    pub fn on_touch_up(&mut self, x: f32, y: f32, now_ns: u64) -> UpOutcome {
+        let outcome = self.scroll.on_up(x, y, now_ns);
+        if outcome.is_fling {
+            let wait = flick_wait_nanos(self.guest_millihz, self.screen_millihz);
+            self.pace_gate.begin(PaceKind::Flick, now_ns, wait);
+        } else {
+            self.pace_gate.stop();
+        }
+        outcome
+    }
+
+    /// Pointer cancelled: stop, releasing any held
+    /// frame. The frame itself is never discarded.
+    pub fn on_touch_cancel(&mut self) {
+        self.scroll.on_cancel();
+        self.pace_gate.stop();
+    }
+
+    /// Stop signal (scroll ended): cancel the pace
+    /// wait and any flick state, releasing the held
+    /// last frame for immediate presentation.
+    pub fn stop_pacing(&mut self) {
+        self.scroll.stop();
+        self.pace_gate.stop();
+    }
+
+    /// Feed one refresh's presented-frame count. Two
+    /// frames in one refresh followed by an empty
+    /// refresh reads as a stop: pacing stops and any
+    /// held frame is released. Returns true on stop.
+    pub fn observe_refresh(&mut self, frames_presented: u64) -> bool {
+        let stop = self.stop_detector.observe_refresh(frames_presented);
+        if stop {
+            self.stop_pacing();
+        }
+        stop
+    }
+
+    /// A commit carrying `ticket` arrived. Only the
+    /// current pace ticket unblocks its wait; a late
+    /// commit from a superseded transaction cannot
+    /// unblock the newer one.
+    pub fn pace_commit_unblocks(&mut self, ticket: u64) -> bool {
+        self.pace_gate.commit_unblocks(ticket)
     }
 
     /// Attribute one guest flush interval (previous flush
@@ -1279,5 +1418,112 @@ mod tests {
         assert_eq!(fire.tick_advance, 1);
         assert_eq!(fire.stamp_ns, 3 * (PERIOD / 2));
         assert_eq!(pacer.link_tick_count(), 2);
+    }
+
+    fn drag_pacer(guest_millihz: u32, screen_millihz: u32) -> FramePacer {
+        let mut pacer = FramePacer::new(PacerMode::CommitVsync, 0);
+        pacer.set_period_ns(crate::drag_pacing::refresh_period_ns(screen_millihz));
+        pacer.set_drag_rates(guest_millihz, screen_millihz);
+        pacer
+    }
+
+    #[test]
+    fn drag_hold_matched_120_waits_one_refresh() {
+        let mut pacer = drag_pacer(120_000, 120_000);
+        pacer.on_touch_down(0.0, 0.0, 0);
+        assert!(pacer.on_touch_move(100.0, 0.0, MS));
+        pacer.post_commit(MS, Some(MS));
+        assert_eq!(
+            pacer.decide(MS, false),
+            Decision::WaitUntil(MS + 8_333_333)
+        );
+        assert_eq!(
+            pacer.decide(MS + 8_333_332, false),
+            Decision::WaitUntil(MS + 8_333_333)
+        );
+        assert_eq!(pacer.decide(MS + 8_333_333, false), Decision::FireNow);
+        let presented = pacer
+            .begin_present(MS + 8_333_333, MS + 9 * MS)
+            .expect("held frame presents");
+        assert_eq!(presented.seq, 1);
+    }
+
+    #[test]
+    fn drag_hold_unmatched_and_60hz_wait_zero() {
+        let mut pacer = drag_pacer(144_000, 120_000);
+        pacer.on_touch_down(0.0, 0.0, 0);
+        assert!(pacer.on_touch_move(100.0, 0.0, MS));
+        pacer.post_commit(MS, None);
+        assert_eq!(pacer.decide(MS, false), Decision::FireNow);
+        let mut pacer = drag_pacer(60_000, 60_000);
+        pacer.on_touch_down(0.0, 0.0, 0);
+        assert!(pacer.on_touch_move(100.0, 0.0, MS));
+        pacer.post_commit(MS, None);
+        assert_eq!(pacer.decide(MS, false), Decision::FireNow);
+    }
+
+    #[test]
+    fn drag_renewal_keeps_ticket_deadline_and_last_frame() {
+        let mut pacer = drag_pacer(120_000, 120_000);
+        pacer.on_touch_down(0.0, 0.0, 0);
+        pacer.on_touch_move(100.0, 0.0, MS);
+        let armed = pacer.pace_window().expect("armed");
+        pacer.post_commit(MS, None);
+        pacer.on_touch_move(150.0, 0.0, 5 * MS);
+        pacer.post_commit(5 * MS, None);
+        pacer.on_touch_move(200.0, 0.0, 9 * MS);
+        let last = pacer.post_commit(9 * MS, None);
+        let renewed = pacer.pace_window().expect("window");
+        assert_eq!(renewed.ticket, armed.ticket);
+        assert_eq!(renewed.listener_deadline_ns, armed.listener_deadline_ns);
+        assert_eq!(renewed.renewals, 2);
+        assert_eq!(pacer.decide(9 * MS + 400_000, false), Decision::FireNow);
+        let presented = pacer
+            .begin_present(9 * MS + 400_000, 11 * MS)
+            .expect("last frame");
+        assert_eq!(presented.seq, last);
+        assert_eq!(pacer.dropped(), 2);
+    }
+
+    #[test]
+    fn stop_cancels_hold_and_releases_last_frame() {
+        let mut pacer = drag_pacer(120_000, 120_000);
+        pacer.on_touch_down(0.0, 0.0, 0);
+        pacer.on_touch_move(100.0, 0.0, MS);
+        let seq = pacer.post_commit(MS, None);
+        assert_eq!(
+            pacer.decide(MS, false),
+            Decision::WaitUntil(MS + 8_333_333)
+        );
+        let up = pacer.on_touch_up(100.0, 0.0, 100 * MS);
+        assert!(!up.is_fling);
+        assert_eq!(pacer.decide(2 * MS, false), Decision::FireNow);
+        let presented = pacer.begin_present(2 * MS, 3 * MS).expect("last frame");
+        assert_eq!(presented.seq, seq);
+    }
+
+    #[test]
+    fn flick_waits_half_refresh() {
+        let mut pacer = drag_pacer(120_000, 120_000);
+        pacer.on_touch_down(0.0, 0.0, 0);
+        pacer.on_touch_move(100.0, 0.0, 10 * MS);
+        let up = pacer.on_touch_up(100.0, 0.0, 20 * MS);
+        assert!(up.is_fling, "{up:?}");
+        assert_eq!(pacer.scroll_state(), ScrollState::Flinging);
+        pacer.post_commit(20 * MS, None);
+        assert_eq!(
+            pacer.decide(20 * MS, false),
+            Decision::WaitUntil(20 * MS + 4_166_666)
+        );
+        // Hold expired; the commit is within 2 ms of
+        // the next grid tick, so it presents there.
+        assert_eq!(
+            pacer.decide(20 * MS + 4_166_666, false),
+            Decision::WaitUntil(24_999_999)
+        );
+        assert_eq!(pacer.decide(24_999_999, false), Decision::FireNow);
+        assert!(!pacer.observe_refresh(2));
+        assert!(pacer.observe_refresh(0));
+        assert_eq!(pacer.scroll_state(), ScrollState::Idle);
     }
 }
