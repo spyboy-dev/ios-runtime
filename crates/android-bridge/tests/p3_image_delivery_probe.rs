@@ -55,7 +55,12 @@ fn packaged_image_installs_and_serves_guest_dylibs() {
 
     // APK layout: assets/guest-system/** + stamp, extracted
     // by the launcher to files/guest-system.
-    let base = std::env::temp_dir().join(format!("p3-image-delivery-{}", std::process::id()));
+    // Under the workspace target dir, not temp_dir: the
+    // Android target's temp_dir falls back to /data/local/tmp,
+    // which does not exist under qemu in CI.
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("p3-image-delivery-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let assets = base.join("assets/guest-system");
     std::fs::create_dir_all(&assets).expect("assets dir");
