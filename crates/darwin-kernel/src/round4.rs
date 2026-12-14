@@ -20,6 +20,7 @@
 //! dead-name notifications (72, from `osfmk/mach/notify.h`)
 //! when a watched port is destroyed.
 
+use crate::fileport::{FileportRegistry, NofileState};
 use crate::files::{GuestFdTable, AT_FDCWD, SEEK_CUR, SEEK_SET};
 use crate::mach_ports::{MachPortRegistry, MachRight};
 use crate::DarwinError;
@@ -308,6 +309,12 @@ pub struct ProcessFileBatch {
     /// dirfd -> directory prefix for *at resolution.
     dirfds: HashMap<i32, String>,
     limits: HashMap<u32, (u64, u64)>,
+    /// `RLIMIT_NOFILE`, grounded in the host descriptor limit
+    /// (see `crate::fileport`); not part of the fixed `limits`
+    /// map.
+    nofile: NofileState,
+    /// Fileport endpoints minted from guest descriptors.
+    fileports: FileportRegistry,
     children: Vec<ChildProcess>,
     next_pid: u64,
     locked_ranges: Vec<(u64, u64)>,
@@ -322,8 +329,16 @@ pub struct ProcessFileBatch {
 
 impl ProcessFileBatch {
     pub fn new() -> Self {
+        // Grounded NOFILE: the once-per-process startup raise
+        // runs here, before any fileport is minted from this
+        // batch, and the guest pair is the host pair in force.
+        Self::with_nofile(NofileState::grounded())
+    }
+
+    /// A batch with an explicit NOFILE state (tests inject
+    /// low soft/hard limits instead of touching the host).
+    pub fn with_nofile(nofile: NofileState) -> Self {
         let mut limits = HashMap::new();
-        limits.insert(RLIMIT_NOFILE, (256, 1024));
         limits.insert(0, (RLIM_INFINITY, RLIM_INFINITY));
         Self {
             xattrs: HashMap::new(),
@@ -332,6 +347,8 @@ impl ProcessFileBatch {
             unlinked: HashSet::new(),
             dirfds: HashMap::new(),
             limits,
+            nofile,
+            fileports: FileportRegistry::new(),
             children: Vec::new(),
             next_pid: 1000,
             locked_ranges: Vec::new(),
@@ -348,6 +365,21 @@ impl ProcessFileBatch {
     /// from that one host filesystem.
     pub fn set_host_storage_dir(&mut self, dir: Option<std::path::PathBuf>) {
         self.host_storage_dir = dir;
+    }
+
+    /// The guest-visible `RLIMIT_NOFILE` (soft, hard) pair,
+    /// grounded in the host limit at batch creation.
+    pub fn nofile_limits(&self) -> (u64, u64) {
+        self.nofile.get()
+    }
+
+    pub fn nofile_state(&mut self) -> &mut NofileState {
+        &mut self.nofile
+    }
+
+    /// Fileport endpoints for this batch's guest process.
+    pub fn fileports(&mut self) -> &mut FileportRegistry {
+        &mut self.fileports
     }
 
     /// Register a directory prefix for a dirfd.
@@ -475,16 +507,29 @@ impl ProcessFileBatch {
                 Ok(self.pathconf_value(args.value as i32))
             }
             SYS_GETRLIMIT => {
-                let (soft, _) = self
-                    .limits
-                    .get(&(args.value as u32))
-                    .copied()
-                    .unwrap_or((RLIM_INFINITY, RLIM_INFINITY));
+                // NOFILE reports the host-grounded pair; the
+                // other tracked resources keep their fixed
+                // values.
+                let (soft, _) = if args.value as u32 == RLIMIT_NOFILE {
+                    self.nofile.get()
+                } else {
+                    self.limits
+                        .get(&(args.value as u32))
+                        .copied()
+                        .unwrap_or((RLIM_INFINITY, RLIM_INFINITY))
+                };
                 Ok(if soft == RLIM_INFINITY { -1 } else { soft as i64 })
             }
             SYS_SETRLIMIT => {
                 let which = args.value as u32;
                 let (soft, hard) = (args.offset as u64, args.value2);
+                if which == RLIMIT_NOFILE {
+                    // Same rules as the fixed map (soft <= hard,
+                    // hard may not rise), against the grounded
+                    // hard limit; host limit untouched.
+                    self.nofile.set(soft, hard)?;
+                    return Ok(0);
+                }
                 let (_, current_hard) = self
                     .limits
                     .get(&which)
@@ -1185,7 +1230,11 @@ mod tests {
     #[test]
     fn limits_spawn_waitid_and_entropy() {
         let (mut table, _fd) = table_with_file();
-        let mut batch = ProcessFileBatch::new();
+        // Injected pair: the grounded host pair is covered in
+        // `crate::fileport`; here the set/get rules are what
+        // is under test, deterministically.
+        let mut batch =
+            ProcessFileBatch::with_nofile(NofileState::with_limits(256, 1024));
         let get = BatchArgs {
             value: RLIMIT_NOFILE as u64,
             ..BatchArgs::default()
