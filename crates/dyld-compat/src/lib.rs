@@ -797,12 +797,13 @@ pub fn apply_chained_fixups_with_policy(
                                         target.checked_add(slide)
                                     }
                                     .ok_or(invalid(raw))?;
-                                (
-                                    FixupKind::Rebase,
-                                    guest_memory::pac::strip_pac(resolved),
-                                    next,
-                                    None,
-                                )
+                                // Plain rebases keep the resolved
+                                // value whole: the entry's high8
+                                // top byte is part of the pointer
+                                // (tagged/metadata pointers), not
+                                // PAC. Stripping it here broke
+                                // guest Swift execution (6274ef5).
+                                (FixupKind::Rebase, resolved, next, None)
                             }
                             Arm64eFixup::AuthRebase {
                                 target,
@@ -893,7 +894,10 @@ pub fn apply_chained_fixups_with_policy(
                                     .and_then(|b| b.checked_add(addr))
                                     .ok_or(invalid(raw))?
                             };
-                            (FixupKind::Rebase, guest_memory::pac::strip_pac(resolved))
+                            // Keep high8: the top byte is part of
+                                // the pointer, not PAC (see the
+                                // arm64e plain-rebase arm above).
+                                (FixupKind::Rebase, resolved)
                         };
                         (kind, value, next, None)
                     };
@@ -2101,6 +2105,30 @@ mod tests {
         assert_eq!(applied[0].value, 0x1000_0200 + 0x2000);
         assert_eq!(applied[0].auth, None);
         assert_eq!(applied[1].value, 0x1000_0300 + 0x2000);
+    }
+
+    #[test]
+    fn chained_fixups_rebase_preserves_high8_top_byte() {
+        // Regression (6274ef5): plain rebases were PAC-stripped,
+        // destroying the high8 top byte that tagged/metadata
+        // pointers carry. Guest Swift execution segfaulted.
+        // arm64e format: high8 rides at bit 43 of the entry.
+        let first = arm64e::encode_rebase(0xab00_0000_1000_0200, 0);
+        let (fixups, mut image) = build_fixups_fixture(
+            arm64e::DYLD_CHAINED_PTR_ARM64E,
+            first,
+            0,
+            &[],
+        );
+        let applied =
+            apply_chained_fixups(&fixups, &mut image, 0x1000_0000, 0x2000, &|_, _, _| None).unwrap();
+        assert_eq!(applied[0].value, 0xab00_0000_1000_0200 + 0x2000);
+        // 64 format: high8 rides at bit 36 of the entry.
+        let raw = 0x200u64 | (0xabu64 << 36);
+        let (fixups, mut image) = build_fixups_fixture(DYLD_CHAINED_PTR_64, raw, 0, &[]);
+        let applied =
+            apply_chained_fixups(&fixups, &mut image, 0x1000_0000, 0x2000, &|_, _, _| None).unwrap();
+        assert_eq!(applied[0].value, 0xab00_0000_0000_0000 + 0x200 + 0x2000);
     }
 
     #[test]
