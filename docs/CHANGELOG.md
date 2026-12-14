@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+App gate: `app_gate_probe` launches every claimed app through the real launch path in one run and prints one table (main_return, dispatches, guest IMP calls, unknown selectors, frame rendered); any fatal, unknown dispatch, unresolved symbol, or blank frame fails. Calculator (7+8=15 tap sequence), the five P4 samples, five new gate fixture apps (list, tab+nav, settings form, image scroll, loopback-socket JSON fetch), and Swift/Combine fixtures (skipped where the guest components image is absent). Wired into the verify workflow qemu-probes matrix. First CI run: 9/10 pass with unknown=0 on every app; the network app exposed missing guest JSON, fixed below.
+
+Guest Foundation JSON: `NSJSONSerialization` (`JSONObjectWithData:options:error:`, `dataWithJSONObject:options:error:`, `isValidJSONObject:`), `NSData`, and `NSString dataUsingEncoding:` implemented in the guest dylib, plus the declared-but-missing `NSMutableArray +array`/`+arrayWithArray:` and `NSMutableDictionary +dictionary`. Parser covers objects, arrays, strings with escapes including \u BMP, numbers, true/false/null; serializer covers the same graph (NSNumber booleans serialize as 1/0). Stub exports added: `_strstr` (libSystem bridge tbd), `NSJSONSerialization` class/metaclass (Foundation tbd).
+
 ## v0.145.0 (2026-12-13)
 
 First-message activation (round 70): Mach jobs advertise idle ports at registration and the provider starts on the first queued message; lookup and check-in never launch the job.
