@@ -1904,3 +1904,260 @@ carries the real auid in word 0.
 Our syscalls 353/354 are named only; AuditToken11 has
 no -1 default and no task_info flavor. Adoption:
 verify/audit-auid.
+
+## Round 72 update (2026-12-13): PROC_PIDTASKALLINFO
+
+iDroid bc3d328 (#1237, GPL-3.0, oracle only):
+proc_pidinfo(PROC_PIDTASKALLINFO) returns proc_bsdinfo
+followed by proc_taskinfo, 232 bytes, built by the same code
+as the single flavors so they agree; a buffer a byte short is
+ENOMEM. ENOTSUP there broke replayd capture-thread setup. We
+have no proc_pidinfo surface yet. Slice:
+verify/proc-taskallinfo.
+
+## Round 73 update (2026-12-13): PAuth/RCpc rewrite, fileport NOFILE
+
+iDroid 9ca05a1 (#1126, GPL-3.0, oracle only): unsupported
+PAuth and RCpc instructions in private RX images outside the
+dyld cache are rewritten to plain forms on the first eligible
+trap, complete instruction words only, with emulation as the
+fallback for forms that have no plain equivalent. Tracked
+instruction sections and their remaps are forgotten on unmap,
+replacement, protection changes and exec, so a stale range
+never rewrites unrelated bytes; data gaps, unaligned remaps
+and protection transitions are covered cases.
+
+Our verify/arm64e-pac strips PAC before embedding host
+function pointers and signs unauthenticated runtime code
+pointers, but guest code carrying paciasp/autiasp or RCpc
+loads still traps SIGILL on a non-PAuth Android SoC. Slice:
+verify/pauth-rewrite (plain-form decode/rewrite core, range
+tracking with the invalidation rules above, probe-gated).
+
+iDroid b1a4185 (#1129, GPL-3.0, oracle only): the host
+open-file limit is raised before fileports start (before log
+setup), fileport failures are reported once per process, and
+inherited queue endpoints survive guest close, duplication
+and spawn actions. Low soft and hard limits and fileport
+transfers are exercised on both transports.
+
+We have no fileport surface, and guest RLIMIT_NOFILE is a
+fixed 256/1024 pair unrelated to the host descriptor limit
+that actually bounds guest fds. Slice: verify/fileport-nofile
+(fileport_makeport/makefd model, NOFILE grounded in the host
+limit with a raise attempt, once-per-process failure
+reporting, endpoint preservation across close/dup/spawn).
+
+## Round 74 update (2026-12-13)
+
+iDroid ebe2598 (#1270, GPL-3.0, oracle only):
+`__pthread_chdir(path)` and `__pthread_fchdir(fd)` set the
+calling thread's own working directory. Relative paths that
+thread names resolve from it; other threads keep the process
+directory. `__pthread_fchdir(-1)` gives the thread the process
+directory again. `chdir()` changes only the process directory,
+and a thread with its own keeps it. A child forked by a thread
+with its own directory starts in it (XNU fdcopy). A file is
+ENOTDIR, a missing path ENOENT, a bad descriptor EBADF.
+Spotlight's searchd creates its index store from a thread that
+first calls `__pthread_fchdir` on the index directory and gave
+up on every index while both calls answered ENOSYS.
+
+Our round6 ThreadBatch6 stores a per-thread cwd string, but
+nothing outside round6 reads it, so relative-path resolution
+never uses it; the default is "/" rather than the process cwd,
+`__pthread_fchdir(-1)` errors instead of clearing, a
+non-directory answers ENOENT/EINVAL instead of ENOTDIR, a
+relative `__pthread_chdir` is not resolved against the current
+thread cwd, and fork does not inherit it. Slice:
+verify/pthread-cwd.
+
+iDroid 72e9bf4 (#1263, GPL-3.0, oracle only):
+`host_processor_info` (host MIG request 204) answers
+PROCESSOR_BASIC_INFO (flavor 1, five words per processor) and
+PROCESSOR_CPU_LOAD_INFO (flavor 2, four cumulative natural_t
+tick counters per processor in user, system, idle, nice order)
+as an out-of-line array followed by separate processor-count
+and word-count fields. Load comes from /proc/stat (system
+bucket includes irq and softirq, idle includes iowait); where
+the app sandbox denies /proc/stat, cpuidle residency against
+CLOCK_MONOTONIC gives idle time and all busy time lands in the
+user bucket, microseconds divided by 10000 for ticks. An
+unknown flavor is KERN_INVALID_ARGUMENT. Answering MIG_BAD_ID
+made Activity Monitor exit before showing its window.
+
+`_host_processor_info` and `_processor_info` are registry
+entries only in our tree, with no implementation, and
+`host_info` returns fixed test values. Slice:
+verify/host-processor-info.
+
+## Round 75 update (2026-12-13)
+
+iDroid c7086b9 (#1050, GPL-3.0, oracle only): IOSurface
+formats whose name starts with `&` are Apple's
+lossless-compressed variants (`&BGA`, `&RhA`, `&w3r`,
+`&b38`). Answering kIOReturnUnsupported only works for
+callers that retry with a linear surface, as WebKit does
+through CVPixelBufferCreate's fallback. Callers that ask
+first and give up do not retry: poster snapshots failed
+with "cannot save wallpaper" and a WebKit GPU process
+that got no `&w3r` surface left the page blank. The fix
+serves the known lossless formats as their linear
+equivalents: the surface is backed linearly and reported
+to its creator as the linear format, so the guest's Metal
+and the GPU host agree on it. The compressed tile
+geometry guests attach (16x16 planes, compressed
+alloc_size estimates) must be stripped, or layout derives
+tiled strides the host refuses. An unmapped `&` format
+still answers kIOReturnUnsupported before layout
+validation, preserving the retry-as-linear signal instead
+of a BadArgument from an unsatisfiable compressed size.
+
+Our iokit.rs classifies every lossless format and refuses
+it with LosslessUnsupported: the give-up shape above.
+Slice: verify/lossless-iosurface (known lossless formats
+normalize to linear with tile geometry stripped and
+linear strides; unmapped `&` formats keep the typed
+refusal).
+
+iDroid 58bf915 (#1282, GPL-3.0, oracle only):
+`hw.optional.*` ARM feature sysctls are answered from the
+host's AT_HWCAP/AT_HWCAP2. Previously
+`hw.optional.armv8_crc32`, `hw.optional.arm.FEAT_LSE` and
+`hw.optional.arm.FEAT_PAuth` were hardcoded 1 and no
+other ARM features were reported, so guests gating
+crypto, atomics or LRCPC code paths on feature presence
+got answers independent of the host. The reported set
+grows to armv8_1_atomics, armv8_2_fhm/sha3/sha512,
+armv8_3_compnum and FEAT_LSE2/FP16/FHM/DotProd/FCMA/
+JSCVT/LRCPC/LRCPC2/SHA3 and kin, each from its hwcap bit.
+
+Our sysctl answers hw.machine, hw.model, hw.ncpu and
+hw.memsize only; every `hw.optional.*` name is an
+unknown-name error, so a guest probing features either
+falls back blind or fails. Slice: verify/hw-optional-arm
+(hw.optional answers grounded in AT_HWCAP/AT_HWCAP2,
+absent features answer 0, unknown names stay errors).
+
+## Round 76 update (2026-12-13)
+
+iDroid fd20e02 (#1317, GPL-3.0, oracle only): the
+workqueue event manager is reset after fork. The child
+inherits manager state naming a thread that exists only
+in the parent; without the reset, libdispatch waits on a
+manager that will never run in the child. Resetting lets
+the child recreate its manager on first use.
+
+Our Workq8 (darwin-kernel round8) models workq
+thread-request queues with no fork path: no event-manager
+reset and no clearing of inherited thread records on
+fork. Slice: verify/workq-fork-reset (fork clears
+inherited workq thread/manager state; child requests bind
+fresh threads).
+
+iDroid 693e940 (#649, GPL-3.0, oracle only): Android
+ended the app process soon after it left the screen
+(seen on a Galaxy S24 Ultra), ending guest notifications,
+timers and music and forcing a cold restart on return. A
+foreground service with an IMPORTANCE_LOW notification
+keeps the process alive; MIN importance makes the system
+post a louder notice of its own. The service starts only
+while the app is foreground (a background start is
+refused; the refusal is logged and changes nothing
+else), is tied to the running system (starts once it is
+running, stops when it ends), and is START_NOT_STICKY
+because a new process has no system to keep.
+
+Our AndroidManifest declares only MainActivity: no
+service and no FOREGROUND_SERVICE permission, so a
+backgrounded guest session is exposed to Android process
+reclaim. Slice: verify/foreground-service (foreground
+service tied to the guest session, low-importance
+notification, foreground-only start with logged refusal,
+not sticky).
+
+## Round 77 update (2026-12-13)
+
+Source: tiann/iDroid e3c0e36 (#1310), 36d84ed (#922),
+fa37cf8 (#1336). GPL-3.0, oracle only.
+
+Extended-border IOSurface: 10-bit HEVC VideoToolbox
+allocates 'x420' CVPixelBuffers with extended
+motion-compensation borders. CoreVideo supplies
+IOSurfacePlaneBase (start of the plane's extended backing),
+IOSurfacePlaneOffset (visible pixel 0,0) and
+IOSurfacePlaneSize (full extended plane from base);
+single-plane extended surfaces supply top-level
+IOSurfaceOffset. Ignoring base/offset makes layout exceed
+alloc_size and trips false plane-overlap checks; 4K 10-bit
+HEVC creates failed there. Validation shape: [base,
+base+size) covers [offset, offset+min_extent); single-plane
+offset+min_extent <= alloc_size; overlap checked over
+[base, base+size); explicit-zero base is distinct from
+absent; present requires offset 0. Ours derives layout from
+width/height only and has no caller base/offset form.
+Slice: verify/iosurface-extended-border. Same commit maps
+MTLPixelFormatYCBCR10_420_2P (505) over x420 (video range)
+and xf20 (full range) as two-plane [R16Unorm, RG16Unorm]
+with BT.601/709/2020, defaulting BT.601 when unmatrixed;
+and integer YCbCr conversion stores positive green-lane
+magnitudes and subtracts, because Adreno zero-extends
+negative 16-bit coefficients in OpIMul and corrupts green.
+
+Guest locale follows Android: AppleLocale from the first
+LocaleList entry, not Locale.getDefault() (which can be a
+later language the app has resources for); AppleLanguages
+in order; 12/24-hour, dark mode, text-size category nearest
+the Android font scale, Reduce Motion from animator scale
+0, Bold Text from fontWeightAdjustment. Each value is
+rewritten only when the Android side changed since the
+last write, so a guest-side choice survives until Android
+changes; an undecodable preference file is left untouched.
+Ours hardcodes en_US for current/system locale and
+preferred languages. Slice: verify/guest-locale.
+
+storageBuffer8BitAccess is not a floor feature: Adreno 6xx
+Turnip lacks native 8-bit descriptor storage access and
+was refused for that single feature, while 8-bit buffer
+accesses lower to 32-bit word loads and masked atomic
+stores. Our floor never included it and device creation
+never requests it; keep it that way and gate any future
+8-bit storage shader on the queried feature with the
+32-bit lowering as the fallback.
+
+## Round 78 update (2026-12-13)
+
+Memory-entry sub-range views (88b4b97, #1292): a sub-range
+mach_make_memory_entry shares the root backing at a base
+offset instead of copying. Nested views flatten to
+root + accumulated offset with overflow checks; a
+whole-object request retains the root entry directly rather
+than minting a view; base/length are bounds-checked against
+the root size; an immutable (copy-on-write snapshot) entry
+refuses mutable views and a mutable entry refuses immutable
+ones; a view holds a reference on its backing, and the
+collector frees unreferenced views before roots in the same
+pass so backing refs drop together. Ours has
+_mach_make_memory_entry(_64) as registry entries only, with
+no memory-entry table in darwin-kernel. Slice:
+verify/memobj-subrange.
+
+Padded texture transfer sync ranges (090d756, #1194):
+copied buffer ranges are accounted in 4 KiB chunks; one
+short padded row per range previously exhausted the
+64-entry sync limit for a rectangle spanning two chunks.
+Consecutive chunks merge separately for reads and writes,
+short row and image gaps fold when the sync is recorded so
+a tall image needs no per-row walk, and the whole-copy
+fallback stays for unbounded uses and more than 64 disjoint
+runs. Ours has no chunk-range sync accounting in
+metal-compat yet. Slice: verify/texture-sync-ranges.
+
+Also folded, no slice: pace panel transactions for half a
+host refresh after a single-finger fling, coalescing queued
+frames and returning their fences, a new touch cancelling
+the wait, and a MOVE within 40 ms of lift required so a
+held drag does not start the pacing window (77526ed);
+refresh-rate setting Auto/60/30 replacing a fixed 60 Hz
+limit (2f7a773); disk I/O, interface packet/byte counters
+and per-process ntstat reporting (cafd372).
