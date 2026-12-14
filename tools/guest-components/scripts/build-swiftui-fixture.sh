@@ -26,7 +26,8 @@ done
 # not copy them into GeneratedModuleMaps). Add only the *Cxx ones:
 # blanket-adding checkout modulemaps redefines Platform/Utilities
 # across packages.
-for mm in "$OUT/swiftui-derived/SourcePackages/checkouts"/*/Sources/*Cxx/include/module.modulemap; do
+for mm in "$OUT/swiftui-derived/SourcePackages/checkouts"/*/Sources/*Cxx/include/module.modulemap \
+          "$GC_DIR/src/OpenSwiftUI/Sources"/C*/include/module.modulemap; do
   [ -f "$mm" ] && MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
 done
 # SwiftUI's interface also requires the UIFoundation_Private clang
