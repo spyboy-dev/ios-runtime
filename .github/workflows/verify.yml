@@ -55,6 +55,7 @@ jobs:
           - uikit_fixture_probe
           - shipped_framework_probe
           - sample_suite_probe
+          - app_gate_probe
           - storyboard_probe
           - nib_probe
           - guest_player_probe

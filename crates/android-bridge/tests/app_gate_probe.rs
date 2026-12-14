@@ -1,0 +1,433 @@
+//! Real-app gate: every app we claim works, launched
+//! through the real launch path in one run, one table.
+//!
+//! Per app: main_return, dispatches, guest IMP calls,
+//! unknown selectors, frame rendered. Any fatal, unknown
+//! dispatch, unresolved symbol, or blank frame fails the
+//! gate. Apps whose inputs are absent (calculator IPA,
+//! guest components image) print SKIP and do not fail;
+//! in CI the sample and gate fixture apps always run.
+//!
+//! Run: cargo test --release --target aarch64-linux-android
+//!   -p android-bridge --test app_gate_probe -- --nocapture
+//! (qemu runner configured; REAL_IPA_PATH for calculator,
+//! GUEST_COMPONENTS_DIR + GUEST_IMAGE_DIR for Swift/Combine.)
+
+use std::path::{Path, PathBuf};
+
+type Session = android_bridge::hle_dispatch::RealAppSession;
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/{name}"))
+}
+
+fn guest_system() -> PathBuf {
+    std::env::var_os("GUEST_SYSTEM_IMAGE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/guest-dylib/guest-system")
+        })
+}
+
+fn clean_sandbox() {
+    let base = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .join(format!("ios-runtime-guest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(base.join("var/mobile/Containers/Data/Application/GuestApp"));
+}
+
+struct Row {
+    app: String,
+    ok: bool,
+    detail: String,
+}
+
+fn frame_rendered(session: &mut Session) -> bool {
+    let Some((w, h, rgba)) = session.render_frame(780, 1688) else {
+        return false;
+    };
+    if w == 0 || h == 0 || rgba.len() < 4 {
+        return false;
+    }
+    // Non-blank: at least two distinct colors with real area.
+    let first = [rgba[0], rgba[1], rgba[2]];
+    let mut different = 0usize;
+    for px in rgba.chunks_exact(4) {
+        if [px[0], px[1], px[2]] != first {
+            different += 1;
+        }
+    }
+    different > 100
+}
+
+fn tap_button(session: &mut Session, title: &str) -> bool {
+    use android_bridge::touch::TouchPhase;
+    let rects = session.button_rects();
+    let Some((x, y, w, h, _)) = rects.iter().find(|(.., t)| t == title) else {
+        return false;
+    };
+    let (cx, cy) = (*x + w / 2.0, *y + h / 2.0);
+    session.touch_window(TouchPhase::Down, cx, cy).is_ok()
+        && session.touch_window(TouchPhase::Up, cx, cy).unwrap_or(false)
+}
+
+fn has_label(session: &Session, text: &str) -> bool {
+    session.ui_stats().label_texts.iter().any(|t| t == text)
+}
+
+/// Launch one session app, optionally interact, emit its row.
+fn gate_session_app(
+    rows: &mut Vec<Row>,
+    app: &str,
+    ipa: &[u8],
+    system: Option<&Path>,
+    interact: &dyn Fn(&mut Session) -> Result<(), String>,
+) {
+    clean_sandbox();
+    let launched = match system {
+        Some(root) => {
+            android_bridge::hle_dispatch::launch_real_ipa_session_with_system(ipa, Some(root))
+        }
+        None => android_bridge::hle_dispatch::launch_real_ipa_session(ipa),
+    };
+    let mut session = match launched {
+        Ok(s) => s,
+        Err(e) => {
+            rows.push(Row {
+                app: app.into(),
+                ok: false,
+                detail: format!("launch error: {e:?}"),
+            });
+            return;
+        }
+    };
+    let mut problems: Vec<String> = Vec::new();
+    if let Err(e) = interact(&mut session) {
+        problems.push(e);
+    }
+    let frame = frame_rendered(&mut session);
+    let report = session.report();
+    let unknown = session.unknown_dispatches();
+    if report.fatal.is_some() {
+        problems.push(format!("fatal {:?}", report.fatal));
+    }
+    if !report.unresolved_symbols.is_empty() {
+        problems.push(format!("unresolved {:?}", report.unresolved_symbols));
+    }
+    if !unknown.is_empty() {
+        problems.push(format!("unknown {unknown:?}"));
+    }
+    if report.executed && !session.window_is_guest() {
+        problems.push("window not guest".into());
+    }
+    if !frame {
+        problems.push("blank frame".into());
+    }
+    let detail = format!(
+        "main_return={:?} dispatches={} guest_imp={} unknown={} frame={}{}",
+        report.main_return,
+        session.dispatch_count(),
+        session.guest_imp_calls(),
+        unknown.len(),
+        if frame { "yes" } else { "no" },
+        if problems.is_empty() {
+            String::new()
+        } else {
+            format!(" PROBLEMS: {}", problems.join("; "))
+        }
+    );
+    rows.push(Row {
+        app: app.into(),
+        ok: problems.is_empty(),
+        detail,
+    });
+}
+
+fn link_tree(from: &Path, into: &Path) {
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        let dst = into.join(entry.file_name());
+        if src.is_dir() {
+            let _ = std::fs::create_dir_all(&dst);
+            link_tree(&src, &dst);
+        } else if !dst.exists() {
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(&src, &dst);
+            #[cfg(not(unix))]
+            let _ = std::fs::copy(&src, &dst);
+        }
+    }
+}
+
+const CLOSURE_FRAMEWORKS: &[&str] = &[
+    "Foundation",
+    "CoreFoundation",
+    "Combine",
+    "UIKit",
+    "CoreGraphics",
+    "QuartzCore",
+    "CoreText",
+    "ImageIO",
+    "CoreServices",
+    "CFNetwork",
+    "Security",
+    "SystemConfiguration",
+    "CoreData",
+    "CoreLocation",
+    "UniformTypeIdentifiers",
+    "Metal",
+    "AVFoundation",
+    "CoreMedia",
+    "CoreVideo",
+    "CoreAudio",
+    "AudioToolbox",
+    "Accelerate",
+    "simd",
+];
+
+/// Merged P2 components + P3 stub root for Swift/Combine,
+/// same construction as swift_fixture_probe. None = skip.
+fn merged_root() -> Option<PathBuf> {
+    let components = std::env::var_os("GUEST_COMPONENTS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../guest-components-image/guest-image")
+        });
+    let stubs = std::env::var_os("GUEST_IMAGE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/guest-dylib/guest-image")
+        });
+    if !components.join("usr/lib/swift/libswiftCore.dylib").is_file()
+        || !stubs.join("usr/lib/libSystem.B.dylib").is_file()
+    {
+        return None;
+    }
+    let root = std::env::temp_dir().join(format!("app-gate-guest-image-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).ok()?;
+    // Stub frameworks filtered to the fixture closure;
+    // everything else whole. Components linked after, win.
+    let frameworks = stubs.join("System/Library/Frameworks");
+    if let Ok(entries) = std::fs::read_dir(&frameworks) {
+        for entry in entries.flatten() {
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+            if CLOSURE_FRAMEWORKS.contains(&dir_name.trim_end_matches(".framework")) {
+                link_tree(
+                    &entry.path(),
+                    &root.join("System/Library/Frameworks").join(&dir_name),
+                );
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(&stubs) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name == "System" {
+                let library = entry.path().join("Library");
+                if let Ok(items) = std::fs::read_dir(&library) {
+                    for item in items.flatten() {
+                        if item.file_name() != "Frameworks"
+                            && item.file_name() != "PrivateFrameworks"
+                        {
+                            link_tree(
+                                &item.path(),
+                                &root.join("System/Library").join(item.file_name()),
+                            );
+                        }
+                    }
+                }
+            } else if entry.path().is_dir() {
+                link_tree(&entry.path(), &root.join(&name));
+            } else {
+                let dst = root.join(&name);
+                if !dst.exists() {
+                    #[cfg(unix)]
+                    let _ = std::os::unix::fs::symlink(entry.path(), &dst);
+                    #[cfg(not(unix))]
+                    let _ = std::fs::copy(entry.path(), &dst);
+                }
+            }
+        }
+    }
+    link_tree(&components, &root);
+    Some(root)
+}
+
+fn gate_report_app(
+    rows: &mut Vec<Row>,
+    app: &str,
+    ipa_name: &str,
+    root: &Path,
+    expect_line: &str,
+) {
+    clean_sandbox();
+    let ipa = std::fs::read(fixture(ipa_name)).expect("fixture ipa present");
+    match android_bridge::hle_dispatch::launch_real_ipa_with_system(&ipa, root) {
+        Ok(report) => {
+            let mut problems: Vec<String> = Vec::new();
+            if report.fatal.is_some() {
+                problems.push(format!("fatal {:?}", report.fatal));
+            }
+            if !report.unknown_dispatches.is_empty() {
+                problems.push(format!("unknown {:?}", report.unknown_dispatches));
+            }
+            if cfg!(target_arch = "aarch64") {
+                if !report.executed {
+                    problems.push("not executed".into());
+                }
+                if report.main_return != Some(0) {
+                    problems.push(format!("main_return {:?}", report.main_return));
+                }
+                if !report.log_lines.iter().any(|l| l.contains(expect_line)) {
+                    problems.push(format!("missing log line {expect_line:?}"));
+                }
+            }
+            let detail = format!(
+                "main_return={:?} dispatches={} guest_imp={} unknown={} frame=n/a{}",
+                report.main_return,
+                report.dispatch_count,
+                report.guest_imp_calls,
+                report.unknown_dispatches.len(),
+                if problems.is_empty() {
+                    String::new()
+                } else {
+                    format!(" PROBLEMS: {}", problems.join("; "))
+                }
+            );
+            rows.push(Row {
+                app: app.into(),
+                ok: problems.is_empty(),
+                detail,
+            });
+        }
+        Err(e) => rows.push(Row {
+            app: app.into(),
+            ok: false,
+            detail: format!("launch error: {e:?}"),
+        }),
+    }
+}
+
+#[test]
+fn app_gate() {
+    let mut rows: Vec<Row> = Vec::new();
+    let system = guest_system();
+
+    // Calculator: the real third-party-shaped IPA.
+    match std::env::var("REAL_IPA_PATH")
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+    {
+        Some(ipa) => gate_session_app(&mut rows, "calculator", &ipa, None, &|s| {
+            for title in ["7", "+", "8", "="] {
+                if !tap_button(s, title) {
+                    return Err(format!("tap {title} not delivered"));
+                }
+            }
+            if cfg!(target_arch = "aarch64") && !has_label(s, "15") {
+                return Err(format!("7+8 label not 15: {:?}", s.ui_stats().label_texts));
+            }
+            Ok(())
+        }),
+        None => println!("GATE calculator SKIP (REAL_IPA_PATH unset/unreadable)"),
+    }
+
+    // P4 samples.
+    for (name, tap_title) in [
+        ("counter", Some("Add one")),
+        ("stopwatch", Some("Start")),
+        ("palette", None),
+        ("notes", None),
+        ("photogrid", None),
+    ] {
+        let ipa = std::fs::read(fixture(&format!("sample-{name}-app.ipa")))
+            .expect("sample fixture present");
+        gate_session_app(&mut rows, name, &ipa, Some(&system), &|s| {
+            if let Some(title) = tap_title {
+                if !tap_button(s, title) {
+                    return Err(format!("tap {title} not delivered"));
+                }
+            }
+            Ok(())
+        });
+    }
+
+    // Gate fixture apps (tools/guest-dylib/fixture-gate).
+    for (name, tap_title, expect_label) in [
+        ("gate-list", Some("Add Row"), None),
+        ("gate-tabs", Some("Settings"), Some("Settings Tab")),
+        ("gate-form", Some("Save"), Some("Saved")),
+        ("gate-scroll", Some("Scroll Down"), Some("Offset: 1100")),
+        ("gate-network", Some("Fetch"), Some("Fetched: gate-ok")),
+    ] {
+        let path = fixture(&format!("{name}-app.ipa"));
+        if !path.is_file() {
+            println!("GATE {name} SKIP (fixture not built)");
+            continue;
+        }
+        let ipa = std::fs::read(&path).expect("gate fixture present");
+        gate_session_app(&mut rows, name, &ipa, Some(&system), &|s| {
+            if let Some(title) = tap_title {
+                if !tap_button(s, title) {
+                    return Err(format!("tap {title} not delivered"));
+                }
+            }
+            if let Some(label) = expect_label {
+                if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                    return Err(format!(
+                        "label {label:?} missing: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+            }
+            Ok(())
+        });
+    }
+
+    // Swift + Combine fixtures on guest components.
+    match merged_root() {
+        Some(root) => {
+            gate_report_app(
+                &mut rows,
+                "SwiftFixture",
+                "SwiftFixture.ipa",
+                &root,
+                "RESULT 42 2026-12-06 56",
+            );
+            gate_report_app(
+                &mut rows,
+                "CombineFixture",
+                "CombineFixture.ipa",
+                &root,
+                "COMBINE squares=4,9 current=10,20 just=5 fail=1 empty=1 compact=1,3 count=7 will=3",
+            );
+        }
+        None => println!("GATE SwiftFixture/CombineFixture SKIP (guest components image absent)"),
+    }
+
+    println!("=== APP GATE ===");
+    let mut failed = Vec::new();
+    for row in &rows {
+        println!(
+            "GATE {} {} {}",
+            row.app,
+            if row.ok { "PASS" } else { "FAIL" },
+            row.detail
+        );
+        if !row.ok {
+            failed.push(row.app.clone());
+        }
+    }
+    println!(
+        "=== APP GATE {}/{} pass ===",
+        rows.len() - failed.len(),
+        rows.len()
+    );
+    assert!(failed.is_empty(), "app gate failures: {failed:?}");
+}
