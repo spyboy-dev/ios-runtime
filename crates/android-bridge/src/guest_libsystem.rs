@@ -2,7 +2,7 @@
 //! and guest Foundation bind against (malloc, pthread, file
 //! IO, stdio, time, dlopen, dyld image APIs, dispatch extras,
 //! math, CMTime). Indices continue the C_FN table after the
-//! guest UIKit bridge (275-395) and the QuartzCore bridge (990-1019); libSystem sits between them at 396-989, with swift_once at 1023 past the QuartzCore table, the socket family at 1024-1053 (see guest_sockets), strtok at 1054-1055, the guest wall-clock setters at 1056-1058, and cache maintenance at 1059-1060.
+//! guest UIKit bridge (275-395) and the QuartzCore bridge (990-1019); libSystem sits between them at 396-989, with swift_once at 1023 past the QuartzCore table, the socket family at 1024-1053 (see guest_sockets), strtok at 1054-1055, the guest wall-clock setters at 1056-1058, cache maintenance at 1059-1060, and __cxa_rethrow at 1061.
 //!
 //! Honest limits: one guest thread (pthread_create returns
 //! EAGAIN; cond waits return immediately), file IO is real
@@ -512,6 +512,10 @@ pub mod libsys_fn {
     pub const KQUEUE: u32 = 1043;
     pub const KEVENT: u32 = 1044;
     pub const POLL: u32 = 1045;
+    // __cxa_rethrow split out of TERMINATE for C++ exception
+    // forwarding (cxx_eh); past the socket family so no
+    // existing index moves.
+    pub const CXA_RETHROW: u32 = 1061;
     pub const SELECT: u32 = 1046;
     pub const SC_REACH_CREATE_NAME: u32 = 1047;
     pub const SC_REACH_CREATE_ADDR: u32 = 1048;
@@ -521,11 +525,11 @@ pub mod libsys_fn {
     pub const SC_REACH_UNSCHEDULE: u32 = 1052;
     pub const GAI_STRERROR: u32 = 1053;
     pub const FIRST: u32 = 396;
-    // 1060, not 1053: strtok (1054-1055), the wall-clock
-    // setters (1056-1058), and cache maintenance
-    // (1059-1060) dispatch through this range, and a LAST
-    // below them leaves them unreachable.
-    pub const LAST: u32 = 1060;
+    // 1061, not 1053: strtok (1054-1055), the wall-clock
+    // setters (1056-1058), cache maintenance (1059-1060),
+    // and __cxa_rethrow (1061) dispatch through this range,
+    // and a LAST below them leaves them unreachable.
+    pub const LAST: u32 = 1061;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1082,7 +1086,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___cxa_begin_catch" => f::CXA_BEGIN_CATCH,
         "___cxa_end_catch" => f::CXA_END_CATCH,
         "___cxa_demangle" => f::CXA_DEMANGLE,
-        "___cxa_rethrow" | "___cxa_pure_virtual" | "___cxa_bad_typeid" => f::TERMINATE,
+        "___cxa_rethrow" => f::CXA_RETHROW,
+        "___cxa_pure_virtual" | "___cxa_bad_typeid" => f::TERMINATE,
         "___dynamic_cast" => f::DYNAMIC_CAST,
         "___gxx_personality_v0" => f::GXX_PERSONALITY,
         "__ZSt9terminatev" => f::TERMINATE,
@@ -4684,6 +4689,39 @@ pub fn call_libsys_fn(
             ret(gate, 0);
         }
         f::CXA_THROW => {
+            // Forward to the host C++ ABI when the whole
+            // forwarding set is live (cxx_eh: critical symbols
+            // resolved, __register_frame present, a guest
+            // __eh_frame registered); the host unwinder then
+            // reaches guest landing pads and only a genuinely
+            // uncaught exception ends the session. No state
+            // borrow is held across the throw. Otherwise the
+            // legacy fatal path.
+            if let Some(abi) = crate::cxx_eh::forwarding_abi() {
+                let dtor = if x[2] == 0 {
+                    None
+                } else {
+                    // SAFETY: guest destructor address in the
+                    // shared address space.
+                    Some(unsafe {
+                        std::mem::transmute::<u64, unsafe extern "C" fn(*mut std::ffi::c_void)>(
+                            x[2],
+                        )
+                    })
+                };
+                // SAFETY: exception object and typeinfo are
+                // guest addresses in the shared address space;
+                // the object came from the forwarded
+                // __cxa_allocate_exception, so its host header
+                // is where the host ABI expects it. Noreturn.
+                unsafe {
+                    (abi.throw)(
+                        x[0] as *mut std::ffi::c_void,
+                        x[1] as *mut std::ffi::c_void,
+                        dtor,
+                    )
+                }
+            }
             return Err(BridgeError::Dispatch(
                 "__cxa_throw: C++ exceptions across the bridge are not supported".into(),
             ));
@@ -10135,19 +10173,58 @@ fn call_libsys_fn_census(
             ret(gate, x[0]);
         }
         f::CXA_ALLOCATE_EXCEPTION => {
-            let mut state = cell.borrow_mut();
-            let addr = state.libsys.heap_alloc(core, x[0] + 128, 16);
-            ret(gate, if addr == 0 { 0 } else { addr + 128 });
+            // Forwarded allocation carries the host header a
+            // forwarded __cxa_throw expects; legacy allocation
+            // keeps its 128-byte guest header. The two never
+            // mix: route is stable once images are registered.
+            if let Some(abi) = crate::cxx_eh::forwarding_abi() {
+                // SAFETY: host allocator, plain size argument.
+                let ptr = unsafe { (abi.allocate_exception)(x[0] as usize) };
+                ret(gate, ptr as u64);
+            } else {
+                let mut state = cell.borrow_mut();
+                let addr = state.libsys.heap_alloc(core, x[0] + 128, 16);
+                ret(gate, if addr == 0 { 0 } else { addr + 128 });
+            }
         }
         f::CXA_FREE_EXCEPTION => {
-            let mut state = cell.borrow_mut();
-            if x[0] >= 128 {
-                state.libsys.heap_free_block(x[0] - 128);
+            if let Some(abi) = crate::cxx_eh::forwarding_abi() {
+                // SAFETY: object from the forwarded allocator.
+                unsafe { (abi.free_exception)(x[0] as *mut std::ffi::c_void) };
+            } else {
+                let mut state = cell.borrow_mut();
+                if x[0] >= 128 {
+                    state.libsys.heap_free_block(x[0] - 128);
+                }
             }
             ret(gate, 0);
         }
-        f::CXA_BEGIN_CATCH => ret(gate, x[0]),
-        f::CXA_END_CATCH => ret(gate, 0),
+        f::CXA_BEGIN_CATCH => {
+            if let Some(abi) = crate::cxx_eh::forwarding_abi() {
+                // SAFETY: exception object from the host ABI.
+                let ptr = unsafe { (abi.begin_catch)(x[0] as *mut std::ffi::c_void) };
+                ret(gate, ptr as u64);
+            } else {
+                ret(gate, x[0]);
+            }
+        }
+        f::CXA_END_CATCH => {
+            if let Some(abi) = crate::cxx_eh::forwarding_abi() {
+                // SAFETY: pairs with the forwarded begin_catch.
+                unsafe { (abi.end_catch)() };
+            }
+            ret(gate, 0);
+        }
+        f::CXA_RETHROW => {
+            if let Some(abi) = crate::cxx_eh::forwarding_abi() {
+                // SAFETY: rethrows the host ABI's current
+                // exception; noreturn, no borrow held.
+                unsafe { (abi.rethrow)() }
+            }
+            return Err(BridgeError::Dispatch(
+                "__cxa_rethrow: C++ exceptions across the bridge are not supported".into(),
+            ));
+        }
         f::CXA_DEMANGLE => {
             if x[3] != 0 {
                 put_bytes(core, x[3], &(-2i32).to_le_bytes());
@@ -10163,7 +10240,28 @@ fn call_libsys_fn_census(
                 dynamic_cast(core, x[0], x[1], x[2], x[3] as i64, class_ap, si_ap, vmi_ap);
             ret(gate, result);
         }
-        f::GXX_PERSONALITY => ret(gate, 8),
+        f::GXX_PERSONALITY => {
+            // Forwarded: the host personality reads the guest
+            // LSDA from the unwind context and decides handler
+            // vs continue, so guest landing pads can match.
+            // Legacy: _URC_CONTINUE_UNWIND (8), no pad matches.
+            if let Some(abi) = crate::cxx_eh::forwarding_abi() {
+                // SAFETY: version/actions/class/object/context
+                // pass through from the host unwinder.
+                let code = unsafe {
+                    (abi.personality)(
+                        x[0] as i32,
+                        x[1] as i32,
+                        x[2],
+                        x[3] as *mut std::ffi::c_void,
+                        x[4] as *mut std::ffi::c_void,
+                    )
+                };
+                ret(gate, code as i64 as u64);
+            } else {
+                ret(gate, 8);
+            }
+        }
         f::TERMINATE => {
             return Err(BridgeError::Dispatch("guest std::terminate".into()));
         }
@@ -11127,6 +11225,45 @@ mod tests {
         assert_eq!(
             libsys_fn_for_symbol("_SCNetworkReachabilityGetFlags"),
             Some(libsys_fn::SC_REACH_GET_FLAGS)
+        );
+    }
+
+    #[test]
+    fn cxx_exception_family_symbols_resolve() {
+        // The whole forwarding family (cxx_eh) must dispatch
+        // to its own arms; rethrow split out of TERMINATE so
+        // it can forward instead of ending the session.
+        assert_eq!(
+            libsys_fn_for_symbol("___cxa_throw"),
+            Some(libsys_fn::CXA_THROW)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("___cxa_allocate_exception"),
+            Some(libsys_fn::CXA_ALLOCATE_EXCEPTION)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("___cxa_begin_catch"),
+            Some(libsys_fn::CXA_BEGIN_CATCH)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("___cxa_end_catch"),
+            Some(libsys_fn::CXA_END_CATCH)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("___cxa_rethrow"),
+            Some(libsys_fn::CXA_RETHROW)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("___gxx_personality_v0"),
+            Some(libsys_fn::GXX_PERSONALITY)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("___cxa_pure_virtual"),
+            Some(libsys_fn::TERMINATE)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST).contains(&libsys_fn::CXA_RETHROW),
+            "rethrow index inside the libSystem range"
         );
     }
 }
