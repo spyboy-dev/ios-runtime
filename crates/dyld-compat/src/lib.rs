@@ -782,8 +782,12 @@ pub fn apply_chained_fixups_with_policy(
                     if is_arm64e {
                         match arm64e::decode_arm64e(raw) {
                             Arm64eFixup::Rebase { target, next } => {
+                                // max_valid_pointer bounds the
+                                // address part only; high8 is a
+                                // tag byte, not address bits.
                                 if max_valid_pointer != 0
-                                    && target > max_valid_pointer as u64
+                                    && (target & 0x7ff_ffff_ffff)
+                                        > max_valid_pointer as u64
                                 {
                                     return Err(invalid(raw));
                                 }
@@ -883,7 +887,9 @@ pub fn apply_chained_fixups_with_policy(
                             let target = raw & 0xf_ffff_ffff;
                             let high8 = (raw >> 36) & 0xff;
                             let addr = (high8 << 56) | target;
-                            if max_valid_pointer != 0 && addr > max_valid_pointer as u64 {
+                            if max_valid_pointer != 0
+                                && (addr & 0xf_ffff_ffff) > max_valid_pointer as u64
+                            {
                                 return Err(invalid(raw));
                             }
                             let resolved = if pointer_format == DYLD_CHAINED_PTR_64 {
