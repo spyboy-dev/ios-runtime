@@ -27,7 +27,21 @@ done
 # blanket-adding checkout modulemaps redefines Platform/Utilities
 # across packages.
 for mm in "$OUT/swiftui-derived/SourcePackages/checkouts"/*/Sources/*Cxx/include/module.modulemap; do
-  [ -f "$mm" ] && MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
+  if [ -f "$mm" ]; then
+    # 0.26.0's Cxx headers use C++20 concepts, but their modulemaps
+    # declare no language requirement, so clang parses them as
+    # ObjC and chokes on `requires`. A global -std=c++20 instead
+    # breaks ObjC private-framework headers (RenderBox). Scope
+    # C++20 to just these modules via the modulemap feature.
+    python3 - "$mm" <<'PYEOF'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text()
+if "cplusplus20" not in s:
+    s = s.replace("{", "{\n  requires cplusplus20", 1)
+    p.write_text(s)
+PYEOF
+    MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
+  fi
 done
 # SwiftUI's interface also requires the UIFoundation_Private clang
 # module, declared by OpenSwiftUI_SPI's own modulemap in the renamed
@@ -44,7 +58,6 @@ swiftc -O \
   -target arm64-apple-ios18.0 \
   -sdk "$SDK" \
   -cxx-interoperability-mode=default \
-  -Xcc -std=c++20 \
   -F "$SDK/System/Library/PrivateFrameworks" \
   "${MODULEMAPS[@]}" \
   -I "$OUT/swiftui/modules" \
