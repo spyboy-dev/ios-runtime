@@ -14,6 +14,7 @@ pub mod compile_pool;
 pub mod compute;
 pub mod driver_floor;
 pub mod encoders;
+pub mod exact_dispatch;
 pub mod framebuffer_fetch;
 pub mod metallib;
 pub mod mps;
@@ -81,6 +82,11 @@ pub use compute::{
 pub use encoders::{
     MTLBlitCommandEncoder, MTLComputeCommandEncoder, MTLFunction, MTLLibrary,
     MTLRenderCommandEncoder,
+};
+pub use exact_dispatch::{
+    plan_exact_dispatch, require_raster_sample_count, DispatchAxis, DispatchRegion,
+    DispatchSize, ExactDispatchError, ExactDispatchPlan, RasterSampleCount,
+    MAX_EXACT_REGIONS, MAX_THREADS_PER_THREADGROUP, VALID_RASTER_SAMPLE_COUNTS,
 };
 pub use framebuffer_fetch::{
     composite_card_pixel, f16_to_f32, f32_to_f16, framebuffer_fetch_capabilities,
