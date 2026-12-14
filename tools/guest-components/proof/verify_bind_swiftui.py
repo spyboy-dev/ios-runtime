@@ -112,9 +112,13 @@ def check(binary, by_install, all_exports):
     # SwiftUI-module symbols attributed to an external dylib (e.g.
     # PreviewLayout metadata via DeveloperToolsSupport in 0.26.0)
     # are part of the P3 stub surface, not required in the image.
-    swiftui = [s for s, prov in guest['undefined']
+    def provider_of(ordinal):
+        if 1 <= ordinal <= len(guest['dylibs']):
+            return guest['dylibs'][ordinal - 1]
+        return ''
+    swiftui = [s for s, ordinal in guest['undefined']
                if ('s7SwiftUI' in s or 's11SwiftUICore' in s)
-               and prov not in EXTERNAL_DYLIBS]
+               and provider_of(ordinal) not in EXTERNAL_DYLIBS]
     swiftui_ok = [s for s in swiftui
                   if s in all_exports or s.lstrip('_') in all_exports]
     print(f"SwiftUI-module symbols referenced: {len(swiftui)}, "
