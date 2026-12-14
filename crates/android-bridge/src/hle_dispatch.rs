@@ -11901,6 +11901,19 @@ fn gate_size(gate: &DirectGate) -> coregraphics::CGSize {
 }
 
 fn write_doubles_stret(core: &BridgeCore, gate: &mut DirectGate, values: &[f64]) {
+    // HFA results (CGRect/CGSize/CGPoint, at most four
+    // doubles) travel in v0-v3 on arm64; the caller never
+    // sets x8 for them, so x8 holds a leftover value.
+    // Writing through it corrupted guest heap (CGRectOffset
+    // in DisplayList canonicalize overwrote a text content
+    // box payload with the offset rect). Only composites
+    // over four doubles are struct-returned through x8.
+    if values.len() <= 4 {
+        for (index, value) in values.iter().enumerate() {
+            gate.v[index] = value.to_bits() as u128;
+        }
+        return;
+    }
     let mut bytes = Vec::with_capacity(values.len() * 8);
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
