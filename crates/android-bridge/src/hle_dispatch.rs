@@ -1195,15 +1195,32 @@ pub(crate) fn dispatch_call(
     // NSString from currentTitle, say) keeps host routing
     // even when a guest dylib implements its class.
     let bridge_receiver = !call.is_class_method && core.lookup_object(call.object_addr).is_some();
+    // Mirrored receivers (a guest view/controller with a
+    // host mirror) change which host step applies in
+    // try_class, so they memoize separately from plain
+    // guest receivers of the same class. The class-derived
+    // mirroring rules (guest controller, guest UIView
+    // subclass) follow the receiver class, which is in
+    // the key; only mirror membership is per-receiver.
+    let mirrored_receiver = !call.is_class_method && {
+        let state = cell.borrow();
+        state.guest_views.contains_key(&call.object_addr)
+            || state.guest_controllers.contains_key(&call.object_addr)
+    };
     // Memoized resolution: repeat (class, selector) pairs
     // skip the chain walks below. The method epoch guards
     // the cache against class/category/IMP changes; a host
     // hint that stops applying falls through to the walk.
+    // alloc/new and the lifecycle interceptions above stay
+    // ahead of the memo, and the start class keys super
+    // sends apart from plain sends.
     let cache_key = (
         core.intern_id(&start),
+        core.intern_id(&call.class),
         core.intern_id(&call.selector),
         call.is_class_method,
         bridge_receiver,
+        mirrored_receiver,
     );
     if let Some(resolution) = core.dispatch_cache_get(cache_key) {
         match resolution {
@@ -1220,6 +1237,9 @@ pub(crate) fn dispatch_call(
                     Err(BridgeError::UnknownSelector { .. }) => {}
                     Err(e) => return Err(e),
                 }
+            }
+            CachedResolution::Unknown => {
+                return Err(unknown_selector(&call.class, &call.selector));
             }
         }
     }
@@ -1259,9 +1279,21 @@ pub(crate) fn dispatch_call(
     // host-real selectors their traps exclude; mirrored
     // guest views fall through for host-covered selectors
     // the guest dylib does not implement (layout anchors).
+    // Whether a UIKit/Foundation registry step (other than
+    // NSObject, whose basics are class-level) was tried:
+    // registry routing can answer UnknownSelector for one
+    // receiver's state and succeed for another, so an
+    // unknown that passed a registry step is not memoized.
+    let mut tried_registry_step = false;
     {
         let mut class = start.clone();
         for _ in 0..256 {
+            if class != "NSObject" {
+                let state = cell.borrow();
+                if state.is_uikit_class(&class) || state.is_foundation_class(&class) {
+                    tried_registry_step = true;
+                }
+            }
             let result = try_class(cell, core, &class, call);
             match result {
                 Ok(result) => {
@@ -1308,6 +1340,9 @@ pub(crate) fn dispatch_call(
                 None => break,
             }
         }
+    }
+    if !tried_registry_step {
+        core.dispatch_cache_put(cache_key, CachedResolution::Unknown);
     }
     Err(unknown_selector(&call.class, &call.selector))
 }
@@ -19137,11 +19172,20 @@ pub fn launch_real_ipa_session_with_system(
             .core
             .register_guest_protocols(&shipped.image, shipped.slide)?;
         if is_stub_image {
-            let mut state_ref = state.borrow_mut();
-            for name in bridge.core.class_names() {
-                if bridge.core.is_guest_class(&name) && !before.contains(&name) {
-                    state_ref.stub_classes.insert(name);
+            let mut marked = false;
+            {
+                let mut state_ref = state.borrow_mut();
+                for name in bridge.core.class_names() {
+                    if bridge.core.is_guest_class(&name) && !before.contains(&name) {
+                        state_ref.stub_classes.insert(name);
+                        marked = true;
+                    }
                 }
+            }
+            if marked {
+                // Stub membership is baked into memoized
+                // resolutions (trap flag, host fall-through).
+                bridge.core.bump_method_epoch();
             }
         }
         categories_merged += bridge.core.register_guest_categories(
@@ -19151,11 +19195,18 @@ pub fn launch_real_ipa_session_with_system(
         )?;
     }
     if !stub_file_names.is_empty() {
-        let mut state_ref = state.borrow_mut();
-        for name in &stub_file_names {
-            if bridge.core.is_guest_class(name) {
-                state_ref.stub_classes.insert(name.clone());
+        let mut marked = false;
+        {
+            let mut state_ref = state.borrow_mut();
+            for name in &stub_file_names {
+                if bridge.core.is_guest_class(name) {
+                    state_ref.stub_classes.insert(name.clone());
+                    marked = true;
+                }
             }
+        }
+        if marked {
+            bridge.core.bump_method_epoch();
         }
     }
     bridge
@@ -23297,5 +23348,218 @@ mod tests {
             vec![("NSString".to_string(), "length".to_string(), 2)]
         );
         assert_eq!(host, vec![("NSString".to_string(), "alloc".to_string(), 1)]);
+    }
+
+    // --- dispatch resolution memo probes ---
+
+    /// A guest IMP body: `mov x0, #value; ret`, or plain
+    /// `ret` (returns self) when value is None. On hosts
+    /// that cannot enter guest code the call errors with
+    /// the executor error instead; resolution is what
+    /// these probes assert, via the hit/miss counters.
+    fn memo_imp(core: &mut BridgeCore, value: Option<u64>) -> u64 {
+        let addr = core.data_alloc(16, 8);
+        let mut words = [0xd65f_03c0u32, 0xd65f_03c0];
+        if let Some(value) = value {
+            words[0] = 0xd280_0000 | ((value as u32 & 0xffff) << 5);
+        }
+        core.write_bytes(addr, &words[0].to_le_bytes()).unwrap();
+        core.write_bytes(addr + 4, &words[1].to_le_bytes()).unwrap();
+        addr
+    }
+
+    fn memo_add_method(core: &mut BridgeCore, class: &str, selector: &str, imp: u64) {
+        let class_addr = core.class_object(class).unwrap();
+        let sel = core.intern_selector(selector);
+        assert!(
+            core.class_add_method(class_addr, sel, imp, "q@:"),
+            "class_add_method {class} {selector}"
+        );
+    }
+
+    fn memo_outcome(result: &Result<MsgSendResult, BridgeError>) -> &'static str {
+        match result {
+            Ok(_) => "ok",
+            Err(BridgeError::UnknownSelector { .. }) => "unknown",
+            Err(_) => "guest-call-error",
+        }
+    }
+
+    #[test]
+    fn memo_repeat_dispatch_hits_and_matches() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        let send = call("MemoThing", false, None, 0x1234, "class", [0; 6]);
+        let first = dispatch_call(&cell, &mut bridge.core, &send).unwrap();
+        let hits = bridge.core.dispatch_cache_hits;
+        let second = dispatch_call(&cell, &mut bridge.core, &send).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            bridge.core.dispatch_cache_hits,
+            hits + 1,
+            "second send hits memo"
+        );
+    }
+
+    #[test]
+    fn memo_unknown_then_registration_invalidates() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        let send = call("MemoThing", false, None, 0x1234, "memoAnswer", [0; 6]);
+        let first = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_eq!(memo_outcome(&first), "unknown");
+        let hits = bridge.core.dispatch_cache_hits;
+        let second = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_eq!(memo_outcome(&second), "unknown");
+        assert_eq!(
+            bridge.core.dispatch_cache_hits,
+            hits + 1,
+            "unknown resolution is memoized"
+        );
+        // Registering the method (category table) bumps the
+        // epoch: the next send re-resolves and reaches the
+        // guest IMP instead of the memoized unknown.
+        let imp = memo_imp(&mut bridge.core, Some(42));
+        memo_add_method(&mut bridge.core, "MemoThing", "memoAnswer", imp);
+        let (hits, misses) = (
+            bridge.core.dispatch_cache_hits,
+            bridge.core.dispatch_cache_misses,
+        );
+        let third = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_ne!(
+            memo_outcome(&third),
+            "unknown",
+            "registered method resolves"
+        );
+        if let Ok(MsgSendResult::Value(value)) = third {
+            assert_eq!(value, 42);
+        }
+        assert_eq!(bridge.core.dispatch_cache_hits, hits, "no stale hit");
+        assert_eq!(bridge.core.dispatch_cache_misses, misses + 1);
+        // And the new resolution memoizes.
+        let fourth = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_eq!(memo_outcome(&fourth), memo_outcome(&third));
+        assert_eq!(bridge.core.dispatch_cache_hits, hits + 1);
+    }
+
+    #[test]
+    fn memo_swizzle_invalidates() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        let imp_a = memo_imp(&mut bridge.core, Some(7));
+        let imp_b = memo_imp(&mut bridge.core, Some(9));
+        memo_add_method(&mut bridge.core, "MemoThing", "memoA", imp_a);
+        memo_add_method(&mut bridge.core, "MemoThing", "memoB", imp_b);
+        let send = call("MemoThing", false, None, 0x1234, "memoA", [0; 6]);
+        let first = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_ne!(memo_outcome(&first), "unknown");
+        let class_addr = bridge.core.class_object("MemoThing").unwrap();
+        let sel_a = bridge.core.intern_selector("memoA");
+        let sel_b = bridge.core.intern_selector("memoB");
+        let slot_a = bridge.core.get_method(class_addr, sel_a, false);
+        let slot_b = bridge.core.get_method(class_addr, sel_b, false);
+        assert!(slot_a != 0 && slot_b != 0);
+        bridge.core.method_exchange(slot_a, slot_b);
+        let (hits, misses) = (
+            bridge.core.dispatch_cache_hits,
+            bridge.core.dispatch_cache_misses,
+        );
+        let second = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_eq!(bridge.core.dispatch_cache_hits, hits, "swizzle drops memo");
+        assert_eq!(bridge.core.dispatch_cache_misses, misses + 1);
+        if let Ok(MsgSendResult::Value(value)) = second {
+            assert_eq!(value, 9, "exchanged IMP serves memoA");
+        }
+        assert_eq!(
+            bridge
+                .core
+                .guest_imp("MemoThing", "memoA", false)
+                .unwrap()
+                .imp,
+            imp_b
+        );
+    }
+
+    #[test]
+    fn memo_super_send_does_not_reuse_plain_entry() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        bridge.core.register_hle_class("MemoSub", Some("MemoThing"));
+        let imp = memo_imp(&mut bridge.core, Some(5));
+        memo_add_method(&mut bridge.core, "MemoThing", "memoSuper", imp);
+        let plain = call("MemoSub", false, None, 0x1234, "memoSuper", [0; 6]);
+        let first = dispatch_call(&cell, &mut bridge.core, &plain);
+        assert_ne!(memo_outcome(&first), "unknown");
+        let mut super_send = call("MemoSub", false, None, 0x1234, "memoSuper", [0; 6]);
+        super_send.super_class = Some("MemoThing".to_string());
+        let (hits, misses) = (
+            bridge.core.dispatch_cache_hits,
+            bridge.core.dispatch_cache_misses,
+        );
+        let second = dispatch_call(&cell, &mut bridge.core, &super_send);
+        assert_ne!(memo_outcome(&second), "unknown");
+        assert_eq!(
+            bridge.core.dispatch_cache_hits, hits,
+            "super is its own entry"
+        );
+        assert_eq!(bridge.core.dispatch_cache_misses, misses + 1);
+        let third = dispatch_call(&cell, &mut bridge.core, &super_send);
+        assert_eq!(memo_outcome(&third), memo_outcome(&second));
+        assert_eq!(
+            bridge.core.dispatch_cache_hits,
+            hits + 1,
+            "super entry hits"
+        );
+    }
+
+    #[test]
+    fn memo_bridge_receiver_does_not_reuse_guest_entry() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        let imp = memo_imp(&mut bridge.core, Some(3));
+        memo_add_method(&mut bridge.core, "MemoThing", "memoBridge", imp);
+        // Guest receiver: phase 1 guest IMP.
+        let guest_send = call("MemoThing", false, None, 0x9999, "memoBridge", [0; 6]);
+        let first = dispatch_call(&cell, &mut bridge.core, &guest_send);
+        assert_ne!(memo_outcome(&first), "unknown");
+        // Bridge receiver: host routing first, guest IMP only
+        // in phase 3; it must not reuse the guest entry.
+        let bridge_addr = bridge.core.object_addr_for("MemoThing", 42);
+        let bridge_send = call(
+            "MemoThing",
+            false,
+            Some(42),
+            bridge_addr,
+            "memoBridge",
+            [0; 6],
+        );
+        let (hits, misses) = (
+            bridge.core.dispatch_cache_hits,
+            bridge.core.dispatch_cache_misses,
+        );
+        let second = dispatch_call(&cell, &mut bridge.core, &bridge_send);
+        assert_ne!(memo_outcome(&second), "unknown");
+        assert_eq!(
+            bridge.core.dispatch_cache_hits, hits,
+            "bridge is its own entry"
+        );
+        assert_eq!(bridge.core.dispatch_cache_misses, misses + 1);
+        let third = dispatch_call(&cell, &mut bridge.core, &bridge_send);
+        assert_eq!(memo_outcome(&third), memo_outcome(&second));
+        assert_eq!(
+            bridge.core.dispatch_cache_hits,
+            hits + 1,
+            "bridge entry hits"
+        );
     }
 }
