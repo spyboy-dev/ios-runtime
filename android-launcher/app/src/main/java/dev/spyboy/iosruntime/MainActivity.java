@@ -1414,6 +1414,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showRunner(String appName) {
+        // The activity is in the foreground here, the one
+        // moment a foreground-service start is allowed.
+        GuestForegroundService.start(this, appName);
         runnerVisible = true;
         applyKeepScreenOn();
         indicatorAdapted = false;
@@ -2048,6 +2051,7 @@ public class MainActivity extends AppCompatActivity {
         activityResumed = false;
         runnerVisible = false;
         applyKeepScreenOn();
+        GuestForegroundService.stop(this);
         audio.stop();
         worker.execute(bridge::nativeShutdown);
         worker.shutdown();
