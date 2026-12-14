@@ -446,7 +446,14 @@ fn encoding_composite(bytes: &[u8], pos: &mut usize) -> Option<(usize, bool)> {
         }
         *pos += 1;
         let stride = elem_size.div_ceil(elem_align) * elem_align;
-        let hfa = matches!(elem_fp, Some((_, c)) if c * count <= 4);
+        // Swift-emitted ObjC encodings spell HFA structs as
+        // anonymous integer arrays (CGRect is {?=[4Q]},
+        // CGSize {?=[2d]}): arm64 returns those in v0-v3
+        // and x8 is a leftover, so [nQ]/[nq] with n <= 4
+        // must not classify as stret.
+        let hfa = matches!(elem_fp, Some((_, c)) if c * count <= 4)
+            || (count <= 4
+                && matches!(bytes.get(*pos - 2), Some(b'Q') | Some(b'q')));
         Some((stride * count, hfa))
     } else {
         None
@@ -5312,8 +5319,9 @@ impl DirectBridge {
                     .to_string();
                 let hits = self.core.bulk_trap_hits.entry(name.clone()).or_insert(0);
                 *hits += 1;
-                if *hits == 1
+                if (*hits == 1 || std::env::var_os("IOS_RUNTIME_BULK_TRACE").is_some())
                     && (std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                        || std::env::var_os("IOS_RUNTIME_BULK_TRACE").is_some()
                         || name.ends_with("Ma")
                         || name.ends_with("Mc")
                         || name.contains("bridgeToObjectiveC"))
@@ -5690,7 +5698,12 @@ impl DirectBridge {
                     self.core.traps.push(
                         "stret send returned a scalar; destination zeroed".to_string(),
                     );
-                    let _ = self.core.write_bytes(dest, &[0u8; 48]);
+                    if self.core.is_stret_buffer(dest) {
+                        let room = self.core.writable_room(dest).min(48);
+                        if room > 0 {
+                            let _ = self.core.write_bytes(dest, &vec![0u8; room]);
+                        }
+                    }
                     gate.x[0] = dest;
                 } else {
                     gate.x[0] = v;
@@ -5705,46 +5718,34 @@ impl DirectBridge {
             }
             MsgSendResult::Double(d) => {
                 gate.v[0] = d.to_bits() as u128;
-                if stret {
-                    write_struct(&self.core, &[d]);
-                    gate.x[0] = dest;
-                }
             }
             MsgSendResult::Float(f) => {
                 gate.v[0] = f.to_bits() as u128;
-                if stret {
-                    write_struct(&self.core, &[f64::from(f)]);
-                    gate.x[0] = dest;
-                }
             }
             MsgSendResult::Point(x, y) => {
                 gate.v[0] = x.to_bits() as u128;
                 gate.v[1] = y.to_bits() as u128;
-                if stret {
-                    write_struct(&self.core, &[x, y]);
-                    gate.x[0] = dest;
-                }
             }
             MsgSendResult::Size(width, height) => {
                 gate.v[0] = width.to_bits() as u128;
                 gate.v[1] = height.to_bits() as u128;
-                if stret {
-                    write_struct(&self.core, &[width, height]);
-                    gate.x[0] = dest;
-                }
             }
             MsgSendResult::Rect(x, y, width, height) => {
-                // HFA returns travel in v0-v3 even when the
-                // send used the stret entry point; fill both
-                // so either caller convention reads the rect.
+                // HFA returns travel in v0-v3 on arm64; the
+                // caller never sets x8 for them, so x8 holds
+                // a leftover value (in SwiftUI Metrics it was
+                // x29-0x58, and writing the rect there
+                // overwrote the saved x26/x27 slots with the
+                // rect width/height). Never write through x8
+                // for an HFA result, whatever the stret flag
+                // derived from the type encoding says: Swift
+                // spells CGRect as {?=[4Q]}, which the
+                // encoding parser cannot tell from a stret
+                // integer-array struct.
                 gate.v[0] = x.to_bits() as u128;
                 gate.v[1] = y.to_bits() as u128;
                 gate.v[2] = width.to_bits() as u128;
                 gate.v[3] = height.to_bits() as u128;
-                if stret {
-                    write_struct(&self.core, &[x, y, width, height]);
-                    gate.x[0] = dest;
-                }
             }
         }
     }
@@ -6436,7 +6437,7 @@ extern "C" fn hle_direct_entry(gate: *mut DirectGate) {
         }
     }
     if std::env::var_os("IOS_RUNTIME_STUB_TRACE").is_some() {
-        eprintln!("STUB kind={kind0} index={index0} lr={:#x} x0={:#x} x1={:#x}", gate.lr, gate.x[0], gate.x[1]);
+        eprintln!("STUB kind={kind0} index={index0} lr={:#x} x0={:#x} x1={:#x} x8={:#x} sp={:#x} x26={:#x} x27={:#x}", gate.lr, gate.x[0], gate.x[1], gate.x[8], gate.sp, saved_reg(gate, 26), saved_reg(gate, 27));
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bridge.handle(gate);
@@ -6514,6 +6515,26 @@ mod tests {
             u64::from_le_bytes(stub[256..264].try_into().unwrap()),
             0x0102_0304_0506_0708
         );
+    }
+
+    #[test]
+    fn stret_encoding_classification() {
+        // HFA returns travel in v0-v3, never through x8.
+        assert!(!encoding_returns_stret(
+            "{CGRect={CGPoint=dd}{CGSize=dd}}48@0:8{CGSize=dd}16q32@40"
+        ));
+        // Swift spells CGRect as an anonymous [4Q] array;
+        // boundingRectWithSize:options:context: in guest
+        // Foundation carries exactly this encoding, and
+        // classifying it stret wrote the rect through a
+        // leftover x8 over SwiftUI's saved registers.
+        assert!(!encoding_returns_stret("{?=[4Q]}48@0:8{?=[2d]}16q32@40"));
+        assert!(!encoding_returns_stret("{CGSize=dd}16@0:8"));
+        // Six doubles is not an HFA: x8 carries the result.
+        assert!(encoding_returns_stret("{CGAffineTransform=dddddd}16@0:8"));
+        assert!(encoding_returns_stret("{?=QQQQQ}40@0:8"));
+        assert!(!encoding_returns_stret("d16@0:8"));
+        assert!(!encoding_returns_stret("@16@0:8"));
     }
 
     #[test]
