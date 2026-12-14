@@ -296,6 +296,396 @@ fn image_coverage(probe: &mut CoverageProbe, image: &ImageAudit) -> ImageCoverag
     }
 }
 
+/// Which provider route an undefined import takes across the
+/// whole guest closure. `coverage_report` collapses these to
+/// Real/BulkTrap per image; the closure report separates the
+/// cases that are not runtime work (guest-provided, weak-zero)
+/// from the real hole (strong, unprovided).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ProviderRoute {
+    /// Another image in the closure defines the symbol (or
+    /// re-exports it from a guest image that does). Guest
+    /// code satisfies the bind; no runtime work.
+    GuestProvided,
+    /// Weak import with no provider anywhere: dyld binds 0.
+    /// Legal, not a coverage hole.
+    WeakZero,
+    /// The runtime dispatch provides it (`CoverageProbe`).
+    Real,
+    /// Strong import, no provider: the real hole. Binds to a
+    /// bulk trap stub today.
+    BulkTrap,
+}
+
+/// One undefined import classified by provider route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureSymbol {
+    pub name: String,
+    /// Library named by the import's two-level ordinal.
+    pub library: String,
+    /// Weak only when every importer imports it weakly; one
+    /// strong importer makes the closure entry strong.
+    pub weak: bool,
+    pub route: ProviderRoute,
+    /// Guest image that defines it, for `GuestProvided`.
+    pub provider: Option<String>,
+    /// Images importing it (deduplicated, audit order).
+    pub importers: Vec<String>,
+}
+
+/// Per-image detail: every undefined import of one image with
+/// its route, before closure deduplication.
+#[derive(Debug, Clone)]
+pub struct ImageClosure {
+    pub image_name: String,
+    pub symbols: Vec<ClosureSymbol>,
+}
+
+impl ImageClosure {
+    pub fn count(&self, route: ProviderRoute) -> usize {
+        self.symbols.iter().filter(|s| s.route == route).count()
+    }
+}
+
+/// Route totals for one named library, over deduplicated
+/// closure symbols.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LibraryRouteTotals {
+    pub library: String,
+    pub guest_provided: usize,
+    pub weak_zero: usize,
+    pub real: usize,
+    pub bulk_trap: usize,
+}
+
+impl LibraryRouteTotals {
+    pub fn total(&self) -> usize {
+        self.guest_provided + self.weak_zero + self.real + self.bulk_trap
+    }
+
+    fn add(&mut self, route: ProviderRoute) {
+        match route {
+            ProviderRoute::GuestProvided => self.guest_provided += 1,
+            ProviderRoute::WeakZero => self.weak_zero += 1,
+            ProviderRoute::Real => self.real += 1,
+            ProviderRoute::BulkTrap => self.bulk_trap += 1,
+        }
+    }
+}
+
+/// Closure-wide route counts over deduplicated symbols.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClosureSummary {
+    pub guest_provided: usize,
+    pub weak_zero: usize,
+    pub real: usize,
+    pub bulk_trap: usize,
+}
+
+impl ClosureSummary {
+    pub fn total(&self) -> usize {
+        self.guest_provided + self.weak_zero + self.real + self.bulk_trap
+    }
+
+    pub fn count(&self, route: ProviderRoute) -> usize {
+        match route {
+            ProviderRoute::GuestProvided => self.guest_provided,
+            ProviderRoute::WeakZero => self.weak_zero,
+            ProviderRoute::Real => self.real,
+            ProviderRoute::BulkTrap => self.bulk_trap,
+        }
+    }
+
+    /// Share of deduplicated closure imports on this route.
+    pub fn percent(&self, route: ProviderRoute) -> f64 {
+        if self.total() == 0 {
+            0.0
+        } else {
+            100.0 * self.count(route) as f64 / self.total() as f64
+        }
+    }
+
+    /// Imports that bind to something real (guest or runtime)
+    /// or legally to zero: everything except the hole.
+    pub fn satisfied_percent(&self) -> f64 {
+        100.0 - self.percent(ProviderRoute::BulkTrap)
+    }
+}
+
+/// Provider-route classification for a whole IPA closure.
+#[derive(Debug, Clone)]
+pub struct ClosureReport {
+    pub bundle_id: String,
+    pub bundle_name: String,
+    pub version: String,
+    /// Per-image detail, imports not deduplicated.
+    pub images: Vec<ImageClosure>,
+    /// Deduplicated by (name, library): the same symbol
+    /// imported by several images counts once here. The same
+    /// name bound from two libraries is two entries — they
+    /// are different two-level binds.
+    pub symbols: Vec<ClosureSymbol>,
+    /// Per-library totals over `symbols`, sorted by library.
+    pub libraries: Vec<LibraryRouteTotals>,
+    pub summary: ClosureSummary,
+}
+
+/// Basename of a library path (`@rpath/Foo.framework/Foo`
+/// and `/System/.../UIKit` both reduce to the last segment).
+fn library_basename(library: &str) -> &str {
+    library.rsplit('/').next().unwrap_or(library)
+}
+
+/// The guest image an import's library names, if any. A
+/// library matches a guest image when its basename equals the
+/// image's install-name basename, its bundle name without
+/// `.framework`, or it contains `/{image_name}/` (embedded
+/// framework paths). System paths match nothing in the
+/// closure, which is what makes them runtime territory.
+fn guest_image_for_library<'a>(audit: &'a IpaAudit, library: &str) -> Option<&'a ImageAudit> {
+    let base = library_basename(library);
+    audit.images.iter().find(|image| {
+        image
+            .install_name
+            .as_deref()
+            .is_some_and(|install| library_basename(install) == base)
+            || image.image_name == base
+            || image.image_name.strip_suffix(".framework") == Some(base)
+            || library.contains(&format!("/{}/", image.image_name))
+    })
+}
+
+/// Outcome of resolving a symbol inside one guest image,
+/// following re-export chains.
+enum GuestResolution {
+    /// Defined by this guest image (name of the definer).
+    Defined(String),
+    /// Re-exported onward to a non-guest library: the bind
+    /// leaves the closure, so runtime/weak rules apply to
+    /// `imported_name` in that library.
+    LeavesClosure {
+        library: String,
+        imported_name: String,
+    },
+    /// The named guest image neither defines nor re-exports
+    /// it: under two-level namespace nothing else can satisfy
+    /// the bind.
+    Missing,
+}
+
+fn resolve_in_guest(
+    audit: &IpaAudit,
+    image: &ImageAudit,
+    name: &str,
+    depth: usize,
+) -> GuestResolution {
+    if image.defined_symbols.iter().any(|s| s == name) {
+        return GuestResolution::Defined(image.image_name.clone());
+    }
+    if depth >= 16 {
+        return GuestResolution::Missing;
+    }
+    let Some(reexport) = image.reexports.iter().find(|r| r.name == name) else {
+        return GuestResolution::Missing;
+    };
+    // Ordinal 0 in the trie is the image itself.
+    if reexport.library == "ordinal 0" {
+        return resolve_in_guest(audit, image, &reexport.imported_name, depth + 1);
+    }
+    match guest_image_for_library(audit, &reexport.library) {
+        Some(next) => resolve_in_guest(audit, next, &reexport.imported_name, depth + 1),
+        None => GuestResolution::LeavesClosure {
+            library: reexport.library.clone(),
+            imported_name: reexport.imported_name.clone(),
+        },
+    }
+}
+
+/// Classify one import. Precedence is dyld's two-level
+/// namespace: the library named by the import's ordinal
+/// decides, and only that library's provider counts.
+///
+/// - Named library is a guest image defining the symbol (or
+///   re-exporting it from a guest definer): `GuestProvided`,
+///   even when the runtime also provides the name — the
+///   ordinal wins over the runtime.
+/// - Named guest image re-exports it to a system library:
+///   the bind leaves the closure; runtime/weak rules apply
+///   to the re-exported name.
+/// - Named guest image lacks it: `WeakZero` if weak, else
+///   `BulkTrap`. A runtime implementation under the same
+///   name does not rescue a two-level bind to a guest
+///   library, and neither does a definition in some other
+///   guest image.
+/// - Named library is not in the closure (system library):
+///   `Real` when the runtime provides it, else `WeakZero`
+///   if weak, else `BulkTrap`. A same-named guest definition
+///   does not satisfy a system-library bind.
+/// - Special ordinals (`ordinal 253/254/255`, main-executable
+///   / flat / self binds): searched across the closure (or
+///   the importing image for self) before runtime rules,
+///   matching dyld's flat lookup.
+fn classify_import(
+    audit: &IpaAudit,
+    importer: &ImageAudit,
+    name: &str,
+    library: &str,
+    weak: bool,
+    is_real: &mut dyn FnMut(&str) -> bool,
+) -> (ProviderRoute, Option<String>) {
+    let unprovided = if weak {
+        ProviderRoute::WeakZero
+    } else {
+        ProviderRoute::BulkTrap
+    };
+    let runtime_or_unprovided = |symbol: &str, is_real: &mut dyn FnMut(&str) -> bool| {
+        if is_real(symbol) {
+            (ProviderRoute::Real, None)
+        } else {
+            (unprovided, None)
+        }
+    };
+
+    match library {
+        // Flat lookup and main-executable binds search the
+        // closure; self binds search the importing image.
+        "ordinal 254" | "ordinal 253" => {
+            for image in &audit.images {
+                if let GuestResolution::Defined(provider) = resolve_in_guest(audit, image, name, 0)
+                {
+                    return (ProviderRoute::GuestProvided, Some(provider));
+                }
+            }
+            return runtime_or_unprovided(name, is_real);
+        }
+        "ordinal 255" => {
+            if let GuestResolution::Defined(provider) = resolve_in_guest(audit, importer, name, 0) {
+                return (ProviderRoute::GuestProvided, Some(provider));
+            }
+            return (unprovided, None);
+        }
+        _ => {}
+    }
+
+    match guest_image_for_library(audit, library) {
+        Some(image) => match resolve_in_guest(audit, image, name, 0) {
+            GuestResolution::Defined(provider) => (ProviderRoute::GuestProvided, Some(provider)),
+            GuestResolution::LeavesClosure { imported_name, .. } => {
+                runtime_or_unprovided(&imported_name, is_real)
+            }
+            GuestResolution::Missing => (unprovided, None),
+        },
+        None => runtime_or_unprovided(name, is_real),
+    }
+}
+
+/// Closure-wide provider-route report, probing the runtime
+/// with `CoverageProbe` for the `Real` route.
+pub fn closure_report(audit: &IpaAudit) -> ClosureReport {
+    let mut probe = CoverageProbe::new().expect("coverage probe bridge");
+    closure_report_with(audit, &mut |name| probe.symbol_real(name))
+}
+
+/// `closure_report` with the runtime-`Real` test supplied by
+/// the caller (tests pin the real set; the probe-backed
+/// entry point above is the production path).
+pub fn closure_report_with(
+    audit: &IpaAudit,
+    is_real: &mut dyn FnMut(&str) -> bool,
+) -> ClosureReport {
+    let mut images: Vec<ImageClosure> = Vec::new();
+    // Dedupe by (name, library), preserving first-seen order.
+    let mut symbols: Vec<ClosureSymbol> = Vec::new();
+    let mut index: HashMap<(String, String), usize> = HashMap::new();
+
+    for image in &audit.images {
+        let mut detail: Vec<ClosureSymbol> = Vec::new();
+        for import in &image.undefined {
+            let (route, provider) = classify_import(
+                audit,
+                image,
+                &import.name,
+                &import.library,
+                import.weak,
+                is_real,
+            );
+            detail.push(ClosureSymbol {
+                name: import.name.clone(),
+                library: import.library.clone(),
+                weak: import.weak,
+                route,
+                provider: provider.clone(),
+                importers: vec![image.image_name.clone()],
+            });
+
+            let key = (import.name.clone(), import.library.clone());
+            match index.get(&key) {
+                Some(&i) => {
+                    let entry = &mut symbols[i];
+                    if !entry.importers.contains(&image.image_name) {
+                        entry.importers.push(image.image_name.clone());
+                    }
+                    // One strong importer makes the closure
+                    // entry strong: a weak-zero verdict must
+                    // not hide a strong importer's hole. The
+                    // route follows the merged weakness.
+                    if entry.weak && !import.weak {
+                        entry.weak = false;
+                        if entry.route == ProviderRoute::WeakZero {
+                            entry.route = ProviderRoute::BulkTrap;
+                        }
+                    }
+                }
+                None => {
+                    index.insert(key, symbols.len());
+                    symbols.push(ClosureSymbol {
+                        name: import.name.clone(),
+                        library: import.library.clone(),
+                        weak: import.weak,
+                        route,
+                        provider,
+                        importers: vec![image.image_name.clone()],
+                    });
+                }
+            }
+        }
+        images.push(ImageClosure {
+            image_name: image.image_name.clone(),
+            symbols: detail,
+        });
+    }
+
+    let mut summary = ClosureSummary::default();
+    let mut by_library: HashMap<String, LibraryRouteTotals> = HashMap::new();
+    for symbol in &symbols {
+        match symbol.route {
+            ProviderRoute::GuestProvided => summary.guest_provided += 1,
+            ProviderRoute::WeakZero => summary.weak_zero += 1,
+            ProviderRoute::Real => summary.real += 1,
+            ProviderRoute::BulkTrap => summary.bulk_trap += 1,
+        }
+        by_library
+            .entry(symbol.library.clone())
+            .or_insert_with(|| LibraryRouteTotals {
+                library: symbol.library.clone(),
+                ..Default::default()
+            })
+            .add(symbol.route);
+    }
+    let mut libraries: Vec<LibraryRouteTotals> = by_library.into_values().collect();
+    libraries.sort_by(|a, b| a.library.cmp(&b.library));
+
+    ClosureReport {
+        bundle_id: audit.bundle_id.clone(),
+        bundle_name: audit.bundle_name.clone(),
+        version: audit.version.clone(),
+        images,
+        symbols,
+        libraries,
+        summary,
+    }
+}
+
 /// One (class, selector) dispatch count from a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CensusEntry {
@@ -515,11 +905,7 @@ pub fn registry_coverage(probe: &mut CoverageProbe) -> RegistryCoverage {
                     }
                 })
                 .unwrap_or(1.0);
-            (
-                framework.to_string(),
-                demand,
-                demand as f64 * stub_share,
-            )
+            (framework.to_string(), demand, demand as f64 * stub_share)
         })
         .collect();
     wave_order.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
@@ -529,11 +915,7 @@ pub fn registry_coverage(probe: &mut CoverageProbe) -> RegistryCoverage {
         .map(|framework| {
             let found = frameworks.iter().find(|f| f.framework == *framework);
             match found {
-                Some(fw) => (
-                    framework.to_string(),
-                    fw.real_percent(),
-                    fw.real() == 0,
-                ),
+                Some(fw) => (framework.to_string(), fw.real_percent(), fw.real() == 0),
                 None => (framework.to_string(), 0.0, true),
             }
         })
@@ -654,10 +1036,7 @@ pub fn census_from_core(core: &BridgeCore) -> (Vec<CensusEntry>, Vec<(String, u6
 
 /// The missing-by-use worklist: unimplemented selectors and
 /// trapped symbols, most-used first.
-pub fn missing_by_use(
-    census: &[CensusEntry],
-    traps: &[(String, u64)],
-) -> Vec<(String, u64)> {
+pub fn missing_by_use(census: &[CensusEntry], traps: &[(String, u64)]) -> Vec<(String, u64)> {
     let mut out: Vec<(String, u64)> = census
         .iter()
         .filter(|entry| !entry.implemented)
@@ -697,6 +1076,352 @@ mod tests {
         assert!(probe.selector_covered("UILabel", "setText:"));
         assert!(probe.selector_covered("NSObject", "description"));
         assert!(!probe.selector_covered("AVPlayer", "play"));
+    }
+
+    use ipa_loader::audit::{Reexport, UndefinedSymbol};
+
+    fn img(
+        name: &str,
+        install_name: Option<&str>,
+        defined: &[&str],
+        reexports: Vec<Reexport>,
+        undefined: Vec<(&str, &str, bool)>,
+    ) -> ImageAudit {
+        ImageAudit {
+            image_name: name.to_string(),
+            install_name: install_name.map(str::to_string),
+            defined_symbols: defined.iter().map(|s| s.to_string()).collect(),
+            reexports,
+            undefined: undefined
+                .into_iter()
+                .map(|(name, library, weak)| UndefinedSymbol {
+                    name: name.to_string(),
+                    library: library.to_string(),
+                    weak,
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn closure(images: Vec<ImageAudit>, real: &[&str]) -> ClosureReport {
+        let audit = IpaAudit {
+            bundle_id: "com.example.app".to_string(),
+            bundle_name: "Example".to_string(),
+            version: "1.0".to_string(),
+            images,
+        };
+        let real: Vec<String> = real.iter().map(|s| s.to_string()).collect();
+        closure_report_with(&audit, &mut |name| real.iter().any(|r| r == name))
+    }
+
+    fn route_of<'a>(report: &'a ClosureReport, name: &str) -> &'a ClosureSymbol {
+        report
+            .symbols
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("{name} in closure symbols"))
+    }
+
+    #[test]
+    fn closure_classifies_every_route_and_dedupes() {
+        let report = closure(
+            vec![
+                img(
+                    "Example",
+                    None,
+                    &[],
+                    vec![],
+                    vec![
+                        ("_guest_fn", "@rpath/Kit.framework/Kit", false),
+                        (
+                            "_real_fn",
+                            "/System/Library/Frameworks/UIKit.framework/UIKit",
+                            false,
+                        ),
+                        ("_weak_fn", "/usr/lib/libSystem.B.dylib", true),
+                        ("_hole_fn", "/usr/lib/libSystem.B.dylib", false),
+                        // Same (name, library) as Kit's import
+                        // below: counted once in closure totals.
+                        (
+                            "_real_fn",
+                            "/System/Library/Frameworks/UIKit.framework/UIKit",
+                            false,
+                        ),
+                    ],
+                ),
+                img(
+                    "Kit.framework",
+                    Some("@rpath/Kit.framework/Kit"),
+                    &["_guest_fn"],
+                    vec![],
+                    vec![(
+                        "_real_fn",
+                        "/System/Library/Frameworks/UIKit.framework/UIKit",
+                        false,
+                    )],
+                ),
+            ],
+            &["_real_fn"],
+        );
+
+        assert_eq!(
+            route_of(&report, "_guest_fn").route,
+            ProviderRoute::GuestProvided
+        );
+        assert_eq!(
+            route_of(&report, "_guest_fn").provider.as_deref(),
+            Some("Kit.framework")
+        );
+        assert_eq!(route_of(&report, "_real_fn").route, ProviderRoute::Real);
+        assert_eq!(route_of(&report, "_weak_fn").route, ProviderRoute::WeakZero);
+        assert_eq!(route_of(&report, "_hole_fn").route, ProviderRoute::BulkTrap);
+
+        // 6 imports across images, 4 deduplicated symbols.
+        assert_eq!(report.images[0].symbols.len(), 5);
+        assert_eq!(report.images[1].symbols.len(), 1);
+        assert_eq!(report.summary.total(), 4);
+        assert_eq!(report.summary.guest_provided, 1);
+        assert_eq!(report.summary.weak_zero, 1);
+        assert_eq!(report.summary.real, 1);
+        assert_eq!(report.summary.bulk_trap, 1);
+        assert_eq!(report.summary.percent(ProviderRoute::BulkTrap), 25.0);
+        assert_eq!(report.summary.satisfied_percent(), 75.0);
+        assert_eq!(
+            route_of(&report, "_real_fn").importers,
+            vec!["Example".to_string(), "Kit.framework".to_string()]
+        );
+
+        // Per-library totals over the deduplicated set.
+        let libsystem = report
+            .libraries
+            .iter()
+            .find(|l| l.library == "/usr/lib/libSystem.B.dylib")
+            .unwrap();
+        assert_eq!(libsystem.weak_zero, 1);
+        assert_eq!(libsystem.bulk_trap, 1);
+        assert_eq!(libsystem.total(), 2);
+        let kit = report
+            .libraries
+            .iter()
+            .find(|l| l.library == "@rpath/Kit.framework/Kit")
+            .unwrap();
+        assert_eq!(kit.guest_provided, 1);
+        assert_eq!(
+            report.libraries.iter().map(|l| l.total()).sum::<usize>(),
+            report.summary.total()
+        );
+    }
+
+    #[test]
+    fn closure_precedence_follows_the_named_library() {
+        // Both guest and runtime provide _both: the ordinal
+        // names the guest library, so GuestProvided wins.
+        // _sys_only is defined by the guest too, but the
+        // ordinal names a system library the runtime
+        // provides: Real wins, the guest definition is not
+        // consulted. _guest_missing names the guest library
+        // but is only in the runtime: two-level bind cannot
+        // be rescued, so it is the hole. _elsewhere names a
+        // system library, is defined only by the guest, and
+        // the runtime lacks it: also the hole.
+        let report = closure(
+            vec![
+                img(
+                    "Example",
+                    None,
+                    &[],
+                    vec![],
+                    vec![
+                        ("_both", "@rpath/Kit.framework/Kit", false),
+                        ("_sys_only", "/usr/lib/libSystem.B.dylib", false),
+                        ("_guest_missing", "@rpath/Kit.framework/Kit", false),
+                        ("_elsewhere", "/usr/lib/libSystem.B.dylib", false),
+                    ],
+                ),
+                img(
+                    "Kit.framework",
+                    Some("@rpath/Kit.framework/Kit"),
+                    &["_both", "_sys_only", "_elsewhere"],
+                    vec![],
+                    vec![],
+                ),
+            ],
+            &["_both", "_sys_only", "_guest_missing"],
+        );
+        assert_eq!(
+            route_of(&report, "_both").route,
+            ProviderRoute::GuestProvided
+        );
+        assert_eq!(route_of(&report, "_sys_only").route, ProviderRoute::Real);
+        assert_eq!(
+            route_of(&report, "_guest_missing").route,
+            ProviderRoute::BulkTrap
+        );
+        assert_eq!(
+            route_of(&report, "_elsewhere").route,
+            ProviderRoute::BulkTrap
+        );
+    }
+
+    #[test]
+    fn closure_weak_zero_only_when_every_importer_is_weak() {
+        let report = closure(
+            vec![
+                img(
+                    "Example",
+                    None,
+                    &[],
+                    vec![],
+                    vec![
+                        ("_mixed", "/usr/lib/libSystem.B.dylib", true),
+                        ("_all_weak", "/usr/lib/libSystem.B.dylib", true),
+                        ("_weak_guest", "@rpath/Kit.framework/Kit", true),
+                        ("_weak_real", "/usr/lib/libSystem.B.dylib", true),
+                    ],
+                ),
+                img(
+                    "Kit.framework",
+                    Some("@rpath/Kit.framework/Kit"),
+                    &["_weak_guest"],
+                    vec![],
+                    vec![
+                        ("_mixed", "/usr/lib/libSystem.B.dylib", false),
+                        ("_all_weak", "/usr/lib/libSystem.B.dylib", true),
+                    ],
+                ),
+            ],
+            &["_weak_real"],
+        );
+        // One strong importer: the hole, not weak-zero.
+        let mixed = route_of(&report, "_mixed");
+        assert_eq!(mixed.route, ProviderRoute::BulkTrap);
+        assert!(!mixed.weak);
+        assert_eq!(
+            route_of(&report, "_all_weak").route,
+            ProviderRoute::WeakZero
+        );
+        // Weak with a provider binds the provider, not zero.
+        assert_eq!(
+            route_of(&report, "_weak_guest").route,
+            ProviderRoute::GuestProvided
+        );
+        assert_eq!(route_of(&report, "_weak_real").route, ProviderRoute::Real);
+    }
+
+    #[test]
+    fn closure_follows_reexport_chains() {
+        let report = closure(
+            vec![
+                img(
+                    "Example",
+                    None,
+                    &[],
+                    vec![],
+                    vec![
+                        ("_forwarded", "@rpath/Kit.framework/Kit", false),
+                        ("_to_system", "@rpath/Kit.framework/Kit", false),
+                        ("_to_missing", "@rpath/Kit.framework/Kit", false),
+                    ],
+                ),
+                img(
+                    "Kit.framework",
+                    Some("@rpath/Kit.framework/Kit"),
+                    &[],
+                    vec![
+                        Reexport {
+                            name: "_forwarded".to_string(),
+                            library: "@rpath/Deep.framework/Deep".to_string(),
+                            imported_name: "_deep_fn".to_string(),
+                        },
+                        Reexport {
+                            name: "_to_system".to_string(),
+                            library: "/usr/lib/libSystem.B.dylib".to_string(),
+                            imported_name: "_real_fn".to_string(),
+                        },
+                        Reexport {
+                            name: "_to_missing".to_string(),
+                            library: "/usr/lib/libSystem.B.dylib".to_string(),
+                            imported_name: "_nope".to_string(),
+                        },
+                    ],
+                    vec![],
+                ),
+                img(
+                    "Deep.framework",
+                    Some("@rpath/Deep.framework/Deep"),
+                    &["_deep_fn"],
+                    vec![],
+                    vec![],
+                ),
+            ],
+            &["_real_fn"],
+        );
+        let forwarded = route_of(&report, "_forwarded");
+        assert_eq!(forwarded.route, ProviderRoute::GuestProvided);
+        assert_eq!(forwarded.provider.as_deref(), Some("Deep.framework"));
+        // Re-exported to a system library: runtime rules on
+        // the imported name.
+        assert_eq!(route_of(&report, "_to_system").route, ProviderRoute::Real);
+        assert_eq!(
+            route_of(&report, "_to_missing").route,
+            ProviderRoute::BulkTrap
+        );
+    }
+
+    #[test]
+    fn closure_flat_and_self_ordinals_search_the_closure() {
+        let report = closure(
+            vec![
+                img(
+                    "Example",
+                    None,
+                    &["_own_fn"],
+                    vec![],
+                    vec![
+                        ("_guest_fn", "ordinal 254", false),
+                        ("_own_fn", "ordinal 255", false),
+                        ("_nowhere", "ordinal 254", true),
+                    ],
+                ),
+                img(
+                    "Kit.framework",
+                    Some("@rpath/Kit.framework/Kit"),
+                    &["_guest_fn"],
+                    vec![],
+                    vec![],
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(
+            route_of(&report, "_guest_fn").route,
+            ProviderRoute::GuestProvided
+        );
+        let own = route_of(&report, "_own_fn");
+        assert_eq!(own.route, ProviderRoute::GuestProvided);
+        assert_eq!(own.provider.as_deref(), Some("Example"));
+        assert_eq!(route_of(&report, "_nowhere").route, ProviderRoute::WeakZero);
+    }
+
+    #[test]
+    fn closure_report_on_fixture_ipa() {
+        const TEST_IPA: &[u8] = include_bytes!("../../../tests/fixtures/audit-app.ipa");
+        let parsed = ipa_loader::parse_ipa(TEST_IPA).expect("test ipa parses");
+        let audit = ipa_loader::audit::audit_ipa(&parsed);
+        let report = closure_report(&audit);
+        // Main imports _testkit_answer from the embedded
+        // TestKit framework, which defines it: guest route,
+        // not runtime coverage.
+        let answer = route_of(&report, "_testkit_answer");
+        assert_eq!(answer.route, ProviderRoute::GuestProvided);
+        assert_eq!(answer.provider.as_deref(), Some("TestKit.framework"));
+        assert_eq!(report.summary.total(), report.symbols.len());
+        assert!(report.summary.guest_provided >= 1);
+        assert_eq!(
+            report.libraries.iter().map(|l| l.total()).sum::<usize>(),
+            report.summary.total()
+        );
     }
 
     #[test]

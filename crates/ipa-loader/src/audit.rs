@@ -24,6 +24,20 @@ pub struct UndefinedSymbol {
     pub weak: bool,
 }
 
+/// A symbol this image re-exports from another library
+/// (export-trie `EXPORT_SYMBOL_FLAGS_REEXPORT`): dyld binds
+/// importers of `name` to `imported_name` in `library`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reexport {
+    pub name: String,
+    /// Library the symbol is forwarded to, by dependency
+    /// name. `ordinal 0` means the image itself.
+    pub library: String,
+    /// Name in the target library (same as `name` unless the
+    /// trie renames it).
+    pub imported_name: String,
+}
+
 /// A class defined in the image (`__objc_classlist`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinedClass {
@@ -42,8 +56,20 @@ pub struct DefinedClass {
 pub struct ImageAudit {
     /// Executable name, or the framework bundle name.
     pub image_name: String,
+    /// `LC_ID_DYLIB` install name, when the image is a dylib.
+    /// Importers name this library by a path whose basename
+    /// matches it; the closure audit matches on that.
+    pub install_name: Option<String>,
     pub dependencies: Vec<String>,
     pub undefined: Vec<UndefinedSymbol>,
+    /// External symbols this image defines: symtab
+    /// `N_SECT|N_EXT` / `N_ABS|N_EXT` entries unioned with
+    /// non-reexport export-trie entries, deduplicated and
+    /// sorted. This is what another image's import can bind
+    /// to inside the guest closure.
+    pub defined_symbols: Vec<String>,
+    /// Symbols forwarded to another library (export trie).
+    pub reexports: Vec<Reexport>,
     /// Imported classes from `_OBJC_CLASS_$_*` /
     /// `_OBJC_METACLASS_$_*` symbols, deduplicated and sorted.
     pub imported_classes: Vec<String>,
@@ -111,8 +137,11 @@ pub fn audit_image(name: &str, image: &MachOImage, bytes: &[u8]) -> ImageAudit {
     };
     ImageAudit {
         image_name: name.to_string(),
+        install_name: image.install_name.clone(),
         dependencies: image.dependencies.iter().map(|d| d.name.clone()).collect(),
         undefined,
+        defined_symbols: defined_symbols(image, bytes),
+        reexports: reexports(image, bytes),
         imported_classes: imported.into_iter().collect(),
         defined_classes: reader.defined_classes(),
         selectors: reader.selectors(),
@@ -122,13 +151,11 @@ pub fn audit_image(name: &str, image: &MachOImage, bytes: &[u8]) -> ImageAudit {
     }
 }
 
-/// Undefined external symbols (`N_UNDF | N_EXT`) with the
-/// library each binds from, via the symbol's library ordinal.
-pub fn undefined_symbols(image: &MachOImage, bytes: &[u8]) -> Vec<UndefinedSymbol> {
+/// Every symtab entry as (name, `n_type`, `n_desc`).
+fn symtab_entries(image: &MachOImage, bytes: &[u8]) -> Vec<(String, u8, u16)> {
     let Some(symtab) = &image.symtab else {
         return Vec::new();
     };
-    let libs: Vec<&str> = image.dependencies.iter().map(|d| d.name.as_str()).collect();
     let mut out = Vec::new();
     for i in 0..symtab.symbol_count as usize {
         let off = symtab.symbol_offset as usize + i * 16;
@@ -138,9 +165,6 @@ pub fn undefined_symbols(image: &MachOImage, bytes: &[u8]) -> Vec<UndefinedSymbo
         let n_strx = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
         let n_type = bytes[off + 4];
         let n_desc = u16::from_le_bytes(bytes[off + 6..off + 8].try_into().unwrap());
-        if n_type & 0x0e != 0 || n_type & 0x01 == 0 {
-            continue;
-        }
         let str_off = symtab.string_offset as usize + n_strx as usize;
         if str_off >= bytes.len() {
             continue;
@@ -151,19 +175,98 @@ pub fn undefined_symbols(image: &MachOImage, bytes: &[u8]) -> Vec<UndefinedSymbo
             .map(|p| str_off + p)
             .unwrap_or(bytes.len());
         let name = String::from_utf8_lossy(&bytes[str_off..end]).into_owned();
-        let lib_ord = (n_desc >> 8) as usize;
-        let library = if lib_ord >= 1 && lib_ord <= libs.len() {
-            libs[lib_ord - 1].to_string()
-        } else {
-            format!("ordinal {lib_ord}")
-        };
-        out.push(UndefinedSymbol {
-            name,
-            library,
-            weak: n_desc & 0x0040 != 0,
-        });
+        out.push((name, n_type, n_desc));
     }
     out
+}
+
+/// Library name for a 1-based dependency ordinal. Ordinals
+/// outside the dependency list keep the raw `ordinal N` form:
+/// 253/254/255 are dyld's special main-executable / flat /
+/// self binds, which the closure classifier interprets.
+fn library_for_ordinal(image: &MachOImage, ordinal: usize) -> String {
+    match ordinal
+        .checked_sub(1)
+        .and_then(|i| image.dependencies.get(i))
+    {
+        Some(dep) => dep.name.clone(),
+        None => format!("ordinal {ordinal}"),
+    }
+}
+
+/// Undefined external symbols (`N_UNDF | N_EXT`) with the
+/// library each binds from, via the symbol's library ordinal.
+pub fn undefined_symbols(image: &MachOImage, bytes: &[u8]) -> Vec<UndefinedSymbol> {
+    symtab_entries(image, bytes)
+        .into_iter()
+        .filter(|(_, n_type, _)| n_type & 0x0e == 0 && n_type & 0x01 != 0)
+        .map(|(name, _, n_desc)| UndefinedSymbol {
+            library: library_for_ordinal(image, (n_desc >> 8) as usize),
+            weak: n_desc & 0x0040 != 0,
+            name,
+        })
+        .collect()
+}
+
+/// External symbols this image defines, for closure-wide
+/// provider matching: symtab `N_SECT|N_EXT` and `N_ABS|N_EXT`
+/// entries (weak definitions included — they still bind)
+/// unioned with non-reexport export-trie entries. The trie
+/// matters for stripped dylibs whose symtab is gone; the
+/// symtab matters for executables, which usually have no
+/// trie. `N_INDR` indirect definitions are not followed.
+pub fn defined_symbols(image: &MachOImage, bytes: &[u8]) -> Vec<String> {
+    let mut out: BTreeSet<String> = symtab_entries(image, bytes)
+        .into_iter()
+        .filter(|(name, n_type, _)| {
+            !name.is_empty() && n_type & 0x01 != 0 && matches!(n_type & 0x0e, 0x0e | 0x02)
+        })
+        .map(|(name, _, _)| name)
+        .collect();
+    if let Some(region) = &image.exports_trie {
+        let region = macho_parser::Region {
+            offset: region.offset,
+            size: region.size,
+        };
+        if let Ok(exports) = macho_parser::walk_exports(bytes, region) {
+            for export in exports {
+                if !export.is_reexport() && !export.name.is_empty() {
+                    out.insert(export.name);
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Export-trie re-exports: symbols this image forwards to
+/// another library. Empty when the image has no trie.
+pub fn reexports(image: &MachOImage, bytes: &[u8]) -> Vec<Reexport> {
+    let Some(region) = &image.exports_trie else {
+        return Vec::new();
+    };
+    let region = macho_parser::Region {
+        offset: region.offset,
+        size: region.size,
+    };
+    let Ok(exports) = macho_parser::walk_exports(bytes, region) else {
+        return Vec::new();
+    };
+    exports
+        .into_iter()
+        .filter(|export| export.is_reexport())
+        .map(|export| {
+            let imported_name = match &export.reexport_from {
+                Some(name) if !name.is_empty() => name.clone(),
+                _ => export.name.clone(),
+            };
+            Reexport {
+                library: library_for_ordinal(image, export.address as usize),
+                name: export.name,
+                imported_name,
+            }
+        })
+        .collect()
 }
 
 /// Reads pointer fields and strings out of the file image,
@@ -309,14 +412,12 @@ impl FileReader<'_> {
             let Some(name) = names[i].clone() else {
                 continue;
             };
-            let superclass = self
-                .read_pointer(class_addr + 8)
-                .and_then(|addr| {
-                    class_addrs
-                        .iter()
-                        .position(|&a| a == addr)
-                        .and_then(|j| names[j].clone())
-                });
+            let superclass = self.read_pointer(class_addr + 8).and_then(|addr| {
+                class_addrs
+                    .iter()
+                    .position(|&a| a == addr)
+                    .and_then(|j| names[j].clone())
+            });
             let instance_methods = self.method_names(class_addr);
             let class_methods = self
                 .read_pointer(class_addr)
@@ -359,9 +460,7 @@ mod tests {
         );
         assert!(main.classref_count > 0, "classrefs are counted");
         assert!(
-            main.undefined
-                .iter()
-                .any(|s| s.name == "_testkit_answer"),
+            main.undefined.iter().any(|s| s.name == "_testkit_answer"),
             "undefined: {:?}",
             main.undefined
         );
@@ -372,6 +471,21 @@ mod tests {
         );
         let testkit = &audit.images[1];
         assert_eq!(testkit.image_name, "TestKit.framework");
+        // The symbol main imports is defined inside the
+        // closure by TestKit: the closure audit's
+        // GuestProvided route rests on this extraction.
+        assert!(
+            testkit
+                .defined_symbols
+                .iter()
+                .any(|s| s == "_testkit_answer"),
+            "testkit defined symbols: {:?}",
+            testkit.defined_symbols
+        );
+        assert!(
+            !main.defined_symbols.iter().any(|s| s == "_testkit_answer"),
+            "main only imports it"
+        );
         assert!(
             testkit
                 .defined_classes
