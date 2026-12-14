@@ -86,6 +86,7 @@ fn gate_session_app(
     system: Option<&Path>,
     interact: &dyn Fn(&mut Session) -> Result<(), String>,
 ) {
+    eprintln!("GATE {app} launching");
     clean_sandbox();
     let launched = match system {
         Some(root) => {
@@ -264,6 +265,7 @@ fn merged_root() -> Option<PathBuf> {
 }
 
 fn gate_report_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, expect_line: &str) {
+    eprintln!("GATE {app} launching");
     clean_sandbox();
     let ipa = std::fs::read(fixture(ipa_name)).expect("fixture ipa present");
     match android_bridge::hle_dispatch::launch_real_ipa_with_system(&ipa, root) {
