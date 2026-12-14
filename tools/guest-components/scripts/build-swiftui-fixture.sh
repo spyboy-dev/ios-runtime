@@ -48,11 +48,18 @@ for f in glob.glob(sys.argv[1] + "/swiftui-derived/Build/Products/Release-iphone
     p = pathlib.Path(f); s = p.read_text()
     old = "struct { float x; float y; float z; }"
     if old in s:
-        s = s.replace(old, "struct RBVector3 { float x; float y; float z; }", 1)
+        # C++ also forbids defining even a named struct in a
+        # parameter type; hoist the definition to the top.
         s = s.replace(old, "struct RBVector3")
+        s = "struct RBVector3 { float x; float y; float z; };\n" + s
         os.chmod(f, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
         p.write_text(s); print("patched", f)
 PYEOF
+# Private swiftinterfaces in the built products come from
+# DarwinPrivateFrameworks (Swift 6.1.2) and this compiler rejects
+# them; the fixture only needs public interfaces.
+find "$OUT/swiftui-derived/Build/Products/Release-iphoneos/PackageFrameworks" \
+  -name '*.private.swiftinterface' -delete
 swiftc -O \
   -parse-as-library \
   -target arm64-apple-ios18.0 \
