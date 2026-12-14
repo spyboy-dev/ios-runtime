@@ -44,6 +44,11 @@ Mip unwritten fill and XPC pipe wire (round 87): level-0-only uploads fill never
 
 Drag pacing and Mali floor fallback (round 88): matched-rate one-refresh wait during drag, 40 ms stopped-pointer fling rule; Mali robustness2-optional, null-descriptor compatibility, R32Float blend fallback (dummy descriptor binding and launcher touch/rate wiring pending).
 
+## Unreleased
+
+P3 on-device guest image delivery: the APK now packages the guest system image (`tools/guest-dylib/guest-system`, 8 frameworks) into assets at build time with a content stamp; the launcher extracts it to `filesDir/guest-system` on first launch and whenever the stamp changes, shows progress in the preparation screen, and points the runtime at it (`nativeSetGuestSystemDir`), so IPA loads on device run guest dylibs instead of host-only routing. Install failure stops preparation with the reason shown. Proof: `p3_image_delivery_probe` (packaged layout extracted, guest UIKit fixture served by guest IMPs) and `GuestSystemImageTest` (extract, stamp skip, stamp replace, missing image).
+
+
 ## v0.145.0 (2026-12-13)
 
 First-message activation (round 70): Mach jobs advertise idle ports at registration and the provider starts on the first queued message; lookup and check-in never launch the job.

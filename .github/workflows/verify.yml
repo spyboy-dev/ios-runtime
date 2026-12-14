@@ -44,6 +44,7 @@ jobs:
         probe:
           - audio_played_probe
           - guest_dylib_probe
+          - p3_image_delivery_probe
           - decrypted_dump_probe
           - guest_prebind_probe
           - guest_uikit_probe

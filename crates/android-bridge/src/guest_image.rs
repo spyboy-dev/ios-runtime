@@ -9,9 +9,28 @@
 //! dylib under `usr/lib`, sorted by label so load order and
 //! slide assignment are identical across packagings.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use objc_runtime::bridge::BridgeError;
+
+/// The guest system image root the launcher installed on
+/// device (filesDir/guest-system, extracted from the APK
+/// assets). Set once during preparation, before any IPA
+/// load; `None` keeps the host-only launch path used by
+/// host tests that do not stage an image.
+fn installed_root() -> &'static Mutex<Option<PathBuf>> {
+    static ROOT: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+    ROOT.get_or_init(|| Mutex::new(None))
+}
+
+pub fn set_installed_root(root: Option<PathBuf>) {
+    *installed_root().lock().unwrap() = root;
+}
+
+pub fn installed_root_path() -> Option<PathBuf> {
+    installed_root().lock().unwrap().clone()
+}
 
 fn is_framework_binary(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("System/Library/Frameworks/") else {
