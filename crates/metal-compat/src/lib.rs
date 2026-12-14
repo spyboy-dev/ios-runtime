@@ -42,6 +42,7 @@ pub mod round16;
 pub mod round17;
 pub mod spirv;
 pub mod states;
+pub mod sync_ranges;
 pub mod textures;
 pub mod written_spans;
 pub mod two_plane;
@@ -171,6 +172,10 @@ pub use two_plane::{
     chroma_sample_texels, planes420_to_rgba32f, rgba32f_to_planes420, two_plane_backing_plan,
     Rgb8420Pass, Rgb8420Texture, TwoPlaneBackingPlan, TwoPlaneError, TwoPlaneStats,
     RGB8_420_2P_METAL_FORMAT,
+};
+pub use sync_ranges::{
+    ChunkRun, SyncAccess, SyncRangeRecorder, SyncVerdict, WholeCopyReason,
+    MAX_SYNC_RUNS, SYNC_CHUNK_BYTES,
 };
 pub use textures::{
     biplanar_plane_descriptors, check_cpu_access, texture_capabilities, BiplanarFormat,
