@@ -584,7 +584,7 @@ impl MachNotify12 {
             if notify_port == MACH_PORT_NULL12 {
                 let previous = self
                     .requests
-                    .remove(&(port, kind))
+                    .remove(&(port, kind, holder_task))
                     .map(|r| r.notify_port)
                     .unwrap_or(0);
                 return Ok(RequestOutcome12 {
