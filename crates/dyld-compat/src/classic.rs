@@ -239,13 +239,13 @@ fn run_rebase_stream(
         let file_offset = patcher.slot_file_offset(seg_index, seg_offset)?;
         let current = patcher.read_u64(file_offset)?;
         // Classic rebases carry no auth metadata; the written
-        // pointer is the stripped canonical address.
-        let value = guest_memory::pac::strip_pac(current.checked_add(slide).ok_or(
-            DyldError::InvalidPointer {
-                offset: file_offset,
-                value: current,
-            },
-        )?);
+        // value is the slid pointer whole. Its top byte can
+        // carry pointer tags (tagged/metadata pointers), so
+        // it must not be PAC-stripped.
+        let value = current.checked_add(slide).ok_or(DyldError::InvalidPointer {
+            offset: file_offset,
+            value: current,
+        })?;
         patcher.write_u64(file_offset, value)?;
         report.applied.push(ClassicFixup {
             file_offset,

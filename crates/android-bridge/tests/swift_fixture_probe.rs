@@ -156,6 +156,18 @@ fn merged_root() -> Option<PathBuf> {
     if !components.join("usr/lib/swift/libswiftCore.dylib").is_file()
         || !stubs.join("usr/lib/libSystem.B.dylib").is_file()
     {
+        // Fail loudly when the caller pointed us at an image
+        // (CI sets these): a silent skip hid the v0.143.0
+        // guest Swift regression for four releases.
+        if std::env::var_os("GUEST_COMPONENTS_DIR").is_some()
+            || std::env::var_os("GUEST_IMAGE_DIR").is_some()
+        {
+            panic!(
+                "guest components or stub image missing ({} / {}) but GUEST_COMPONENTS_DIR/GUEST_IMAGE_DIR is set",
+                components.display(),
+                stubs.display()
+            );
+        }
         eprintln!(
             "guest components or stub image missing ({} / {}); probe skipped",
             components.display(),

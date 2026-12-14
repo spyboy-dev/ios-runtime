@@ -141,11 +141,27 @@ fn link_stub_tree(stubs: &Path, into: &Path) {
 fn merged_root() -> Option<PathBuf> {
     let components = components_dir();
     let stubs = stub_image_dir();
-    if !components
-        .join("System/Library/Frameworks/Combine.framework/Combine")
-        .is_file()
+    // The real guest Combine ships in the stub image tree
+    // (copied from guest-system) as well as the components
+    // image; accept either. Checking components only made
+    // this probe skip everywhere.
+    let combine = "System/Library/Frameworks/Combine.framework/Combine";
+    if !(components.join(combine).is_file() || stubs.join(combine).is_file())
+        || !components.join("usr/lib/swift/libswiftCore.dylib").is_file()
         || !stubs.join("usr/lib/libSystem.B.dylib").is_file()
     {
+        // Fail loudly when the caller pointed us at an image
+        // (CI sets these): a silent skip hid the v0.143.0
+        // guest Swift regression for four releases.
+        if std::env::var_os("GUEST_COMPONENTS_DIR").is_some()
+            || std::env::var_os("GUEST_IMAGE_DIR").is_some()
+        {
+            panic!(
+                "guest Combine or stub image missing ({} / {}) but GUEST_COMPONENTS_DIR/GUEST_IMAGE_DIR is set",
+                components.display(),
+                stubs.display()
+            );
+        }
         eprintln!(
             "guest Combine or stub image missing ({} / {}); probe skipped",
             components.display(),
@@ -157,8 +173,19 @@ fn merged_root() -> Option<PathBuf> {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).ok()?;
     // Components first: the real guest Combine (and SwiftUI)
-    // win over the P3 survey stubs on shared paths.
+    // win over the P3 survey stubs on shared paths. The
+    // repo guest-system tree next: it carries the real guest
+    // Combine dylib, while the stub image only has the 68 KB
+    // survey stub and current components images may not
+    // carry Combine at all. Binding the stub segfaults.
     link_tree(&components, &root);
+    let guest_system = std::env::var_os("GUEST_SYSTEM_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/guest-dylib/guest-system")
+        });
+    link_tree(&guest_system, &root);
     link_stub_tree(&stubs, &root);
     Some(root)
 }
