@@ -47,6 +47,8 @@ EXTERNAL_DYLIBS = (
     '/System/Library/Frameworks/Accessibility.framework/Accessibility',
     '/System/Library/Frameworks/CoreTransferable.framework/CoreTransferable',
     '/System/Library/Frameworks/Network.framework/Network',
+    '/System/Library/Frameworks/Symbols.framework/Symbols',
+    '/System/Library/Frameworks/DeveloperToolsSupport.framework/DeveloperToolsSupport',
     '/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib',
     '/usr/lib/swift/libswift_errno.dylib',
     '/usr/lib/swift/libswiftDemangle.dylib',
@@ -105,8 +107,12 @@ def check(binary, by_install, all_exports):
         print(f"  flat {s}")
     for s, p in sorted(unresolved)[:60]:
         print(f"  UNRESOLVED {s} (provider: {p or 'flat'})")
-    swiftui = [s for s, _ in guest['undefined']
-               if 's7SwiftUI' in s or 's11SwiftUICore' in s]
+    # SwiftUI-module symbols attributed to an external dylib (e.g.
+    # PreviewLayout metadata via DeveloperToolsSupport in 0.26.0)
+    # are part of the P3 stub surface, not required in the image.
+    swiftui = [s for s, prov in guest['undefined']
+               if ('s7SwiftUI' in s or 's11SwiftUICore' in s)
+               and prov not in EXTERNAL_DYLIBS]
     swiftui_ok = [s for s in swiftui
                   if s in all_exports or s.lstrip('_') in all_exports]
     print(f"SwiftUI-module symbols referenced: {len(swiftui)}, "
