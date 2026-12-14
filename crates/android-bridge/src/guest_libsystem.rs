@@ -3857,6 +3857,23 @@ pub fn call_libsys_fn(
             ret(gate, 0);
         }
         f::ABORT => {
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                let msg = core
+                    .read_bytes(x[0], 160)
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .unwrap_or_default();
+                eprintln!("trace: guest abort lr={:#x} sp={:#x} x0msg={msg:?}", gate.lr, gate.sp);
+                let mut fp = gate.sp;
+                for i in 0..24 {
+                    let next = core.read_u64(fp).unwrap_or(0);
+                    let ret = core.read_u64(fp + 8).unwrap_or(0);
+                    eprintln!("trace: abort frame {i} fp={fp:#x} ret={ret:#x}");
+                    if next <= fp || next == 0 {
+                        break;
+                    }
+                    fp = next;
+                }
+            }
             return Err(BridgeError::Dispatch("guest abort".into()));
         }
         f::EXIT => {
