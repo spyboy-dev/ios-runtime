@@ -2189,3 +2189,34 @@ saturating downmix (channels 0+2 to L, 1+3 to R, int16
 saturation, no attenuation). Full-boot audiomxd scope;
 only the downmix saturation semantics transfer. Our output
 is fixed stereo, so no slice.
+## Round 88 update (2026-12-14): drag pacing, memoryless stores
+
+iDroid a4bb2f8 (#1600, GPL-3.0, oracle only). Two frames in
+one refresh followed by an empty refresh reads as a stop.
+During a drag at matched high rates (guest >= 90 Hz, screen
+within 1 Hz of guest) a commit may wait one full refresh;
+after a flick, half a refresh. The compositor FIFO stays
+off: a faster guest (144 on a 120 Hz screen) would fill it
+and lose frame replacement. Drag state latches once past
+touch slop and stays latched when the drag reverses through
+its start point. A fling requires the last MOVE within
+40 ms of UP (stopped-pointer timeout; Android 12/13 keep
+the last MOVE's velocity on UP), speed at or above the
+minimum, and travel past slop. Each MOVE renews the pacing
+window but keeps the previous frame's ticket and the
+listener's original deadline; a stop or a new pace cancels
+the wait, and late commits cannot unblock a newer
+transaction. The last frame is never discarded for a
+fresher one that does not exist.
+
+Same commit: final stores of memoryless colour scratch are
+omitted (full-screen store reduction), unchanged shadow
+chunks are compared with NEON, and render/compute GPU
+intervals are sampled at refresh boundaries.
+
+Our state at audit (origin/main 166c66c): frame_pacer
+coalesces commits (commit-vsync) but has no drag/fling
+state, no matched-rate commit wait, and no stopped-pointer
+rule; memoryless storage exists only as registry data.
+Adoption: verify/drag-pacing. Memoryless-store omission
+folds into metal-depth expectations.
