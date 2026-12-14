@@ -5973,6 +5973,9 @@ mod tests {
             layer.sysctlbyname("kern.memorystatus_level").unwrap(),
             SysctlValue::Integer(11)
         );
+    }
+
+    #[test]
     fn sysctl_hw_optional_answers_from_injected_hwcap() {
         // asm/hwcap.h bits: CRC32 7, ATOMICS/LSE 8,
         // LRCPC 15, PACA 30; HWCAP2 BF16 14.

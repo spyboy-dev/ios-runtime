@@ -638,11 +638,15 @@ impl GuestFdTable {
         self.fds
             .get(&fd)
             .map(|entry| (entry.target.clone(), entry.append))
+    }
+
     /// Install a cloned target as a fresh descriptor
     /// (`fileport_makefd`): the new descriptor shares the
     /// description the target points at.
     pub fn install_target(&mut self, target: FdTarget, append: bool) -> i32 {
         self.alloc_fd(FdEntry { target, append })
+    }
+
     /// A child table for spawn modeling: descriptor numbers
     /// and registered files/directories carry over, targets
     /// are shared by reference, and closing or duplicating in
@@ -663,8 +667,14 @@ impl GuestFdTable {
                     )
                 })
                 .collect(),
+            closed_std: self.closed_std,
             files: self.files.clone(),
             dirs: self.dirs.clone(),
+            dir_attrs: self.dir_attrs.clone(),
+            null_attrs: self.null_attrs.clone(),
+        }
+    }
+
     fn alloc_fd(&mut self, entry: FdEntry) -> i32 {
         for fd in 0..3 {
             if self.closed_std[fd as usize] && !self.fds.contains_key(&fd) {
