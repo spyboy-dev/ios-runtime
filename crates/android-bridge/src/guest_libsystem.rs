@@ -2,7 +2,7 @@
 //! and guest Foundation bind against (malloc, pthread, file
 //! IO, stdio, time, dlopen, dyld image APIs, dispatch extras,
 //! math, CMTime). Indices continue the C_FN table after the
-//! guest UIKit bridge (275-395) and the QuartzCore bridge (990-1019); libSystem sits between them at 396-989, with swift_once at 1023 past the QuartzCore table, the socket family at 1024-1053 (see guest_sockets), strtok at 1054-1055, and the guest wall-clock setters at 1056-1058.
+//! guest UIKit bridge (275-395) and the QuartzCore bridge (990-1019); libSystem sits between them at 396-989, with swift_once at 1023 past the QuartzCore table, the socket family at 1024-1053 (see guest_sockets), strtok at 1054-1055, the guest wall-clock setters at 1056-1058, and cache maintenance at 1059-1060.
 //!
 //! Honest limits: one guest thread (pthread_create returns
 //! EAGAIN; cond waits return immediately), file IO is real
@@ -319,6 +319,10 @@ pub mod libsys_fn {
     pub const SETTIMEOFDAY: u32 = 1056;
     pub const CLOCK_SETTIME: u32 = 1057;
     pub const ADJTIME: u32 = 1058;
+    // Cache maintenance (round 84): real maintenance through
+    // guest_memory::cache, never a no-op stub.
+    pub const SYS_ICACHE_INVALIDATE: u32 = 1059;
+    pub const SYS_DCACHE_FLUSH: u32 = 1060;
     pub const MATH_BASE: u32 = 718;
     pub const SINCOS_STRET: u32 = 672;
     pub const SINCOSF_STRET: u32 = 673;
@@ -517,10 +521,11 @@ pub mod libsys_fn {
     pub const SC_REACH_UNSCHEDULE: u32 = 1052;
     pub const GAI_STRERROR: u32 = 1053;
     pub const FIRST: u32 = 396;
-    // 1058, not 1053: strtok (1054-1055) and the wall-clock
-    // setters (1056-1058) dispatch through this range, and
-    // a LAST below them leaves them unreachable.
-    pub const LAST: u32 = 1058;
+    // 1060, not 1053: strtok (1054-1055), the wall-clock
+    // setters (1056-1058), and cache maintenance
+    // (1059-1060) dispatch through this range, and a LAST
+    // below them leaves them unreachable.
+    pub const LAST: u32 = 1060;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -746,6 +751,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_strcmp" => f::STRCMP,
         "_strtok" => f::STRTOK,
         "_strtok_r" => f::STRTOK_R,
+        "_sys_icache_invalidate" => f::SYS_ICACHE_INVALIDATE,
+        "_sys_dcache_flush" => f::SYS_DCACHE_FLUSH,
         "_SCNetworkReachabilityCreateWithAddressPair"
         | "_SCNetworkReachabilitySetDispatchQueue"
         | "_SCNetworkReachabilityGetTypeID" => f::NOOP_ZERO,
@@ -4566,6 +4573,21 @@ pub fn call_libsys_fn(
             ret(gate, 0);
         }
         f::MPROTECT | f::MSYNC => {
+            ret(gate, 0);
+        }
+        // Cache maintenance (round 84): real maintenance over
+        // the guest range, bounds-checked and resolved against
+        // known guest mappings by the core. Both Darwin calls
+        // return void; a refusal (null, zero, oversized, or
+        // unmapped range) is counted on the core, never a
+        // silent no-op success.
+        f::SYS_ICACHE_INVALIDATE | f::SYS_DCACHE_FLUSH => {
+            let op = if index == f::SYS_ICACHE_INVALIDATE {
+                guest_memory::cache::CacheOp::InvalidateICache
+            } else {
+                guest_memory::cache::CacheOp::FlushDCache
+            };
+            let _ = core.guest_cache_maintenance(op, x[0], x[1]);
             ret(gate, 0);
         }
         // --- environment / process ---
@@ -10411,6 +10433,74 @@ mod tests {
         let state = LibSysState::new();
         assert!(state.wall_clock.is_automatic());
         assert_eq!(state.wall_clock.offset_ns(), 0);
+    }
+
+    #[test]
+    fn cache_maintenance_dispatch_reaches_core() {
+        // Symbol routing and index reachability: both calls
+        // sit inside FIRST..=LAST, which call_c_fn checks
+        // before dispatching here (the strtok family at
+        // 1054-1055 was unreachable while LAST stayed 1053).
+        for (symbol, index) in [
+            ("_sys_icache_invalidate", libsys_fn::SYS_ICACHE_INVALIDATE),
+            ("_sys_dcache_flush", libsys_fn::SYS_DCACHE_FLUSH),
+            ("_strtok", libsys_fn::STRTOK),
+            ("_strtok_r", libsys_fn::STRTOK_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index {index} inside the libSystem range"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(RefCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+        };
+
+        // A mapped guest range is served; null, zero-length,
+        // and unmapped ranges refuse. All return void.
+        let buf = core.data_alloc(256, 8);
+        call(
+            &mut core,
+            libsys_fn::SYS_ICACHE_INVALIDATE,
+            [buf, 128, 0, 0, 0, 0, 0, 0, 0],
+        );
+        call(
+            &mut core,
+            libsys_fn::SYS_DCACHE_FLUSH,
+            [buf, 128, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(core.cache_maintenance_count, 2);
+        assert_eq!(core.cache_refusal_count, 0);
+        call(
+            &mut core,
+            libsys_fn::SYS_ICACHE_INVALIDATE,
+            [0, 128, 0, 0, 0, 0, 0, 0, 0],
+        );
+        call(
+            &mut core,
+            libsys_fn::SYS_ICACHE_INVALIDATE,
+            [buf, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        call(
+            &mut core,
+            libsys_fn::SYS_DCACHE_FLUSH,
+            [0xdead_0000, 128, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(core.cache_maintenance_count, 2);
+        assert_eq!(core.cache_refusal_count, 3);
     }
 
     fn write_cstr(core: &mut BridgeCore, text: &str) -> u64 {

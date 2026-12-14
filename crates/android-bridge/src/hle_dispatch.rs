@@ -19030,6 +19030,11 @@ pub fn launch_real_ipa_session_with_system(
                     .core
                     .add_writable_range(segment.guest_addr, segment.len as u64);
             }
+            if segment.prot & 4 != 0 {
+                bridge
+                    .core
+                    .add_executable_range(segment.guest_addr, segment.len as u64);
+            }
         }
         shipped_reals.push(real);
         let total_us = image_mark.elapsed().as_micros() as u64;
@@ -19126,6 +19131,11 @@ pub fn launch_real_ipa_session_with_system(
             bridge
                 .core
                 .add_writable_range(segment.guest_addr, segment.len as u64);
+        }
+        if segment.prot & 4 != 0 {
+            bridge
+                .core
+                .add_executable_range(segment.guest_addr, segment.len as u64);
         }
     }
     if timing_enabled() {
