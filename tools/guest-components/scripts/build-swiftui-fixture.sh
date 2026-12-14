@@ -44,6 +44,7 @@ swiftc -O \
   -target arm64-apple-ios18.0 \
   -sdk "$SDK" \
   -cxx-interoperability-mode=default \
+  -Xcc -std=c++20 \
   -F "$SDK/System/Library/PrivateFrameworks" \
   "${MODULEMAPS[@]}" \
   -I "$OUT/swiftui/modules" \
