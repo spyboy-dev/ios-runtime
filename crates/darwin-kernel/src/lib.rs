@@ -61,6 +61,7 @@ pub mod task_introspection;
 pub mod workq_stack;
 pub mod xpc;
 pub mod xpc_object;
+pub mod xpc_pipe;
 
 #[cfg(test)]
 mod abi_xnu_probe;
