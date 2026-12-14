@@ -69,7 +69,9 @@ fn tap_button(session: &mut Session, title: &str) -> bool {
     };
     let (cx, cy) = (*x + w / 2.0, *y + h / 2.0);
     session.touch_window(TouchPhase::Down, cx, cy).is_ok()
-        && session.touch_window(TouchPhase::Up, cx, cy).unwrap_or(false)
+        && session
+            .touch_window(TouchPhase::Up, cx, cy)
+            .unwrap_or(false)
 }
 
 fn has_label(session: &Session, text: &str) -> bool {
@@ -203,7 +205,9 @@ fn merged_root() -> Option<PathBuf> {
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/guest-dylib/guest-image")
         });
-    if !components.join("usr/lib/swift/libswiftCore.dylib").is_file()
+    if !components
+        .join("usr/lib/swift/libswiftCore.dylib")
+        .is_file()
         || !stubs.join("usr/lib/libSystem.B.dylib").is_file()
     {
         return None;
@@ -259,13 +263,7 @@ fn merged_root() -> Option<PathBuf> {
     Some(root)
 }
 
-fn gate_report_app(
-    rows: &mut Vec<Row>,
-    app: &str,
-    ipa_name: &str,
-    root: &Path,
-    expect_line: &str,
-) {
+fn gate_report_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, expect_line: &str) {
     clean_sandbox();
     let ipa = std::fs::read(fixture(ipa_name)).expect("fixture ipa present");
     match android_bridge::hle_dispatch::launch_real_ipa_with_system(&ipa, root) {
