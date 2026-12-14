@@ -31,11 +31,10 @@ for mm in "$OUT/swiftui-derived/SourcePackages/checkouts"/*/Sources/*Cxx/include
 done
 # COpenSwiftUI (required by the 0.26.0 interface) lives somewhere in
 # the OpenSwiftUI checkout; add every modulemap from that package.
-echo "== OpenSwiftUI modulemaps:"
-find "$GC_DIR/src/OpenSwiftUI" -name 'module.modulemap' -print
 while IFS= read -r mm; do
+  echo "modulemap: $mm"
   MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
-done < <(find "$GC_DIR/src/OpenSwiftUI" -name 'module.modulemap')
+done < <(find "$GC_DIR/src/OpenSwiftUI/Sources/COpenSwiftUI" -name 'module.modulemap')
 # SwiftUI's interface also requires the UIFoundation_Private clang
 # module, declared by OpenSwiftUI_SPI's own modulemap in the renamed
 # OpenSwiftUI checkout (it also declares the other *_Private shims).
