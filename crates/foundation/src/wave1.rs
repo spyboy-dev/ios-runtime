@@ -28034,11 +28034,29 @@ impl FoundationRuntime {
 
     fn locale_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
-            "currentLocale" | "autoupdatingCurrentLocale" | "systemLocale" => {
-                Ok(FoundationValue::Object(self.get_or_make_singleton(
+            "currentLocale" | "systemLocale" => {
+                // Snapshot of the host-derived AppleLocale
+                // (en_US before any host settings are
+                // injected); see host_locale.
+                let identifier = self.guest_locale.current_locale_identifier().to_string();
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Locale { identifier }),
+                ))
+            }
+            "autoupdatingCurrentLocale" => {
+                // One shared object whose identifier tracks
+                // later host changes in place.
+                let identifier = self.guest_locale.current_locale_identifier().to_string();
+                let id = self.get_or_make_singleton(
                     "locale.current",
-                    FoundationObject::Locale { identifier: "en_US".to_string() },
-                )))
+                    FoundationObject::Locale { identifier: identifier.clone() },
+                );
+                if let Some(FoundationObject::Locale { identifier: stored }) =
+                    self.objects.get_mut(&id)
+                {
+                    *stored = identifier;
+                }
+                Ok(FoundationValue::Object(id))
             }
             "localeWithLocaleIdentifier:" => {
                 let identifier = self.string_of(a_obj(args, 0, selector)?, selector)?;
@@ -28080,7 +28098,13 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
             }
             "preferredLanguages" => {
-                let objects = vec![self.alloc(FoundationObject::String("en".to_string()))];
+                // Host language order (AppleLanguages);
+                // ["en"] before any host injection.
+                let languages = self.guest_locale.preferred_languages();
+                let objects: Vec<ObjectId> = languages
+                    .into_iter()
+                    .map(|l| self.alloc(FoundationObject::String(l)))
+                    .collect();
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
             }
             "componentsFromLocaleIdentifier:" => {

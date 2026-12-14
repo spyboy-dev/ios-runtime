@@ -22,6 +22,7 @@ pub mod coordinator;
 pub mod expression;
 pub mod filemanager;
 pub mod formatter;
+pub mod host_locale;
 pub mod json;
 pub mod kvc;
 pub mod locale;
@@ -52,6 +53,11 @@ pub use kvc::CollectionOperator;
 pub use locale::{
     LocaleError, NSCalendar, NSDateComponents, NSLocale, NSMeasurement, NSTimeZone, NSUnit,
     UnitDimension,
+};
+pub use host_locale::{
+    derive_apple_languages, derive_apple_locale, nearest_content_size_category,
+    parse_language_tag, ApplyReport, GuestLocalePrefs, GuestLocaleStore,
+    HostLocaleSettings, LanguageTag, LocaleField,
 };
 pub use coordinator::{CoordinatorError, FilePresenter, NSFileCoordinator};
 pub use system::{
@@ -1089,6 +1095,9 @@ pub struct FoundationRuntime {
     /// two booleans, as NSNumber caches small values.
     interned_small_ints: [Option<ObjectId>; 256],
     interned_bools: [Option<ObjectId>; 2],
+    /// Guest locale/appearance prefs following the host
+    /// settings, with per-field change stamps.
+    pub(crate) guest_locale: crate::host_locale::GuestLocaleStore,
 }
 
 impl FoundationRuntime {
@@ -1141,6 +1150,7 @@ impl FoundationRuntime {
             dict_indexes: HashMap::new(),
             interned_small_ints: [None; 256],
             interned_bools: [None; 2],
+            guest_locale: crate::host_locale::GuestLocaleStore::new(),
         };
         runtime.register_classes();
         runtime
@@ -1171,6 +1181,25 @@ impl FoundationRuntime {
     /// Pin the clock (tests); None restores the wall clock.
     pub fn set_now_override(&mut self, now: Option<f64>) {
         self.now_override = now;
+    }
+
+    /// Inject host (Android) locale/appearance settings.
+    /// Each guest preference is rewritten only when the
+    /// host value changed since the last write, so a
+    /// guest-side choice survives until the host changes.
+    /// Reading the host settings themselves is packaging;
+    /// see `host_locale`.
+    pub fn apply_host_locale_settings(
+        &mut self,
+        settings: &crate::host_locale::HostLocaleSettings,
+    ) -> crate::host_locale::ApplyReport {
+        self.guest_locale.apply_host_settings(settings)
+    }
+
+    /// The guest locale/appearance preferences currently
+    /// in effect.
+    pub fn guest_locale_prefs(&self) -> &crate::host_locale::GuestLocalePrefs {
+        &self.guest_locale.current
     }
 
     pub fn now(&self) -> f64 {
@@ -4636,6 +4665,49 @@ mod tests {
         assert_eq!(text(&rt, language), "en");
         let country = obj(send(&mut rt, "NSLocale", "countryCode", locale, &[]));
         assert_eq!(text(&rt, country), "US");
+    }
+
+    #[test]
+    fn guest_locale_follows_host_first_language() {
+        let mut rt = FoundationRuntime::new();
+        // Before injection: the old built-in defaults.
+        let locale = obj(send_class(&mut rt, "NSLocale", "currentLocale", &[]));
+        let id = obj(send(&mut rt, "NSLocale", "localeIdentifier", locale, &[]));
+        assert_eq!(text(&rt, id), "en_US");
+
+        // First language Hindi, host default English:
+        // current/system/preferred follow the first entry.
+        let settings = crate::host_locale::HostLocaleSettings {
+            languages: vec!["hi-IN".to_string(), "en-US".to_string()],
+            default_language: Some("en-US".to_string()),
+            dark_mode: Some(true),
+            font_scale: Some(1.3),
+            ..Default::default()
+        };
+        let report = rt.apply_host_locale_settings(&settings);
+        assert!(!report.written.is_empty() && report.refused.is_empty());
+        for selector in ["currentLocale", "systemLocale", "autoupdatingCurrentLocale"] {
+            let locale = obj(send_class(&mut rt, "NSLocale", selector, &[]));
+            let id = obj(send(&mut rt, "NSLocale", "localeIdentifier", locale, &[]));
+            assert_eq!(text(&rt, id), "hi_IN", "{selector}");
+        }
+        let languages = obj(send_class(&mut rt, "NSLocale", "preferredLanguages", &[]));
+        let first = obj(send(
+            &mut rt,
+            "NSArray",
+            "objectAtIndex:",
+            languages,
+            &[FoundationValue::Int(0)],
+        ));
+        assert_eq!(text(&rt, first), "hi-IN");
+        assert_eq!(rt.guest_locale_prefs().dark_mode, Some(true));
+        assert_eq!(
+            rt.guest_locale_prefs().content_size_category.as_deref(),
+            Some("UICTContentSizeCategoryXXXL")
+        );
+
+        // Unchanged host re-apply writes nothing.
+        assert!(rt.apply_host_locale_settings(&settings).written.is_empty());
     }
 
     #[test]
