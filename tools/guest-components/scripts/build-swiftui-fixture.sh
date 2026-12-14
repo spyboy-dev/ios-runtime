@@ -27,24 +27,7 @@ done
 # blanket-adding checkout modulemaps redefines Platform/Utilities
 # across packages.
 for mm in "$OUT/swiftui-derived/SourcePackages/checkouts"/*/Sources/*Cxx/include/module.modulemap; do
-  if [ -f "$mm" ]; then
-    # 0.26.0's Cxx headers use C++20 concepts, but their modulemaps
-    # declare no language requirement, so clang parses them as
-    # ObjC and chokes on `requires`. A global -std=c++20 instead
-    # breaks ObjC private-framework headers (RenderBox). Scope
-    # C++20 to just these modules via the modulemap feature.
-    # Checkouts are read-only; chmod in place (a copy breaks the
-    # modulemap's relative umbrella-header paths).
-    chmod +w "$mm"
-    python3 - "$mm" <<'PYEOF'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1]); s = p.read_text()
-if "cplusplus20" not in s:
-    s = s.replace("{", "{\n  requires cplusplus20", 1)
-    p.write_text(s)
-PYEOF
-    MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
-  fi
+  [ -f "$mm" ] && MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
 done
 # SwiftUI's interface also requires the UIFoundation_Private clang
 # module, declared by OpenSwiftUI_SPI's own modulemap in the renamed
@@ -56,11 +39,25 @@ else
   echo "FAIL: OpenSwiftUI_SPI modulemap not found at $mm"
   exit 1
 fi
+# C++20 mode (needed by the Cxx modules' concepts) rejects
+# RenderBox's unnamed-struct parameters; name the struct in the
+# built headers (layout unchanged, fixture never calls it).
+python3 - "$OUT" <<'PYEOF'
+import glob, pathlib, sys
+for f in glob.glob(sys.argv[1] + "/swiftui-derived/Build/Products/Release-iphoneos/PackageFrameworks/RenderBox.framework/Headers/*.h"):
+    p = pathlib.Path(f); s = p.read_text()
+    old = "struct { float x; float y; float z; }"
+    if old in s:
+        s = s.replace(old, "struct RBVector3 { float x; float y; float z; }", 1)
+        s = s.replace(old, "struct RBVector3")
+        p.write_text(s); print("patched", f)
+PYEOF
 swiftc -O \
   -parse-as-library \
   -target arm64-apple-ios18.0 \
   -sdk "$SDK" \
   -cxx-interoperability-mode=default \
+  -Xcc -std=c++20 \
   -F "$SDK/System/Library/PrivateFrameworks" \
   "${MODULEMAPS[@]}" \
   -I "$OUT/swiftui/modules" \
