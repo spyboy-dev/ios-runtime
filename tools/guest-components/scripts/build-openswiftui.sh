@@ -70,8 +70,21 @@ cat > "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/LegacyPreviewProvider.swift"
 // so define it returning a dummy type; previews never run in guest.
 private final class LegacyPreviewProviderWitnessStub {}
 
+@_used
 @_silgen_name("_OpenSwiftUI_LegacyPreviewProviderWitnessType")
-func legacyPreviewProviderWitnessType() -> Any.Type {
+public func legacyPreviewProviderWitnessType() -> Any.Type {
+    LegacyPreviewProviderWitnessStub.self
+}
+
+// Mach-O spelling hedge: COpenSwiftUI references
+// __OpenSwiftUI_LegacyPreviewProviderWitnessType; depending on
+// whether silgen_name gets the platform underscore prefix, one of
+// these two definitions is the referenced symbol. The other is a
+// harmless extra export. (Run 49188438083: private stub did not
+// resolve the reference.)
+@_used
+@_silgen_name("__OpenSwiftUI_LegacyPreviewProviderWitnessType")
+public func legacyPreviewProviderWitnessTypeMachO() -> Any.Type {
     LegacyPreviewProviderWitnessStub.self
 }
 STUB
