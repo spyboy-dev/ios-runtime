@@ -43,22 +43,34 @@ const VA_MASK: u64 = (1u64 << VA_BITS) - 1;
 /// (HWCAP_PACA / HWCAP_PACG). Always false off AArch64,
 /// where the software model carries the semantics.
 pub fn pauth_available() -> bool {
+    // HWCAP_PACA = 1<<30, HWCAP_PACG = 1<<31 (asm/hwcap.h).
+    host_hwcaps().0 & ((1u64 << 30) | (1u64 << 31)) != 0
+}
+
+/// Host AArch64 feature words `(AT_HWCAP, AT_HWCAP2)` from
+/// the auxiliary vector, read once. This is the one hwcap
+/// detector: PAuth gating above and the `hw.optional.*`
+/// sysctl answers in darwin-kernel both read it, so they
+/// can never disagree about the silicon. Both words are 0
+/// off AArch64, where the aux vector carries no ARM feature
+/// bits; callers that model a feature in software (the PAC
+/// model below) say so themselves instead of this lying.
+pub fn host_hwcaps() -> (u64, u64) {
     #[cfg(target_arch = "aarch64")]
     {
-        static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *AVAILABLE.get_or_init(|| {
-            // AT_HWCAP = 16; HWCAP_PACA = 1<<30,
-            // HWCAP_PACG = 1<<31 (asm/hwcap.h).
+        static CAPS: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
+        *CAPS.get_or_init(|| {
+            // AT_HWCAP = 16, AT_HWCAP2 = 26 (linux/auxvec.h).
             const AT_HWCAP: libc::c_ulong = 16;
-            const HWCAP_PACA: libc::c_ulong = 1 << 30;
-            const HWCAP_PACG: libc::c_ulong = 1 << 31;
-            let hwcap = unsafe { libc::getauxval(AT_HWCAP) };
-            hwcap & (HWCAP_PACA | HWCAP_PACG) != 0
+            const AT_HWCAP2: libc::c_ulong = 26;
+            let hwcap = unsafe { libc::getauxval(AT_HWCAP) } as u64;
+            let hwcap2 = unsafe { libc::getauxval(AT_HWCAP2) } as u64;
+            (hwcap, hwcap2)
         })
     }
     #[cfg(not(target_arch = "aarch64"))]
     {
-        false
+        (0, 0)
     }
 }
 
