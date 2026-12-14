@@ -1208,7 +1208,11 @@ pub(crate) fn dispatch_call(
             || state.guest_controllers.contains_key(&call.object_addr)
     };
     // Memoized resolution: repeat (class, selector) pairs
-    // skip the chain walks below. The method epoch guards
+    // skip the chain walks below. A two-entry thread-local
+    // front cache inside dispatch_cache_get/put serves the
+    // repeat-send working set before the shared memo map;
+    // it keys on the full cache_key plus core and epoch.
+    // The method epoch guards
     // the cache against class/category/IMP changes; a host
     // hint that stops applying falls through to the walk.
     // alloc/new and the lifecycle interceptions above stay
@@ -23571,5 +23575,203 @@ mod tests {
             hits + 1,
             "bridge entry hits"
         );
+    }
+
+    // --- TLS front-cache probes (round 84) ---
+
+    #[test]
+    fn tls_repeat_send_hits_front_cache() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        let send = call("MemoThing", false, None, 0x1234, "class", [0; 6]);
+        let first = dispatch_call(&cell, &mut bridge.core, &send).unwrap();
+        let (tls_hits, tls_misses) = (
+            bridge.core.tls_dispatch_hits,
+            bridge.core.tls_dispatch_misses,
+        );
+        let second = dispatch_call(&cell, &mut bridge.core, &send).unwrap();
+        let third = dispatch_call(&cell, &mut bridge.core, &send).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(second, third);
+        assert_eq!(
+            bridge.core.tls_dispatch_hits,
+            tls_hits + 2,
+            "repeat sends serve from the front cache"
+        );
+        assert_eq!(bridge.core.tls_dispatch_misses, tls_misses);
+    }
+
+    #[test]
+    fn tls_registration_and_swizzle_invalidate_front_cache() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        // Unknown resolution memoizes and front-caches.
+        let send = call("MemoThing", false, None, 0x1234, "tlsAnswer", [0; 6]);
+        assert_eq!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &send)),
+            "unknown"
+        );
+        assert_eq!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &send)),
+            "unknown"
+        );
+        let tls_hits = bridge.core.tls_dispatch_hits;
+        assert!(tls_hits >= 1, "unknown repeat hit the front cache");
+        // Registering the method bumps the epoch: the next
+        // send must not serve the front-cached unknown.
+        let imp = memo_imp(&mut bridge.core, Some(42));
+        memo_add_method(&mut bridge.core, "MemoThing", "tlsAnswer", imp);
+        let third = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_ne!(memo_outcome(&third), "unknown");
+        if let Ok(MsgSendResult::Value(value)) = third {
+            assert_eq!(value, 42);
+        }
+        assert_eq!(bridge.core.tls_dispatch_hits, tls_hits, "no stale TLS hit");
+        // The new resolution front-caches and hits.
+        let fourth = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_eq!(memo_outcome(&fourth), memo_outcome(&third));
+        assert_eq!(bridge.core.tls_dispatch_hits, tls_hits + 1);
+        // Swizzle (method_exchange) also bumps the epoch:
+        // the exchanged IMP must serve, not the cached one.
+        let imp_b = memo_imp(&mut bridge.core, Some(9));
+        memo_add_method(&mut bridge.core, "MemoThing", "tlsOther", imp_b);
+        let _ = dispatch_call(&cell, &mut bridge.core, &send);
+        let class_addr = bridge.core.class_object("MemoThing").unwrap();
+        let sel_a = bridge.core.intern_selector("tlsAnswer");
+        let sel_b = bridge.core.intern_selector("tlsOther");
+        let slot_a = bridge.core.get_method(class_addr, sel_a, false);
+        let slot_b = bridge.core.get_method(class_addr, sel_b, false);
+        assert!(slot_a != 0 && slot_b != 0);
+        bridge.core.method_exchange(slot_a, slot_b);
+        let tls_hits = bridge.core.tls_dispatch_hits;
+        let fifth = dispatch_call(&cell, &mut bridge.core, &send);
+        assert_eq!(
+            bridge.core.tls_dispatch_hits, tls_hits,
+            "swizzle drops the front entry"
+        );
+        if let Ok(MsgSendResult::Value(value)) = fifth {
+            assert_eq!(value, 9, "exchanged IMP serves tlsAnswer");
+        }
+        assert_eq!(
+            bridge
+                .core
+                .guest_imp("MemoThing", "tlsAnswer", false)
+                .unwrap()
+                .imp,
+            imp_b
+        );
+    }
+
+    #[test]
+    fn tls_super_and_bridge_sends_keep_separate_entries() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        bridge.core.register_hle_class("MemoSub", Some("MemoThing"));
+        let imp = memo_imp(&mut bridge.core, Some(5));
+        memo_add_method(&mut bridge.core, "MemoThing", "tlsSuper", imp);
+        // Plain send front-caches.
+        let plain = call("MemoSub", false, None, 0x1234, "tlsSuper", [0; 6]);
+        assert_ne!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &plain)),
+            "unknown"
+        );
+        assert_ne!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &plain)),
+            "unknown"
+        );
+        let tls_hits = bridge.core.tls_dispatch_hits;
+        assert!(tls_hits >= 1);
+        // Super send: different start class, must not hit
+        // the plain front entry; its repeat does hit.
+        let mut super_send = call("MemoSub", false, None, 0x1234, "tlsSuper", [0; 6]);
+        super_send.super_class = Some("MemoThing".to_string());
+        assert_ne!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &super_send)),
+            "unknown"
+        );
+        assert_eq!(
+            bridge.core.tls_dispatch_hits, tls_hits,
+            "super does not reuse the plain front entry"
+        );
+        assert_ne!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &super_send)),
+            "unknown"
+        );
+        assert_eq!(bridge.core.tls_dispatch_hits, tls_hits + 1);
+        // Bridge receiver: different receiver kind, must
+        // not hit the guest-receiver front entry.
+        let bridge_addr = bridge.core.object_addr_for("MemoThing", 42);
+        let bridge_send = call(
+            "MemoThing",
+            false,
+            Some(42),
+            bridge_addr,
+            "tlsSuper",
+            [0; 6],
+        );
+        let tls_hits = bridge.core.tls_dispatch_hits;
+        assert_ne!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &bridge_send)),
+            "unknown"
+        );
+        assert_eq!(
+            bridge.core.tls_dispatch_hits, tls_hits,
+            "bridge does not reuse the guest front entry"
+        );
+        assert_ne!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &bridge_send)),
+            "unknown"
+        );
+        assert_eq!(bridge.core.tls_dispatch_hits, tls_hits + 1);
+    }
+
+    #[test]
+    fn tls_two_entry_eviction_stays_correct() {
+        let (mut bridge, cell) = test_bridge();
+        bridge
+            .core
+            .register_hle_class("MemoThing", Some("NSObject"));
+        // Three memoized unknowns cycle through two slots;
+        // evicted sends still answer unknown via the
+        // shared memo, never a wrong resolution.
+        let sends: Vec<_> = ["tlsEvictA", "tlsEvictB", "tlsEvictC"]
+            .iter()
+            .map(|sel| call("MemoThing", false, None, 0x1234, sel, [0; 6]))
+            .collect();
+        for send in &sends {
+            assert_eq!(
+                memo_outcome(&dispatch_call(&cell, &mut bridge.core, send)),
+                "unknown"
+            );
+        }
+        // Front holds C and B; A was evicted.
+        let (tls_hits, tls_misses) = (
+            bridge.core.tls_dispatch_hits,
+            bridge.core.tls_dispatch_misses,
+        );
+        assert_eq!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &sends[0])),
+            "unknown"
+        );
+        assert_eq!(bridge.core.tls_dispatch_hits, tls_hits, "A was evicted");
+        assert_eq!(bridge.core.tls_dispatch_misses, tls_misses + 1);
+        // A is promoted back; its repeat hits the front.
+        assert_eq!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &sends[0])),
+            "unknown"
+        );
+        assert_eq!(bridge.core.tls_dispatch_hits, tls_hits + 1);
+        // C is still resident in the other slot.
+        assert_eq!(
+            memo_outcome(&dispatch_call(&cell, &mut bridge.core, &sends[2])),
+            "unknown"
+        );
+        assert_eq!(bridge.core.tls_dispatch_hits, tls_hits + 2);
     }
 }

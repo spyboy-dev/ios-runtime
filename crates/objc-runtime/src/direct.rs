@@ -894,6 +894,19 @@ pub struct BridgeCore {
     /// Dispatches with no memoized resolution under the
     /// current epoch; these ran the chain walks.
     pub dispatch_cache_misses: u64,
+    /// Process-unique identity of this core, never reused.
+    /// The thread-local dispatch front cache keys on it:
+    /// interned ids, epochs, and IMP addresses are all
+    /// per-core, so an entry memoized for one core must
+    /// never serve another core on the same thread.
+    pub core_id: u64,
+    /// Dispatches served by the two-entry thread-local
+    /// front cache, without touching the shared memo map.
+    /// Also counted in `dispatch_cache_hits`.
+    pub tls_dispatch_hits: u64,
+    /// Dispatches the front cache did not serve; these
+    /// fell through to the shared memo (hit or walk).
+    pub tls_dispatch_misses: u64,
     /// Dispatches that found no implementation: (class, selector).
     pub unknown_dispatches: Vec<(String, String)>,
     /// Typed trap messages (stack check, stub binder, ...).
@@ -998,6 +1011,104 @@ pub enum CachedResolution {
     /// while a guest/placeholder chain's unknown is a
     /// class-level fact until registration bumps the epoch.
     Unknown,
+}
+
+/// Source of `BridgeCore::core_id` values. Monotonic and
+/// never reused, so a dropped core's thread-local entries
+/// can never match a later core on the same thread.
+static NEXT_CORE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// One thread-local front-cache entry: a memoized
+/// resolution plus everything that scopes it. The key is
+/// the full shared-memo key (start class, receiver class,
+/// selector, class/instance, bridge receiver, mirrored
+/// receiver); `core_id` scopes the interned ids and IMP
+/// addresses to one core, and `epoch` is the method epoch
+/// the resolution was memoized under, so any registration,
+/// category, or swizzle that bumps the epoch makes the
+/// entry miss instead of serving a stale resolution.
+#[derive(Clone)]
+struct TlsDispatchEntry {
+    core_id: u64,
+    epoch: u64,
+    key: DispatchCacheKey,
+    resolution: CachedResolution,
+}
+
+thread_local! {
+    /// Two-entry per-thread front cache in front of the
+    /// shared dispatch memo (libobjc2-style): the repeat-
+    /// send working set is served with two key compares,
+    /// no hash lookup. Slot 0 is most recent; a hit in
+    /// slot 1 moves to front, a store shifts slot 0 to
+    /// slot 1 and evicts whatever was there. Entries are
+    /// only ever stored from `dispatch_cache_put` or
+    /// promoted from a shared-memo hit, so the memo's
+    /// storage rules carry over unchanged: a resolution
+    /// the memo would not store (an unknown that passed a
+    /// UIKit/Foundation registry step) never enters here.
+    static TLS_DISPATCH: std::cell::RefCell<[Option<TlsDispatchEntry>; 2]> =
+        const { std::cell::RefCell::new([None, None]) };
+}
+
+/// Front-cache lookup for one core/epoch/key. A slot-1 hit
+/// moves to front. The borrow ends before the caller runs
+/// any guest code, so a guest IMP that reenters dispatch
+/// on this thread uses the cache normally.
+fn tls_dispatch_lookup(
+    core_id: u64,
+    epoch: u64,
+    key: DispatchCacheKey,
+) -> Option<CachedResolution> {
+    TLS_DISPATCH.with(|cell| {
+        let mut slots = cell.borrow_mut();
+        for index in 0..2 {
+            let hit = matches!(
+                &slots[index],
+                Some(entry)
+                    if entry.core_id == core_id
+                        && entry.epoch == epoch
+                        && entry.key == key
+            );
+            if hit {
+                if index == 1 {
+                    slots.swap(0, 1);
+                }
+                return slots[0].as_ref().map(|entry| entry.resolution.clone());
+            }
+        }
+        None
+    })
+}
+
+/// Store (or refresh) a front-cache entry at slot 0,
+/// shifting the previous front entry to slot 1. An older
+/// entry for the same core and key (any epoch) is dropped
+/// first so the two slots never hold duplicates.
+fn tls_dispatch_store(
+    core_id: u64,
+    epoch: u64,
+    key: DispatchCacheKey,
+    resolution: CachedResolution,
+) {
+    TLS_DISPATCH.with(|cell| {
+        let mut slots = cell.borrow_mut();
+        for slot in slots.iter_mut() {
+            if matches!(
+                slot,
+                Some(entry) if entry.core_id == core_id && entry.key == key
+            ) {
+                *slot = None;
+            }
+        }
+        slots[1] = slots[0].take();
+        slots[0] = Some(TlsDispatchEntry {
+            core_id,
+            epoch,
+            key,
+            resolution,
+        });
+    })
 }
 
 /// One loaded image as the dyld image APIs report it.
@@ -1175,6 +1286,9 @@ impl BridgeCore {
             dispatch_cache_epoch: 0,
             dispatch_cache_hits: 0,
             dispatch_cache_misses: 0,
+            core_id: NEXT_CORE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            tls_dispatch_hits: 0,
+            tls_dispatch_misses: 0,
             unknown_dispatches: Vec::new(),
             traps: Vec::new(),
             calls: 0,
@@ -3771,8 +3885,16 @@ impl BridgeCore {
 
     /// Memoized resolution for a dispatch key, when the
     /// cache epoch is current. Entries from an older epoch
-    /// are never served.
+    /// are never served. The two-entry thread-local front
+    /// cache is checked first; a shared-memo hit is
+    /// promoted into it.
     pub fn dispatch_cache_get(&mut self, key: DispatchCacheKey) -> Option<CachedResolution> {
+        if let Some(resolution) = tls_dispatch_lookup(self.core_id, self.method_epoch, key) {
+            self.tls_dispatch_hits += 1;
+            self.dispatch_cache_hits += 1;
+            return Some(resolution);
+        }
+        self.tls_dispatch_misses += 1;
         if self.dispatch_cache_epoch != self.method_epoch {
             self.dispatch_cache_misses += 1;
             return None;
@@ -3780,6 +3902,7 @@ impl BridgeCore {
         match self.dispatch_cache.get(&key).cloned() {
             Some(resolution) => {
                 self.dispatch_cache_hits += 1;
+                tls_dispatch_store(self.core_id, self.method_epoch, key, resolution.clone());
                 Some(resolution)
             }
             None => {
@@ -3806,6 +3929,12 @@ impl BridgeCore {
         {
             self.dispatch_cache.clear();
         }
+        tls_dispatch_store(
+            self.core_id,
+            self.method_epoch,
+            key,
+            resolution.clone(),
+        );
         self.dispatch_cache.insert(key, resolution);
     }
 
@@ -5852,6 +5981,129 @@ mod tests {
             core.dispatch_cache_put((i, i, 2, false, false, false), CachedResolution::Unknown);
         }
         assert!(core.dispatch_cache.len() <= DISPATCH_CACHE_CAP);
+    }
+
+    #[test]
+    fn tls_front_cache_repeat_hit_and_epoch_invalidation() {
+        let mut core = BridgeCore::new().unwrap();
+        let key = (1, 1, 2, false, false, false);
+        core.dispatch_cache_put(key, CachedResolution::HostClass(7));
+        // Repeat sends serve from the front cache.
+        for _ in 0..3 {
+            assert!(matches!(
+                core.dispatch_cache_get(key),
+                Some(CachedResolution::HostClass(7))
+            ));
+        }
+        assert_eq!(core.tls_dispatch_hits, 3);
+        assert_eq!(core.tls_dispatch_misses, 0);
+        // An epoch bump (registration, category, swizzle)
+        // makes the front entry miss, exactly like the
+        // shared memo behind it.
+        core.bump_method_epoch();
+        assert!(core.dispatch_cache_get(key).is_none());
+        assert_eq!(core.tls_dispatch_hits, 3);
+        assert_eq!(core.tls_dispatch_misses, 1);
+        // The re-resolved entry under the new epoch hits.
+        core.dispatch_cache_put(key, CachedResolution::Unknown);
+        assert!(matches!(
+            core.dispatch_cache_get(key),
+            Some(CachedResolution::Unknown)
+        ));
+        assert_eq!(core.tls_dispatch_hits, 4);
+    }
+
+    #[test]
+    fn tls_front_cache_key_separation() {
+        let mut core = BridgeCore::new().unwrap();
+        // (start, receiver, selector, class method, bridge,
+        // mirrored): every field that splits the shared
+        // memo key splits the front cache too.
+        let plain = (1, 1, 2, false, false, false);
+        core.dispatch_cache_put(plain, CachedResolution::HostClass(7));
+        for variant in [
+            (9, 1, 2, false, false, false), // super send
+            (1, 9, 2, false, false, false), // other receiver class
+            (1, 1, 3, false, false, false), // other selector
+            (1, 1, 2, true, false, false),  // class method
+            (1, 1, 2, false, true, false),  // bridge receiver
+            (1, 1, 2, false, false, true),  // mirrored receiver
+        ] {
+            assert!(
+                core.dispatch_cache_get(variant).is_none(),
+                "{variant:?} must not reuse the plain entry"
+            );
+        }
+        assert_eq!(core.tls_dispatch_hits, 0);
+        assert_eq!(core.tls_dispatch_misses, 6);
+        // Misses do not evict: the plain entry still hits.
+        assert!(matches!(
+            core.dispatch_cache_get(plain),
+            Some(CachedResolution::HostClass(7))
+        ));
+        assert_eq!(core.tls_dispatch_hits, 1);
+    }
+
+    #[test]
+    fn tls_front_cache_two_entry_eviction() {
+        let mut core = BridgeCore::new().unwrap();
+        let a = (1, 1, 2, false, false, false);
+        let b = (1, 1, 3, false, false, false);
+        let c = (1, 1, 4, false, false, false);
+        core.dispatch_cache_put(a, CachedResolution::HostClass(10));
+        core.dispatch_cache_put(b, CachedResolution::HostClass(11));
+        // Both resident: slot-1 hit moves to front.
+        assert!(matches!(
+            core.dispatch_cache_get(a),
+            Some(CachedResolution::HostClass(10))
+        ));
+        assert!(matches!(
+            core.dispatch_cache_get(b),
+            Some(CachedResolution::HostClass(11))
+        ));
+        assert_eq!(core.tls_dispatch_hits, 2);
+        // A third entry evicts the least recent (a).
+        core.dispatch_cache_put(c, CachedResolution::HostClass(12));
+        let (hits, misses) = (core.tls_dispatch_hits, core.tls_dispatch_misses);
+        // a falls through to the shared memo, still correct,
+        // and is promoted back into the front cache.
+        assert!(matches!(
+            core.dispatch_cache_get(a),
+            Some(CachedResolution::HostClass(10))
+        ));
+        assert_eq!(core.tls_dispatch_hits, hits);
+        assert_eq!(core.tls_dispatch_misses, misses + 1);
+        assert!(matches!(
+            core.dispatch_cache_get(a),
+            Some(CachedResolution::HostClass(10))
+        ));
+        assert_eq!(core.tls_dispatch_hits, hits + 1);
+        // Promoting a evicted b in turn; b still resolves
+        // correctly through the shared memo.
+        assert!(matches!(
+            core.dispatch_cache_get(b),
+            Some(CachedResolution::HostClass(11))
+        ));
+        assert_eq!(core.tls_dispatch_misses, misses + 2);
+    }
+
+    #[test]
+    fn tls_front_cache_never_serves_another_core() {
+        let mut one = BridgeCore::new().unwrap();
+        let mut two = BridgeCore::new().unwrap();
+        assert_ne!(one.core_id, two.core_id);
+        let key = (1, 1, 2, false, false, false);
+        one.dispatch_cache_put(key, CachedResolution::HostClass(7));
+        // Same key, same epoch number, different core:
+        // interned ids and IMPs are per-core, so no hit.
+        assert!(two.dispatch_cache_get(key).is_none());
+        assert_eq!(two.tls_dispatch_hits, 0);
+        assert_eq!(two.tls_dispatch_misses, 1);
+        assert!(matches!(
+            one.dispatch_cache_get(key),
+            Some(CachedResolution::HostClass(7))
+        ));
+        assert_eq!(one.tls_dispatch_hits, 1);
     }
 }
 
