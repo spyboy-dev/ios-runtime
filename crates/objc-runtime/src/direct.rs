@@ -5425,23 +5425,18 @@ impl DirectBridge {
                     let (_, descriptor) = self.core.stub_metadata_for(&name);
                     gate.x[0] = descriptor;
                 }
-                // x8 is a struct-return buffer only for stret
-                // calls; for other calls it holds whatever the
-                // caller left there (often a live buffer or
-                // container pointer). Zeroing it corrupts guest
-                // memory, so only zero a buffer inside the
-                // caller's stack frame zone, where stret
-                // buffers live.
-                if dest != 0
-                    && dest >= gate.sp
-                    && dest < gate.sp + 0x2000
-                    && self.core.is_stret_buffer(dest)
-                {
-                    let room = self.core.writable_room(dest).min(48);
-                    if room > 0 {
-                        let _ = self.core.write_bytes(dest, &vec![0u8; room]);
-                    }
-                }
+                // Never zero through x8 here: an unimplemented
+                // import may not be a stret call at all, and
+                // x8 then holds the caller's own sret buffer
+                // for an outer call. Zeroing 48 bytes from a
+                // small value buffer (sp+0xe for a UInt16
+                // struct) overwrites the caller's saved
+                // registers and return address, so the caller
+                // returns to address 0. SwiftUI hosting hit
+                // exactly this through bulk-trapped
+                // _UIAccessibility* Bool functions inside
+                // AccessibilityTechnologies.enabledTechnologies.
+                let _ = dest;
             }
             other => {
                 self.fatal(gate, format!("unknown stub kind {other}"));
@@ -6439,6 +6434,9 @@ extern "C" fn hle_direct_entry(gate: *mut DirectGate) {
         {
             eprintln!("X19WATCH kind={kind0} index={index0} x19={x19s:#x} x20={x20s:#x} lr={:#x}", gate.lr);
         }
+    }
+    if std::env::var_os("IOS_RUNTIME_STUB_TRACE").is_some() {
+        eprintln!("STUB kind={kind0} index={index0} lr={:#x} x0={:#x} x1={:#x}", gate.lr, gate.x[0], gate.x[1]);
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bridge.handle(gate);
