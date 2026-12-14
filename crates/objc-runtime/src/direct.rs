@@ -2104,11 +2104,7 @@ impl BridgeCore {
     }
 
     pub fn class_object(&self, name: &str) -> Option<u64> {
-        // Guest class identity first: casts and class
-        // comparisons in guest code use the guest class
-        // struct address.
-        self.guest_class_addr(name)
-            .or_else(|| self.classes.get(name).map(|info| info.addr))
+        self.classes.get(name).map(|info| info.addr)
     }
 
     pub fn metaclass_object(&self, name: &str) -> Option<u64> {
@@ -4320,16 +4316,7 @@ impl BridgeCore {
         if let Some(&addr) = self.objects_by_key.get(&(class.to_string(), handle)) {
             return addr;
         }
-        // Prefer the guest class struct as isa when the
-        // class exists in a guest image: inline Swift/ObjC
-        // casts compare isa identity against the guest
-        // class object, and an HLE class struct with the
-        // same name fails them (Set<UITouch> bridging
-        // dropped the touch). Host dispatch still routes
-        // through objects_by_addr.
-        let class_addr = self
-            .guest_class_addr(class)
-            .unwrap_or_else(|| self.register_hle_class(class, Some("NSObject")));
+        let class_addr = self.register_hle_class(class, Some("NSObject"));
         let aligned = (self.object_next + 15) & !15;
         self.object_next = aligned + OBJECT_SLOT_BYTES;
         let addr = self.object_base + aligned as u64;
