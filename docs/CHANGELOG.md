@@ -2,6 +2,48 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.146.0 (2026-12-14)
+
+Research rounds 71-88 folded in. Coverage stays 15.7% (2026-12-08 audit); these slices add capability depth, not registry entries.
+
+Bootstrap domains and namespace (rounds 71, 82): per-user bootstrap ports with stable send rights selected before set-ID exec and inherited through spawn/exec/snapshot; typed BOOTSTRAP errors, look_up/check_in namespace, HideUntilCheckIn, subset contexts.
+
+Workqueue thread stacks (`crates/darwin-kernel/src/workq_stack.rs`): fixed-size stack with a hard guard page as the lowest page and the pthread struct in its own RW page above the stack, modeled over the round-15 page ledger. Descending past the stack base returns `GuardFault` and stores nothing; the stack never grows (unlike the main-thread `Backing15::Stack`) and the struct bytes stay intact. `Workq8` thread creation allocates the stack, park/reuse keeps it, process exit releases the whole mapping (guard, stack, struct page) with no regions leaked across repeated alloc/free. Gate: darwin-kernel unit tests (stack-top and struct writes, guard fault without growth, spanning write stores nothing, alloc/free leak check, Workq8 create/reuse/exit). Oracle: ipswrun 2396684 (MIT), `docs/reference/ipswrun.md` round 71. Limits: address-space model only; the real guest dispatch stack (`RealMapping::new_stack`) does not deny its lowest host page yet.
+
+Task exit notification and proc taskallinfo (round 72): task exit cancels outstanding Mach name requests and sends PORT_DELETED to surviving notification ports; PROC_PIDTASKALLINFO core (232 bytes, short buffer ENOMEM; guest dispatch unwired, C_FN table full).
+
+PAuth rewrite and fileport/NOFILE (round 73): arm64e authenticated-pointer rewrite hardening; fileport endpoint copy/install and RLIMIT_NOFILE state grounded in the host limit.
+
+Per-thread cwd and host processor info (round 74): __pthread_chdir/__pthread_fchdir per-thread working directory; host_processor_info MIG 204 core (guest dispatch unwired).
+
+Lossless IOSurface and hw.optional ARM sysctls (round 75): lossless formats with a known linear equivalent (&BGA, &RhA, &w3r, &b38) allocate as that equivalent with tile geometry stripped, unmapped &-led codes still refused typed; hw.optional.* answers grounded in AT_HWCAP/AT_HWCAP2.
+
+Foreground service and workqueue fork reset (round 76): a media-playback foreground service keeps a running guest session alive off-screen; workqueue event-manager state resets in the fork child, parent untouched.
+
+Extended-border IOSurface and guest locale (round 77): caller-supplied plane layout (PlaneBase/Offset/Size) for 10-bit HEVC x420 with YCBCR10_420_2P, extended ranges validated for coverage, alloc size, and overlap, present requires visible offset 0; guest locale follows Android LocaleList with per-field change stamps (host injection and UIKit consumers pending).
+
+Mach memory-entry sub-range views and texture sync ranges (round 78): memory-entry table with flattening views, whole-object retain, immutable filter both ways (core only, no C_FN slot); 4 KiB chunk sync accounting for padded texture transfers with gap folding and a whole-copy latch (accounting core, vulkan path unwired).
+
+Host-method shadowing guard and fast-core pinning (round 79): framework-image categories cannot shadow host-implemented selectors, app categories still win, unknown selectors log once; guest threads pin to the fastest CPU cluster, typed no-op when affinity is refused.
+
+msgSend memoization (round 80): production dispatch memo gaps closed (Unknown caching, wider key, epoch invalidation holes, cap, counters).
+
+Exact-thread dispatch and XPC object model (round 81): compute dispatch planning in at most 8 rectangular regions with no surplus threads; XPC object model core (about 70 entry points).
+
+Slide-info versions and slide-chain bounds (rounds 82, 83): dyld cache slide info 1-5 with typed unknown-version refusal, authenticated rebase/bind records keeping key/diversity/blend, outside-mapping count; per-step page bound on slide-chain walks.
+
+Guest clock offset (round 83): wall-clock setters (settimeofday/clock_settime/adjtime, bridge 1056-1058) over an offset core.
+
+I-cache discipline and TLS dispatch cache (round 84): real sys_icache_invalidate/sys_dcache_flush through guest-memory cache maintenance (bridge 1059-1060), runtime stub I-cache flushing, guest IMP executable-segment validation; two-entry thread-local objc dispatch cache.
+
+C++ exception forwarding and AudioUnit pull (round 85): host libc++abi exception forwarding with __eh_frame registration (__cxa_rethrow bridge 1061); AudioUnit pull core, MaximumFramesPerSlice 4096, NSError** clearing in guest AVFoundation.
+
+Apple audio codecs and audio idle alignment (round 86): ima4/compressed Apple audio decoding instead of silence; audio track idle stop and presentation alignment.
+
+Mip unwritten fill and XPC pipe wire (round 87): level-0-only uploads fill never-written mip levels, shader samplers do not overwrite app slots; xpc_pipe_receive 3-arg ABI and XPC wire v5 graph markers.
+
+Drag pacing and Mali floor fallback (round 88): matched-rate one-refresh wait during drag, 40 ms stopped-pointer fling rule; Mali robustness2-optional, null-descriptor compatibility, R32Float blend fallback (dummy descriptor binding and launcher touch/rate wiring pending).
+
 ## v0.145.0 (2026-12-13)
 
 First-message activation (round 70): Mach jobs advertise idle ports at registration and the provider starts on the first queued message; lookup and check-in never launch the job.
@@ -181,8 +223,6 @@ ADPF hint-session thread ranking under a cap (`crates/android-bridge/src/adpf.rs
 Audit uid state: `getauid`/`setauid` now run over real per-process state (`crates/darwin-kernel/src/audit_auid.rs`) instead of a fixed 501. An unset audit uid reads -1 (`AU_DEFAUDITID`) through `getauid`, as word 0 of `getaudit_addr` output, and as word 0 of the `TASK_AUDIT_TOKEN` (task_info flavor 15) token. NULL, misaligned, or unmapped pointers fail `EFAULT`; `setauid` from a non-root effective uid fails `EPERM` and changes nothing. Flavor 15 with capacity under 8 words writes nothing and reports count 0, otherwise writes auid, euid, egid, ruid, rgid, pid, asid, pidversion. Wired in the round-5 batch dispatch (353/354/357) and the `DarwinLayer` guest-pointer syscall dispatch. Verification: `audit_auid_probe` plus `audit_auid` unit tests in darwin-kernel. Oracle: iDroid be45f12 semantics (`docs/reference/idroid.md`, round 70). Limits: libSystem C stubs for `getauid`/`setauid` stay unwired (no C_FN slot claimed).
 
 ## v0.144.0 (2026-12-11)
-
-Workqueue thread stacks (`crates/darwin-kernel/src/workq_stack.rs`): fixed-size stack with a hard guard page as the lowest page and the pthread struct in its own RW page above the stack, modeled over the round-15 page ledger. Descending past the stack base returns `GuardFault` and stores nothing; the stack never grows (unlike the main-thread `Backing15::Stack`) and the struct bytes stay intact. `Workq8` thread creation allocates the stack, park/reuse keeps it, process exit releases the whole mapping (guard, stack, struct page) with no regions leaked across repeated alloc/free. Gate: darwin-kernel unit tests (stack-top and struct writes, guard fault without growth, spanning write stores nothing, alloc/free leak check, Workq8 create/reuse/exit). Oracle: ipswrun 2396684 (MIT), `docs/reference/ipswrun.md` round 71. Limits: address-space model only; the real guest dispatch stack (`RealMapping::new_stack`) does not deny its lowest host page yet.
 
 Damage-aware present: `render_frame` no longer letterbox-copies the full frame into a fresh canvas on every present. The session retains the last window frame and canvas (`crates/android-bridge/src/damage_present.rs`) and copies only damaged regions: guest layer mutations noted by the QuartzCore bridge (mutated layer frames; hierarchy changes note full-frame damage) unioned with a frame diff against the retained frame, coalesced into rects before the blit. The diff keeps the presented canvas byte-identical to a full-frame copy. A present consumes its damage only after the blit completes (damage noted mid-present stays pending), and uncertain state (size change, missing retained frame) falls back to a full-frame copy. `IOS_RUNTIME_DAMAGE_PRESENT=0` restores the legacy full copy. Verification: `damage_present_probe` on the layers fixture at 780x1688 (full-copy equivalent 10,533,120 bytes per present): first present full; display-link tick present copied 3,072 bytes; Animate present (opacity + corner-radius change, 4 rects) copied 2,731,000 bytes; steady present 3,600 bytes; 4 presents copied 13,270,792 of 42,132,480 full-copy bytes (69% saved), pixel gates held, 0 unknown dispatches, 1,194 guest-run dispatches. Unit tests assert byte-identity against the full-copy path. Limits: the window still rasterizes in full each frame; damage cuts the present copy only. Oracle: OneiOS damage copy (`docs/reference/oneios-damage-present.md`).
 
