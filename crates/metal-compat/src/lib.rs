@@ -17,6 +17,7 @@ pub mod encoders;
 pub mod exact_dispatch;
 pub mod framebuffer_fetch;
 pub mod metallib;
+pub mod mip_fill;
 pub mod mps;
 pub mod msl;
 pub mod own_inputs;
@@ -182,6 +183,10 @@ pub use two_plane::{
 pub use sync_ranges::{
     ChunkRun, SyncAccess, SyncRangeRecorder, SyncVerdict, WholeCopyReason,
     MAX_SYNC_RUNS, SYNC_CHUNK_BYTES,
+};
+pub use mip_fill::{
+    full_mip_count, level_dimensions, FillReport, LevelOrigin, MipFillError, MipFillResult,
+    MipTrackedTexture, SamplerSlot, SamplerSlotTable,
 };
 pub use textures::{
     biplanar_plane_descriptors, check_cpu_access, texture_capabilities, BiplanarFormat,
