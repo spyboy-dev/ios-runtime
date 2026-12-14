@@ -66,6 +66,17 @@ PYEOF
 # them; the fixture only needs public interfaces.
 find "$OUT/swiftui-derived/Build/Products/Release-iphoneos/PackageFrameworks" \
   -name '*.private.swiftinterface' -delete
+# C++20 mode also parses COpenSwiftUI's ObjC headers, where a
+# parameter named `class` is a keyword; rename it in the checkout.
+python3 - "$GC_DIR" <<'PYEOF'
+import glob, os, pathlib, re, stat, sys
+for f in glob.glob(sys.argv[1] + "/src/OpenSwiftUI/Sources/COpenSwiftUI/**/*.h", recursive=True):
+    p = pathlib.Path(f); s = p.read_text()
+    n = re.sub(r"\bClass class\b", "Class cls", s)
+    if n != s:
+        os.chmod(f, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+        p.write_text(n); print("patched", f)
+PYEOF
 swiftc -O \
   -parse-as-library \
   -target arm64-apple-ios18.0 \
