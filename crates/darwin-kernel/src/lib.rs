@@ -52,6 +52,7 @@ pub mod sources;
 pub mod sync;
 pub mod syscalls;
 pub mod task_introspection;
+pub mod workq_stack;
 pub mod xpc;
 
 #[cfg(test)]

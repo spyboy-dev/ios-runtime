@@ -436,6 +436,30 @@ impl VmFaults15 {
         Ok(())
     }
 
+    /// Remove the region starting at `base`, dropping its page
+    /// ledger entries with it. False when no region starts
+    /// there. Teardown of a multi-region mapping (a workqueue
+    /// thread stack: guard + stack + pthread struct) removes
+    /// each of its regions this way.
+    pub fn remove_region15(&mut self, base: u64) -> bool {
+        let Some(index) = self.regions.iter().position(|r| r.base == base) else {
+            return false;
+        };
+        let region = self.regions.remove(index);
+        let end = region.base + region.size;
+        self.pages
+            .retain(|page, _| *page < region.base || *page >= end);
+        true
+    }
+
+    pub fn region_count15(&self) -> usize {
+        self.regions.len()
+    }
+
+    pub fn regions15(&self) -> &[Region15] {
+        &self.regions
+    }
+
     fn region_at15(&self, addr: u64) -> Option<&Region15> {
         self.regions
             .iter()
@@ -1424,6 +1448,26 @@ mod tests {
         );
         assert_eq!(vm.fault15(0x7d000, Access15::Write), FaultOutcome15::StackOverflow);
         assert_eq!(vm.stats.stack_growths, 2);
+    }
+
+    #[test]
+    fn remove_region_drops_region_and_its_pages() {
+        let mut vm = VmFaults15::new15();
+        vm.add_region15(region15(0xb0000, Backing15::Guard)).unwrap();
+        vm.add_region15(region15(0xc0000, Backing15::Anonymous)).unwrap();
+        vm.fault15(0xc0000, Access15::Write);
+        assert_eq!(vm.region_count15(), 2);
+        assert!(vm.remove_region15(0xc0000));
+        assert_eq!(vm.region_count15(), 1);
+        assert_eq!(vm.fault15(0xc0000, Access15::Write), FaultOutcome15::InvalidAddress);
+        assert!(!vm.is_dirty15(0xc0000));
+        // Unknown base and double removal report false; the
+        // surviving region still faults as a guard.
+        assert!(!vm.remove_region15(0xc0000));
+        assert_eq!(vm.fault15(0xb0000, Access15::Read), FaultOutcome15::GuardFault);
+        // The freed range can be registered again.
+        vm.add_region15(region15(0xc0000, Backing15::Anonymous)).unwrap();
+        assert_eq!(vm.region_count15(), 2);
     }
 
     #[test]
