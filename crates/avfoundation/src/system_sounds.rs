@@ -14,6 +14,7 @@
 //! `now + frames / sample_rate`; `advance` moves the clock and
 //! fires due completions exactly once per play.
 
+use crate::audio_codecs::{decode_g711, decode_ima4, AudioCodec};
 use crate::audio_output::{AudioOutputError, AudioSink};
 use crate::audio_played::{AudioPath, AudioPlayedLog, AudioPlayedSummary};
 use std::collections::{HashMap, HashSet};
@@ -255,7 +256,7 @@ fn decode_packed_pcm(
 // WAV (RIFF)
 // ---------------------------------------------------------------------
 
-fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio> {
+fn decode_wav(bytes: &[u8]) -> Result<DecodedSound> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(SystemSoundError::UnsupportedFormat("not RIFF/WAVE".into()));
     }
@@ -302,6 +303,29 @@ fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio> {
     let (format, channels, rate, bits) =
         fmt.ok_or_else(|| SystemSoundError::InvalidData("no fmt chunk".into()))?;
     let data = data.ok_or_else(|| SystemSoundError::InvalidData("no data chunk".into()))?;
+    // WAVE tags 6/7 are G.711 A-law/mu-law, one byte per sample.
+    if format == 6 || format == 7 {
+        if bits != 8 {
+            return Err(SystemSoundError::UnsupportedCodec(format!(
+                "WAV G.711 with {bits}-bit samples"
+            )));
+        }
+        let codec = if format == 6 {
+            AudioCodec::ALaw
+        } else {
+            AudioCodec::MuLaw
+        };
+        let samples = decode_g711(data, channels, codec)?;
+        return Ok(DecodedSound {
+            audio: DecodedAudio {
+                samples,
+                sample_rate: rate,
+                channels,
+            }
+            .validate()?,
+            codec,
+        });
+    }
     let (is_float, signed) = match format {
         1 => (false, bits != 8), // PCM: 8-bit is unsigned, wider is signed
         3 => (true, true),       // IEEE float
@@ -312,12 +336,15 @@ fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio> {
         }
     };
     let samples = decode_packed_pcm(data, bits, false, signed, is_float, "WAV")?;
-    DecodedAudio {
-        samples,
-        sample_rate: rate,
-        channels,
-    }
-    .validate()
+    Ok(DecodedSound {
+        audio: DecodedAudio {
+            samples,
+            sample_rate: rate,
+            channels,
+        }
+        .validate()?,
+        codec: AudioCodec::Lpcm,
+    })
 }
 
 // ---------------------------------------------------------------------
@@ -339,7 +366,7 @@ fn extended80_to_f64(b: &[u8]) -> f64 {
     sign * (mantissa as f64 / 9_223_372_036_854_775_808.0) * 2f64.powi(exponent - 16383)
 }
 
-fn decode_aiff(bytes: &[u8]) -> Result<DecodedAudio> {
+fn decode_aiff(bytes: &[u8]) -> Result<DecodedSound> {
     if bytes.len() < 12 || &bytes[0..4] != b"FORM" {
         return Err(SystemSoundError::UnsupportedFormat("not FORM".into()));
     }
@@ -407,6 +434,44 @@ fn decode_aiff(bytes: &[u8]) -> Result<DecodedAudio> {
     let (channels, frames, bits, rate, compression) =
         comm.ok_or_else(|| SystemSoundError::InvalidData("no COMM chunk".into()))?;
     let data = ssnd.ok_or_else(|| SystemSoundError::InvalidData("no SSND chunk".into()))?;
+    // Compressed AIFC: ima4 packet blocks, or G.711 bytes. COMM
+    // declares the frame count; the last ima4 block may hold
+    // padding frames past it, and a payload short of the declared
+    // frames is truncated data, not a shorter sound.
+    let compressed = match &compression {
+        b"ima4" | b"IMA4" => Some(AudioCodec::Ima4),
+        b"alaw" | b"ALAW" => Some(AudioCodec::ALaw),
+        b"ulaw" | b"ULAW" => Some(AudioCodec::MuLaw),
+        _ => None,
+    };
+    if let Some(codec) = compressed {
+        if channels == 0 || channels > 64 {
+            return Err(SystemSoundError::InvalidChannels(channels));
+        }
+        let mut samples = match codec {
+            AudioCodec::Ima4 => decode_ima4(data, channels)?,
+            _ => decode_g711(data, channels, codec)?,
+        };
+        let declared = frames as usize * channels as usize;
+        if codec == AudioCodec::Ima4 && samples.len() < declared {
+            return Err(SystemSoundError::Truncated(format!(
+                "AIFC ima4 payload holds {} frames, COMM declares {frames}",
+                samples.len() / channels as usize
+            )));
+        }
+        if samples.len() > declared {
+            samples.truncate(declared);
+        }
+        return Ok(DecodedSound {
+            audio: DecodedAudio {
+                samples,
+                sample_rate: rate.round() as u32,
+                channels,
+            }
+            .validate()?,
+            codec,
+        });
+    }
     let (big_endian, is_float) = match &compression {
         b"NONE" | b"twos" => (true, false),
         b"sowt" => (false, false),
@@ -426,25 +491,29 @@ fn decode_aiff(bytes: &[u8]) -> Result<DecodedAudio> {
     if samples.len() > declared {
         samples.truncate(declared);
     }
-    DecodedAudio {
-        samples,
-        sample_rate: rate.round() as u32,
-        channels,
-    }
-    .validate()
+    Ok(DecodedSound {
+        audio: DecodedAudio {
+            samples,
+            sample_rate: rate.round() as u32,
+            channels,
+        }
+        .validate()?,
+        codec: AudioCodec::Lpcm,
+    })
 }
 
 // ---------------------------------------------------------------------
 // CAF (caff)
 // ---------------------------------------------------------------------
 
-fn decode_caf(bytes: &[u8]) -> Result<DecodedAudio> {
+fn decode_caf(bytes: &[u8]) -> Result<DecodedSound> {
     if bytes.len() < 8 || &bytes[0..4] != b"caff" {
         return Err(SystemSoundError::UnsupportedFormat("not caff".into()));
     }
     let mut pos = 8usize;
     let mut desc: Option<(f64, [u8; 4], u32, u32, u32)> = None; // rate, format, flags, channels, bits
     let mut data: Option<&[u8]> = None;
+    let mut valid_frames: Option<i64> = None; // from the pakt packet table
     while pos + 12 <= bytes.len() {
         let id = &bytes[pos..pos + 4];
         let size = i64::from_be_bytes(bytes[pos + 4..pos + 12].try_into().unwrap());
@@ -480,6 +549,13 @@ fn decode_caf(bytes: &[u8]) -> Result<DecodedAudio> {
                 }
                 data = Some(&chunk[4..]); // skip edit count
             }
+            b"pakt" => {
+                // Packet table: packet count, then valid frame
+                // count (the last ima4 packet may be part-filled).
+                if chunk.len() >= 16 {
+                    valid_frames = Some(i64::from_be_bytes(chunk[8..16].try_into().unwrap()));
+                }
+            }
             _ => {}
         }
         if size < 0 {
@@ -490,6 +566,45 @@ fn decode_caf(bytes: &[u8]) -> Result<DecodedAudio> {
     let (rate, format, flags, channels, bits) =
         desc.ok_or_else(|| SystemSoundError::InvalidData("no desc chunk".into()))?;
     let data = data.ok_or_else(|| SystemSoundError::InvalidData("no data chunk".into()))?;
+    if !rate.is_finite() || rate <= 0.0 {
+        return Err(SystemSoundError::InvalidSampleRate(rate.round() as u32));
+    }
+    if channels == 0 || channels > 64 {
+        return Err(SystemSoundError::InvalidChannels(channels as u16));
+    }
+    let channels = channels as u16;
+    // Compressed CAF: ima4 packet blocks, or G.711 bytes. The
+    // pakt valid-frame count trims part-filled last packets.
+    let compressed = match &format {
+        b"ima4" => Some(AudioCodec::Ima4),
+        b"alaw" => Some(AudioCodec::ALaw),
+        b"ulaw" => Some(AudioCodec::MuLaw),
+        _ => None,
+    };
+    if let Some(codec) = compressed {
+        let mut samples = match codec {
+            AudioCodec::Ima4 => decode_ima4(data, channels)?,
+            _ => decode_g711(data, channels, codec)?,
+        };
+        if let Some(valid) = valid_frames {
+            if valid < 0 || valid as usize > samples.len() / channels as usize {
+                return Err(SystemSoundError::Truncated(format!(
+                    "CAF pakt declares {valid} valid frames, payload holds {}",
+                    samples.len() / channels as usize
+                )));
+            }
+            samples.truncate(valid as usize * channels as usize);
+        }
+        return Ok(DecodedSound {
+            audio: DecodedAudio {
+                samples,
+                sample_rate: rate.round() as u32,
+                channels,
+            }
+            .validate()?,
+            codec,
+        });
+    }
     if &format != b"lpcm" {
         return Err(SystemSoundError::UnsupportedCodec(format!(
             "CAF format '{}'",
@@ -514,17 +629,28 @@ fn decode_caf(bytes: &[u8]) -> Result<DecodedAudio> {
         flags & IS_FLOAT != 0,
         "CAF",
     )?;
-    DecodedAudio {
-        samples,
-        sample_rate: rate.round() as u32,
-        channels: channels as u16,
-    }
-    .validate()
+    Ok(DecodedSound {
+        audio: DecodedAudio {
+            samples,
+            sample_rate: rate.round() as u32,
+            channels,
+        }
+        .validate()?,
+        codec: AudioCodec::Lpcm,
+    })
+}
+
+/// Decoded PCM plus the codec the file carried.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedSound {
+    pub audio: DecodedAudio,
+    pub codec: AudioCodec,
 }
 
 /// Decode a sound file's bytes by container signature: RIFF/WAVE,
-/// FORM AIFF/AIFC, or caff. Anything else is a typed refusal.
-pub fn decode_sound_bytes(bytes: &[u8]) -> Result<DecodedAudio> {
+/// FORM AIFF/AIFC, or caff, reporting the codec found. Anything
+/// else is a typed refusal.
+pub fn decode_sound_bytes_detailed(bytes: &[u8]) -> Result<DecodedSound> {
     if bytes.len() >= 4 && &bytes[0..4] == b"RIFF" {
         decode_wav(bytes)
     } else if bytes.len() >= 4 && &bytes[0..4] == b"FORM" {
@@ -536,6 +662,12 @@ pub fn decode_sound_bytes(bytes: &[u8]) -> Result<DecodedAudio> {
             "unrecognized container signature".into(),
         ))
     }
+}
+
+/// Decode a sound file's bytes to interleaved i16 PCM (codec
+/// discarded; see `decode_sound_bytes_detailed`).
+pub fn decode_sound_bytes(bytes: &[u8]) -> Result<DecodedAudio> {
+    Ok(decode_sound_bytes_detailed(bytes)?.audio)
 }
 
 // ---------------------------------------------------------------------
@@ -1030,9 +1162,9 @@ mod tests {
             decode_sound_bytes(&caf_bytes(&probe_samples(), 22050, 2, b"aac ")),
             Err(SystemSoundError::UnsupportedCodec(_))
         ));
-        // WAV with a compressed format tag (6 = A-law).
+        // WAV with a compressed format tag (85 = MP3).
         let mut wav = wav_bytes(&probe_samples(), 22050, 2);
-        wav[20] = 6;
+        wav[20] = 85;
         wav[21] = 0;
         assert!(matches!(
             decode_sound_bytes(&wav),
@@ -1047,7 +1179,7 @@ mod tests {
         // AIFC with a compressed codec.
         let mut aifc = aiff_bytes(&probe_samples(), 22050, 2, true);
         let pos = aifc.windows(4).position(|w| w == b"NONE").unwrap();
-        aifc[pos..pos + 4].copy_from_slice(b"ima4");
+        aifc[pos..pos + 4].copy_from_slice(b"aac ");
         assert!(matches!(
             decode_sound_bytes(&aifc),
             Err(SystemSoundError::UnsupportedCodec(_))
@@ -1213,6 +1345,206 @@ mod tests {
         assert!((events[0].fired_at - 0.1).abs() < 1e-9);
         assert_eq!(events[1].id, long);
         assert!((events[1].fired_at - 2.0).abs() < 1e-9);
+    }
+
+    // ---- compressed codecs: ima4 + G.711 container paths ----
+
+    fn caf_payload_bytes(format: &[u8; 4], channels: u32, payload: &[u8]) -> Vec<u8> {
+        let mut desc = Vec::new();
+        desc.extend_from_slice(&22050f64.to_be_bytes());
+        desc.extend_from_slice(format);
+        desc.extend_from_slice(&0u32.to_be_bytes());
+        desc.extend_from_slice(&0u32.to_be_bytes()); // bytes per packet
+        desc.extend_from_slice(&0u32.to_be_bytes()); // frames per packet
+        desc.extend_from_slice(&channels.to_be_bytes());
+        desc.extend_from_slice(&0u32.to_be_bytes());
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u32.to_be_bytes());
+        data.extend_from_slice(payload);
+        let mut b = Vec::new();
+        b.extend_from_slice(b"caff");
+        b.extend_from_slice(&1u16.to_be_bytes());
+        b.extend_from_slice(&0u16.to_be_bytes());
+        b.extend_from_slice(b"desc");
+        b.extend_from_slice(&(desc.len() as i64).to_be_bytes());
+        b.extend_from_slice(&desc);
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(data.len() as i64).to_be_bytes());
+        b.extend_from_slice(&data);
+        b
+    }
+
+    fn aifc_payload_bytes(
+        compression: &[u8; 4],
+        channels: u16,
+        frames: u32,
+        payload: &[u8],
+    ) -> Vec<u8> {
+        let mut comm = Vec::new();
+        comm.extend_from_slice(&(channels as i16).to_be_bytes());
+        comm.extend_from_slice(&frames.to_be_bytes());
+        comm.extend_from_slice(&16i16.to_be_bytes());
+        comm.extend_from_slice(&f64_to_extended80(22050.0));
+        comm.extend_from_slice(compression);
+        comm.extend_from_slice(&0u32.to_be_bytes());
+        let mut ssnd = Vec::new();
+        ssnd.extend_from_slice(&0u32.to_be_bytes());
+        ssnd.extend_from_slice(&0u32.to_be_bytes());
+        ssnd.extend_from_slice(payload);
+        let mut body = Vec::new();
+        body.extend_from_slice(b"AIFC");
+        body.extend_from_slice(b"COMM");
+        body.extend_from_slice(&(comm.len() as u32).to_be_bytes());
+        body.extend_from_slice(&comm);
+        if comm.len() % 2 == 1 {
+            body.push(0);
+        }
+        body.extend_from_slice(b"SSND");
+        body.extend_from_slice(&(ssnd.len() as u32).to_be_bytes());
+        body.extend_from_slice(&ssnd);
+        if ssnd.len() % 2 == 1 {
+            body.push(0);
+        }
+        let mut b = Vec::new();
+        b.extend_from_slice(b"FORM");
+        b.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        b.extend_from_slice(&body);
+        b
+    }
+
+    fn sine_mono(frames: usize) -> Vec<i16> {
+        (0..frames)
+            .map(|n| (15_000.0 * (2.0 * std::f64::consts::PI * n as f64 / 32.0).sin()) as i16)
+            .collect()
+    }
+
+    #[test]
+    fn caf_ima4_stereo_decodes_and_reports_codec() {
+        use crate::audio_codecs::{encode_ima4, AudioCodec};
+        // Stereo: left sine, right inverted sine, 4 packet blocks.
+        let mono = sine_mono(256);
+        let mut stereo = Vec::new();
+        for &v in &mono {
+            stereo.push(v);
+            stereo.push(-v);
+        }
+        let payload = encode_ima4(&stereo, 2);
+        let decoded =
+            decode_sound_bytes_detailed(&caf_payload_bytes(b"ima4", 2, &payload)).unwrap();
+        assert_eq!(decoded.codec, AudioCodec::Ima4);
+        assert_eq!(decoded.audio.sample_rate, 22050);
+        assert_eq!(decoded.audio.channels, 2);
+        assert_eq!(decoded.audio.frames(), 256);
+        let max_err = stereo
+            .iter()
+            .zip(&decoded.audio.samples)
+            .map(|(a, b)| (*a as i32 - *b as i32).abs())
+            .max()
+            .unwrap();
+        assert!(max_err < 1_000, "max_err {max_err}");
+        // A system sound can be created from it (was UnsupportedCodec).
+        let mut table = SystemSoundTable::new();
+        let id = table
+            .create_from_bytes(&caf_payload_bytes(b"ima4", 2, &payload))
+            .unwrap();
+        assert_eq!(table.info(id).unwrap().frames, 256);
+    }
+
+    #[test]
+    fn aifc_ima4_trims_to_declared_frames_and_refuses_short_payload() {
+        use crate::audio_codecs::encode_ima4;
+        let mono = sine_mono(128);
+        let payload = encode_ima4(&mono, 1);
+        // COMM declares 100 of the 128 packet frames.
+        let decoded = decode_sound_bytes(&aifc_payload_bytes(b"ima4", 1, 100, &payload)).unwrap();
+        assert_eq!(decoded.frames(), 100);
+        assert_eq!(decoded.channels, 1);
+        // COMM declares more frames than the packets hold.
+        assert!(matches!(
+            decode_sound_bytes(&aifc_payload_bytes(b"ima4", 1, 200, &payload)),
+            Err(SystemSoundError::Truncated(_))
+        ));
+        // Partial packet in SSND.
+        assert!(matches!(
+            decode_sound_bytes(&aifc_payload_bytes(b"ima4", 1, 64, &payload[..40])),
+            Err(SystemSoundError::Truncated(_))
+        ));
+    }
+
+    #[test]
+    fn caf_and_aifc_g711_decode_exact_table_values() {
+        use crate::audio_codecs::AudioCodec;
+        // Mu-law bytes with known decodes, mono.
+        let ulaw: [u8; 4] = [0xFF, 0x80, 0x00, 0xFE];
+        let decoded = decode_sound_bytes_detailed(&caf_payload_bytes(b"ulaw", 1, &ulaw)).unwrap();
+        assert_eq!(decoded.codec, AudioCodec::MuLaw);
+        assert_eq!(decoded.audio.samples, vec![0, 32_124, -32_124, 8]);
+        // A-law in AIFC, declared frames trim the tail byte.
+        let alaw: [u8; 4] = [0xD5, 0xAA, 0x2A, 0x55];
+        let decoded =
+            decode_sound_bytes_detailed(&aifc_payload_bytes(b"alaw", 1, 3, &alaw)).unwrap();
+        assert_eq!(decoded.codec, AudioCodec::ALaw);
+        assert_eq!(decoded.audio.samples, vec![8, 32_256, -32_256]);
+        // A-law in CAF.
+        let decoded = decode_sound_bytes(&caf_payload_bytes(b"alaw", 1, &alaw)).unwrap();
+        assert_eq!(decoded.samples, vec![8, 32_256, -32_256, -8]);
+    }
+
+    #[test]
+    fn wav_g711_tags_decode_and_wrong_bits_refuse() {
+        use crate::audio_codecs::AudioCodec;
+        let build = |tag: u16, bits: u16, data: &[u8]| {
+            let mut b = Vec::new();
+            b.extend_from_slice(b"RIFF");
+            b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+            b.extend_from_slice(b"WAVEfmt ");
+            b.extend_from_slice(&16u32.to_le_bytes());
+            b.extend_from_slice(&tag.to_le_bytes());
+            b.extend_from_slice(&1u16.to_le_bytes());
+            b.extend_from_slice(&8000u32.to_le_bytes());
+            b.extend_from_slice(&8000u32.to_le_bytes());
+            b.extend_from_slice(&1u16.to_le_bytes());
+            b.extend_from_slice(&bits.to_le_bytes());
+            b.extend_from_slice(b"data");
+            b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            b.extend_from_slice(data);
+            b
+        };
+        let decoded = decode_sound_bytes_detailed(&build(6, 8, &[0xD5, 0xAA])).unwrap();
+        assert_eq!(decoded.codec, AudioCodec::ALaw);
+        assert_eq!(decoded.audio.samples, vec![8, 32_256]);
+        assert_eq!(decoded.audio.sample_rate, 8000);
+        let decoded = decode_sound_bytes_detailed(&build(7, 8, &[0xFF, 0x80])).unwrap();
+        assert_eq!(decoded.codec, AudioCodec::MuLaw);
+        assert_eq!(decoded.audio.samples, vec![0, 32_124]);
+        assert!(matches!(
+            decode_sound_bytes(&build(6, 16, &[0xD5, 0xAA])),
+            Err(SystemSoundError::UnsupportedCodec(_))
+        ));
+    }
+
+    #[test]
+    fn caf_ima4_truncated_and_bad_index_refuse_without_panic() {
+        use crate::audio_codecs::encode_ima4;
+        let payload = encode_ima4(&sine_mono(128), 1);
+        // Cut mid-packet.
+        assert!(matches!(
+            decode_sound_bytes(&caf_payload_bytes(b"ima4", 1, &payload[..50])),
+            Err(SystemSoundError::Truncated(_))
+        ));
+        // Step index past the table.
+        let mut bad = payload.clone();
+        bad[0] = 0;
+        bad[1] = 100;
+        assert!(matches!(
+            decode_sound_bytes(&caf_payload_bytes(b"ima4", 1, &bad)),
+            Err(SystemSoundError::InvalidData(_))
+        ));
+        // Zero channels in desc.
+        assert!(matches!(
+            decode_sound_bytes(&caf_payload_bytes(b"ima4", 0, &payload)),
+            Err(SystemSoundError::InvalidChannels(0))
+        ));
     }
 
     // ---- route properties ----
