@@ -31,6 +31,7 @@ pub mod necp;
 pub mod notifyd;
 pub mod os_log;
 pub mod proc_info;
+pub mod processor_info;
 pub mod round2;
 pub mod round3;
 pub mod round4;
@@ -664,6 +665,7 @@ pub struct DarwinLayer {
     /// the interrupted call does not consume it.
     pending_signals: VecDeque<i32>,
     exception_ports: exceptions::ExceptionPortRegistry,
+    host_processor_info: processor_info::HostProcessorInfoCore,
     os_log: os_log::OsLog,
     clock_secs: u64,
     clock_nsecs: u32,
@@ -757,6 +759,7 @@ impl DarwinLayer {
             signal_counts: HashMap::new(),
             pending_signals: VecDeque::new(),
             exception_ports: exceptions::ExceptionPortRegistry::new(),
+            host_processor_info: processor_info::HostProcessorInfoCore::default(),
             os_log: os_log::OsLog::new(),
             clock_secs: 0,
             clock_nsecs: 0,
@@ -1840,6 +1843,41 @@ impl DarwinLayer {
         out: &mut [u32],
     ) -> Result<usize, DarwinError> {
         self.audit.task_info_flavor(flavor, capacity_words, out)
+    }
+
+    /// `host_processor_info` (host MIG request 204): the
+    /// out-of-line word array plus separate processor and word
+    /// counts. Unknown flavors are invalid arguments
+    /// (`KERN_INVALID_ARGUMENT`); see `processor_info` for the
+    /// flavor layouts and sources. Not yet reachable from guest
+    /// code: the C_FN stub table is full at this base, so no
+    /// `_host_processor_info` slot is claimed here.
+    pub fn host_processor_info(
+        &mut self,
+        flavor: i32,
+    ) -> Result<processor_info::HostProcessorInfo, DarwinError> {
+        self.host_processor_info
+            .host_processor_info(flavor)
+            .map_err(|_| DarwinError::InvalidArgument {
+                call: "host_processor_info",
+                value: flavor as u64,
+            })
+    }
+
+    /// Host MIG dispatch for request 204
+    /// (`host_processor_info`); other request ids are invalid
+    /// arguments here.
+    pub fn host_mig_processor_info(
+        &mut self,
+        request_id: u32,
+        flavor: i32,
+    ) -> Result<processor_info::HostProcessorInfo, DarwinError> {
+        self.host_processor_info
+            .dispatch_host_mig(request_id, flavor)
+            .map_err(|_| DarwinError::InvalidArgument {
+                call: "host MIG host_processor_info",
+                value: request_id as u64,
+            })
     }
 
     // ------------------------------------------------------------ os_log
