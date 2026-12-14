@@ -541,7 +541,12 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 
 - (BOOL)setCategory:(AVAudioSessionCategory)category error:(NSError **)error {
-    (void)error;
+    // Success clears the out-param: engines that do not
+    // pre-nil it read stack garbage as failure and disable
+    // audio.
+    if (error) {
+        *error = nil;
+    }
     _category = category;
     return YES;
 }
@@ -558,7 +563,9 @@ AVAudioSessionCategory const AVAudioSessionCategoryAmbient = @"AVAudioSessionCat
 }
 
 - (BOOL)setActive:(BOOL)active error:(NSError **)error {
-    (void)error;
+    if (error) {
+        *error = nil;
+    }
     _active = active;
     return YES;
 }
