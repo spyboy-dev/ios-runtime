@@ -2095,6 +2095,17 @@ impl BridgeCore {
         if provenance == ImageProvenance::App {
             return methods;
         }
+        // A guest-implemented target class never reaches host
+        // routing at dispatch (the guest-class step answers
+        // unknown), so dropping its category methods would
+        // leave the selector unserved even when the host
+        // registry lists it: NSValue valueWithCGRect: lives
+        // in a guest UIKit category on the guest Foundation
+        // class. Dependencies register first, so the target
+        // is already a guest class here when it is one.
+        if self.guest_classes.contains_key(target) {
+            return methods;
+        }
         let mut kept = Vec::with_capacity(methods.len());
         for method in methods {
             if self.host_implements(target, &method.name) {
@@ -5903,6 +5914,39 @@ mod tests {
                 .unwrap()
                 .imp,
             0x4000
+        );
+        assert!(core.framework_shadow_drops.is_empty());
+    }
+
+    #[test]
+    fn framework_category_on_guest_class_is_kept() {
+        // Host routing never runs for a guest-implemented
+        // class, so its framework category is the only
+        // implementation even for a host-listed selector.
+        let mut core = shadow_probe_core();
+        core.guest_classes.insert(
+            "EAGLContext".to_string(),
+            GuestClass {
+                name: "EAGLContext".to_string(),
+                class_addr: 0x8000,
+                metaclass_addr: 0x8100,
+                superclass_name: Some("NSObject".to_string()),
+                instance_size: 16,
+                instance_methods: Vec::new(),
+                class_methods: Vec::new(),
+            },
+        );
+        core.merge_guest_category(
+            "EAGLContext",
+            vec![probe_method("presentRenderbuffer:", 0x1000)],
+            Vec::new(),
+            ImageProvenance::Framework,
+        );
+        assert_eq!(
+            core.guest_imp("EAGLContext", "presentRenderbuffer:", false)
+                .unwrap()
+                .imp,
+            0x1000
         );
         assert!(core.framework_shadow_drops.is_empty());
     }
