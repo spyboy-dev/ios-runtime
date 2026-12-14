@@ -29,6 +29,7 @@ pub mod mach_vm;
 pub mod necp;
 pub mod notifyd;
 pub mod os_log;
+pub mod proc_info;
 pub mod round2;
 pub mod round3;
 pub mod round4;
@@ -1905,6 +1906,29 @@ impl DarwinLayer {
     /// samples pressure and sheds guest processes.
     pub fn jetsam_policy_mut(&mut self) -> &mut jetsam::JetsamPolicy {
         &mut self.jetsam
+    }
+
+    /// `proc_pidinfo` for the single guest process: bsdinfo,
+    /// taskinfo, and the combined taskallinfo flavors, composed
+    /// in `proc_info` so all three agree. Thread count and open
+    /// files come from live layer state; the rest is the fixed
+    /// guest identity. Guest dispatch is not wired yet (the
+    /// C_FN stub table is full); this is the core it will call.
+    pub fn proc_pidinfo(
+        &self,
+        pid: i32,
+        flavor: i32,
+        arg: u64,
+        buffer: &mut [u8],
+    ) -> Result<usize, DarwinError> {
+        let threadnum = 1 + self.threads.len() as i32;
+        let state = proc_info::ProcInfoState {
+            nfiles: self.fds.open_count() as u32,
+            threadnum,
+            numrunning: threadnum,
+            ..proc_info::ProcInfoState::default()
+        };
+        proc_info::proc_pidinfo(&state, pid, flavor, arg, buffer)
     }
 
     // ------------------------------------------------------------ vm calls
