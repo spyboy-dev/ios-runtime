@@ -2,7 +2,9 @@
 //! (`verify/mali-optional-floor`): a Mali-shaped feature
 //! set meets the required floor and renders, missing
 //! optional features refuse only pipelines that need them,
-//! `nullDescriptor` stays required, the rasterization-order
+//! `nullDescriptor` absence passes through the named
+//! dummy-descriptor fallback (and fails typed without a
+//! viable one), the rasterization-order
 //! barrier gate skips redundant barriers, and vendor
 //! workarounds key on driver id alone. Semantics follow
 //! iDroid #163 (GPL-3.0, oracle only;
@@ -10,8 +12,8 @@
 
 use metal_compat::driver_floor::{
     active_workarounds, decide_driver, evaluate_floor, DriverFeatures, DriverId, DriverIdentity,
-    EffectiveDriver, FloorFeature, OptionalFeature, PipelineRequirements, VendorWorkaround,
-    OPTIONAL_FEATURES,
+    DummyDescriptorSupport, EffectiveDriver, FloorFeature, FloorTier, OptionalFeature,
+    PipelineRequirements, VendorWorkaround, OPTIONAL_FEATURES,
 };
 use metal_compat::render_pass::InPlaceAttachmentReadGate;
 use metal_compat::DriverChoice;
@@ -45,13 +47,14 @@ fn mali_device_renders_on_system_driver() {
 }
 
 #[test]
-fn null_descriptor_absence_still_gates_the_device() {
+fn null_descriptor_absence_passes_with_dummy_fallback() {
     let features = DriverFeatures {
         null_descriptor: false,
         ..mali_features()
     };
     // Restore the optional tier so nullDescriptor is the
-    // only miss: it alone sends the device to CPU fallback.
+    // only miss: with viable dummy support the device
+    // passes with the fallback named, no CPU fallback.
     let features = DriverFeatures {
         robust_image_access2: true,
         shader_clip_distance: true,
@@ -61,7 +64,21 @@ fn null_descriptor_absence_still_gates_the_device() {
         ..features
     };
     let evaluation = evaluate_floor(&features);
+    assert!(evaluation.meets_floor());
+    assert!(evaluation.passes_with_fallback());
+    assert!(evaluation.missing_required.is_empty());
+    let decision = decide_driver(None, &evaluation, None);
+    assert_eq!(decision.effective, EffectiveDriver::System);
+
+    // Without a viable dummy fallback the same absence
+    // still gates the device, typed.
+    let features = DriverFeatures {
+        dummy_descriptor_support: DummyDescriptorSupport::default(),
+        ..features
+    };
+    let evaluation = evaluate_floor(&features);
     assert!(!evaluation.meets_floor());
+    assert_eq!(evaluation.tier, FloorTier::BelowFloor);
     assert_eq!(
         evaluation.missing_required,
         vec![FloorFeature::NullDescriptor]

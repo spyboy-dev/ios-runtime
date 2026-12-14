@@ -27,7 +27,13 @@
 //!   needs an absent optional feature is refused per
 //!   pipeline with a typed error naming the feature (see
 //!   [`PipelineRequirements`]). `VK_EXT_robustness2`
-//!   `nullDescriptor` stays required. `logicOp` and
+//!   `nullDescriptor` is optional-with-fallback: absent
+//!   with a viable dummy-descriptor plan
+//!   ([`DummyBindingPlan`]) the device passes with the
+//!   fallback named in the verdict; absent with no viable
+//!   plan it fails typed naming the blockers (Mali-G925 /
+//!   Dimensity 9400 shape; wkbin/IpaBox d215306, GPL-3.0
+//!   oracle only). `logicOp` and
 //!   `dualSrcBlend` are optional the same way: Mali-G720
 //!   and Immortalis-G925 report neither, and treating them
 //!   as required refused the device and dropped iOS
@@ -41,8 +47,9 @@
 //!   see `docs/reference/idroid.md`, round 49.)
 //! - Required-feature misses split by what gates what. The
 //!   full tier requires every required feature. The core
-//!   floor (`shaderInt64`, `largePoints`, `nullDescriptor`,
-//!   workgroup limit at or above [`KERNEL_WORKGROUP_SIZE`])
+//!   floor (`shaderInt64`, `largePoints`, `nullDescriptor`
+//!   or its dummy-descriptor fallback, workgroup limit at
+//!   or above [`KERNEL_WORKGROUP_SIZE`])
 //!   gates the GPU
 //!   path itself; the layer and viewport-index outputs
 //!   gate only the draws that use them, so a device
@@ -163,11 +170,28 @@ pub struct DriverFeatures {
     /// above 1.0, which Metal point primitives require.
     /// Required.
     pub large_points: bool,
-    /// `VK_EXT_robustness2` `nullDescriptor`. Required: the
-    /// translation binds null descriptors for unbound Metal
-    /// resources, so a driver without it cannot render.
-    /// Absent when the extension is not offered.
+    /// `VK_EXT_robustness2` `nullDescriptor`. Optional
+    /// with fallback: the translation binds null
+    /// descriptors for unbound Metal resources; a driver
+    /// without the feature binds the dummy descriptors of
+    /// [`DummyBindingPlan`] instead when
+    /// `dummy_descriptor_support` is viable, and fails
+    /// the floor typed when it is not. Absent when the
+    /// extension is not offered.
     pub null_descriptor: bool,
+    /// Queried viability of the dummy-descriptor fallback
+    /// (dummy buffer ranges, dummy image format support,
+    /// sampler allocation). All-false (the default) means
+    /// unqueried or not viable: without `nullDescriptor`
+    /// the floor then fails typed, never assumes.
+    pub dummy_descriptor_support: DummyDescriptorSupport,
+    /// Queried `VK_FORMAT_R32_SFLOAT` optimal-tiling
+    /// color-attachment / blend support. Not a floor
+    /// feature: it drives the typed blend verdict
+    /// ([`evaluate_format_blend`]) so a non-blendable
+    /// R32Float attachment never creates a silently
+    /// broken pipeline (Mali-G925 shape).
+    pub r32_float_blend_support: BlendFormatSupport,
     /// `VK_EXT_robustness2` `robustImageAccess2`. Optional.
     pub robust_image_access2: bool,
     /// `VkPhysicalDeviceFeatures.shaderClipDistance`.
@@ -241,6 +265,14 @@ impl DriverFeatures {
             logic_op: true,
             dual_src_blend: true,
             rasterization_order_color_attachment_access: false,
+            dummy_descriptor_support: DummyDescriptorSupport::full(),
+            // R32Float color attachment without blend is
+            // the portable baseline; blend support is not
+            // part of the floor and is never assumed.
+            r32_float_blend_support: BlendFormatSupport {
+                color_attachment: true,
+                color_attachment_blend: false,
+            },
             max_compute_workgroup_invocations: MIN_WORKGROUP_INVOCATIONS,
             calibrated_timestamps: false,
             buffer_device_address: false,
@@ -261,8 +293,12 @@ impl DriverFeatures {
 }
 
 /// One feature the translation floor requires. A driver
-/// missing any of these cannot render; selection falls
-/// back to Turnip or the CPU rasterizer.
+/// missing any of these cannot render, except
+/// `NullDescriptor`, whose absence a viable
+/// dummy-descriptor fallback satisfies (the evaluation
+/// then names the fallback instead of listing it
+/// missing); selection otherwise falls back to Turnip or
+/// the CPU rasterizer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FloorFeature {
     ShaderInt64,
@@ -375,7 +411,7 @@ pub enum CreationExtension {
     /// `VK_EXT_robustness2`, enabled when offered; its
     /// features feed the floor evaluation
     /// (`robustImageAccess2` optional, `nullDescriptor`
-    /// required).
+    /// optional-with-dummy-fallback).
     Robustness2,
     /// `VK_EXT_shader_viewport_index_layer`, enabled on
     /// pre-1.2 devices that offer it; its presence carries
@@ -461,8 +497,9 @@ pub enum ExtensionPlacement {
     /// Optional robustness features: absence leaves
     /// `robustImageAccess2` and `nullDescriptor` absent;
     /// the feature floor then refuses pipelines needing
-    /// the former and fails the required tier on the
-    /// latter.
+    /// the former and passes the latter only through the
+    /// named dummy-descriptor fallback (failing typed
+    /// when that fallback is not viable).
     OptionalRobustness,
     /// Optional layer/viewport outputs: absence on a
     /// pre-1.2 device leaves `shaderOutputLayer` and
@@ -660,6 +697,505 @@ pub fn floor_table_check() -> FloorTableCheck {
     check_floor_table(&CREATION_EXTENSIONS, &FLOOR_TABLE)
 }
 
+
+/// Queried viability of the dummy-descriptor fallback for
+/// a device without `nullDescriptor`. `vulkan.rs` fills
+/// this from `VkPhysicalDeviceLimits` and the
+/// `VK_FORMAT_R8G8B8A8_UNORM` format properties; the
+/// all-false default means unqueried and counts as not
+/// viable, so the floor never assumes a fallback the
+/// driver did not report.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DummyDescriptorSupport {
+    /// A zeroed dummy buffer can back uniform and storage
+    /// bindings (`maxUniformBufferRange` and
+    /// `maxStorageBufferRange` both cover
+    /// [`DUMMY_BUFFER_BYTES`]).
+    pub dummy_buffer: bool,
+    /// `VK_FORMAT_R8G8B8A8_UNORM` supports sampled-image
+    /// use in optimal tiling (dummy sampled / combined
+    /// image-sampler bindings).
+    pub dummy_sampled_image: bool,
+    /// `VK_FORMAT_R8G8B8A8_UNORM` supports storage-image
+    /// use in optimal tiling (dummy storage-image
+    /// bindings).
+    pub dummy_storage_image: bool,
+    /// A plain nearest/clamp sampler can be allocated
+    /// (`maxSamplerAllocationCount` above zero; no
+    /// anisotropy or other feature is requested).
+    pub dummy_sampler: bool,
+}
+
+/// One reason the dummy-descriptor fallback is not viable
+/// on a device. Named in the floor verdict so the failure
+/// is typed, not a bare `nullDescriptor` miss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DummyFallbackBlocker {
+    DummyBuffer,
+    DummySampledImage,
+    DummyStorageImage,
+    DummySampler,
+}
+
+impl DummyFallbackBlocker {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::DummyBuffer => "dummyBuffer",
+            Self::DummySampledImage => "dummySampledImage",
+            Self::DummyStorageImage => "dummyStorageImage",
+            Self::DummySampler => "dummySampler",
+        }
+    }
+}
+
+impl DummyDescriptorSupport {
+    /// Every dummy resource the plan needs is supported.
+    pub fn full() -> Self {
+        Self {
+            dummy_buffer: true,
+            dummy_sampled_image: true,
+            dummy_storage_image: true,
+            dummy_sampler: true,
+        }
+    }
+
+    /// The blockers keeping the fallback from running, in
+    /// report order. Empty means viable.
+    pub fn blockers(&self) -> Vec<DummyFallbackBlocker> {
+        let mut blockers = Vec::new();
+        if !self.dummy_buffer {
+            blockers.push(DummyFallbackBlocker::DummyBuffer);
+        }
+        if !self.dummy_sampled_image {
+            blockers.push(DummyFallbackBlocker::DummySampledImage);
+        }
+        if !self.dummy_storage_image {
+            blockers.push(DummyFallbackBlocker::DummyStorageImage);
+        }
+        if !self.dummy_sampler {
+            blockers.push(DummyFallbackBlocker::DummySampler);
+        }
+        blockers
+    }
+
+    pub fn viable(&self) -> bool {
+        self.blockers().is_empty()
+    }
+}
+
+/// Size of each dummy buffer: one zeroed `vec4`, matching
+/// the all-zero reads a null descriptor returns. Bindings
+/// declare exactly this range; shader accesses beyond it
+/// are the guest's own out-of-bounds case, the same
+/// contract the null descriptor gives.
+pub const DUMMY_BUFFER_BYTES: u64 = 16;
+/// Dummy image format, as logs spell it. Universally
+/// sampled/storage-capable in practice, but viability is
+/// still queried, never assumed.
+pub const DUMMY_IMAGE_FORMAT: &str = "R8G8B8A8_UNORM";
+
+/// An unbound Metal resource kind the translation must
+/// still bind something for, because Vulkan descriptor
+/// sets have no unbound state without `nullDescriptor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnboundResourceKind {
+    UniformBuffer,
+    StorageBuffer,
+    SampledImage,
+    StorageImage,
+    Sampler,
+    CombinedImageSampler,
+}
+
+impl UnboundResourceKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::UniformBuffer => "uniform-buffer",
+            Self::StorageBuffer => "storage-buffer",
+            Self::SampledImage => "sampled-image",
+            Self::StorageImage => "storage-image",
+            Self::Sampler => "sampler",
+            Self::CombinedImageSampler => "combined-image-sampler",
+        }
+    }
+
+    /// The Vulkan descriptor type the dummy binds as.
+    pub fn descriptor_type_name(self) -> &'static str {
+        match self {
+            Self::UniformBuffer => "VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER",
+            Self::StorageBuffer => "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
+            Self::SampledImage => "VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE",
+            Self::StorageImage => "VK_DESCRIPTOR_TYPE_STORAGE_IMAGE",
+            Self::Sampler => "VK_DESCRIPTOR_TYPE_SAMPLER",
+            Self::CombinedImageSampler => {
+                "VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER"
+            }
+        }
+    }
+}
+
+/// How long one dummy resource lives. Read-only dummies
+/// are shared process-wide; writable dummies are private
+/// per draw/dispatch so a shader write through an unbound
+/// binding is discarded with the draw, matching null
+/// descriptor write-discard instead of leaking into a
+/// shared dummy other draws would read back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DummyScope {
+    Shared,
+    PerDrawPrivate,
+}
+
+impl DummyScope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::PerDrawPrivate => "per-draw-private",
+        }
+    }
+}
+
+/// The dummy resource one unbound kind binds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DummyDescriptorSpec {
+    pub kind: UnboundResourceKind,
+    pub scope: DummyScope,
+    /// Buffer size in bytes; zero for image/sampler kinds.
+    pub buffer_bytes: u64,
+    /// Image format name; empty for buffer/sampler kinds.
+    pub image_format: &'static str,
+    /// Image extent; `[0, 0, 0]` for buffer/sampler kinds.
+    pub image_extent: [u32; 3],
+    /// Sampler state name; empty for non-sampler kinds.
+    /// Nearest + clamp-to-edge requests no device feature.
+    pub sampler_state: &'static str,
+}
+
+impl DummyDescriptorSpec {
+    /// Compact one-line spelling for logs and the
+    /// capability line, e.g.
+    /// `storage-buffer:16B:per-draw-private` or
+    /// `sampled-image:1x1x1:R8G8B8A8_UNORM:shared`.
+    pub fn compact_token(&self) -> String {
+        let detail = if self.buffer_bytes > 0 {
+            format!("{}B", self.buffer_bytes)
+        } else if !self.image_format.is_empty() && !self.sampler_state.is_empty() {
+            format!(
+                "{}x{}x{}:{}:{}",
+                self.image_extent[0],
+                self.image_extent[1],
+                self.image_extent[2],
+                self.image_format,
+                self.sampler_state
+            )
+        } else if !self.image_format.is_empty() {
+            format!(
+                "{}x{}x{}:{}",
+                self.image_extent[0],
+                self.image_extent[1],
+                self.image_extent[2],
+                self.image_format
+            )
+        } else {
+            self.sampler_state.to_string()
+        };
+        format!("{}:{}:{}", self.kind.name(), detail, self.scope.name())
+    }
+}
+
+/// The binding plan a device without `nullDescriptor`
+/// renders with: one dummy spec per unbound resource
+/// kind. This is the core plan; creating the actual
+/// Vulkan dummy buffer/images/sampler and writing them
+/// into descriptor sets is the wiring that consumes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DummyBindingPlan {
+    pub specs: [DummyDescriptorSpec; 6],
+}
+
+impl DummyBindingPlan {
+    /// The standard plan: zeroed 16-byte buffers, zeroed
+    /// 1x1 `R8G8B8A8_UNORM` images, nearest/clamp sampler.
+    /// Reads return zero like a null descriptor; writes
+    /// land in per-draw-private dummies and are discarded.
+    pub const fn standard() -> Self {
+        const fn buffer(kind: UnboundResourceKind, scope: DummyScope) -> DummyDescriptorSpec {
+            DummyDescriptorSpec {
+                kind,
+                scope,
+                buffer_bytes: DUMMY_BUFFER_BYTES,
+                image_format: "",
+                image_extent: [0, 0, 0],
+                sampler_state: "",
+            }
+        }
+        const fn image(
+            kind: UnboundResourceKind,
+            scope: DummyScope,
+            sampler_state: &'static str,
+        ) -> DummyDescriptorSpec {
+            DummyDescriptorSpec {
+                kind,
+                scope,
+                buffer_bytes: 0,
+                image_format: DUMMY_IMAGE_FORMAT,
+                image_extent: [1, 1, 1],
+                sampler_state,
+            }
+        }
+        Self {
+            specs: [
+                buffer(UnboundResourceKind::UniformBuffer, DummyScope::Shared),
+                buffer(
+                    UnboundResourceKind::StorageBuffer,
+                    DummyScope::PerDrawPrivate,
+                ),
+                image(UnboundResourceKind::SampledImage, DummyScope::Shared, ""),
+                image(
+                    UnboundResourceKind::StorageImage,
+                    DummyScope::PerDrawPrivate,
+                    "",
+                ),
+                DummyDescriptorSpec {
+                    kind: UnboundResourceKind::Sampler,
+                    scope: DummyScope::Shared,
+                    buffer_bytes: 0,
+                    image_format: "",
+                    image_extent: [0, 0, 0],
+                    sampler_state: "nearest-clamp",
+                },
+                image(
+                    UnboundResourceKind::CombinedImageSampler,
+                    DummyScope::Shared,
+                    "nearest-clamp",
+                ),
+            ],
+        }
+    }
+
+    pub fn spec_for(&self, kind: UnboundResourceKind) -> &DummyDescriptorSpec {
+        self.specs
+            .iter()
+            .find(|spec| spec.kind == kind)
+            .expect("standard plan covers every unbound kind")
+    }
+
+    /// Compact plan spelling for logs and the capability
+    /// line: `dummy-descriptors(<spec>,<spec>,...)`.
+    pub fn compact_token(&self) -> String {
+        let specs = self
+            .specs
+            .iter()
+            .map(|spec| spec.compact_token())
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("dummy-descriptors({specs})")
+    }
+}
+
+/// How unbound Metal resources bind on one device: the
+/// three-way `nullDescriptor` verdict the floor reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NullDescriptorVerdict {
+    /// `nullDescriptor` present: unbound resources bind
+    /// null descriptors (the original path).
+    Native,
+    /// `nullDescriptor` absent, dummy fallback viable:
+    /// the device passes with this plan named.
+    DummyFallback(DummyBindingPlan),
+    /// `nullDescriptor` absent and the dummy fallback is
+    /// not viable: the floor fails, blockers named.
+    Unavailable {
+        blockers: Vec<DummyFallbackBlocker>,
+    },
+}
+
+impl NullDescriptorVerdict {
+    /// True when unbound resources can bind at all
+    /// (native or dummy fallback).
+    pub fn satisfied(&self) -> bool {
+        !matches!(self, Self::Unavailable { .. })
+    }
+
+    pub fn is_fallback(&self) -> bool {
+        matches!(self, Self::DummyFallback(_))
+    }
+
+    /// Compact spelling for logs and the capability line:
+    /// `native`, the dummy plan token, or
+    /// `unavailable:<blockers>`.
+    pub fn compact_token(&self) -> String {
+        match self {
+            Self::Native => "native".to_string(),
+            Self::DummyFallback(plan) => plan.compact_token(),
+            Self::Unavailable { blockers } => format!(
+                "unavailable:{}",
+                blockers
+                    .iter()
+                    .map(|b| b.name())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        }
+    }
+}
+
+/// Judge `nullDescriptor` for one device: native when
+/// present, dummy fallback when absent but viable, typed
+/// unavailable otherwise.
+pub fn evaluate_null_descriptor(features: &DriverFeatures) -> NullDescriptorVerdict {
+    if features.null_descriptor {
+        NullDescriptorVerdict::Native
+    } else if features.dummy_descriptor_support.viable() {
+        NullDescriptorVerdict::DummyFallback(DummyBindingPlan::standard())
+    } else {
+        NullDescriptorVerdict::Unavailable {
+            blockers: features.dummy_descriptor_support.blockers(),
+        }
+    }
+}
+
+/// A color-attachment format the blend verdict judges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentFormat {
+    /// Metal `R32Float` / `VK_FORMAT_R32_SFLOAT`: the
+    /// format Mali-G925-class parts render into but do
+    /// not blend.
+    R32Float,
+    Rgba16Float,
+    Bgra8Unorm,
+}
+
+impl AttachmentFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::R32Float => "R32Float",
+            Self::Rgba16Float => "RGBA16Float",
+            Self::Bgra8Unorm => "BGRA8Unorm",
+        }
+    }
+
+    pub fn vk_name(self) -> &'static str {
+        match self {
+            Self::R32Float => "VK_FORMAT_R32_SFLOAT",
+            Self::Rgba16Float => "VK_FORMAT_R16G16B16A16_SFLOAT",
+            Self::Bgra8Unorm => "VK_FORMAT_B8G8R8A8_UNORM",
+        }
+    }
+}
+
+/// Queried optimal-tiling support for one attachment
+/// format: the two `VkFormatFeatureFlags` the blend
+/// verdict reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BlendFormatSupport {
+    pub color_attachment: bool,
+    pub color_attachment_blend: bool,
+}
+
+/// Why a format+blend request is refused outright.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlendRefusal {
+    /// The format cannot be a color attachment at all.
+    NoColorAttachment,
+}
+
+impl BlendRefusal {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NoColorAttachment => "no-color-attachment",
+        }
+    }
+}
+
+/// Typed verdict for one format+blend request. A pipeline
+/// is only ever created in the `Supported` shape or in
+/// the exact fallback shape named here; a blend request
+/// on a non-blendable format never reaches pipeline
+/// creation as-is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlendVerdict {
+    /// Create as requested (blend on or off).
+    Supported { format: AttachmentFormat, blend: bool },
+    /// Blend requested on a non-blendable attachment:
+    /// create with blending explicitly disabled for this
+    /// attachment (source replaces destination).
+    FallbackNoBlend { format: AttachmentFormat },
+    /// Blend requested on a non-blendable attachment and
+    /// a blendable alternate is available: render into
+    /// the alternate format instead.
+    FallbackAlternateFormat {
+        from: AttachmentFormat,
+        to: AttachmentFormat,
+    },
+    /// No shape of this request can render; refuse typed.
+    Refused {
+        format: AttachmentFormat,
+        reason: BlendRefusal,
+    },
+}
+
+impl BlendVerdict {
+    pub fn compact_token(&self) -> String {
+        match self {
+            Self::Supported { blend: true, .. } => "supported".to_string(),
+            Self::Supported { blend: false, .. } => "supported-no-blend".to_string(),
+            Self::FallbackNoBlend { .. } => "fallback-no-blend".to_string(),
+            Self::FallbackAlternateFormat { to, .. } => {
+                format!("fallback-alternate:{}", to.name())
+            }
+            Self::Refused { reason, .. } => format!("refused:{}", reason.name()),
+        }
+    }
+}
+
+/// Judge one format+blend request against queried format
+/// support. `alternate` is a caller-offered substitute
+/// format with its own queried support; it is used only
+/// when it can both attach and blend.
+pub fn evaluate_format_blend(
+    format: AttachmentFormat,
+    support: BlendFormatSupport,
+    blend_enabled: bool,
+    alternate: Option<(AttachmentFormat, BlendFormatSupport)>,
+) -> BlendVerdict {
+    if !support.color_attachment {
+        return BlendVerdict::Refused {
+            format,
+            reason: BlendRefusal::NoColorAttachment,
+        };
+    }
+    if !blend_enabled || support.color_attachment_blend {
+        return BlendVerdict::Supported {
+            format,
+            blend: blend_enabled,
+        };
+    }
+    if let Some((to, alt)) = alternate {
+        if alt.color_attachment && alt.color_attachment_blend {
+            return BlendVerdict::FallbackAlternateFormat {
+                from: format,
+                to,
+            };
+        }
+    }
+    BlendVerdict::FallbackNoBlend { format }
+}
+
+/// The R32Float blend verdict for one device, from its
+/// queried support. No alternate is assumed.
+pub fn r32_float_blend_verdict(
+    features: &DriverFeatures,
+    blend_enabled: bool,
+) -> BlendVerdict {
+    evaluate_format_blend(
+        AttachmentFormat::R32Float,
+        features.r32_float_blend_support,
+        blend_enabled,
+        None,
+    )
+}
+
 /// Typed result of evaluating one driver against the floor,
 /// split by tier: missing-required gates the device,
 /// missing-optional travels with the capability report and
@@ -677,13 +1213,21 @@ pub struct FloorEvaluation {
     /// The workgroup limit the evaluation read, echoed so
     /// reports can name a shortfall without re-querying.
     pub max_compute_workgroup_invocations: u32,
+    /// How unbound resources bind: native
+    /// `nullDescriptor`, the named dummy-descriptor
+    /// fallback plan, or typed unavailable. When the
+    /// fallback carries the device, `NullDescriptor` is
+    /// not listed in `missing_required`; this verdict is
+    /// where the fallback is named.
+    pub null_descriptor: NullDescriptorVerdict,
 }
 
 /// Which floor tier a driver clears.
 ///
 /// The floor splits in two. The core floor
-/// (`shaderInt64`, `largePoints`, `nullDescriptor`,
-/// workgroup limit at or above the kernel size) gates
+/// (`shaderInt64`, `largePoints`, `nullDescriptor` or its
+/// dummy-descriptor fallback, workgroup limit at or above
+/// the kernel size) gates
 /// the GPU path itself: a
 /// driver under it renders on the CPU. The layer and
 /// viewport-index outputs gate only the draws that use
@@ -700,10 +1244,11 @@ pub enum FloorTier {
     /// proceeds, draws needing a missing output refuse
     /// typed.
     Small,
-    /// Core floor missed (`shaderInt64`, `largePoints`, or
-    /// `nullDescriptor` absent, or the workgroup limit
-    /// under the kernel size): no GPU rendering, the CPU
-    /// rasterizer takes over.
+    /// Core floor missed (`shaderInt64` or `largePoints`
+    /// absent, `nullDescriptor` absent with no viable
+    /// dummy fallback, or the workgroup limit under the
+    /// kernel size): no GPU rendering, the CPU rasterizer
+    /// takes over.
     BelowFloor,
 }
 
@@ -736,6 +1281,14 @@ impl FloorEvaluation {
         self.tier.gpu_usable()
     }
 
+    /// True when the GPU renders only because the
+    /// dummy-descriptor fallback stands in for absent
+    /// `nullDescriptor`: pass-with-fallback, named by
+    /// [`NullDescriptorVerdict::compact_token`].
+    pub fn passes_with_fallback(&self) -> bool {
+        self.gpu_usable() && self.null_descriptor.is_fallback()
+    }
+
     /// `(have, need)` when the workgroup limit is under the
     /// kernel workgroup size, else `None`.
     pub fn workgroup_shortfall(&self) -> Option<(u32, u32)> {
@@ -745,7 +1298,11 @@ impl FloorEvaluation {
         ))
     }
 
-    /// True when `feature` is present on this driver.
+    /// True when `feature` is satisfied on this driver.
+    /// For `NullDescriptor` that includes the
+    /// dummy-descriptor fallback; the
+    /// `null_descriptor` verdict distinguishes native
+    /// from fallback.
     pub fn has(&self, feature: FloorFeature) -> bool {
         !self.missing_required.contains(&feature)
     }
@@ -786,14 +1343,21 @@ impl FloorEvaluation {
 /// timestamps and rasterization-order access never affect
 /// the outcome. Missing only the layer/viewport outputs
 /// lands on the small tier (per-draw refusals); missing a
-/// core feature (`shaderInt64`, `largePoints`,
-/// `nullDescriptor`) or a workgroup limit under the
-/// kernel size is below floor.
+/// core feature (`shaderInt64`, `largePoints`, or
+/// `nullDescriptor` with no viable dummy fallback) or a
+/// workgroup limit under the kernel size is below floor.
+/// Absent `nullDescriptor` with a viable dummy plan
+/// passes at the tier the other features earn, with the
+/// fallback named in the verdict.
 pub fn evaluate_floor(features: &DriverFeatures) -> FloorEvaluation {
+    let null_descriptor = evaluate_null_descriptor(features);
     let missing_required: Vec<FloorFeature> = FLOOR_FEATURES
         .iter()
         .copied()
-        .filter(|f| !f.present(features))
+        .filter(|f| {
+            !f.present(features)
+                && !(*f == FloorFeature::NullDescriptor && null_descriptor.satisfied())
+        })
         .collect();
     let missing_optional: Vec<OptionalFeature> = OPTIONAL_FEATURES
         .iter()
@@ -801,12 +1365,16 @@ pub fn evaluate_floor(features: &DriverFeatures) -> FloorEvaluation {
         .filter(|f| !f.present(features))
         .collect();
     let workgroups_ok = features.max_compute_workgroup_invocations >= KERNEL_WORKGROUP_SIZE;
-    // nullDescriptor is core: the translation binds null
-    // descriptors for unbound resources on every draw, so
-    // its absence cannot degrade per draw the way the
-    // layer/viewport outputs do.
-    let core_ok =
-        workgroups_ok && features.shader_int64 && features.large_points && features.null_descriptor;
+    // Unbound-resource binding is core: every draw binds
+    // something for unbound resources, so it cannot
+    // degrade per draw the way the layer/viewport outputs
+    // do. Native nullDescriptor and the dummy-descriptor
+    // fallback both satisfy it; neither available is
+    // below floor.
+    let core_ok = workgroups_ok
+        && features.shader_int64
+        && features.large_points
+        && null_descriptor.satisfied();
     let tier = if missing_required.is_empty() && workgroups_ok {
         FloorTier::Full
     } else if core_ok {
@@ -819,6 +1387,7 @@ pub fn evaluate_floor(features: &DriverFeatures) -> FloorEvaluation {
         missing_optional,
         tier,
         max_compute_workgroup_invocations: features.max_compute_workgroup_invocations,
+        null_descriptor,
     }
 }
 
@@ -1983,13 +2552,6 @@ mod tests {
                     ..full
                 },
             ),
-            (
-                FloorFeature::NullDescriptor,
-                DriverFeatures {
-                    null_descriptor: false,
-                    ..full
-                },
-            ),
         ] {
             let evaluation = evaluate_floor(&features);
             assert!(!evaluation.meets_floor());
@@ -2091,20 +2653,84 @@ mod tests {
     }
 
     #[test]
-    fn null_descriptor_absence_fails_required() {
-        // Everything else present, optional tier included:
-        // nullDescriptor alone gates the device.
+    fn null_descriptor_absence_passes_with_dummy_fallback() {
+        // Everything else present, dummy support viable:
+        // pass-with-fallback, fallback named, nothing
+        // listed missing.
         let features = DriverFeatures {
             null_descriptor: false,
             ..DriverFeatures::full_floor()
         };
         let evaluation = evaluate_floor(&features);
+        assert!(evaluation.meets_floor());
+        assert!(evaluation.gpu_usable());
+        assert!(evaluation.passes_with_fallback());
+        assert!(evaluation.missing_required.is_empty());
+        assert_eq!(evaluation.missing_names(), "");
+        assert!(matches!(
+            evaluation.null_descriptor,
+            NullDescriptorVerdict::DummyFallback(_)
+        ));
+        assert!(evaluation
+            .null_descriptor
+            .compact_token()
+            .starts_with("dummy-descriptors(uniform-buffer:16B:shared,"));
+    }
+
+    #[test]
+    fn null_descriptor_absence_without_viable_dummy_fails_typed() {
+        // Dummy support unqueried/not viable: the floor
+        // fails and names nullDescriptor plus the blockers.
+        let features = DriverFeatures {
+            null_descriptor: false,
+            dummy_descriptor_support: DummyDescriptorSupport::default(),
+            ..DriverFeatures::full_floor()
+        };
+        let evaluation = evaluate_floor(&features);
         assert!(!evaluation.meets_floor());
+        assert_eq!(evaluation.tier, FloorTier::BelowFloor);
+        assert!(!evaluation.passes_with_fallback());
         assert_eq!(
             evaluation.missing_required,
             vec![FloorFeature::NullDescriptor]
         );
         assert_eq!(evaluation.missing_names(), "nullDescriptor");
+        assert_eq!(
+            evaluation.null_descriptor.compact_token(),
+            "unavailable:dummyBuffer,dummySampledImage,dummyStorageImage,dummySampler"
+        );
+    }
+
+    #[test]
+    fn r32_float_blend_verdict_is_typed() {
+        let mali = DriverFeatures::full_floor(); // attach, no blend
+        assert_eq!(
+            r32_float_blend_verdict(&mali, true),
+            BlendVerdict::FallbackNoBlend {
+                format: AttachmentFormat::R32Float
+            }
+        );
+        assert_eq!(
+            r32_float_blend_verdict(&mali, false),
+            BlendVerdict::Supported {
+                format: AttachmentFormat::R32Float,
+                blend: false
+            }
+        );
+        let blendable = DriverFeatures {
+            r32_float_blend_support: BlendFormatSupport {
+                color_attachment: true,
+                color_attachment_blend: true,
+            },
+            ..mali
+        };
+        assert_eq!(
+            r32_float_blend_verdict(&blendable, true),
+            BlendVerdict::Supported {
+                format: AttachmentFormat::R32Float,
+                blend: true
+            }
+        );
     }
 
     #[test]
