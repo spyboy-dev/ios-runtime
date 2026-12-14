@@ -100,6 +100,14 @@ export OPENSWIFTUI_RENDERBOX=0
 export OPENSWIFTUI_LINK_COREUI=0
 export OPENSWIFTUI_LINK_CORESVG=0
 export OPENSWIFTUI_LINK_SFSYMBOLS=0
+# FeatureFlags/Symbols/CoreMaterial/Gestures are private frameworks
+# with no guest image; linking them binds Swift protocol descriptors
+# to bulk placeholders and the runtime aborts validating generic
+# witness tables (GestureContainerFeature: FeatureFlagsKey).
+export OPENSWIFTUI_LINK_FEATUREFLAGS=0
+export OPENSWIFTUI_LINK_SYMBOLS=0
+export OPENSWIFTUI_LINK_COREMATERIAL=0
+export OPENSWIFTUI_LINK_GESTURES=0
 export OPENSWIFTUI_LINK_BACKLIGHTSERVICES=0
 export OPENSWIFTUI_SWIFTUI_RENDERER=0
 export OPENSWIFTUI_SYMBOL_LOCATOR=0
