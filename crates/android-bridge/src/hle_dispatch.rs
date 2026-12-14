@@ -16735,6 +16735,7 @@ fn resolve_import(
         || name.starts_with("__dyld_")
         || name == "_pthread_main_thread_np"
         || name.starts_with("_swift_dynamicCastObjCClass")
+        || name.starts_with("_$s2os0A")
         || name.starts_with("_kdebug")
         || name.contains("BridgeFromObjectiveC")
         || name.contains("bridgeFromObjectiveC"))

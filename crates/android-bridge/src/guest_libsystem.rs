@@ -501,8 +501,9 @@ pub mod libsys_fn {
     pub const BRIDGE_DICT_TO_OBJC: u32 = 1126;
     pub const BRIDGE_ARRAY_TO_OBJC: u32 = 1127;
     pub const BRIDGE_SET_TO_OBJC: u32 = 1128;
+    pub const SWIFT_OS_LOG: u32 = 1129;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1128;
+    pub const LAST: u32 = 1129;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1101,6 +1102,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___udivti3" => f::UDIVTI3,
         "___umodti3" => f::UMODTI3,
         "_swift_once" => f::SWIFT_ONCE,
+        "_$s2os0A4_log_3dso0B0__ySo0a1_B7_type_ta_SVSo03OS_a1_B0Cs12StaticStringVs7CVarArg_pdtF"
+        | "_$s2os0A9_signpost_3dso3log4name0B2ID__ySo0a1_B7_type_ta_SVSo03OS_a1_D0Cs12StaticStringVAA010OSSignpostF0VALs7CVarArg_pdtF"
+        | "_$s2os0A9_signpost_3dso3log4name0B2IDySo0a1_B7_type_ta_SVSo03OS_a1_D0Cs12StaticStringVAA010OSSignpostF0VtF" => {
+            f::SWIFT_OS_LOG
+        }
         "_swift_initStructMetadata" => f::INIT_STRUCT_METADATA,
         "_swift_getGenericMetadata" => f::GET_GENERIC_METADATA,
         "_swift_checkMetadataState" => f::CHECK_METADATA_STATE,
@@ -9440,6 +9446,17 @@ fn call_libsys_fn_census(
                 );
             }
             ret(gate, result);
+        }
+        f::SWIFT_OS_LOG => {
+            // Swift os_log/os_signpost entry points: the
+            // guest libswiftosStub implementation walks the
+            // CVarArg existentials through witness tables
+            // that are bulk placeholders for Foundation
+            // conformances (String: CVarArg), calling a null
+            // _cVarArgEncoding witness. Logging has no
+            // observable effect on the app; drop it here
+            // instead of running the stub closure.
+            ret(gate, 0);
         }
         f::DEMANGLE_SYMBOLIC_NAME_REF => {
             // makeSymbolicMangledNameStringRef(const char *)
