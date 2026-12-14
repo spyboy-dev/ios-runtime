@@ -61,6 +61,7 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 // 8/16/24), so guest methods read constant-string receivers
 // and guest-allocated instances through the same code path.
 @class NSArray;
+@class NSData;
 @class NSMutableArray;
 @class NSDictionary;
 @class NSMutableDictionary;
@@ -78,6 +79,7 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (unichar)characterAtIndex:(NSUInteger)index;
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;
 - (const char *)UTF8String;
+- (NSData *)dataUsingEncoding:(NSUInteger)encoding;
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)encoding;
 - (BOOL)isEqualToString:(NSString *)string;
 - (NSString *)stringByAppendingString:(NSString *)string;
@@ -309,6 +311,20 @@ long IOSGuestXPCBridge(long op, long a1, long a2, long a3, long a4,
 - (void)setExportedInterface:(NSXPCInterface *)interface;
 // Blocks serving requests until the channel closes.
 - (void)resume;
+@end
+
+@interface NSData : NSObject
++ (NSData *)data;
++ (NSData *)dataWithBytes:(const void *)bytes length:(NSUInteger)length;
+- (id)initWithBytes:(const void *)bytes length:(NSUInteger)length;
+- (const void *)bytes;
+- (NSUInteger)length;
+@end
+
+@interface NSJSONSerialization : NSObject
++ (id)JSONObjectWithData:(NSData *)data options:(NSUInteger)opt error:(id *)error;
++ (NSData *)dataWithJSONObject:(id)obj options:(NSUInteger)opt error:(id *)error;
++ (BOOL)isValidJSONObject:(id)obj;
 @end
 
 #endif
