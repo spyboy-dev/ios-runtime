@@ -52,6 +52,15 @@ jobs:
           - guest_quartzcore_probe
           - guest_gestures_probe
           - combine_fixture_probe
+          # swift/combine probes need the guest components +
+          # stub images, which CI cannot provision yet (the
+          # stub image is generated locally, not an artifact).
+          # They skip in CI and are hard gates wherever
+          # GUEST_COMPONENTS_DIR/GUEST_IMAGE_DIR are set: the
+          # probes panic instead of skipping then. Provisioning
+          # both images in CI is still owed; until then run
+          # them locally before publishing loader changes.
+          - swift_fixture_probe
           - uikit_fixture_probe
           - shipped_framework_probe
           - sample_suite_probe

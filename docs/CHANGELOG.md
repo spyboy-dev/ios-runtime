@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Guest Swift execution restored: plain chained/classic rebases keep their high8 top byte instead of being PAC-stripped (regression from 6274ef5 in v0.143.0; SwiftFixture and CombineFixture segfaulted on launch). Authenticated arm64e entries still sign, binds still strip host targets. swift_fixture_probe joins the CI qemu matrix beside combine_fixture_probe; both probes panic instead of skipping when GUEST_COMPONENTS_DIR/GUEST_IMAGE_DIR are set but the images are missing. CI still cannot provision the guest images, so both skip there and remain local hard gates until image provisioning lands.
+
 ## v0.145.0 (2026-12-13)
 
 First-message activation (round 70): Mach jobs advertise idle ports at registration and the provider starts on the first queued message; lookup and check-in never launch the job.
