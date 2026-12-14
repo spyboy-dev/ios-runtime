@@ -49,6 +49,8 @@ EXTERNAL_DYLIBS = (
     '/System/Library/Frameworks/Network.framework/Network',
     '/System/Library/Frameworks/Symbols.framework/Symbols',
     '/System/Library/Frameworks/DeveloperToolsSupport.framework/DeveloperToolsSupport',
+    '/System/Library/PrivateFrameworks/FeatureFlags.framework/FeatureFlags',
+    '/System/Library/PrivateFrameworks/CoreMaterial.framework/CoreMaterial',
     '/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib',
     '/usr/lib/swift/libswift_errno.dylib',
     '/usr/lib/swift/libswiftDemangle.dylib',

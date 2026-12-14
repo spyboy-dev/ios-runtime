@@ -73,6 +73,8 @@ manifest = {"target": "arm64-apple-ios (C libraries 16.5, Foundation 18.0)", "fi
                 "/System/Library/Frameworks/Network.framework/Network (P3 stub)",
                 "/System/Library/Frameworks/Symbols.framework/Symbols (P3 stub)",
                 "/System/Library/Frameworks/DeveloperToolsSupport.framework/DeveloperToolsSupport (P3 stub)",
+                "/System/Library/PrivateFrameworks/FeatureFlags.framework/FeatureFlags (P3 stub)",
+                "/System/Library/PrivateFrameworks/CoreMaterial.framework/CoreMaterial (P3 stub)",
                 "/usr/lib/libMobileGestalt.dylib (host bridge stub)"]}
 json.dump(manifest, open(out, 'w'), indent=2)
 print(f"manifest: {len(entries)} files")
