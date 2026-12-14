@@ -40,18 +40,6 @@ typed refusal naming the version), authenticated-pointer record
 preserving key/diversity/address-blend alongside the plain
 target, outside-mapping pointer count. Probe-gated; full v1/v2/
 v4/v5 page-chain application is follow-up work behind the gate.
-# Reflet dyld shared cache reader (oracle)
-
-Source: https://docs.reflet.sh/re/features/dyld-shared-cache/
-License not stated on page; oracle only, no code copied.
-
-Slide info versions 1-5 all read; a version outside is refused
-with its number, nothing guessed. Authenticated pointers are
-rewritten to the plain target while key (IA/IB/DA/DB), 16-bit
-diversity, and address-blend flag stay on the relocation
-(DSC_AUTH_REBASE_*/DSC_AUTH_BIND_*). Patch table versions 1-4,
-including uniqued GOT slots. A pointer landing outside every
-mapping is kept as-is and counted, not silently fixed.
 
 ## Round 83 update (2026-12-13): slide-chain bounds
 
