@@ -307,7 +307,16 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
         return ERR_IPA_FAILED;
     }
     crate::audio_out::reset();
-    let failure = match crate::hle_dispatch::launch_real_ipa_session(bytes) {
+    // The launcher installs the packaged guest system image
+    // and points us at it before any load, so guest dylibs
+    // (UIKit, QuartzCore, Combine, Metal, ...) execute on
+    // device exactly as in the probes. Without an installed
+    // image the launch stays host-only.
+    let system_root = crate::guest_image::installed_root_path();
+    let failure = match crate::hle_dispatch::launch_real_ipa_session_with_system(
+        bytes,
+        system_root.as_deref(),
+    ) {
         Ok(session) if session.window_is_guest() => {
             let report = session.report();
             let mut state = STATE.lock().unwrap();
@@ -1060,6 +1069,17 @@ pub fn set_sandbox_dir(path: &str) {
     }
 }
 
+/// Point the runtime at the guest system image the launcher
+/// extracted from the APK assets. An empty path clears it
+/// and launches stay host-only.
+pub fn set_guest_system_dir(path: &str) {
+    if path.is_empty() {
+        crate::guest_image::set_installed_root(None);
+    } else {
+        crate::guest_image::set_installed_root(Some(std::path::PathBuf::from(path)));
+    }
+}
+
 /// Whether a guest session for `app_id` is live right now.
 /// Snapshot create/restore refuse while it is: the sandbox
 /// is being written by the running app.
@@ -1143,6 +1163,21 @@ pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeSetSandboxDir<'
     match jni_string(&mut env, &path) {
         Some(path) => {
             set_sandbox_dir(&path);
+            0
+        }
+        None => ERR_INVALID_ARG,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeSetGuestSystemDir<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JObject<'local>,
+    path: jni::objects::JString<'local>,
+) -> jni::sys::jint {
+    match jni_string(&mut env, &path) {
+        Some(path) => {
+            set_guest_system_dir(&path);
             0
         }
         None => ERR_INVALID_ARG,

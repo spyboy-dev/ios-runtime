@@ -132,6 +132,9 @@ public class RuntimeBridge {
     /** Per-app sandbox directory for later launches. */
     public native int nativeSetSandboxDir(String path);
 
+    /** Installed guest system image directory for later launches. */
+    public native int nativeSetGuestSystemDir(String path);
+
     /** Device time zone id (e.g. Asia/Kolkata) for the guest clock. */
     public native int nativeSetTimeZone(String zone);
 

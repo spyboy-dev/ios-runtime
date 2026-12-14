@@ -59,6 +59,54 @@ android {
     }
 }
 
+// Guest system image: the repo tree at
+// tools/guest-dylib/guest-system is packaged into the APK
+// assets at build time (never committed as a blob), with a
+// content stamp the launcher compares against the installed
+// copy so updates replace the image on first launch.
+def guestSystemSource = file("$rootDir/../tools/guest-dylib/guest-system")
+def guestSystemAssets = layout.buildDirectory.dir('generated/guestSystemAssets')
+
+tasks.register('packageGuestSystem') {
+    inputs.dir(guestSystemSource)
+    outputs.dir(guestSystemAssets)
+    doLast {
+        def outRoot = guestSystemAssets.get().asFile
+        def tree = new File(outRoot, 'guest-system')
+        if (outRoot.exists()) {
+            outRoot.deleteDir()
+        }
+        tree.mkdirs()
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        def files = []
+        guestSystemSource.eachFileRecurse(groovy.io.FileType.FILES) { files << it }
+        files.sort { guestSystemSource.toPath().relativize(it.toPath()).toString() }
+        files.each { source ->
+            def relative = guestSystemSource.toPath().relativize(source.toPath()).toString()
+            def target = new File(tree, relative)
+            target.parentFile.mkdirs()
+            target.bytes = source.bytes
+            digest.update(relative.getBytes('UTF-8'))
+            digest.update(source.bytes)
+        }
+        def stamp = digest.digest().encodeHex().toString()
+        new File(outRoot, 'guest-system-stamp.txt').text = stamp + '\n'
+        logger.lifecycle("Guest system image: ${files.size()} files, stamp ${stamp.take(12)}")
+    }
+}
+
+android {
+    sourceSets {
+        main {
+            assets.srcDirs += guestSystemAssets
+        }
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn('packageGuestSystem')
+}
+
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'

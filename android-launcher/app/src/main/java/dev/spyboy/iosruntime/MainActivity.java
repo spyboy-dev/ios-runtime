@@ -591,14 +591,41 @@ public class MainActivity extends AppCompatActivity {
             }, 700);
         });
 
-        // Stage 1: the guest system image, when one is present.
-        setStage("Checking guest system", "");
-        File guestSystem = new File(getFilesDir(), "guest-system");
-        if (guestSystem.isDirectory()) {
-            long bytes = directoryBytes(guestSystem);
-            setStage("Checking guest system",
-                    String.format("%,d bytes on device", bytes));
+        // Stage 1: install the guest system image packaged in
+        // the APK, then point the runtime at it so guest
+        // dylibs execute on device. A failure stops here with
+        // the reason shown; there is no silent host-only mode.
+        setStage("Installing guest system", "");
+        GuestSystemImage.Result image = GuestSystemImage.install(
+                getFilesDir(),
+                new GuestSystemImage.AssetSource() {
+                    @Override
+                    public String[] list(String path) throws IOException {
+                        return getAssets().list(path);
+                    }
+
+                    @Override
+                    public InputStream open(String path) throws IOException {
+                        return getAssets().open(path);
+                    }
+                },
+                (done, total) -> setStage("Installing guest system",
+                        done + " of " + total + " files"));
+        if (!image.ok) {
+            runtimeStatus = image.error;
+            runOnUiThread(() -> {
+                stageText.setText("Guest system failed");
+                stageDetail.setText(image.error);
+                stageBar.setIndeterminate(false);
+                stageBar.setProgress(0);
+                retryButton.setVisibility(View.VISIBLE);
+            });
+            return;
         }
+        bridge.nativeSetGuestSystemDir(
+                GuestSystemImage.installedDir(getFilesDir()).getAbsolutePath());
+        setStage("Guest system ready",
+                String.format("%,d bytes on device", image.bytes));
 
         // Stage 2: the runtime itself.
         setStage("Preparing runtime", "");
@@ -905,7 +932,7 @@ public class MainActivity extends AppCompatActivity {
         File guestSystem = new File(getFilesDir(), "guest-system");
         String guestValue = guestSystem.isDirectory()
                 ? String.format("%,d bytes", directoryBytes(guestSystem))
-                : "Built into the runtime";
+                : "Not installed";
         runOnUiThread(() -> {
             LinearLayout pane = new LinearLayout(this);
             pane.setOrientation(LinearLayout.VERTICAL);
