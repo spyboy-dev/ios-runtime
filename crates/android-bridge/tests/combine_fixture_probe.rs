@@ -173,8 +173,19 @@ fn merged_root() -> Option<PathBuf> {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).ok()?;
     // Components first: the real guest Combine (and SwiftUI)
-    // win over the P3 survey stubs on shared paths.
+    // win over the P3 survey stubs on shared paths. The
+    // repo guest-system tree next: it carries the real guest
+    // Combine dylib, while the stub image only has the 68 KB
+    // survey stub and current components images may not
+    // carry Combine at all. Binding the stub segfaults.
     link_tree(&components, &root);
+    let guest_system = std::env::var_os("GUEST_SYSTEM_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/guest-dylib/guest-system")
+        });
+    link_tree(&guest_system, &root);
     link_stub_tree(&stubs, &root);
     Some(root)
 }
