@@ -18,7 +18,7 @@
 //! session properties appear only once a provider sets
 //! them. The module
 //! also carries the IOSurface allocation core: format
-//! classification, lossless-format refusal, and the
+//! classification, lossless-format normalization, and the
 //! host-aligned plane geometry a linear allocation
 //! reports (64-byte aligned with no host report).
 
@@ -371,22 +371,29 @@ pub const fn iosurface_fourcc(bytes: [u8; 4]) -> u32 {
     u32::from_be_bytes(bytes)
 }
 
-/// Apple lossless-compressed IOSurface formats named by the
-/// oracle (`docs/reference/idroid.md`, round 18): `&w3r`,
-/// `&b38`, `&RhA`, "and the rest of the family". The family
-/// shares the `&` lead byte, and classification keys on it,
-/// so an unlisted `&`-led code is refused as lossless too.
-/// That is the safe side: nothing here compresses or
-/// decompresses these formats, so allocating one would hand
-/// the caller blank tiles, while refusing at allocation
-/// lets it retry with a linear format.
+/// Apple lossless-compressed IOSurface formats (`&`-led
+/// FourCCs; CoreVideo's `Lossless_*` pixel formats). The
+/// four named here have known linear equivalents and are
+/// served as those equivalents at allocation (see
+/// [`iosurface_lossless_linear_equivalent`]): callers that
+/// ask for a lossless surface first and give up on refusal
+/// (poster snapshots, WebKit GPU) never retry linear, so
+/// refusing a format we can back linearly loses the
+/// surface outright. The rest of the family shares the
+/// `&` lead byte, and classification keys on it, so an
+/// unlisted `&`-led code is still refused as lossless:
+/// nothing here compresses or decompresses it, and the
+/// refusal is the caller's signal to retry linear.
+pub const IOSURFACE_FORMAT_LOSSLESS_BGA: u32 = iosurface_fourcc(*b"&BGA");
 pub const IOSURFACE_FORMAT_LOSSLESS_W3R: u32 = iosurface_fourcc(*b"&w3r");
 pub const IOSURFACE_FORMAT_LOSSLESS_B38: u32 = iosurface_fourcc(*b"&b38");
 pub const IOSURFACE_FORMAT_LOSSLESS_RHA: u32 = iosurface_fourcc(*b"&RhA");
 
-/// The lossless family members the oracle names. The family
-/// rule in [`classify_iosurface_format`] covers the rest.
-pub const IOSURFACE_LOSSLESS_FORMATS: [u32; 3] = [
+/// The lossless formats with a known linear equivalent.
+/// The family rule in [`classify_iosurface_format`] covers
+/// the rest, which stay refused.
+pub const IOSURFACE_LOSSLESS_FORMATS: [u32; 4] = [
+    IOSURFACE_FORMAT_LOSSLESS_BGA,
     IOSURFACE_FORMAT_LOSSLESS_W3R,
     IOSURFACE_FORMAT_LOSSLESS_B38,
     IOSURFACE_FORMAT_LOSSLESS_RHA,
@@ -407,6 +414,30 @@ pub const IOSURFACE_FORMAT_RGBA: u32 = iosurface_fourcc(*b"RGBA");
 pub const IOSURFACE_FORMAT_RGHA: u32 = iosurface_fourcc(*b"RGhA");
 pub const IOSURFACE_FORMAT_420V: u32 = iosurface_fourcc(*b"420v");
 pub const IOSURFACE_FORMAT_X420: u32 = iosurface_fourcc(*b"x420");
+/// Packed 30-bit wide-gamut RGB
+/// (`kCVPixelFormatType_30RGBLEPackedWideGamut`), the
+/// linear equivalent of `&w3r`.
+pub const IOSURFACE_FORMAT_W30R: u32 = iosurface_fourcc(*b"w30r");
+/// The packed 30-bit plane plus a separate 8-bit alpha
+/// plane (`kCVPixelFormatType_30RGBLE_8A_BiPlanar`), the
+/// linear equivalent of `&b38`.
+pub const IOSURFACE_FORMAT_B3A8: u32 = iosurface_fourcc(*b"b3a8");
+
+/// The linear equivalent of a lossless-compressed format,
+/// when one is known: `&BGA` is lossless `BGRA`, `&RhA`
+/// lossless `RGhA`, `&w3r` lossless `w30r`, and `&b38`
+/// lossless `b3a8`. `None` for every other format,
+/// including unmapped `&`-led codes, which allocation
+/// refuses so the caller retries linear itself.
+pub fn iosurface_lossless_linear_equivalent(pixel_format: u32) -> Option<u32> {
+    match pixel_format {
+        IOSURFACE_FORMAT_LOSSLESS_BGA => Some(IOSURFACE_FORMAT_BGRA),
+        IOSURFACE_FORMAT_LOSSLESS_RHA => Some(IOSURFACE_FORMAT_RGHA),
+        IOSURFACE_FORMAT_LOSSLESS_W3R => Some(IOSURFACE_FORMAT_W30R),
+        IOSURFACE_FORMAT_LOSSLESS_B38 => Some(IOSURFACE_FORMAT_B3A8),
+        _ => None,
+    }
+}
 
 /// Bytes per pixel of an `RGhA` surface: four half-float
 /// channels.
@@ -425,8 +456,9 @@ pub const IO_RETURN_NO_MEMORY: i32 = 0xe000_02bdu32 as i32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IOSurfaceFormatClass {
     /// An Apple lossless-compressed format (`&`-led
-    /// FourCC). Refused at allocation; the caller retries
-    /// linear.
+    /// FourCC). One with a known linear equivalent is
+    /// allocated as that equivalent; the rest are refused
+    /// at allocation and the caller retries linear.
     Lossless,
     /// A linear format [`iosurface_allocate`] allocates
     /// with host-aligned geometry.
@@ -449,7 +481,9 @@ pub fn classify_iosurface_format(pixel_format: u32) -> IOSurfaceFormatClass {
         | IOSURFACE_FORMAT_RGBA
         | IOSURFACE_FORMAT_RGHA
         | IOSURFACE_FORMAT_420V
-        | IOSURFACE_FORMAT_X420 => IOSurfaceFormatClass::Linear,
+        | IOSURFACE_FORMAT_X420
+        | IOSURFACE_FORMAT_W30R
+        | IOSURFACE_FORMAT_B3A8 => IOSurfaceFormatClass::Linear,
         _ => IOSurfaceFormatClass::Unknown,
     }
 }
@@ -596,8 +630,11 @@ fn iosurface_plane_specs(
     height: usize,
 ) -> Vec<(usize, usize, usize)> {
     match pixel_format {
-        IOSURFACE_FORMAT_BGRA | IOSURFACE_FORMAT_RGBA => vec![(width, height, 4)],
+        IOSURFACE_FORMAT_BGRA | IOSURFACE_FORMAT_RGBA | IOSURFACE_FORMAT_W30R => {
+            vec![(width, height, 4)]
+        }
         IOSURFACE_FORMAT_RGHA => vec![(width, height, IOSURFACE_RGHA_BYTES_PER_PIXEL)],
+        IOSURFACE_FORMAT_B3A8 => vec![(width, height, 4), (width, height, 1)],
         IOSURFACE_FORMAT_420V => vec![
             (width, height, 1),
             (width.div_ceil(2), height.div_ceil(2), 2),
@@ -614,16 +651,27 @@ fn iosurface_plane_specs(
 /// `pixel_format`. `bytes_per_element` is the first
 /// plane's bytes per element and must match the format.
 ///
-/// The format is classified first: a lossless format is
-/// refused with [`IOSurfaceAllocError::LosslessUnsupported`]
-/// and an unknown one with
-/// [`IOSurfaceAllocError::UnknownFormat`], before geometry
-/// is considered, so the refusal lands at the point where
-/// the caller can still choose a linear format. A linear
-/// allocation carries bytes-per-row and plane offsets
-/// aligned to the fixed host alignment (64 bytes with no
-/// report), computed with the alignment helpers above
-/// under checked arithmetic.
+/// The format is classified first, before geometry is
+/// considered. A lossless format with a known linear
+/// equivalent (see
+/// [`iosurface_lossless_linear_equivalent`]) is served as
+/// that equivalent: the allocation reports the linear
+/// format and derives plane count, element size, and
+/// strides from it alone, stripping whatever compressed
+/// tile geometry the caller attached, because layout
+/// derived from tile geometry produces tiled strides the
+/// GPU host refuses. The caller's `bytes_per_element` is
+/// therefore normalized, not validated, for those formats.
+/// A lossless format with no equivalent is refused with
+/// [`IOSurfaceAllocError::LosslessUnsupported`] and an
+/// unknown one with
+/// [`IOSurfaceAllocError::UnknownFormat`], both before
+/// geometry validation, so the refusal lands at the point
+/// where the caller can still choose a linear format. A
+/// linear allocation carries bytes-per-row and plane
+/// offsets aligned to the fixed host alignment (64 bytes
+/// with no report), computed with the alignment helpers
+/// above under checked arithmetic.
 pub fn iosurface_allocate(
     width: usize,
     height: usize,
@@ -653,28 +701,35 @@ pub fn iosurface_allocate_with_host_alignment(
     host_alignment: Option<usize>,
     creator_bytes_per_row: Option<usize>,
 ) -> Result<IOSurfaceAllocation, IOSurfaceAllocError> {
-    match classify_iosurface_format(pixel_format) {
+    let (effective_format, normalized) = match classify_iosurface_format(pixel_format) {
         IOSurfaceFormatClass::Lossless => {
-            return Err(IOSurfaceAllocError::LosslessUnsupported { pixel_format });
+            match iosurface_lossless_linear_equivalent(pixel_format) {
+                Some(linear) => (linear, true),
+                None => {
+                    return Err(IOSurfaceAllocError::LosslessUnsupported { pixel_format });
+                }
+            }
         }
         IOSurfaceFormatClass::Unknown => {
             return Err(IOSurfaceAllocError::UnknownFormat { pixel_format });
         }
-        IOSurfaceFormatClass::Linear => {}
-    }
+        IOSurfaceFormatClass::Linear => (pixel_format, false),
+    };
     if width == 0 || height == 0 {
         return Err(IOSurfaceAllocError::InvalidGeometry { width, height });
     }
-    let specs = iosurface_plane_specs(pixel_format, width, height);
+    let specs = iosurface_plane_specs(effective_format, width, height);
     let Some(&(_, _, expected_bpe)) = specs.first() else {
         // Unreachable while classification and the plane
         // table name the same linear set; refuse typed
         // rather than guess geometry if they drift.
-        return Err(IOSurfaceAllocError::UnknownFormat { pixel_format });
+        return Err(IOSurfaceAllocError::UnknownFormat {
+            pixel_format: effective_format,
+        });
     };
-    if bytes_per_element != expected_bpe {
+    if !normalized && bytes_per_element != expected_bpe {
         return Err(IOSurfaceAllocError::BytesPerElementMismatch {
-            pixel_format,
+            pixel_format: effective_format,
             expected: expected_bpe,
             got: bytes_per_element,
         });
@@ -717,7 +772,9 @@ pub fn iosurface_allocate_with_host_alignment(
     Ok(IOSurfaceAllocation {
         width,
         height,
-        pixel_format,
+        // The reported format is the linear one actually
+        // backed, never the lossless code requested.
+        pixel_format: effective_format,
         planes,
         total_size: offset,
     })
@@ -1803,49 +1860,153 @@ mod tests {
     }
 
     #[test]
-    fn probe_iosurface_lossless_family_refused_typed() {
-        // Probe gate (verify/iosurface-lossless): every
-        // lossless family member the oracle names is
-        // refused at allocation with the typed lossless
-        // error, surfacing kIOReturnUnsupported.
-        for format in IOSURFACE_LOSSLESS_FORMATS {
+    fn probe_iosurface_lossless_mapped_allocates_linear() {
+        // Probe gate (verify/lossless-iosurface): each
+        // lossless format with a known linear equivalent
+        // allocates as that equivalent and reports the
+        // linear format, with linear plane geometry and
+        // 64-byte aligned strides. Callers that ask first
+        // and give up on refusal never retry linear, so
+        // the surface must succeed here.
+        let cases = [
+            (
+                IOSURFACE_FORMAT_LOSSLESS_BGA,
+                IOSURFACE_FORMAT_BGRA,
+                100usize,
+                50usize,
+                4usize,
+                1usize,
+                448usize,
+            ),
+            (
+                IOSURFACE_FORMAT_LOSSLESS_RHA,
+                IOSURFACE_FORMAT_RGHA,
+                256,
+                256,
+                8,
+                1,
+                2048,
+            ),
+            // WebKit's shape at a realistic size.
+            (
+                IOSURFACE_FORMAT_LOSSLESS_W3R,
+                IOSURFACE_FORMAT_W30R,
+                1488,
+                2266,
+                4,
+                1,
+                5952,
+            ),
+            (
+                IOSURFACE_FORMAT_LOSSLESS_B38,
+                IOSURFACE_FORMAT_B3A8,
+                640,
+                480,
+                4,
+                2,
+                2560,
+            ),
+        ];
+        for (lossless, linear, width, height, bpe, planes, stride) in cases {
             assert_eq!(
-                classify_iosurface_format(format),
+                classify_iosurface_format(lossless),
                 IOSurfaceFormatClass::Lossless
             );
-            let err = iosurface_allocate(64, 64, format, 4).unwrap_err();
+            assert_eq!(iosurface_lossless_linear_equivalent(lossless), Some(linear));
+            let surface = iosurface_allocate(width, height, lossless, bpe).unwrap();
+            assert_eq!(surface.pixel_format, linear);
+            assert_eq!((surface.width, surface.height), (width, height));
+            assert_eq!(surface.plane_count(), planes);
+            assert_eq!(surface.bytes_per_row(), stride);
+            assert_eq!(surface.plane(0).unwrap().bytes_per_element, bpe);
+            for plane in &surface.planes {
+                assert_eq!(plane.bytes_per_row % 64, 0);
+                assert_eq!(plane.offset % 64, 0);
+                assert_eq!(
+                    plane.bytes_per_row,
+                    iosurface_bytes_per_row(plane.width, plane.bytes_per_element)
+                );
+            }
+            // Identical to allocating the linear format
+            // directly.
             assert_eq!(
-                err,
-                IOSurfaceAllocError::LosslessUnsupported {
-                    pixel_format: format
-                }
+                surface,
+                iosurface_allocate(width, height, linear, bpe).unwrap()
             );
-            assert!(err.is_lossless_refusal());
-            assert_eq!(err.io_return(), IO_RETURN_UNSUPPORTED);
         }
-        // The family rule covers `&`-led codes beyond the
-        // named three; this synthetic code exercises the
-        // rule and claims no real format.
+        // &w3r total at 1488x2266, and &b38's alpha plane:
+        // full-resolution 8-bit, after the packed plane.
+        let surface = iosurface_allocate(1488, 2266, IOSURFACE_FORMAT_LOSSLESS_W3R, 4).unwrap();
+        assert_eq!(surface.total_size, 5952 * 2266);
+        let surface = iosurface_allocate(640, 480, IOSURFACE_FORMAT_LOSSLESS_B38, 4).unwrap();
+        let alpha = surface.plane(1).unwrap();
+        assert_eq!(
+            (alpha.width, alpha.height, alpha.bytes_per_element),
+            (640, 480, 1)
+        );
+        assert_eq!(alpha.bytes_per_row, 640);
+        assert_eq!(alpha.offset, 2560 * 480);
+        assert_eq!(surface.total_size, 2560 * 480 + 640 * 480);
+    }
+
+    #[test]
+    fn probe_iosurface_lossless_tile_geometry_stripped() {
+        // Probe gate (verify/lossless-iosurface): the
+        // compressed tile geometry a guest attaches (here
+        // a 16-byte tile element size in place of the
+        // linear one) is stripped, not validated or
+        // derived from: layout comes from the linear
+        // equivalent alone, so no tiled stride appears
+        // and plane count is the linear one.
+        let surface = iosurface_allocate(1488, 2266, IOSURFACE_FORMAT_LOSSLESS_W3R, 16).unwrap();
+        assert_eq!(surface.pixel_format, IOSURFACE_FORMAT_W30R);
+        assert_eq!(surface.plane_count(), 1);
+        assert_eq!(surface.plane(0).unwrap().bytes_per_element, 4);
+        assert_eq!(surface.bytes_per_row(), 5952);
+        assert_eq!(
+            surface,
+            iosurface_allocate(1488, 2266, IOSURFACE_FORMAT_W30R, 4).unwrap()
+        );
+        let surface = iosurface_allocate(640, 480, IOSURFACE_FORMAT_LOSSLESS_B38, 16).unwrap();
+        assert_eq!(surface.plane_count(), 2);
+        assert_eq!(
+            surface,
+            iosurface_allocate(640, 480, IOSURFACE_FORMAT_B3A8, 4).unwrap()
+        );
+        // A zero element size normalizes the same way.
+        assert_eq!(
+            iosurface_allocate(100, 50, IOSURFACE_FORMAT_LOSSLESS_BGA, 0).unwrap(),
+            iosurface_allocate(100, 50, IOSURFACE_FORMAT_BGRA, 4).unwrap()
+        );
+    }
+
+    #[test]
+    fn probe_iosurface_lossless_unmapped_refused_typed() {
+        // Probe gate (verify/lossless-iosurface): an
+        // unmapped `&`-led code is still refused with the
+        // typed lossless error surfacing
+        // kIOReturnUnsupported, before geometry validation,
+        // so it reads as retry-as-linear rather than bad
+        // argument. This synthetic code exercises the
+        // family rule and claims no real format.
         let unlisted = iosurface_fourcc(*b"&zz9");
         assert_eq!(
             classify_iosurface_format(unlisted),
             IOSurfaceFormatClass::Lossless
         );
-        assert_eq!(
-            iosurface_allocate(64, 64, unlisted, 4).unwrap_err(),
-            IOSurfaceAllocError::LosslessUnsupported {
-                pixel_format: unlisted
-            }
-        );
-        // The format refusal lands before geometry is
-        // considered, at the point where the caller can
-        // still choose a linear format.
-        assert_eq!(
-            iosurface_allocate(0, 0, IOSURFACE_FORMAT_LOSSLESS_RHA, 8).unwrap_err(),
-            IOSurfaceAllocError::LosslessUnsupported {
-                pixel_format: IOSURFACE_FORMAT_LOSSLESS_RHA
-            }
-        );
+        assert_eq!(iosurface_lossless_linear_equivalent(unlisted), None);
+        for (width, height, bpe) in [(64usize, 64usize, 4usize), (0, 0, 999)] {
+            let err = iosurface_allocate(width, height, unlisted, bpe).unwrap_err();
+            assert_eq!(
+                err,
+                IOSurfaceAllocError::LosslessUnsupported {
+                    pixel_format: unlisted
+                }
+            );
+            assert!(err.is_lossless_refusal());
+            assert_eq!(err.io_return(), IO_RETURN_UNSUPPORTED);
+            assert_ne!(err.io_return(), IO_RETURN_BAD_ARGUMENT);
+        }
     }
 
     #[test]
@@ -2104,28 +2265,33 @@ mod tests {
     }
 
     #[test]
-    fn probe_iosurface_lossless_retry_linear_allocates() {
-        // Probe gate (verify/iosurface-lossless): the
-        // retry shape the refusal exists for. A lossless
-        // request is refused, and the same geometry in a
-        // linear format allocates.
-        // SBRendererService's shape: `&RhA` refused, the
-        // linear RGBA retry allocates.
-        let err = iosurface_allocate(256, 256, IOSURFACE_FORMAT_LOSSLESS_RHA, 8).unwrap_err();
-        assert!(err.is_lossless_refusal());
-        let surface = iosurface_allocate(256, 256, IOSURFACE_FORMAT_RGBA, 4).unwrap();
-        assert_eq!(surface.bytes_per_row() % 64, 0);
-        assert_eq!(surface.total_size, surface.bytes_per_row() * 256);
-        // WebKit's shape: `&w3r` refused, the linear retry
-        // allocates at the same geometry.
-        assert!(
-            iosurface_allocate(1280, 720, IOSURFACE_FORMAT_LOSSLESS_W3R, 4)
-                .unwrap_err()
-                .is_lossless_refusal()
+    fn probe_iosurface_lossless_no_retry_needed() {
+        // Probe gate (verify/lossless-iosurface): the
+        // shapes that used to need a linear retry now
+        // allocate on the first ask. SBRendererService's
+        // `&RhA` lands as RGhA; WebKit's `&w3r` as w30r.
+        // Plain linear allocation is unchanged, including
+        // its bytes-per-element validation.
+        let surface = iosurface_allocate(256, 256, IOSURFACE_FORMAT_LOSSLESS_RHA, 8).unwrap();
+        assert_eq!(surface.pixel_format, IOSURFACE_FORMAT_RGHA);
+        assert_eq!(surface.bytes_per_row(), 2048);
+        assert_eq!(surface.total_size, 2048 * 256);
+        let surface = iosurface_allocate(1280, 720, IOSURFACE_FORMAT_LOSSLESS_W3R, 4).unwrap();
+        assert_eq!(surface.pixel_format, IOSURFACE_FORMAT_W30R);
+        assert_eq!(surface.plane_count(), 1);
+        assert_eq!(surface.bytes_per_row(), 5120);
+        let surface = iosurface_allocate(100, 50, IOSURFACE_FORMAT_BGRA, 4).unwrap();
+        assert_eq!(surface.pixel_format, IOSURFACE_FORMAT_BGRA);
+        assert_eq!(surface.bytes_per_row(), 448);
+        assert_eq!(surface.total_size, 448 * 50);
+        assert_eq!(
+            iosurface_allocate(64, 64, IOSURFACE_FORMAT_BGRA, 16).unwrap_err(),
+            IOSurfaceAllocError::BytesPerElementMismatch {
+                pixel_format: IOSURFACE_FORMAT_BGRA,
+                expected: 4,
+                got: 16
+            }
         );
-        let surface = iosurface_allocate(1280, 720, IOSURFACE_FORMAT_420V, 1).unwrap();
-        assert_eq!(surface.plane_count(), 2);
-        assert_eq!((surface.width, surface.height), (1280, 720));
     }
 
     #[test]
@@ -2175,16 +2341,17 @@ mod tests {
                 got: 4
             }
         );
-        // RGhA allocating does not open the lossless family:
-        // `&RhA` is still refused typed, before geometry.
+        // `&RhA` classifies lossless and allocates as its
+        // linear equivalent RGhA.
         assert_eq!(
             classify_iosurface_format(IOSURFACE_FORMAT_LOSSLESS_RHA),
             IOSurfaceFormatClass::Lossless
         );
-        assert!(
+        assert_eq!(
             iosurface_allocate(64, 64, IOSURFACE_FORMAT_LOSSLESS_RHA, 8)
-                .unwrap_err()
-                .is_lossless_refusal()
+                .unwrap()
+                .pixel_format,
+            IOSURFACE_FORMAT_RGHA
         );
     }
 
