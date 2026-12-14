@@ -6392,7 +6392,7 @@ fn parse_visual_format(rt: &mut UIKitRuntime, format: &str, names: &[String], vi
     out
 }
 
-pub fn dispatch_value(rt: &mut UIKitRuntime, _class_name: &str, selector: &str, object: u64, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, object: u64, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     if object == APP_HANDLE {
         return app_dispatch(rt, selector, args);
     }
@@ -6408,8 +6408,13 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, _class_name: &str, selector: &str, 
     if object == GENERAL_PASTEBOARD_HANDLE || rt.wave2.pasteboards.contains_key(&object) {
         return pasteboard_dispatch(rt, object, selector, args);
     }
-    if rt.wave2.gesture_ext.contains_key(&gesture_key(object))
-        && rt.wave2.aux_class.get(&object).map(|c| rt.class_inherits(c, "UIGestureRecognizer")).unwrap_or(false)
+    // Guest subclass instances (SwiftUI gesture recognizers)
+    // have no host aux_class entry; the walk class reaching
+    // UIGestureRecognizer is enough to route host gesture
+    // state keyed by the guest address handle.
+    if rt.class_inherits(class_name, "UIGestureRecognizer")
+        || (rt.wave2.gesture_ext.contains_key(&gesture_key(object))
+            && rt.wave2.aux_class.get(&object).map(|c| rt.class_inherits(c, "UIGestureRecognizer")).unwrap_or(false))
     {
         return gesture_dispatch(rt, object, selector, args);
     }

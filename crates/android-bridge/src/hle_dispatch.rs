@@ -1354,6 +1354,19 @@ fn dispatch_call(
             }
         }
     }
+    // An unimplemented initializer on a live receiver
+    // returns the receiver, not nil: NSObject init is
+    // identity, and a nil here poisons every field the
+    // caller stores the result into (SwiftUI hosting
+    // crashed in weakAssign on a nil gesture recognizer
+    // whose super initWithTarget:action: had no host
+    // routing for the guest subclass instance).
+    if !call.is_class_method
+        && call.object_addr != 0
+        && (call.selector == "init" || call.selector.starts_with("initWith"))
+    {
+        return Ok(MsgSendResult::Value(call.object_addr));
+    }
     Err(unknown_selector(&call.class, &call.selector))
 }
 
