@@ -33,17 +33,17 @@ for mm in "$OUT/swiftui-derived/SourcePackages/checkouts"/*/Sources/*Cxx/include
     # ObjC and chokes on `requires`. A global -std=c++20 instead
     # breaks ObjC private-framework headers (RenderBox). Scope
     # C++20 to just these modules via the modulemap feature.
-    # Checkouts are read-only; patch a copy, keep the include path.
-    patched="$OUT/swiftui-fixture/$(basename "$(dirname "$(dirname "$mm")")").modulemap"
-    cp "$mm" "$patched" && chmod +w "$patched"
-    python3 - "$patched" <<'PYEOF'
+    # Checkouts are read-only; chmod in place (a copy breaks the
+    # modulemap's relative umbrella-header paths).
+    chmod +w "$mm"
+    python3 - "$mm" <<'PYEOF'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
 if "cplusplus20" not in s:
     s = s.replace("{", "{\n  requires cplusplus20", 1)
     p.write_text(s)
 PYEOF
-    MODULEMAPS+=(-Xcc "-fmodule-map-file=$patched" -Xcc "-I$(dirname "$mm")")
+    MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
   fi
 done
 # SwiftUI's interface also requires the UIFoundation_Private clang
