@@ -309,6 +309,17 @@ pub struct HleState {
     /// Guest view address to its UIKit view handle: the HLE
     /// half of a guest view or cell.
     pub(crate) guest_views: HashMap<u64, u64>,
+    /// Guest view address to guest gesture recognizer
+    /// addresses added to it. The guest UIView IMP stores
+    /// recognizers in its own ivar array, invisible to the
+    /// host touch path, so dispatch records them here for
+    /// touch delivery.
+    guest_gesture_recognizers: HashMap<u64, Vec<u64>>,
+    /// Guest object address to the class name dispatch last
+    /// saw for it. Swift guest objects in the bridge address
+    /// range are not in the host object table, so touch
+    /// delivery needs this to find their IMPs.
+    guest_object_classes: HashMap<u64, String>,
     /// Registered guest cell classes by (table or collection
     /// handle, reuse identifier).
     cell_registrations: HashMap<(u64, String), String>,
@@ -448,6 +459,8 @@ impl HleState {
             cf_runloop_addr: 0,
             mutable_data_slots: HashMap::new(),
             guest_views: HashMap::new(),
+            guest_gesture_recognizers: HashMap::new(),
+            guest_object_classes: HashMap::new(),
             cell_registrations: HashMap::new(),
             uikit_foundation_ids: HashSet::new(),
             foundation_paragraph_styles: HashMap::new(),
@@ -1115,6 +1128,44 @@ fn dispatch_call(
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
+    if !call.is_class_method && call.object_addr != 0 {
+        cell.borrow_mut()
+            .guest_object_classes
+            .insert(call.object_addr, call.class.clone());
+    }
+    if !call.is_class_method
+        && call.object_addr != 0
+        && matches!(call.selector.as_str(), "addGestureRecognizer:" | "removeGestureRecognizer:")
+    {
+        if let Some(recognizer) = call.args.ints.first().copied().filter(|a| *a != 0) {
+            let mut state = cell.borrow_mut();
+            let entry = state
+                .guest_gesture_recognizers
+                .entry(call.object_addr)
+                .or_default();
+            if call.selector == "addGestureRecognizer:" {
+                if !entry.contains(&recognizer) {
+                    entry.push(recognizer);
+                }
+            } else {
+                entry.retain(|r| *r != recognizer);
+            }
+            // Mirror into host gesture state so recognizer
+            // location/touch tracking follows the touch.
+            if let Some(handle) = state.guest_views.get(&call.object_addr).copied() {
+                let view = uikit::ViewId(handle as u32);
+                if call.selector == "addGestureRecognizer:" {
+                    let _ = uikit::wave2::misc::attach_gesture(
+                        &mut state.uikit,
+                        view,
+                        recognizer,
+                    );
+                } else {
+                    uikit::wave2::misc::detach_gesture(&mut state.uikit, view, recognizer);
+                }
+            }
+        }
+    }
     if std::env::var_os("IOS_RUNTIME_TRACE_ALL").is_some()
         || (std::env::var_os("IOS_RUNTIME_TRACE").is_some()
             && (call.class.contains("Window")
@@ -6820,9 +6871,12 @@ fn guest_call(
     selector: &str,
     int_args: &[u64],
 ) -> Result<MsgSendResult, BridgeError> {
-    let class = core
-        .lookup_object(addr)
-        .map(|(class, _)| class)
+    let class = cell
+        .borrow()
+        .guest_object_classes
+        .get(&addr)
+        .cloned()
+        .or_else(|| core.lookup_object(addr).map(|(class, _)| class))
         .or_else(|| match core.resolve_receiver(addr) {
             Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => Some(class),
             _ => None,
@@ -17214,6 +17268,33 @@ fn deliver_touch_responder(
             candidates.push(state.app_delegate_addr);
         }
     }
+    // Gesture recognizers attached to views on the chain
+    // receive the touch alongside the responder chain;
+    // SwiftUI's hosting recognizer is how Button taps enter
+    // the view graph.
+    let recognizers: Vec<u64> = {
+        let state = cell.borrow();
+        let mut found = Vec::new();
+        for addr in &candidates {
+            if let Some(list) = state.guest_gesture_recognizers.get(addr) {
+                for recognizer in list {
+                    if !found.contains(recognizer) {
+                        found.push(*recognizer);
+                    }
+                }
+            }
+        }
+        found
+    };
+    for addr in recognizers {
+        let implements = match core.resolve_receiver(addr) {
+            Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
+                core.guest_imp(&class, selector, false).is_some()
+            }
+            _ => false,
+        };
+            let _ = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
+        }
     for addr in candidates {
         let implements = match core.resolve_receiver(addr) {
             Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
@@ -20095,9 +20176,12 @@ pub(crate) fn guest_call_full(
     if addr == 0 {
         return Ok(MsgSendResult::Value(0));
     }
-    let class = core
-        .lookup_object(addr)
-        .map(|(class, _)| class)
+    let class = cell
+        .borrow()
+        .guest_object_classes
+        .get(&addr)
+        .cloned()
+        .or_else(|| core.lookup_object(addr).map(|(class, _)| class))
         .or_else(|| match core.resolve_receiver(addr) {
             Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
                 Some(class)
