@@ -72,9 +72,49 @@ pub const SEEK_CUR: i32 = 1;
 pub const SEEK_END: i32 = 2;
 
 /// `openat`/`fstatat` dirfd for "relative to the current
-/// directory" (`fcntl.h`). The store has no working directory,
-/// so a relative path is looked up as given.
+/// directory" (`fcntl.h`). The store itself holds no working
+/// directory and no thread identity, so a relative path here
+/// is looked up as given; callers that track a cwd (the
+/// per-thread cwd in `round6`) resolve it against the calling
+/// thread's effective cwd before it reaches the table.
 pub const AT_FDCWD: i32 = -100;
+
+/// Normalize an absolute guest path: collapse duplicate
+/// slashes and `.` components, resolve `..` lexically
+/// (clamped at the root, as the real lookup does), and drop
+/// any trailing slash. The root itself stays `/`. A path
+/// without a leading slash is treated as rooted at `/`;
+/// use `resolve_guest_path` for relative paths.
+pub fn normalize_guest_path(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+/// Resolve `path` the way a pathname lookup from `cwd`
+/// would: an absolute path normalizes as-is, a relative
+/// path joins onto `cwd` and then normalizes, so `.` and
+/// `..` components land where the real lookup lands them.
+/// An empty path resolves to `cwd` itself; callers that
+/// must reject an empty path (`chdir("")` is `ENOENT`)
+/// check for it before resolving.
+pub fn resolve_guest_path(cwd: &str, path: &str) -> String {
+    if path.starts_with('/') {
+        normalize_guest_path(path)
+    } else if path.is_empty() {
+        normalize_guest_path(cwd)
+    } else {
+        normalize_guest_path(&format!("{cwd}/{path}"))
+    }
+}
 
 /// `fstatat` flag: do not follow a final symlink (`fcntl.h`).
 /// The store has no symlinks, so the flag changes nothing, but
@@ -442,6 +482,35 @@ impl GuestFdTable {
         names
     }
 
+    /// Whether `path` names a registered directory. The
+    /// root `/` always counts, registered or not. The path
+    /// is normalized first, so `/tmp/` and `/tmp/.` match a
+    /// directory registered as `/tmp`.
+    pub fn is_dir_path(&self, path: &str) -> bool {
+        let path = normalize_guest_path(path);
+        path == "/" || self.dirs.contains_key(&path)
+    }
+
+    /// Whether `path` names a registered regular file
+    /// (normalized first, like `is_dir_path`).
+    pub fn is_file_path(&self, path: &str) -> bool {
+        self.files.contains_key(&normalize_guest_path(path))
+    }
+
+    /// The path of the directory an open fd names, or
+    /// `None` when the fd is unknown or names something
+    /// else. This is the exact directory the fd was opened
+    /// on, which is what `fchdir`/`__pthread_fchdir` set
+    /// the cwd to.
+    pub fn dir_path(&self, fd: i32) -> Option<String> {
+        match self.fds.get(&fd).map(|e| &e.target) {
+            Some(FdTarget::Dir(dir)) => {
+                Some(normalize_guest_path(&dir.borrow().path))
+            }
+            _ => None,
+        }
+    }
+
     /// How many descriptors are open.
     pub fn open_count(&self) -> usize {
         self.fds.len()
@@ -697,14 +766,19 @@ impl GuestFdTable {
     /// relative path up as given, and any other dirfd must be an
     /// open directory whose path the relative path joins.
     fn resolve_at(&self, dirfd: i32, path: &str) -> Result<String, DarwinError> {
-        if path.starts_with('/') || dirfd == AT_FDCWD {
+        if path.starts_with('/') {
+            return Ok(normalize_guest_path(path));
+        }
+        if dirfd == AT_FDCWD {
+            // No cwd in the table: the relative path is
+            // looked up as given (see `AT_FDCWD`).
             return Ok(path.to_string());
         }
         let entry = self.entry(dirfd)?;
         match &entry.target {
             FdTarget::Dir(dir) => {
                 let base = dir.borrow().path.clone();
-                Ok(format!("{base}/{path}"))
+                Ok(resolve_guest_path(&base, path))
             }
             _ => Err(DarwinError::InvalidArgument {
                 call: "openat/fstatat on a non-directory dirfd",
@@ -2027,6 +2101,47 @@ mod tests {
         let fd = table.open("/test.txt", O_RDONLY | O_CLOEXEC).unwrap();
         assert_eq!(table.fcntl(fd, F_GETFD, 0).unwrap(), FD_CLOEXEC);
         table.close(fd).unwrap();
+    }
+
+    #[test]
+    fn guest_path_normalization_and_resolution() {
+        assert_eq!(normalize_guest_path("/a//b/./c/../d/"), "/a/b/d");
+        assert_eq!(normalize_guest_path("/../../etc"), "/etc");
+        assert_eq!(normalize_guest_path("/"), "/");
+        assert_eq!(resolve_guest_path("/work/sub", "../a.txt"), "/work/a.txt");
+        assert_eq!(resolve_guest_path("/work", "./a.txt"), "/work/a.txt");
+        assert_eq!(resolve_guest_path("/work", "/other//a.txt"), "/other/a.txt");
+        assert_eq!(resolve_guest_path("/work", ""), "/work");
+        // A dirfd anchors `..` the same way.
+        let mut table = GuestFdTable::new();
+        table.add_dir("/data", &["sub/"]);
+        table.add_dir("/data/sub", &[]);
+        table.add_file("/data/a.txt", b"abc");
+        let subfd = table.open("/data/sub", O_RDONLY).unwrap();
+        let fd = table.open_at(subfd, "../a.txt", O_RDONLY).unwrap();
+        assert_eq!(table.read(fd, 3).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn dir_path_and_path_kind_classification() {
+        let mut table = GuestFdTable::new();
+        table.add_dir("/aaa", &[]);
+        table.add_dir("/zzz", &[]);
+        table.add_file("/aaa/a.txt", b"x");
+        // The exact directory the fd opened, not another
+        // directory with the same mode.
+        let fd = table.open("/zzz", O_RDONLY).unwrap();
+        assert_eq!(table.dir_path(fd).as_deref(), Some("/zzz"));
+        let filefd = table.open("/aaa/a.txt", O_RDONLY).unwrap();
+        assert_eq!(table.dir_path(filefd), None);
+        assert_eq!(table.dir_path(999), None);
+        assert!(table.is_dir_path("/"));
+        assert!(table.is_dir_path("/aaa/"));
+        assert!(table.is_dir_path("/zzz/."));
+        assert!(!table.is_dir_path("/aaa/a.txt"));
+        assert!(table.is_file_path("/aaa//a.txt"));
+        assert!(!table.is_file_path("/aaa"));
+        assert!(!table.is_dir_path("/nope"));
     }
 
     #[test]
