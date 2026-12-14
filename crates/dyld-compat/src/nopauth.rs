@@ -159,7 +159,7 @@ fn write_word(bytes: &mut [u8], offset: usize, word: u32) {
 
 /// Which report counter a rewrite belongs to.
 #[derive(Clone, Copy)]
-enum Counter {
+pub(crate) enum Counter {
     Xpaci,
     Xpacd,
     Sign,
@@ -173,7 +173,7 @@ enum Counter {
 /// one exists. Returns the replacement and which report
 /// counter it belongs to. `Err(kind)` names a PAC
 /// instruction with no single-instruction plain equivalent.
-fn plain_equivalent(word: u32) -> Option<Result<(u32, Counter), &'static str>> {
+pub(crate) fn plain_equivalent(word: u32) -> Option<Result<(u32, Counter), &'static str>> {
     use Counter::*;
     let rn = (word >> 5) & 0x1f;
     let rd = word & 0x1f;
