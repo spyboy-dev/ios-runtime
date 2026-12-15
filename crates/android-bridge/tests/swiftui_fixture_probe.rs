@@ -104,6 +104,77 @@ fn install_segv_reporter() {
                     buf[n] = b'\n';
                     n += 1;
                     write(2, buf.as_ptr(), n);
+                    if pc - 0x6a0000000 == 0x506a28 && (0xf00000000..0xf20000000).contains(&selfp) {
+                        // Walk responder tree: MultiViewResponder
+                        // _children array storage at +0x28.
+                        let mut stack = [(0u64, 0u32); 128];
+                        let mut sp = 0usize;
+                        stack[sp] = (selfp, 0);
+                        sp += 1;
+                        let mut seen = [0u64; 128];
+                        let mut seen_n = 0usize;
+                        while sp > 0 {
+                            sp -= 1;
+                            let (node, depth) = stack[sp];
+                            if seen[..seen_n].contains(&node) || seen_n >= 128 { continue; }
+                            seen[seen_n] = node;
+                            seen_n += 1;
+                            let isa = *(node as *const u64);
+                            let parent = *((node + 0x18) as *const u64);
+                            let storage = *((node + 0x28) as *const u64);
+                            let mut count = 0u64;
+                            if (0xf00000000..0xf20000000).contains(&storage) {
+                                count = *((storage + 16) as *const u64);
+                                if count > 32 { count = 0; }
+                            }
+                            let mut b2 = [0u8; 256];
+                            let mut m = 0usize;
+                            put_str(&mut b2, &mut m, b"TREE d=");
+                            put_hex(&mut b2, &mut m, depth as u64);
+                            put_str(&mut b2, &mut m, b" node=");
+                            put_hex(&mut b2, &mut m, node);
+                            put_str(&mut b2, &mut m, b" isa=");
+                            put_hex(&mut b2, &mut m, isa.wrapping_sub(0x6a0000000));
+                            put_str(&mut b2, &mut m, b" parentw=");
+                            put_hex(&mut b2, &mut m, parent);
+                            put_str(&mut b2, &mut m, b" children=");
+                            put_hex(&mut b2, &mut m, count);
+                            b2[m] = b'\n';
+                            m += 1;
+                            write(2, b2.as_ptr(), m);
+                            if depth < 10 && count > 0 {
+                                for k in (0..count).rev() {
+                                    let child = *((storage + 32 + k * 8) as *const u64);
+                                    let mut b3 = [0u8; 256];
+                                    let mut m3 = 0usize;
+                                    put_str(&mut b3, &mut m3, b"TREECHILD node=");
+                                    put_hex(&mut b3, &mut m3, node);
+                                    put_str(&mut b3, &mut m3, b" idx=");
+                                    put_hex(&mut b3, &mut m3, k);
+                                    put_str(&mut b3, &mut m3, b" child=");
+                                    put_hex(&mut b3, &mut m3, child);
+                                    if (0xf00000000..0xf20000000).contains(&child) {
+                                        put_str(&mut b3, &mut m3, b" cisa=");
+                                        put_hex(&mut b3, &mut m3, (*(child as *const u64)).wrapping_sub(0x6a0000000));
+                                        put_str(&mut b3, &mut m3, b" w2=");
+                                        put_hex(&mut b3, &mut m3, *((child + 16) as *const u64));
+                                        put_str(&mut b3, &mut m3, b" w5=");
+                                        put_hex(&mut b3, &mut m3, *((child + 40) as *const u64));
+                                    }
+                                    b3[m3] = b'\n';
+                                    m3 += 1;
+                                    write(2, b3.as_ptr(), m3);
+                                    if (0xf00000000..0xf20000000).contains(&child) && sp < 128 {
+                                        let cisa = *(child as *const u64);
+                                        if (0x6a0000000..0x6b0000000).contains(&cisa) {
+                                            stack[sp] = (child, depth + 1);
+                                            sp += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     for slot in BRK_ORIG.iter() {
                         let v = slot.load(std::sync::atomic::Ordering::Relaxed);
                         if v >> 32 == pc - 0x6a0000000 {
