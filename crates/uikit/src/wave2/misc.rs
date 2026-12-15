@@ -1317,6 +1317,16 @@ fn gesture_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[
         "state" => dv_int(
             rt.wave2.gesture_ext.get(&key).map(|e| e.state).unwrap_or(0),
         ),
+        // Guest recognizer subclasses drive their own state
+        // machine through super.setState:; dropping the write
+        // left state at possible forever, so SwiftUI's event
+        // bridge mapped every touch to a failed phase.
+        "setState:" => {
+            if let Some(ext) = rt.wave2.gesture_ext.get_mut(&key) {
+                ext.state = int_arg(args, 0);
+            }
+            DispatchValue::Void
+        }
         "view" => DispatchValue::Object(
             rt.wave2.gesture_ext.get(&key).map(|e| e.view_handle).unwrap_or(0),
         ),
