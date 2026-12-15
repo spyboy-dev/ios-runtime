@@ -80,7 +80,7 @@ fn install_segv_reporter() {
                     }
                 };
                 if _sig == 5 && BRK_ADDR.iter().any(|a| a.load(std::sync::atomic::Ordering::Relaxed) == pc) {
-                    let mut buf = [0u8; 2048];
+                    let mut buf = [0u8; 4096];
                     let mut n = 0usize;
                     put_str(&mut buf, &mut n, b"BRKTRACE pc=");
                     put_hex(&mut buf, &mut n, pc);
@@ -125,9 +125,18 @@ fn install_segv_reporter() {
                             put_hex(&mut buf, &mut n, *((x0p + k * 8) as *const u64));
                         }
                     }
+                    for (tag, ptr) in [(b" x1words".as_slice(), xreg(1)), (b" x2words".as_slice(), xreg(2))] {
+                        if (0xf00000000..0xf20000000).contains(&ptr) {
+                            put_str(&mut buf, &mut n, tag);
+                            for k in 0..16u64 {
+                                put_str(&mut buf, &mut n, b" ");
+                                put_hex(&mut buf, &mut n, *((ptr + k * 8) as *const u64));
+                            }
+                        }
+                    }
                     buf[n] = b'\n';
                     n += 1;
-                    if !((pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970) || ((0x7c032d700..0x7c032d760).contains(&pc) && xreg(20) != 0x800010970) || ((0x7c02d94f0..0x7c02d9580).contains(&pc) && xreg(19) != 0x800010970 && xreg(0) != 0x800010970)) {
+                    if !((pc == 0x6a045fd0c && *((xreg(1)) as *const u64) != 0x10000) || (pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970) || ((0x7c032d700..0x7c032d760).contains(&pc) && xreg(20) != 0x800010970) || ((0x7c02d94f0..0x7c02d9580).contains(&pc) && xreg(19) != 0x800010970 && xreg(0) != 0x800010970)) {
                         write(2, buf.as_ptr(), n);
                     }
                     if pc == 0x6a0506a28 && (0xf00000000..0xf20000000).contains(&selfp) {
