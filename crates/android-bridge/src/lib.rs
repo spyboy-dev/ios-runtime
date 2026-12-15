@@ -311,6 +311,17 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
         return ERR_IPA_FAILED;
     }
     crate::audio_out::reset();
+    // One live session at a time: drop the previous session
+    // before launching, unmapping its shipped and system
+    // images. They materialize at fixed guest slides, so a
+    // second launch in this process (import, then open the
+    // app) otherwise fails mmap with EEXIST on the first
+    // system framework and falls back to the placeholder.
+    {
+        let mut state = STATE.lock().unwrap();
+        state.real_session = None;
+        state.window_is_guest = false;
+    }
     // The launcher installs the packaged guest system image
     // and points us at it before any load, so guest dylibs
     // (UIKit, QuartzCore, Combine, Metal, ...) execute on
