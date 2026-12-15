@@ -4492,11 +4492,23 @@ pub fn call_libsys_fn(
             // dyld version checks against the program SDK /
             // minos this runtime reports (18.0, matching
             // _dyld_get_program_sdk_version above). The
-            // version argument is major<<16 | minor<<8 |
-            // patch. Returning the bulk-trap zero made
-            // every isLinkedOnOrAfter semantic feature
-            // read as disabled in guest SwiftUI.
-            ret(gate, u64::from(x[1] <= 18 << 16));
+            // argument is dyld_build_version_t packed in
+            // x0: platform in the low word, version in
+            // the high word. Platform max carries a
+            // date-based version set (year<<16 | minor<<8
+            // | patch; guest SwiftUI semantics use this,
+            // 0x07e8_0400 is the iOS 18.4 set), other
+            // platforms carry major<<16 | minor<<8 |
+            // patch. Reading x1 instead compared a
+            // leftover register.
+            let platform = x[0] as u32;
+            let version = (x[0] >> 32) as u32;
+            let at_least = if platform == u32::MAX {
+                version <= 0x07e8_0400
+            } else {
+                version <= 18 << 16
+            };
+            ret(gate, u64::from(at_least));
         }
         f::IS_PLATFORM_VERSION_AT_LEAST => {
             let want = (x[1] << 16) | (x[2] << 8) | x[3];
