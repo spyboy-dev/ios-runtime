@@ -27,6 +27,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
@@ -84,7 +85,7 @@ public class MainActivity extends AppCompatActivity {
     // exclusions held while the guest window shows. The
     // rehide is delayed and rechecked so a transient peek or
     // a keyboard opening in the meantime is never fought.
-    private static final long REHIDE_DELAY_MS = 2000;
+    private static final long REHIDE_DELAY_MS = 700;
     private final Handler rehideHandler = new Handler(Looper.getMainLooper());
     private final Runnable rehideRunnable = this::rehideBarsIfStillDue;
     private boolean rehidePending;
@@ -202,11 +203,15 @@ public class MainActivity extends AppCompatActivity {
         }
         getWindow().setAttributes(windowAttrs);
 
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
-            Insets bars = insets.getInsets(
-                    WindowInsetsCompat.Type.systemBars()
-                            | WindowInsetsCompat.Type.displayCutout());
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            Insets cutout = insets.getInsets(
+                    WindowInsetsCompat.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            // Home and guest draw their own status row and home
+            // indicator edge to edge; system-bar insets must not
+            // pad content into a black band under a duplicate bar.
+            view.setPadding(cutout.left, 0, cutout.right, ime.bottom);
             lastBarsVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars())
                     || insets.isVisible(WindowInsetsCompat.Type.navigationBars());
             lastImeVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
@@ -217,6 +222,7 @@ public class MainActivity extends AppCompatActivity {
                 (v, left, top, right, bottom, oLeft, oTop, oRight, oBottom) ->
                         refreshGestureExclusions());
         setContentView(root);
+        setRunnerBars(false);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -834,7 +840,8 @@ public class MainActivity extends AppCompatActivity {
             pane.setOrientation(LinearLayout.VERTICAL);
             pane.setBackground(Design.alertBackground(dp(Design.RADIUS_ALERT)));
             pane.setPadding(dp(24), dp(24), dp(24), dp(16));
-            pane.setElevation(dp(12));
+            pane.setElevation(0);
+            pane.setClipToOutline(true);
 
             TextView titleText = new TextView(this);
             titleText.setText(title);
@@ -908,8 +915,15 @@ public class MainActivity extends AppCompatActivity {
 
     /** Shows a finished alert pane in a transparent-window dialog. */
     private void presentAlertPane(LinearLayout pane) {
+        // Scrollable so a tall pane caps inside the window
+        // instead of covering the GPU card and icon labels.
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(pane, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setView(pane)
+                .setView(scroll)
                 .create();
         for (int i = 0; i < pane.getChildCount(); i++) {
             Object tag = pane.getChildAt(i).getTag();
@@ -923,9 +937,18 @@ public class MainActivity extends AppCompatActivity {
         }
         dialog.show();
         if (dialog.getWindow() != null) {
-            int width = Math.min(dp(300),
-                    (int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
-            dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            android.view.Window window = dialog.getWindow();
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.5f);
+            int width = Math.min(dp(340),
+                    (int) (getResources().getDisplayMetrics().widthPixels * 0.88f));
+            int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.78f);
+            window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pane.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            if (pane.getMeasuredHeight() > maxHeight) {
+                window.setLayout(width, maxHeight);
+            }
         }
     }
 
@@ -1112,8 +1135,30 @@ public class MainActivity extends AppCompatActivity {
                         maxW, maxH, GUEST_CANVAS_W, GUEST_CANVAS_H);
                 setMeasuredDimension(Math.round(rect[2]), Math.round(rect[3]));
             }
+
+            private final android.graphics.Paint framePaint =
+                    new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG
+                            | android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(android.graphics.Canvas canvas) {
+                if (getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
+                    Bitmap bitmap = ((android.graphics.drawable.BitmapDrawable)
+                            getDrawable()).getBitmap();
+                    if (bitmap != null) {
+                        canvas.drawBitmap(bitmap, null,
+                                new android.graphics.RectF(0, 0, getWidth(), getHeight()),
+                                framePaint);
+                        return;
+                    }
+                }
+                super.onDraw(canvas);
+            }
         };
         frameView.setScaleType(ImageView.ScaleType.FIT_XY);
+        // Guest canvas is below panel resolution; bilinear
+        // filtering keeps shapes smooth instead of pixelated.
+        frameView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         frameView.setOnTouchListener(this::onFrameTouch);
         frameView.setClipToOutline(true);
         frameView.setOutlineProvider(new android.view.ViewOutlineProvider() {
@@ -1391,9 +1436,7 @@ public class MainActivity extends AppCompatActivity {
         super.onWindowFocusChanged(hasFocus);
         windowFocused = hasFocus;
         if (hasFocus) {
-            if (runnerVisible) {
-                setRunnerBars(true);
-            }
+            setRunnerBars(runnerVisible);
             updateRehide();
         } else {
             cancelRehide();
@@ -1473,7 +1516,9 @@ public class MainActivity extends AppCompatActivity {
         runnerTitle.setText(appName);
         runnerTitle.animate().cancel();
         runnerTitle.setAlpha(1f);
-        runnerTitle.setVisibility(View.VISIBLE);
+        // Live guest content owns the screen; the name chip
+        // only labels the placeholder window.
+        runnerTitle.setVisibility(guestFrameMode ? View.GONE : View.VISIBLE);
         tapChip.setVisibility(View.GONE);
         animateOpen(() -> {
             homeView.setVisibility(View.GONE);

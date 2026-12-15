@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Launcher UI round 2 from the v0.150.0 tester audit: Android bars hide from the first frame and on every focus gain (no duplicate status bar on home first launch, rehide after a transient peek drops to 700 ms), root no longer pads for system bars so the guest frame loses its black top band, the app-name chip no longer overlays live guest content, guest frames draw with bilinear filtering instead of pixelated upscale, and the About sheet dims the home behind it, caps at 78% of screen height with scrolling, and drops its elevation bleed over the GPU card and icon labels.
+
 ## v0.150.0 (2026-12-16)
 
 Coverage stays 15.7% (2026-12-08 audit); this release fixes launcher UI from the tester audit.
