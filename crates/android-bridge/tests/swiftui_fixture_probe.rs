@@ -25,6 +25,7 @@ static VWT_WATCH_PAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 static VWT_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static BITMAP_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static BITMAP_WATCH_PAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BRK_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Diagnostic only: report the faulting guest PC/LR and the
 /// frame chain on SIGSEGV so a guest crash names its site
@@ -82,7 +83,10 @@ fn install_segv_reporter() {
                 if _sig == 5 && BRK_ADDR.iter().any(|a| a.load(std::sync::atomic::Ordering::Relaxed) == pc) {
                     let mut buf = [0u8; 8192];
                     let mut n = 0usize;
-                    put_str(&mut buf, &mut n, b"BRKTRACE pc=");
+                    let brk_n = BRK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    put_str(&mut buf, &mut n, b"BRKTRACE n=");
+                    put_hex(&mut buf, &mut n, brk_n);
+                    put_str(&mut buf, &mut n, b" pc=");
                     put_hex(&mut buf, &mut n, pc);
                     put_str(&mut buf, &mut n, b" lr=");
                     put_hex(&mut buf, &mut n, xreg(30).wrapping_sub(0x6a0000000));
@@ -125,7 +129,33 @@ fn install_segv_reporter() {
                             put_hex(&mut buf, &mut n, *((x0p + k * 8) as *const u64));
                         }
                     }
-                    if pc == 0x6a0303ef0 {
+                    if pc == 0x6a0303784 {
+                        // Enum ctor: x1 metadata, desc at +8, VWT at -8.
+                        let meta = xreg(1);
+                        if meta > 0x100000000 {
+                            for (tag, ptr) in [(b" metawords".as_slice(), meta), (b" descwords".as_slice(), *((meta + 8) as *const u64)), (b" vwtwords".as_slice(), *((meta - 8) as *const u64))] {
+                                if ptr > 0x100000000 {
+                                    put_str(&mut buf, &mut n, tag);
+                                    for k in 0..12u64 {
+                                        put_str(&mut buf, &mut n, b" ");
+                                        put_hex(&mut buf, &mut n, *((ptr + k * 8) as *const u64));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if pc == 0x6a0303784 && xreg(1) > 0x100000000 && *((xreg(1) + 8) as *const u64) == 0x6a09c3268 {
+                        for (tag, ptr) in [(b" base5".as_slice(), xreg(5)), (b" base6".as_slice(), xreg(6)), (b" base7".as_slice(), xreg(7)), (b" base8".as_slice(), xreg(8)), (b" frame26".as_slice(), xreg(26)), (b" frame22".as_slice(), xreg(22))] {
+                            if ptr > 0x100000000 {
+                                put_str(&mut buf, &mut n, tag);
+                                for k in 0..16u64 {
+                                    put_str(&mut buf, &mut n, b" ");
+                                    put_hex(&mut buf, &mut n, *((ptr - 0x20 + k * 8) as *const u64));
+                                }
+                            }
+                        }
+                    }
+                    if pc == 0x6a0303ef0 || pc == 0x6a03039ec {
                         put_str(&mut buf, &mut n, b" locals");
                         for k in 0..24u64 {
                             put_str(&mut buf, &mut n, b" ");
@@ -153,7 +183,7 @@ fn install_segv_reporter() {
                     }
                     buf[n] = b'\n';
                     n += 1;
-                    if !(((pc == 0x6a045fd0c || pc == 0x6a045fda8 || pc == 0x6a030546c) && *((xreg(1)) as *const u64) != 0x10000 && *((xreg(2)) as *const u64) != 0x10000) || (pc == 0x6a0303784 && *((xreg(5)) as *const u64) != 0x10000) || (pc == 0x6a030fae4 && *((xreg(3) + 0x38) as *const u64) != 0x10000) || (pc == 0x6a0303ef0 && *(((*((xreg(29) - 0x78) as *const u64)) + 8) as *const u64) != 0x6a09c3268) || (pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970) || ((0x7c032d700..0x7c032d760).contains(&pc) && xreg(20) != 0x800010970) || ((0x7c02d94f0..0x7c02d9580).contains(&pc) && xreg(19) != 0x800010970 && xreg(0) != 0x800010970)) {
+                    if brk_n < 4000 && !(((pc == 0x6a045fd0c || pc == 0x6a045fda8 || pc == 0x6a030546c) && *((xreg(1)) as *const u64) != 0x10000 && *((xreg(2)) as *const u64) != 0x10000) || (pc == 0x6a030fae4 && *((xreg(3) + 0x38) as *const u64) != 0x10000) || (pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970) || ((0x7c032d700..0x7c032d760).contains(&pc) && xreg(20) != 0x800010970) || ((0x7c02d94f0..0x7c02d9580).contains(&pc) && xreg(19) != 0x800010970 && xreg(0) != 0x800010970)) {
                         write(2, buf.as_ptr(), n);
                     }
                     if pc == 0x6a0506a28 && (0xf00000000..0xf20000000).contains(&selfp) {
