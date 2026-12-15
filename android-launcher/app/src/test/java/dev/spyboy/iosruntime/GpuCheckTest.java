@@ -58,7 +58,7 @@ public class GpuCheckTest {
         assertEquals("shaderOutputLayer,shaderOutputViewportIndex",
                 r.missingFeatures);
         assertEquals("Adreno 618 · Vulkan 1.1 · depth D32_SFLOAT · tier small"
-                + " · missing shaderOutputLayer,shaderOutputViewportIndex",
+                + " · missing shaderOutputLayer, shaderOutputViewportIndex",
                 r.detailLine());
     }
 
@@ -76,7 +76,7 @@ public class GpuCheckTest {
         assertEquals("GPU limited: Metal apps use CPU rendering",
                 r.verdictLine());
         assertEquals("shaderInt64,largePoints", r.missingFeatures);
-        assertTrue(r.detailLine().contains("missing shaderInt64,largePoints"));
+        assertTrue(r.detailLine().contains("missing shaderInt64, largePoints"));
         assertTrue(r.detailLine().contains("tier none"));
     }
 

@@ -229,7 +229,7 @@ public class HomeView extends FrameLayout {
         LayoutParams dotsParams = new LayoutParams(
                 LayoutParams.MATCH_PARENT, dp(14));
         dotsParams.gravity = Gravity.BOTTOM;
-        dotsParams.bottomMargin = dp(108 + 12);
+        dotsParams.bottomMargin = dp(124);
         addView(dotsView, dotsParams);
 
         // GPU status: one verdict line in a glass capsule above the
@@ -238,7 +238,7 @@ public class HomeView extends FrameLayout {
         gpuCard.setOrientation(LinearLayout.HORIZONTAL);
         gpuCard.setGravity(Gravity.CENTER_VERTICAL);
         gpuCard.setBackground(new Design.GlassDrawable(dp(Design.RADIUS_CHIP), true));
-        gpuCard.setPadding(dp(14), dp(8), dp(14), dp(8));
+        gpuCard.setPadding(dp(16), dp(10), dp(16), dp(10));
         gpuDot = new View(getContext());
         gpuCard.addView(gpuDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
         LinearLayout gpuLines = new LinearLayout(getContext());
@@ -248,7 +248,8 @@ public class HomeView extends FrameLayout {
         gpuLines.addView(gpuText, new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         gpuDetail = new TextView(getContext());
-        Design.text(gpuDetail, 11, 0xB3FFFFFF, false);
+        Design.text(gpuDetail, 12, 0xD9FFFFFF, false);
+        gpuDetail.setLineSpacing(0, 1.25f);
         gpuDetail.setVisibility(GONE);
         gpuLines.addView(gpuDetail, new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
@@ -264,7 +265,9 @@ public class HomeView extends FrameLayout {
         LayoutParams gpuParams = new LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         gpuParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        gpuParams.bottomMargin = dp(108 + 12 + 14 + 8);
+        gpuParams.bottomMargin = dp(124 + 14 + 6);
+        gpuParams.leftMargin = dp(16);
+        gpuParams.rightMargin = dp(16);
         addView(gpuCard, gpuParams);
 
         // Glass dock: layered translucency with a bright rim.
@@ -273,10 +276,8 @@ public class HomeView extends FrameLayout {
         dockView.setOnDragListener((view, event) -> onDockDrag(event));
         LayoutParams dockParams = new LayoutParams(
                 LayoutParams.MATCH_PARENT, dp(96));
-        dockParams.gravity = Gravity.BOTTOM;
-        dockParams.leftMargin = dp(12);
-        dockParams.rightMargin = dp(12);
-        dockParams.bottomMargin = dp(11);
+        dockParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        dockParams.bottomMargin = dp(20);
         addView(dockView, dockParams);
 
         // Status toast: a dark glass capsule near the top.
@@ -309,12 +310,12 @@ public class HomeView extends FrameLayout {
         emptyTitleParams.topMargin = dp(16);
         emptyState.addView(emptyTitle, emptyTitleParams);
         TextView emptyBody = new TextView(getContext());
-        emptyBody.setText("Tap Install in the dock to add an .ipa file.");
+        emptyBody.setText("Tap Install in the dock to add an .ipa");
         Design.text(emptyBody, 15, 0xD9FFFFFF, false);
         emptyBody.setGravity(Gravity.CENTER);
         emptyBody.setLineSpacing(0, 1.2f);
         LinearLayout.LayoutParams emptyBodyParams = new LinearLayout.LayoutParams(
-                dp(260), LayoutParams.WRAP_CONTENT);
+                dp(300), LayoutParams.WRAP_CONTENT);
         emptyBodyParams.topMargin = dp(6);
         emptyState.addView(emptyBody, emptyBodyParams);
         emptyState.setVisibility(GONE);
@@ -602,7 +603,7 @@ public class HomeView extends FrameLayout {
         unit = w / 390f;
         iconPx = Math.round(60 * unit);
         float top = 47 * unit + 29 * unit;
-        float dotsY = h - 11 * unit - 96 * unit - 22 * unit;
+        float dotsY = h - 20 * unit - 96 * unit - 22 * unit;
         rows = Math.max(1, Math.min(MAX_ROWS,
                 (int) Math.floor((dotsY - 12 * unit - top) / (92 * unit))));
         refresh();
@@ -645,7 +646,8 @@ public class HomeView extends FrameLayout {
                 View cell = buildCell(grid.get(i), false);
                 LayoutParams params = new LayoutParams(
                         LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-                params.leftMargin = Math.round(cellCenterX(getWidth(), k % COLUMNS) - iconPx / 2f);
+                params.leftMargin = Math.round(cellCenterX(getWidth(), k % COLUMNS)
+                        - Math.round(78 * unit) / 2f);
                 params.topMargin = Math.round(cellCenterY(k / COLUMNS) - iconPx / 2f);
                 page.addView(cell, params);
             }
@@ -682,11 +684,16 @@ public class HomeView extends FrameLayout {
         }
         dockView.removeAllViews();
         int cellWidth = Math.round(78 * unit);
+        // Dock hugs its icons instead of spanning the screen.
+        LayoutParams dockParams = (LayoutParams) dockView.getLayoutParams();
+        dockParams.width = cellWidth * Math.max(1, dock.size()) + dp(16);
+        dockView.setLayoutParams(dockParams);
         for (int i = 0; i < dock.size(); i++) {
             View cell = buildCell(dock.get(i), true);
-            LayoutParams params = new LayoutParams(cellWidth, iconPx);
-            params.leftMargin = Math.round(cellCenterX(getWidth(), i) - cellWidth / 2f) - dp(12);
-            params.topMargin = Math.round((dp(96) - iconPx) / 2f);
+            LayoutParams params = new LayoutParams(cellWidth, iconPx + dp(20));
+            params.leftMargin = dp(8) + i * cellWidth;
+            params.topMargin = Math.max(dp(4),
+                    Math.round((dp(96) - iconPx - dp(20)) / 2f));
             dockView.addView(cell, params);
         }
     }
@@ -702,15 +709,15 @@ public class HomeView extends FrameLayout {
         iconParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         cell.addView(icon, iconParams);
 
-        if (!inDock) {
+        {
             TextView label = new TextView(getContext());
             label.setText(item.name);
-            Design.text(label, 12, Color.WHITE, true);
+            Design.text(label, inDock ? 11 : 12, Color.WHITE, true);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);
             label.setShadowLayer(dp(3), 0, dp(1), 0x59000000);
-            LayoutParams labelParams = new LayoutParams(cellWidth, LayoutParams.WRAP_CONTENT);
+            LayoutParams labelParams = new LayoutParams(cellWidth - dp(4), LayoutParams.WRAP_CONTENT);
             labelParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             labelParams.topMargin = iconPx + dp(5);
             cell.addView(label, labelParams);
@@ -742,7 +749,7 @@ public class HomeView extends FrameLayout {
         }
 
         cell.setLayoutParams(new LayoutParams(cellWidth,
-                inDock ? iconPx : iconPx + dp(22)));
+                inDock ? iconPx + dp(20) : iconPx + dp(22)));
         cell.setClickable(true);
         cell.setFocusable(true);
         cell.setContentDescription(item.name);
@@ -885,7 +892,7 @@ public class HomeView extends FrameLayout {
             return true;
         }
         grid.remove(dragged);
-        int column = clamp(Math.round((event.getX() - cellCenterX(getWidth(), 0)) / pitchX(getWidth())), 0, dock.size());
+        int column = clamp(Math.round((event.getX() - dp(8)) / Math.round(78 * unit)), 0, dock.size());
         dock.add(column, dragged);
         refresh();
         notifyOrder();

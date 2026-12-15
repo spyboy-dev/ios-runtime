@@ -346,6 +346,7 @@ public class MainActivity extends AppCompatActivity {
         FrameLayout.LayoutParams centerParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         centerParams.gravity = Gravity.CENTER;
+        centerParams.bottomMargin = dp(48);
         screen.addView(center, centerParams);
 
         LinearLayout bottom = new LinearLayout(this);
@@ -968,7 +969,18 @@ public class MainActivity extends AppCompatActivity {
             pane.addView(subtitle, subtitleParams);
 
             pane.addView(aboutRow("Version", appVersion(), true));
-            pane.addView(aboutRow("Status", runtimeStatus, false));
+            pane.addView(aboutRow("Status", shortStatus(runtimeStatus), false));
+            if (runtimeStatus.length() > 48) {
+                TextView detail = new TextView(this);
+                detail.setText(runtimeStatus);
+                Design.text(detail, 12, Design.TEXT_ON_LIGHT_SECONDARY, false);
+                detail.setLineSpacing(0, 1.3f);
+                LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                detailParams.topMargin = dp(8);
+                pane.addView(detail, detailParams);
+            }
             pane.addView(aboutRow("Guest system", guestValue, false));
             pane.addView(aboutRow("Apps installed",
                     String.valueOf(library.list().size()), false));
@@ -992,6 +1004,20 @@ public class MainActivity extends AppCompatActivity {
                     new boolean[]{false}, new Runnable[]{null}));
             presentAlertPane(pane);
         });
+    }
+
+    /** Short status for the About row; full text goes below it. */
+    private static String shortStatus(String status) {
+        if (status.contains("failed")) {
+            return "Launch failed";
+        }
+        if (status.contains("loaded")) {
+            return "Loaded";
+        }
+        if (status.contains("ready")) {
+            return "Ready";
+        }
+        return status.length() <= 48 ? status : status.substring(0, 48) + "…";
     }
 
     /** One label-value row in About, hairline-separated. */
@@ -1079,16 +1105,12 @@ public class MainActivity extends AppCompatActivity {
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 int maxW = MeasureSpec.getSize(widthMeasureSpec);
                 int maxH = MeasureSpec.getSize(heightMeasureSpec);
-                if (guestFrameMode) {
-                    // Full-bleed: fill the width at the guest
-                    // canvas aspect, capped by the height.
-                    float[] rect = GuestFrameTransform.fitRect(
-                            maxW, maxH, GUEST_CANVAS_W, GUEST_CANVAS_H);
-                    setMeasuredDimension(Math.round(rect[2]), Math.round(rect[3]));
-                } else {
-                    int size = Math.min(maxW, maxH);
-                    setMeasuredDimension(size, size);
-                }
+                // Both modes fill the width at the guest canvas
+                // aspect, capped by height: no square placeholder
+                // floating in black bands.
+                float[] rect = GuestFrameTransform.fitRect(
+                        maxW, maxH, GUEST_CANVAS_W, GUEST_CANVAS_H);
+                setMeasuredDimension(Math.round(rect[2]), Math.round(rect[3]));
             }
         };
         frameView.setScaleType(ImageView.ScaleType.FIT_XY);
@@ -1119,7 +1141,7 @@ public class MainActivity extends AppCompatActivity {
         screen.addView(runnerTitle, titleParams);
 
         placeholderCaption = new TextView(this);
-        placeholderCaption.setText("Placeholder window. This app's own UI is not running yet.");
+        placeholderCaption.setText("App UI not running yet");
         Design.text(placeholderCaption, 13, 0xE6FFFFFF, false);
         placeholderCaption.setGravity(Gravity.CENTER);
         placeholderCaption.setLineSpacing(0, 1.25f);
@@ -1128,7 +1150,7 @@ public class MainActivity extends AppCompatActivity {
         FrameLayout.LayoutParams captionParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         captionParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        captionParams.bottomMargin = dp(96);
+        captionParams.bottomMargin = dp(24);
         captionParams.leftMargin = dp(24);
         captionParams.rightMargin = dp(24);
         screen.addView(placeholderCaption, captionParams);
@@ -1266,11 +1288,13 @@ public class MainActivity extends AppCompatActivity {
             controller.setSystemBarsBehavior(
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             controller.hide(WindowInsetsCompat.Type.systemBars());
-        } else if (runnerShowing) {
-            controller.hide(WindowInsetsCompat.Type.statusBars());
         } else {
-            cancelRehide();
-            controller.show(WindowInsetsCompat.Type.systemBars());
+            // Home and placeholder carry their own iOS-style
+            // status row and indicator; Android bars stay hidden
+            // so neither duplicates.
+            controller.setSystemBarsBehavior(
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsetsCompat.Type.systemBars());
         }
         refreshGestureExclusions();
     }
@@ -1310,7 +1334,7 @@ public class MainActivity extends AppCompatActivity {
 
     /** Conditions under which visible bars should be put back. */
     private boolean rehideDue() {
-        return guestShowing() && lastBarsVisible && !lastImeVisible
+        return lastBarsVisible && !lastImeVisible
                 && windowFocused && !isInMultiWindowMode();
     }
 
@@ -1351,9 +1375,7 @@ public class MainActivity extends AppCompatActivity {
         // exited while backgrounded.
         applyKeepScreenOn();
         worker.execute(this::pollKeepScreenOn);
-        if (runnerVisible) {
-            setRunnerBars(true);
-        }
+        setRunnerBars(runnerVisible);
     }
 
     @Override

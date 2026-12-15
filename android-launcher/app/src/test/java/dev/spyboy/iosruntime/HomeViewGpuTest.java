@@ -121,6 +121,6 @@ public class HomeViewGpuTest {
         assertNotNull(findText(home, "GPU ready for Metal apps"));
         assertNotNull(findText(home,
                 "Adreno 618 · Vulkan 1.1 · depth D32_SFLOAT · tier small"
-                        + " · missing shaderOutputLayer,shaderOutputViewportIndex"));
+                        + " · missing shaderOutputLayer, shaderOutputViewportIndex"));
     }
 }

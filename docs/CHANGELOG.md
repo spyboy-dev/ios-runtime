@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.150.0 (2026-12-16)
+
+Coverage stays 15.7% (2026-12-08 audit); this release fixes launcher UI from the tester audit.
+
+Launcher UI fixes from the v0.148.0 tester audit: Android system bars stay hidden on home and placeholder (the iOS-style status row and indicator no longer duplicate), dock hugs its icons with labels and clears the home indicator, grid cells center on their labels, GPU card padding/contrast and missing-feature comma spacing, empty-state text no longer orphans, placeholder frame fills the guest aspect instead of a square in black bands with a short caption, About pane is opaque with a short status row and full detail below, preparation mark sits at optical center.
+
 ## v0.149.0 (2026-12-16)
 
 Coverage stays 15.7% (2026-12-08 audit); this release fixes the on-device relaunch path.
