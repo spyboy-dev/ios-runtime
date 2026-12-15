@@ -505,8 +505,17 @@ pub mod libsys_fn {
     pub const DYLD_PROGRAM_SDK_AT_LEAST: u32 = 1130;
     pub const DYLD_PROGRAM_MINOS_AT_LEAST: u32 = 1131;
     pub const IS_PLATFORM_VERSION_AT_LEAST: u32 = 1132;
+    pub const CF_RUNLOOP_GET_CURRENT: u32 = 1133;
+    pub const CF_RUNLOOP_OBSERVER_CREATE: u32 = 1134;
+    pub const CF_RUNLOOP_ADD_OBSERVER: u32 = 1135;
+    pub const CF_RUNLOOP_CONTAINS_OBSERVER: u32 = 1136;
+    pub const CF_RUNLOOP_COPY_CURRENT_MODE: u32 = 1137;
+    pub const CF_RUNLOOP_PERFORM_BLOCK: u32 = 1138;
+    pub const CF_RUNLOOP_RUN_IN_MODE: u32 = 1139;
+    pub const CF_RUNLOOP_REMOVE_OBSERVER: u32 = 1140;
+    pub const CF_RUNLOOP_OBSERVER_INVALIDATE: u32 = 1141;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1132;
+    pub const LAST: u32 = 1141;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -898,6 +907,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_CFStringGetTypeID" => f::CFSTRING_GET_TYPE_ID,
         "_CFStringCreateWithCString" => f::CFSTRING_CREATE_WITH_CSTRING,
         "_CFStringCreateCopy" => f::CFSTRING_CREATE_COPY,
+        "_CFRunLoopGetCurrent" | "_CFRunLoopGetMain" => f::CF_RUNLOOP_GET_CURRENT,
+        "_CFRunLoopObserverCreate" => f::CF_RUNLOOP_OBSERVER_CREATE,
+        "_CFRunLoopAddObserver" => f::CF_RUNLOOP_ADD_OBSERVER,
+        "_CFRunLoopContainsObserver" => f::CF_RUNLOOP_CONTAINS_OBSERVER,
+        "_CFRunLoopCopyCurrentMode" => f::CF_RUNLOOP_COPY_CURRENT_MODE,
+        "_CFRunLoopPerformBlock" => f::CF_RUNLOOP_PERFORM_BLOCK,
+        "_CFRunLoopRunInMode" => f::CF_RUNLOOP_RUN_IN_MODE,
+        "_CFRunLoopRemoveObserver" => f::CF_RUNLOOP_REMOVE_OBSERVER,
+        "_CFRunLoopObserverInvalidate" => f::CF_RUNLOOP_OBSERVER_INVALIDATE,
+        "_CFRunLoopWakeUp" => f::NOOP_ZERO,
         "_pthread_main_thread_np" => f::PTHREAD_MAIN_THREAD_NP,
         "_swift_dynamicCastObjCClass" | "_swift_dynamicCastObjCClassConditional" => {
             f::SWIFT_CAST_OBJC_CLASS
@@ -1357,6 +1376,10 @@ pub struct LibSysState {
     cxx_si_typeinfo_vtable: u64,
     cxx_vmi_typeinfo_vtable: u64,
     cxx_length_error_vtable: u64,
+    cf_runloop_addr: u64,
+    cf_runloop_observers: Vec<(u64, u64, u64, bool)>,
+    cf_runloop_blocks: Vec<u64>,
+    cf_runloop_generation: u64,
     cf_classes: Vec<CfClass>,
     cf_instances: HashMap<u64, CfInstance>,
     cf_string_type_id: u64,
@@ -1482,6 +1505,10 @@ impl LibSysState {
             cxx_si_typeinfo_vtable: 0,
             cxx_vmi_typeinfo_vtable: 0,
             cxx_length_error_vtable: 0,
+            cf_runloop_addr: 0,
+            cf_runloop_observers: Vec::new(),
+            cf_runloop_blocks: Vec::new(),
+            cf_runloop_generation: 0,
             cf_classes: Vec::new(),
             cf_instances: HashMap::new(),
             cf_string_type_id: 0,
@@ -7610,6 +7637,40 @@ fn fill_statfs(core: &mut BridgeCore, addr: u64) {
     put_bytes(core, addr, &b);
 }
 
+/// Fire registered CFRunLoop observers (beforeWaiting) and
+/// queued perform blocks. The host tick is the run loop turn:
+/// guest code that defers work to a run loop observer (SwiftUI
+/// transaction flush) runs here, once per generation, until
+/// no new work was queued during the drain.
+pub fn drain_cf_runloop(cell: &HleCell, core: &mut BridgeCore) -> Result<(), BridgeError> {
+    for _ in 0..8 {
+        let (observers, blocks, generation) = {
+            let mut state = cell.borrow_mut();
+            let observers = state.libsys.cf_runloop_observers.clone();
+            state.libsys.cf_runloop_observers.retain(|o| o.3);
+            let blocks = std::mem::take(&mut state.libsys.cf_runloop_blocks);
+            (observers, blocks, state.libsys.cf_runloop_generation)
+        };
+        if observers.is_empty() && blocks.is_empty() {
+            return Ok(());
+        }
+        for block in blocks {
+            run_block_arg(core, block, &[])?;
+        }
+        for (observer, callout, info, _) in observers {
+            if callout != 0 {
+                // kCFRunLoopBeforeWaiting = 1 << 5.
+                core.call_guest_fn(callout, &[observer, 32, info], &[])?;
+            }
+        }
+        let now = cell.borrow().libsys.cf_runloop_generation;
+        if now == generation {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
 fn call_libsys_fn_census(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -7640,6 +7701,54 @@ fn call_libsys_fn_census(
                 core.write_u32(x[0] + 8, 0);
             }
             ret(gate, 1);
+        }
+        f::CF_RUNLOOP_GET_CURRENT => {
+            let addr = {
+                let mut state = cell.borrow_mut();
+                if state.libsys.cf_runloop_addr == 0 {
+                    state.libsys.cf_runloop_addr = core.data_alloc(16, 8);
+                }
+                state.libsys.cf_runloop_addr
+            };
+            ret(gate, addr);
+        }
+        f::CF_RUNLOOP_OBSERVER_CREATE => {
+            // (allocator, activities, repeats, order, callout, context)
+            let addr = core.data_alloc(32, 8);
+            let info = if x[5] != 0 { core.read_u64(x[5] + 8).unwrap_or(0) } else { 0 };
+            let mut state = cell.borrow_mut();
+            state.libsys.cf_runloop_observers.push((addr, x[4], info, x[2] != 0));
+            ret(gate, addr);
+        }
+        f::CF_RUNLOOP_ADD_OBSERVER => {
+            let mut state = cell.borrow_mut();
+            state.libsys.cf_runloop_generation += 1;
+            ret(gate, 0);
+        }
+        f::CF_RUNLOOP_CONTAINS_OBSERVER => {
+            let state = cell.borrow();
+            let found = state.libsys.cf_runloop_observers.iter().any(|o| o.0 == x[1]);
+            ret(gate, found as u64);
+        }
+        f::CF_RUNLOOP_COPY_CURRENT_MODE => {
+            // No mode is running between ticks; SwiftUI only
+            // checks observer membership for the returned mode.
+            ret(gate, 0);
+        }
+        f::CF_RUNLOOP_PERFORM_BLOCK => {
+            let mut state = cell.borrow_mut();
+            state.libsys.cf_runloop_blocks.push(x[2]);
+            state.libsys.cf_runloop_generation += 1;
+            ret(gate, 0);
+        }
+        f::CF_RUNLOOP_RUN_IN_MODE => {
+            drain_cf_runloop(cell, core)?;
+            ret(gate, 2);
+        }
+        f::CF_RUNLOOP_REMOVE_OBSERVER | f::CF_RUNLOOP_OBSERVER_INVALIDATE => {
+            let mut state = cell.borrow_mut();
+            state.libsys.cf_runloop_observers.retain(|o| o.0 != x[1] && o.0 != x[0]);
+            ret(gate, 0);
         }
         f::DISPATCH_ASYNC_F | f::DISPATCH_SYNC_F => {
             core.call_guest_fn(x[2], &[x[1]], &[])?;

@@ -21924,6 +21924,11 @@ impl RealAppSession {
         let presses =
             bridge_tick(&self.state, &mut self.bridge.core, ms).map_err(|e| e.to_string())?;
         self.guest_presses += presses as u64;
+        // Run loop turn: fire CFRunLoop observers and perform
+        // blocks queued by guest code (SwiftUI defers its
+        // transaction flush to a beforeWaiting observer).
+        crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
+            .map_err(|e| e.to_string())?;
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         Ok(presses > 0)
     }
