@@ -1169,6 +1169,10 @@ fn dispatch_call(
                     core.retain(recognizer);
                 }
                 core.pin_guest_swift(recognizer, 8);
+                if std::env::var_os("TAP_TRACE").is_some() {
+                    let words: Vec<String> = (0..24).map(|i| format!("{:#x}", core.read_u64(recognizer + i * 8).unwrap_or(0))).collect();
+                    eprintln!("TAP add recog {recognizer:#x} words {}", words.join(" "));
+                }
             }
             // Mirror into host gesture state so recognizer
             // location/touch tracking follows the touch.
@@ -2264,6 +2268,15 @@ fn resolve_uikit_handle(state: &mut HleState, core: &mut BridgeCore, call: &MsgC
     }
     if is_guest_receiver(core, call) && guest_class_inherits(core, &call.class, "UIView") {
         return guest_view_handle(state, core, call.object_addr);
+    }
+    // Guest gesture recognizers key host gesture state by
+    // guest address (attach_gesture), so resolve to the
+    // address itself; falling through to handle 0 made
+    // recognizer.view nil and every touch fail.
+    if is_guest_receiver(core, call)
+        && guest_class_inherits(core, &call.class, "UIGestureRecognizer")
+    {
+        return call.object_addr;
     }
     call.object
         .or_else(|| core.lookup_object(call.object_addr).map(|(_, handle)| handle))
@@ -3978,6 +3991,9 @@ fn uikit_dispatch(
     };
     match result {
         Ok(value) => {
+            if std::env::var_os("TAP_TRACE").is_some() && matches!(call.selector.as_str(), "view" | "state" | "locationInView:" | "phase" | "window") {
+                eprintln!("TAP result {} {} recv={:#x} -> {value:?}", class, call.selector, call.object_addr);
+            }
             if call.selector == "makeKeyAndVisible" {
                 state.app_window_addr = call.object_addr;
             }
@@ -17310,6 +17326,10 @@ fn deliver_touch_responder(
         eprintln!("TAP deliver {selector} set={set_addr:#x} event={event_addr:#x} recognizers={recognizers:x?} candidates={candidates:x?}");
         for addr in recognizers.iter().chain(candidates.iter()) {
             eprintln!("TAP obj {addr:#x} isa={:#x} class={:?}", core.read_u64(*addr).unwrap_or(0), core.object_class_name(*addr));
+            if *addr == 0xf04000480 {
+                let words: Vec<String> = (0..24).map(|i| format!("{:#x}", core.read_u64(addr + i * 8).unwrap_or(0))).collect();
+                eprintln!("TAP recog words {}", words.join(" "));
+            }
         }
     }
     for addr in recognizers {
@@ -18757,7 +18777,7 @@ fn bridge_touch(
                 } else {
                     "touchesEnded:withEvent:"
                 },
-                if cancelled { 3 } else { 2 },
+                if cancelled { 4 } else { 3 },
                 point,
                 touch.touch_handle,
             );

@@ -1389,11 +1389,13 @@ fn swiftui_fixture_runs_on_guest_components() {
         let button = clusters.last().expect("button cluster");
         let cx = (button.0 + button.2) as f32 / 2.0 * (390.0 / w as f32);
         let cy = (button.1 + button.3) as f32 / 2.0 * (844.0 / h as f32);
+        let cx = std::env::var("TAP_X").ok().and_then(|v| v.parse().ok()).unwrap_or(cx);
+        let cy = std::env::var("TAP_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(cy);
         eprintln!("tapping button cluster at window ({cx}, {cy})");
         let before = session.dispatch_count();
         if std::env::var_os("TAP_SCAN").is_some() {
-            for ty in [435.0f32, 449.0, 456.0, 463.0, 470.0, 484.0, 422.0] {
-                for tx in [169.0f32, 195.0, 143.0] {
+            for ty in [435.0f32, 449.0, 463.0, 477.0, 491.0, 505.0, 519.0, 533.0, 421.0, 407.0] {
+                for tx in [195.0f32, 169.0, 221.0, 143.0, 247.0] {
                     tap(&mut session, tx, ty);
                     session.tick(100).expect("tick after tap");
                     eprintln!("tapscan ({tx},{ty}) presses={} dispatches={}", session.guest_presses(), session.dispatch_count());
