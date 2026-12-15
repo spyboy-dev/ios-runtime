@@ -2,7 +2,9 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.149.0 (2026-12-16)
+
+Coverage stays 15.7% (2026-12-08 audit); this release fixes the on-device relaunch path.
 
 Relaunch in one process fixed: the load path drops the previous session before launching, unmapping its shipped and system images. They materialize at fixed guest slides, so the launcher's import-then-open sequence failed the second launch materializing Combine with mmap EEXIST and fell back to the placeholder window. `relaunch_session_probe` loads the guest UIKit fixture twice through the real load path and requires a guest window both times; it joins the CI qemu matrix.
 
