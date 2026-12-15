@@ -116,7 +116,7 @@ public final class GpuCheck {
                 appendPart(out, "tier " + tier);
             }
             if (!missingFeatures.isEmpty()) {
-                appendPart(out, "missing " + missingFeatures);
+                appendPart(out, "missing " + missingFeatures.replace(",", ", "));
             }
             return out.toString();
         }

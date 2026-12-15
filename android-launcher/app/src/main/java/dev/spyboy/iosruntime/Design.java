@@ -221,7 +221,7 @@ final class Design {
                 RectF r = new RectF(getBounds());
                 paint.setStyle(Paint.Style.FILL);
                 paint.setShader(new LinearGradient(r.left, r.top, r.left, r.bottom,
-                        0xE0F6F6FA, 0xD9ECECF2, Shader.TileMode.CLAMP));
+                        0xFFF6F6FA, 0xFFECECF2, Shader.TileMode.CLAMP));
                 canvas.drawRoundRect(r, radiusPx, radiusPx, paint);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.STROKE);
