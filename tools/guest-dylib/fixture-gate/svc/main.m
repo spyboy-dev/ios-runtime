@@ -40,7 +40,12 @@ static long direct_svc(long number, long a0, long a1, long a2, long *carry) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     UIView *view = [self view];
-    [view setBackgroundColor:[UIColor systemBackgroundColor]];
+    [view setBackgroundColor:[UIColor whiteColor]];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(20, 60, 350, 40)];
+    [title setText:@"Direct svc"];
+    [title setFont:[UIFont boldSystemFontOfSize:28]];
+    [title setTextAlignment:NSTextAlignmentCenter];
+    [view addSubview:title];
 
     long carry = -1;
     long pid = direct_svc(20, 0, 0, 0, &carry); // getpid
