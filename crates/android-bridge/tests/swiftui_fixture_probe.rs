@@ -236,6 +236,32 @@ fn install_segv_reporter() {
                                 let imm = (((insn >> 5) & 0x7ffff) as i32) << 13 >> 13;
                                 let v = if insn & 0x8000_0000 != 0 { xreg(rt) } else { xreg(rt) & 0xffff_ffff };
                                 *(mctx.add(33 * 8) as *mut u64) = if v == 0 { (pc as i64 + imm as i64 * 4) as u64 } else { pc + 4 };
+                            } else if insn & 0x7f00_0000 == 0x3600_0000 {
+                                // tbz/tbnz Rt, #bit, label
+                                let rt = (insn & 0x1f) as usize;
+                                let bit = (((insn >> 31) & 1) << 5) | ((insn >> 19) & 0x1f);
+                                let imm = (((insn >> 5) & 0x3fff) as i32) << 18 >> 18;
+                                let taken = ((xreg(rt) >> bit) & 1) == ((insn >> 24) & 1) as u64;
+                                *(mctx.add(33 * 8) as *mut u64) = if taken { (pc as i64 + imm as i64 * 4) as u64 } else { pc + 4 };
+                            } else if insn & 0x7f80_0000 == 0x7100_0000 {
+                                // subs Rd, Rn, #imm12 (cmp when Rd=31)
+                                let sf = insn >> 31;
+                                let imm = ((insn >> 10) & 0xfff) as u64;
+                                let rn = ((insn >> 5) & 0x1f) as usize;
+                                let rd = (insn & 0x1f) as usize;
+                                let a = if sf == 1 { xreg(rn) } else { xreg(rn) & 0xffff_ffff };
+                                let r = a.wrapping_sub(imm);
+                                if rd != 31 {
+                                    *(mctx.add((rd + 1) * 8) as *mut u64) = r;
+                                }
+                                let mask = if sf == 1 { u64::MAX } else { 0xffff_ffff };
+                                let n = (r >> (if sf == 1 { 63 } else { 31 })) & 1;
+                                let z = u64::from(r & mask == 0);
+                                let c = u64::from(a >= imm);
+                                let v = u64::from(((a ^ imm) & (a ^ r)) >> (if sf == 1 { 63 } else { 31 }) & 1 == 1);
+                                let pstate = *(mctx.add(34 * 8) as *const u64);
+                                *(mctx.add(34 * 8) as *mut u64) = (pstate & !0xf000_0000) | (n << 31) | (z << 30) | (c << 29) | (v << 28);
+                                *(mctx.add(33 * 8) as *mut u64) = pc + 4;
                             } else if insn & 0xffc0_0000 == 0xf940_0000 {
                                 let rt = (insn & 0x1f) as usize;
                                 let rn = ((insn >> 5) & 0x1f) as usize;
