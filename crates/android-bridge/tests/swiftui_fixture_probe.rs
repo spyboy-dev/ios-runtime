@@ -101,6 +101,14 @@ fn install_segv_reporter() {
                             put_hex(&mut buf, &mut n, *((selfp + k * 8) as *const u64));
                         }
                     }
+                    let x19p = xreg(19);
+                    if (0xf00000000..0xf20000000).contains(&x19p) {
+                        put_str(&mut buf, &mut n, b" x19words");
+                        for k in 0..16u64 {
+                            put_str(&mut buf, &mut n, b" ");
+                            put_hex(&mut buf, &mut n, *((x19p + k * 8) as *const u64));
+                        }
+                    }
                     let x0p = xreg(0);
                     if (0xf00000000..0xf20000000).contains(&x0p) {
                         put_str(&mut buf, &mut n, b" x0words");
