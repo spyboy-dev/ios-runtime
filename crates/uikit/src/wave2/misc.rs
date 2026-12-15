@@ -1322,8 +1322,16 @@ fn gesture_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[
         // left state at possible forever, so SwiftUI's event
         // bridge mapped every touch to a failed phase.
         "setState:" => {
+            let new_state = int_arg(args, 0);
             if let Some(ext) = rt.wave2.gesture_ext.get_mut(&key) {
-                ext.state = int_arg(args, 0);
+                ext.state = new_state;
+            }
+            // UIKit fires target actions when a subclass drives
+            // the recognizer into began/changed/ended; without
+            // this the SwiftUI event bridge never sees the
+            // ended phase and the tap action never enqueues.
+            if matches!(new_state, 1 | 2 | 3) {
+                fire_gesture(rt, handle);
             }
             DispatchValue::Void
         }
