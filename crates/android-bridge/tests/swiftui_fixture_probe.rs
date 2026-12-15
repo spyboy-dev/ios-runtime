@@ -1510,7 +1510,7 @@ fn swiftui_fixture_runs_on_guest_components() {
         }
         if let Ok(off) = std::env::var("DUMP_WITNESS") {
             let off = u64::from_str_radix(off.trim().trim_start_matches("0x"), 16).unwrap_or(0);
-            let base = 0x6a0000000u64 + off;
+            let base = if off > 0x100000000 { off } else { 0x6a0000000u64 + off };
             for i in 0..16u64 {
                 eprintln!("witness[{i}] @{:#x} = {:#x}", base + i * 8, unsafe { *((base + i * 8) as *const u64) });
             }
