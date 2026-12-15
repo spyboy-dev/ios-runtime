@@ -111,7 +111,7 @@ fn install_segv_reporter() {
                         }
                     }
                     let x0p = xreg(0);
-                    if (0xf00000000..0xf20000000).contains(&x0p) {
+                    if (0xf00000000..0xf20000000).contains(&x0p) || x0p == 0x800010970 {
                         put_str(&mut buf, &mut n, b" x0words");
                         for k in 0..16u64 {
                             put_str(&mut buf, &mut n, b" ");
@@ -120,7 +120,9 @@ fn install_segv_reporter() {
                     }
                     buf[n] = b'\n';
                     n += 1;
-                    write(2, buf.as_ptr(), n);
+                    if !((pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970)) {
+                        write(2, buf.as_ptr(), n);
+                    }
                     if pc == 0x6a0506a28 && (0xf00000000..0xf20000000).contains(&selfp) {
                         // Walk responder tree: MultiViewResponder
                         // _children array storage at +0x28.
