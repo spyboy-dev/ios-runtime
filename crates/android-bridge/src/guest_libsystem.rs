@@ -6533,19 +6533,17 @@ fn call_libsys_fn_tail(
         }
         // --- sincos / matrix invert ---
         f::SINCOS_STRET => {
+            // __double2 {sin, cos} is a two-double HFA:
+            // returned in d0/d1, not through x8.
             let value = arg_f64(gate, 0);
-            let mut b = [0u8; 16];
-            b[0..8].copy_from_slice(&value.sin().to_le_bytes());
-            b[8..16].copy_from_slice(&value.cos().to_le_bytes());
-            put_bytes(core, x[8], &b);
+            gate.v[0] = value.sin().to_bits() as u128;
+            gate.v[1] = value.cos().to_bits() as u128;
             ret(gate, 0);
         }
         f::SINCOSF_STRET => {
             let value = arg_f32(gate, 0);
-            let mut b = [0u8; 8];
-            b[0..4].copy_from_slice(&value.sin().to_le_bytes());
-            b[4..8].copy_from_slice(&value.cos().to_le_bytes());
-            put_bytes(core, x[8], &b);
+            gate.v[0] = value.sin().to_bits() as u128;
+            gate.v[1] = value.cos().to_bits() as u128;
             ret(gate, 0);
         }
         f::INVERT_D2 => {
@@ -7458,6 +7456,9 @@ fn eval_math(core: &mut BridgeCore, kind: u32, gate: &mut DirectGate) -> Result<
         }
         _ => 0.0,
     };
+    if std::env::var_os("TAP_TRACE").is_some() && kind <= 1 {
+        eprintln!("MATH kind={kind} a={a} value={value} lr={:#x}", gate.lr);
+    }
     ret_f64(gate, value);
     Ok(())
 }
