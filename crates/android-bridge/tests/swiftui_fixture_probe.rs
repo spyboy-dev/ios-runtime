@@ -165,11 +165,8 @@ fn install_segv_reporter() {
                                     m3 += 1;
                                     write(2, b3.as_ptr(), m3);
                                     if (0xf00000000..0xf20000000).contains(&child) && sp < 128 {
-                                        let cisa = *(child as *const u64);
-                                        if (0x6a0000000..0x6b0000000).contains(&cisa) {
-                                            stack[sp] = (child, depth + 1);
-                                            sp += 1;
-                                        }
+                                        stack[sp] = (child, depth + 1);
+                                        sp += 1;
                                     }
                                 }
                             }
