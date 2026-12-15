@@ -144,6 +144,20 @@ fn install_segv_reporter() {
                             }
                         }
                     }
+                    if pc == 0x6a0304814 || pc == 0x6a0304a44 {
+                        let meta = if pc == 0x6a0304814 { xreg(0) } else { xreg(1) };
+                        if meta > 0x100000000 {
+                            for (tag, ptr) in [(b" metawords".as_slice(), meta), (b" descwords".as_slice(), *((meta + 8) as *const u64))] {
+                                if (0x600000000..0xf20000000).contains(&ptr) {
+                                    put_str(&mut buf, &mut n, tag);
+                                    for k in 0..16u64 {
+                                        put_str(&mut buf, &mut n, b" ");
+                                        put_hex(&mut buf, &mut n, *((ptr + k * 8) as *const u64));
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if pc == 0x6a0303784 && xreg(1) > 0x100000000 && *((xreg(1) + 8) as *const u64) == 0x6a09c3268 {
                         for (tag, ptr) in [(b" base5".as_slice(), xreg(5)), (b" base6".as_slice(), xreg(6)), (b" base7".as_slice(), xreg(7)), (b" base8".as_slice(), xreg(8)), (b" frame26".as_slice(), xreg(26)), (b" frame22".as_slice(), xreg(22))] {
                             if ptr > 0x100000000 {
