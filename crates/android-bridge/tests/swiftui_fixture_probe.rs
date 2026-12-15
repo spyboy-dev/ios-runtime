@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 
 static BRK_ORIG: [std::sync::atomic::AtomicU64; 32] = [const { std::sync::atomic::AtomicU64::new(0) }; 32];
+static BRK_ADDR: [std::sync::atomic::AtomicU64; 32] = [const { std::sync::atomic::AtomicU64::new(0) }; 32];
 static VWT_WATCH_PAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static VWT_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static BITMAP_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -78,11 +79,11 @@ fn install_segv_reporter() {
                         reg(i + 1)
                     }
                 };
-                if _sig == 5 && (0x6a0000000..0x6b0000000).contains(&pc) {
+                if _sig == 5 && BRK_ADDR.iter().any(|a| a.load(std::sync::atomic::Ordering::Relaxed) == pc) {
                     let mut buf = [0u8; 2048];
                     let mut n = 0usize;
                     put_str(&mut buf, &mut n, b"BRKTRACE pc=");
-                    put_hex(&mut buf, &mut n, pc - 0x6a0000000);
+                    put_hex(&mut buf, &mut n, pc);
                     put_str(&mut buf, &mut n, b" lr=");
                     put_hex(&mut buf, &mut n, xreg(30).wrapping_sub(0x6a0000000));
                     for i in [0usize, 1, 2, 3, 19, 20, 21] {
@@ -120,7 +121,7 @@ fn install_segv_reporter() {
                     buf[n] = b'\n';
                     n += 1;
                     write(2, buf.as_ptr(), n);
-                    if pc - 0x6a0000000 == 0x506a28 && (0xf00000000..0xf20000000).contains(&selfp) {
+                    if pc == 0x6a0506a28 && (0xf00000000..0xf20000000).contains(&selfp) {
                         // Walk responder tree: MultiViewResponder
                         // _children array storage at +0x28.
                         let mut stack = [(0u64, 0u32); 128];
@@ -188,9 +189,9 @@ fn install_segv_reporter() {
                             }
                         }
                     }
-                    for slot in BRK_ORIG.iter() {
+                    for (bi, slot) in BRK_ORIG.iter().enumerate() {
                         let v = slot.load(std::sync::atomic::Ordering::Relaxed);
-                        if v >> 32 == pc - 0x6a0000000 {
+                        if BRK_ADDR[bi].load(std::sync::atomic::Ordering::Relaxed) == pc {
                             let insn = v as u32;
                             // Emulate stp Xt1,Xt2,[sp,#imm]! and
                             // keep the breakpoint armed for
@@ -1497,12 +1498,13 @@ fn swiftui_fixture_runs_on_guest_components() {
             for (i, off) in list.split(',').enumerate() {
                 let off = u64::from_str_radix(off.trim().trim_start_matches("0x"), 16).unwrap_or(0);
                 if off == 0 || i >= 32 { continue; }
-                let addr = 0x6a0000000u64 + off;
+                let addr = if off > 0x100000000 { off } else { 0x6a0000000u64 + off };
                 unsafe {
                     let page = addr & !0xfff;
                     core::arch::asm!("svc #0", in("x8") 226u64, in("x0") page, in("x1") 0x1000u64, in("x2") 7u64, lateout("x0") _);
                     let old = *(addr as *const u32);
-                    BRK_ORIG[i].store((off << 32) | old as u64, std::sync::atomic::Ordering::Relaxed);
+                    BRK_ORIG[i].store(old as u64, std::sync::atomic::Ordering::Relaxed);
+                    BRK_ADDR[i].store(addr, std::sync::atomic::Ordering::Relaxed);
                     *(addr as *mut u32) = 0xd4200000;
                     eprintln!("patched brktrace at {addr:#x} old={old:#x}");
                 }
@@ -1518,6 +1520,12 @@ fn swiftui_fixture_runs_on_guest_components() {
         let tick_count: u32 = std::env::var("SWIFTUI_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
         for i in 0..tick_count {
             eprintln!("phase: tick {i} recog isa={:#x} word8={:#x}", unsafe { *(0xf04000480u64 as *const u64) }, unsafe { *(0xf04000488u64 as *const u64) });
+            if std::env::var_os("DUMP_HOSTING").is_some() {
+                for base in [0xf040001a0u64, 0xf04000480] {
+                    let words: Vec<String> = (0..40).map(|k| format!("{:#x}", unsafe { *((base + k * 8) as *const u64) })).collect();
+                    eprintln!("hostdump {base:#x} {}", words.join(" "));
+                }
+            }
             session.tick(100).expect("tick");
         }
         eprintln!("phase: ticks done");
