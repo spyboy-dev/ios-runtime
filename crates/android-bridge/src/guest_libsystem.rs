@@ -502,8 +502,11 @@ pub mod libsys_fn {
     pub const BRIDGE_ARRAY_TO_OBJC: u32 = 1127;
     pub const BRIDGE_SET_TO_OBJC: u32 = 1128;
     pub const SWIFT_OS_LOG: u32 = 1129;
+    pub const DYLD_PROGRAM_SDK_AT_LEAST: u32 = 1130;
+    pub const DYLD_PROGRAM_MINOS_AT_LEAST: u32 = 1131;
+    pub const IS_PLATFORM_VERSION_AT_LEAST: u32 = 1132;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1129;
+    pub const LAST: u32 = 1132;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -700,6 +703,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "__dyld_image_path_containing_address" => f::DYLD_IMAGE_PATH_CONTAINING_ADDRESS,
         "__dyld_find_unwind_sections" => f::DYLD_FIND_UNWIND_SECTIONS,
         "__dyld_is_objc_constant" => f::DYLD_IS_OBJC_CONSTANT,
+        "_dyld_program_sdk_at_least" => f::DYLD_PROGRAM_SDK_AT_LEAST,
+        "_dyld_program_minos_at_least" => f::DYLD_PROGRAM_MINOS_AT_LEAST,
+        "__isPlatformVersionAtLeast" => f::IS_PLATFORM_VERSION_AT_LEAST,
         "_fwrite" => f::FWRITE,
         "_fread" => f::FREAD,
         "_fputs" => f::FPUTS,
@@ -4481,6 +4487,20 @@ pub fn call_libsys_fn(
         }
         f::DYLD_GET_PROGRAM_SDK_VERSION | f::DYLD_GET_SDK_VERSION | f::DYLD_GET_MIN_OS_VERSION => {
             ret(gate, 18 << 16);
+        }
+        f::DYLD_PROGRAM_SDK_AT_LEAST | f::DYLD_PROGRAM_MINOS_AT_LEAST => {
+            // dyld version checks against the program SDK /
+            // minos this runtime reports (18.0, matching
+            // _dyld_get_program_sdk_version above). The
+            // version argument is major<<16 | minor<<8 |
+            // patch. Returning the bulk-trap zero made
+            // every isLinkedOnOrAfter semantic feature
+            // read as disabled in guest SwiftUI.
+            ret(gate, u64::from(x[1] <= 18 << 16));
+        }
+        f::IS_PLATFORM_VERSION_AT_LEAST => {
+            let want = (x[1] << 16) | (x[2] << 8) | x[3];
+            ret(gate, u64::from(want <= 18 << 16));
         }
         f::DYLD_IMAGE_PATH_CONTAINING_ADDRESS => {
             ret(
