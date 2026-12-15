@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 pub mod cache;
 pub mod pac;
+pub mod svc;
 pub mod round2;
 pub mod round3;
 pub mod round4;

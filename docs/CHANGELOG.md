@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Direct Darwin svc trap (iDroid phase 1, adapted from tiann/iDroid ikernel, GPL-3.0): guest code issuing `svc #0x80` directly, with no libSystem import boundary, no longer traps to the host Linux kernel as a Linux syscall. Executable segments have `svc #0x80` rewritten to a trap `brk` at materialize time (`guest_memory::svc`, count on `RealImage::svc_rewrites`); a best-effort seccomp filter traps remaining `svc` from low guest addresses (JIT/self-modified code) as SIGSYS. Both handlers record the full register file and exit through the trampoline return path; `enter_guest` dispatches through the active bridge's HLE libSystem subset keyed by XNU syscall/Mach-trap name and re-enters at pc+4 with result in x0 and the Darwin carry convention (carry set, x0 = errno; unknown numbers ENOSYS). Gate: new `gate-svc-app.ipa` fixture (direct getpid/write/unknown/thread_self) joins the app gate; `_getpid` added to the libSystem bridge stub exports.
+
 ## v0.148.0 (2026-12-14)
 
 Guest Swift execution restored: plain chained/classic rebases keep their high8 top byte instead of being PAC-stripped (regression from 6274ef5 in v0.143.0; SwiftFixture and CombineFixture segfaulted on launch). Authenticated arm64e entries still sign, binds still strip host targets. swift_fixture_probe joins the CI qemu matrix beside combine_fixture_probe; both probes panic instead of skipping when GUEST_COMPONENTS_DIR/GUEST_IMAGE_DIR are set but the images are missing. CI still cannot provision the guest images, so both skip there and remain local hard gates until image provisioning lands.

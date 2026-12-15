@@ -1885,6 +1885,17 @@ impl LibSysState {
         self.heap_used.get(&addr).map(|(size, _, _)| *size).unwrap_or(0)
     }
 
+    pub(crate) fn errno_value(&mut self, core: &mut BridgeCore) -> i32 {
+        let addr = self.errno_addr(core);
+        core.read_bytes(addr, 4)
+            .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn clear_errno(&mut self, core: &mut BridgeCore) {
+        self.set_errno(core, 0);
+    }
+
     fn set_errno(&mut self, core: &mut BridgeCore, errno: i32) {
         if self.errno_cell == 0 {
             self.errno_cell = core.data_alloc(8, 8);
