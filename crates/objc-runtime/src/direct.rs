@@ -725,6 +725,16 @@ pub struct BridgeCore {
     /// the entry shim's `ret`, which returns control to the host
     /// trampoline. Set by the launch code; 0 disables redirect.
     pub abort_lr: u64,
+    /// Guest libswiftCore retain/release entry points, set
+    /// once the image set is loaded. ObjC retains of guest
+    /// Swift objects forward here so both runtimes share
+    /// one count.
+    pub swift_retain_addr: u64,
+    pub swift_release_addr: u64,
+    pub swift_unowned_retain_addr: u64,
+    /// Reentrancy guard: guest swift_retain of an
+    /// ObjC-ancestry class calls back into objc_retain.
+    swift_refcount_forwarding: bool,
     /// Fatal error message once one occurs; the launch aborts.
     pub fatal: Option<String>,
     /// Every dispatch: (class, selector, succeeded).
@@ -1012,6 +1022,10 @@ impl BridgeCore {
             malloc_block_isa: 0,
             rng_state: 0x9e37_79b9_7f4a_7c15,
             abort_lr: 0,
+            swift_retain_addr: 0,
+            swift_release_addr: 0,
+            swift_unowned_retain_addr: 0,
+            swift_refcount_forwarding: false,
             fatal: None,
             dispatch_log: Vec::new(),
             guest_imp_dispatches: Vec::new(),
@@ -4700,7 +4714,66 @@ impl BridgeCore {
         {
             *self.refcounts.entry(addr).or_insert(1) += 1;
         }
+        if std::env::var_os("TAP_TRACE").is_some() && addr == 0xf04000480 {
+            eprintln!("TAP retain host={:?} word8={:#x} isa={:#x}", self.refcounts.get(&addr), self.read_u64(addr + 8).unwrap_or(0), self.read_u64(addr).unwrap_or(0));
+        }
+        // Guest Swift objects: guest swift_release
+        // decrements the inline HeapObject count, so an
+        // ObjC retain that only bumps the host map lets a
+        // later Swift release dealloc under a live ObjC
+        // reference (SwiftUI's gesture recognizer died
+        // while the hosting view's array held it). Forward
+        // to the guest runtime so both share one count.
+        if self.guest_object_addrs.contains(&addr)
+            && self.swift_retain_addr != 0
+            && !self.swift_refcount_forwarding
+            && self.is_gesture_recognizer_addr(addr)
+        {
+            if let Ok(isa) = self.read_u64(addr) {
+                if self.is_swift_class_metadata(isa) {
+                    let retain = self.swift_retain_addr;
+                    self.swift_refcount_forwarding = true;
+                    let _ = self.call_guest_fn(retain, &[addr], &[]);
+                    self.swift_refcount_forwarding = false;
+                }
+            }
+        }
         addr
+    }
+
+    /// Pin a guest Swift object by forwarding retains into
+    /// the guest runtime, bypassing the recognizer class
+    /// walk: the caller knows the object must outlive Swift
+    /// ARC releases from the event bridge.
+    pub fn pin_guest_swift(&mut self, addr: u64, times: usize) {
+        let isa = self.read_u64(addr).unwrap_or(0);
+        if std::env::var_os("TAP_TRACE").is_some() {
+            eprintln!("TAP pin {addr:#x} isa={isa:#x} swift_meta={} retain_addr={:#x} guest_obj={} recog={} word8={:#x}",
+                self.is_swift_class_metadata(isa), self.swift_retain_addr,
+                self.guest_object_addrs.contains(&addr), self.is_gesture_recognizer_addr(addr),
+                self.read_u64(addr + 8).unwrap_or(0));
+        }
+        if self.swift_retain_addr == 0 || !self.is_swift_class_metadata(isa) {
+            return;
+        }
+        for _ in 0..times {
+            let retain = self.swift_retain_addr;
+            self.swift_refcount_forwarding = true;
+            let _ = self.call_guest_fn(retain, &[addr], &[]);
+            self.swift_refcount_forwarding = false;
+        }
+        // The recognizer died with strong count high but
+        // unowned count zero: an unowned release from the
+        // event bridge freed it under live strong refs.
+        // Pin the unowned count too.
+        if self.swift_unowned_retain_addr != 0 {
+            for _ in 0..times {
+                let retain = self.swift_unowned_retain_addr;
+                self.swift_refcount_forwarding = true;
+                let _ = self.call_guest_fn(retain, &[addr], &[]);
+                self.swift_refcount_forwarding = false;
+            }
+        }
     }
 
     /// Release: drop the refcount; at zero, zero weak slots,
@@ -4711,9 +4784,23 @@ impl BridgeCore {
         if addr == 0 || self.is_immortal(addr) {
             return None;
         }
-        let count = self.refcounts.entry(addr).or_insert(1);
-        *count -= 1;
-        if *count > 0 {
+        // No swift_release forwarding on ObjC release:
+        // the forwarded retain above is a one-way pin.
+        // Balancing it here deallocs the recognizer while
+        // Swift ARC and the hosting view still reference
+        // it, because the two runtimes' retain/release
+        // pairing for these objects is not symmetric in
+        // the guest graph. Recognizers leak instead of
+        // dying under live references.
+        let count = {
+            let c = self.refcounts.entry(addr).or_insert(1);
+            *c -= 1;
+            *c
+        };
+        if std::env::var_os("TAP_TRACE").is_some() && addr == 0xf04000480 {
+            eprintln!("TAP release host={count} word8={:#x} isa={:#x}", self.read_u64(addr + 8).unwrap_or(0), self.read_u64(addr).unwrap_or(0));
+        }
+        if count > 0 {
             return None;
         }
         self.refcounts.remove(&addr);
@@ -4773,6 +4860,43 @@ impl BridgeCore {
 
     /// Current refcount of a tracked object (1 for immortal or
     /// untracked addresses).
+    pub fn is_guest_object_addr(&self, addr: u64) -> bool {
+        self.guest_object_addrs.contains(&addr)
+    }
+
+    /// Whether the guest object is a UIGestureRecognizer
+    /// subclass instance. Recognizers are retained by ObjC
+    /// collections (the hosting view's recognizer array)
+    /// and released by Swift ARC (the event bridge's
+    /// strong var), so their counts must be shared.
+    /// Other guest Swift objects (hosting views) keep
+    /// host-only counts: forwarding their retains into
+    /// the guest runtime walks metadata the host object
+    /// layout does not carry.
+    fn is_gesture_recognizer_addr(&self, addr: u64) -> bool {
+        let Ok(isa) = self.read_u64(addr) else {
+            return false;
+        };
+        let Some(mut name) = self.class_by_addr.get(&isa).cloned() else {
+            return false;
+        };
+        for _ in 0..32 {
+            if name == "UIGestureRecognizer" {
+                return true;
+            }
+            let next = self
+                .guest_classes
+                .get(&name)
+                .and_then(|g| g.superclass_name.clone())
+                .or_else(|| self.superclass_name(&name).map(|s| s.to_string()));
+            match next {
+                Some(parent) => name = parent,
+                None => return false,
+            }
+        }
+        false
+    }
+
     pub fn refcount(&self, addr: u64) -> i64 {
         self.refcounts.get(&addr).copied().unwrap_or(1)
     }
@@ -6272,6 +6396,7 @@ impl DirectBridge {
                 }
             }
             rf::DESTRUCT_INSTANCE => {
+                if std::env::var_os("TAP_TRACE").is_some() && x0 == 0xf04000480 { eprintln!("TAP destructInstance lr={:#x}", gate.lr); }
                 gate.x[0] = x0;
             }
             rf::SET_HOOK => {
@@ -6342,6 +6467,7 @@ impl DirectBridge {
                 gate.x[0] = old;
             }
             rf::OBJECT_SET_CLASS => {
+                if std::env::var_os("TAP_TRACE").is_some() && x0 == 0xf04000480 { eprintln!("TAP object_setClass new={x1:#x} lr={:#x}", gate.lr); }
                 let old = self.core.read_u64(x0).unwrap_or(0);
                 if x0 != 0 {
                     self.core.write_u64(x0, x1);
@@ -6349,6 +6475,7 @@ impl DirectBridge {
                 gate.x[0] = old;
             }
             rf::OBJECT_DISPOSE => {
+                if std::env::var_os("TAP_TRACE").is_some() && x0 == 0xf04000480 { eprintln!("TAP object_dispose lr={:#x}", gate.lr); }
                 self.release_and_teardown(x0);
                 gate.x[0] = x0;
             }

@@ -34,7 +34,7 @@ fn install_segv_reporter() {
             unsafe {
                 // Allocation-free hex printing: format! can
                 // die on a corrupted heap and lose the report.
-                fn put_hex(buf: &mut [u8; 512], n: &mut usize, v: u64) {
+                fn put_hex(buf: &mut [u8], n: &mut usize, v: u64) {
                     buf[*n] = b'0';
                     buf[*n + 1] = b'x';
                     *n += 2;
@@ -48,7 +48,7 @@ fn install_segv_reporter() {
                         }
                     }
                 }
-                fn put_str(buf: &mut [u8; 512], n: &mut usize, s: &[u8]) {
+                fn put_str(buf: &mut [u8], n: &mut usize, s: &[u8]) {
                     for b in s {
                         buf[*n] = *b;
                         *n += 1;
@@ -84,13 +84,28 @@ fn install_segv_reporter() {
                 // node 0xa40's header, which names its writer.
                 let vwt_page = VWT_WATCH_PAGE.load(std::sync::atomic::Ordering::Relaxed);
                 let bitmap_page = BITMAP_WATCH_PAGE.load(std::sync::atomic::Ordering::Relaxed);
-                if (0xf10000000..0xf10001000).contains(&addr) || (0xf10100000..0xf10101000).contains(&addr) || (0xf10102000..0xf10103000).contains(&addr) || (0xf10108000..0xf10109000).contains(&addr) || (vwt_page != 0 && (vwt_page..vwt_page + 0x1000).contains(&addr)) || (bitmap_page != 0 && (bitmap_page..bitmap_page + 0x1000).contains(&addr)) {
+                if (0xf04000480..0xf040004c0).contains(&addr) {
+                    let mut buf = [0u8; 2048];
+                    let mut n = 0usize;
+                    put_str(&mut buf, &mut n, b"RECOGWATCH addr=");
+                    put_hex(&mut buf, &mut n, addr);
+                    put_str(&mut buf, &mut n, b" pc=");
+                    put_hex(&mut buf, &mut n, pc);
+                    put_str(&mut buf, &mut n, b" insn=");
+                    put_hex(&mut buf, &mut n, *(pc as *const u32) as u64);
+                    put_str(&mut buf, &mut n, b" lr=");
+                    put_hex(&mut buf, &mut n, xreg(30));
+                    buf[n] = b'\n';
+                    n += 1;
+                    write(2, buf.as_ptr(), n);
+                }
+                if (0xf04000000..0xf04001000).contains(&addr) || (0xf10000000..0xf10001000).contains(&addr) || (0xf10100000..0xf10101000).contains(&addr) || (0xf10102000..0xf10103000).contains(&addr) || (0xf10108000..0xf10109000).contains(&addr) || (vwt_page != 0 && (vwt_page..vwt_page + 0x1000).contains(&addr)) || (bitmap_page != 0 && (bitmap_page..bitmap_page + 0x1000).contains(&addr)) {
                     if (0xf10100000..0xf10101000).contains(&addr) || (0xf10102000..0xf10103000).contains(&addr) || (0xf10108000..0xf10109000).contains(&addr) {
                         static INVFAULTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                         let c = INVFAULTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let _ = c;
                         if (0xf10102f00..0xf10103000).contains(&addr) || (0xf10100c00..0xf10100e00).contains(&addr) || (0xf10108e00..0xf10108f80).contains(&addr) {
-                            let mut buf = [0u8; 512];
+                            let mut buf = [0u8; 2048];
                             let mut n = 0usize;
                             put_str(&mut buf, &mut n, b"INVFAULT addr=");
                             put_hex(&mut buf, &mut n, addr);
@@ -147,7 +162,7 @@ fn install_segv_reporter() {
                     if (0xf10000800..0xf100008c0).contains(&addr) {
                         static RANGE_LOG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                         if RANGE_LOG.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 300 {
-                            let mut buf = [0u8; 512];
+                            let mut buf = [0u8; 2048];
                             let mut n = 0usize;
                             put_str(&mut buf, &mut n, b"RANGEWRITE addr=");
                             put_hex(&mut buf, &mut n, addr);
@@ -187,7 +202,7 @@ fn install_segv_reporter() {
                     }
                     let bitmap_addr = BITMAP_WATCH_ADDR.load(std::sync::atomic::Ordering::Relaxed);
                     if bitmap_addr != 0 && addr >= bitmap_addr && addr < bitmap_addr + 0x40 {
-                        let mut buf = [0u8; 512];
+                        let mut buf = [0u8; 2048];
                         let mut n = 0usize;
                         put_str(&mut buf, &mut n, b"BITMAPWRITE addr=");
                         put_hex(&mut buf, &mut n, addr);
@@ -216,7 +231,7 @@ fn install_segv_reporter() {
                     }
                     let inv_hit = [0xf10100de8u64, 0xf10100d60, 0xf10108f28, 0xf10108ee0, 0xf10100520, 0xf10100df0, 0xf10108ed0, 0xf10108ed8, 0xf10102f60, 0xf10102f70, 0xf10100d88, 0xf10100dd0, 0xf10100de0].iter().any(|&a| addr < a + 8 && addr + store_size > a);
                     if inv_hit {
-                        let mut buf = [0u8; 512];
+                        let mut buf = [0u8; 2048];
                         let mut n = 0usize;
                         put_str(&mut buf, &mut n, b"INVWRITE addr=");
                         put_hex(&mut buf, &mut n, addr);
@@ -247,7 +262,7 @@ fn install_segv_reporter() {
                     }
                     let vwt_addr = VWT_WATCH_ADDR.load(std::sync::atomic::Ordering::Relaxed);
                     if vwt_addr != 0 && addr < vwt_addr + 0x58 && addr + store_size > vwt_addr + 0x40 {
-                        let mut buf = [0u8; 512];
+                        let mut buf = [0u8; 2048];
                         let mut n = 0usize;
                         put_str(&mut buf, &mut n, b"VWTWRITE addr=");
                         put_hex(&mut buf, &mut n, addr);
@@ -270,7 +285,7 @@ fn install_segv_reporter() {
                     let corrupt = addr >= 0xf10000840 && addr < 0xf10000850 && store_size >= 8 && (0xf00000000..0xf20000000).contains(&wval);
                     let nodewrite = (addr < 0xf10000850 && addr + store_size > 0xf10000840) || (addr < 0xf100005d0 && addr + store_size > 0xf100005c0) || (addr < 0xf1000081c && addr + store_size > 0xf10000819);
                     if corrupt || nodewrite {
-                        let mut buf = [0u8; 512];
+                        let mut buf = [0u8; 2048];
                         let mut n = 0usize;
                         put_str(&mut buf, &mut n, if corrupt { b"WRITE840 addr=" } else { b"NODEWRITE addr=" });
                         put_hex(&mut buf, &mut n, addr);
@@ -378,7 +393,7 @@ fn install_segv_reporter() {
                                     VWT_WATCH_ADDR.store(wit, std::sync::atomic::Ordering::Relaxed);
                                     VWT_WATCH_PAGE.store(wit & !0xfff, std::sync::atomic::Ordering::Relaxed);
                                     mprotect(wit & !0xfff, 0x1000, 1);
-                                    let mut buf = [0u8; 512];
+                                    let mut buf = [0u8; 2048];
                                     let mut n = 0usize;
                                     put_str(&mut buf, &mut n, b"VWTARM wit=");
                                     put_hex(&mut buf, &mut n, wit);
@@ -701,7 +716,7 @@ fn install_segv_reporter() {
                         *(mctx.add(33 * 8) as *mut u64) = pc + 4;
                         return;
                     }
-                    let mut buf = [0u8; 512];
+                    let mut buf = [0u8; 2048];
                     let mut n = 0usize;
                     put_str(&mut buf, &mut n, b"WATCH-UNDECODED addr=");
                     put_hex(&mut buf, &mut n, addr);
@@ -715,7 +730,7 @@ fn install_segv_reporter() {
                     exit(141);
                 }
                 {
-                    let mut buf = [0u8; 512];
+                    let mut buf = [0u8; 2048];
                     let mut n = 0usize;
                     put_str(&mut buf, &mut n, b"  mctx:");
                     for i in 0..36usize {
@@ -731,7 +746,7 @@ fn install_segv_reporter() {
                     n += 1;
                     write(2, buf.as_ptr(), n);
                 }
-                let mut buf = [0u8; 512];
+                let mut buf = [0u8; 2048];
                 let mut n = 0usize;
                 put_str(&mut buf, &mut n, b"SEGV addr=");
                 put_hex(&mut buf, &mut n, addr);
@@ -762,10 +777,10 @@ fn install_segv_reporter() {
                 write(2, buf.as_ptr(), n);
                 // Dump instruction words around pc and a few
                 // candidate object pointers for symbolization.
-                let mut buf = [0u8; 512];
+                let mut buf = [0u8; 2048];
                 let mut n = 0usize;
                 put_str(&mut buf, &mut n, b"  code@pc-64:");
-                for i in 0..24u64 {
+                for i in 0..if pc > 0x10000 { 24u64 } else { 0 } {
                     let w = *((pc - 64 + i * 4) as *const u32);
                     buf[n] = b' ';
                     n += 1;
@@ -778,16 +793,32 @@ fn install_segv_reporter() {
                 buf[n] = b'\n';
                 n += 1;
                 write(2, buf.as_ptr(), n);
-                for (name, base) in [(b"x0" as &[u8], xreg(0)), (b"x1", xreg(1)), (b"node840", 0xf10000840u64), (b"node8e4", 0xf100008e4u64), (b"node818", 0xf10000818u64), (b"node5c0", 0xf100005c0u64), (b"sp", sp), (b"graph180", 0xf10100c70u64 + 0x180), (b"graphf0", 0xf10100c70u64 + 0xf0), (b"iagtable", 0x6a09a8528u64)] {
-                    let mut buf = [0u8; 512];
+                {
+                    let mut buf = [0u8; 2048];
+                    let mut n = 0usize;
+                    put_str(&mut buf, &mut n, b"  stackrets:");
+                    for i in 0..384u64 {
+                        let w = *((sp + i * 8) as *const u64);
+                        if (0x600000000..0x800000000).contains(&w) {
+                            buf[n] = b' ';
+                            n += 1;
+                            put_hex(&mut buf, &mut n, w);
+                            if n > 440 { write(2, buf.as_ptr(), n); n = 0; }
+                        }
+                    }
+                    buf[n] = b'\n'; n += 1;
+                    write(2, buf.as_ptr(), n);
+                }
+                for (name, base) in [(b"x21m" as &[u8], xreg(21) & 0x00ff_ffff_ffff_ffff), (b"x20d", xreg(20)), (b"x29m50" as &[u8], xreg(29).wrapping_sub(0x50)), (b"x29m1c", xreg(29).wrapping_sub(0x1c0)), (b"x0" as &[u8], xreg(0)), (b"x1", xreg(1)), (b"node840", 0xf10000840u64), (b"node8e4", 0xf100008e4u64), (b"node818", 0xf10000818u64), (b"node5c0", 0xf100005c0u64), (b"sp", sp), (b"graph180", 0xf10100c70u64 + 0x180), (b"graphf0", 0xf10100c70u64 + 0xf0), (b"iagtable", 0x6a09a8528u64), (b"x0m8", xreg(0).wrapping_sub(8)), (b"x14", xreg(14)), (b"got602b8", 0x6a0a602b8u64), (b"got5d4d0", 0x6a0a5d4d0u64), (b"got5abe8", 0x6a0a5abe8u64), (b"vwt", if (0xf00000000..0xf20000000).contains(&xreg(0)) { *((xreg(0) - 8) as *const u64) } else { 0 }), (b"desc", if (0xf00000000..0xf20000000).contains(&xreg(0)) { *((xreg(0) + 8) as *const u64) } else { 0 }), (b"x25", xreg(25)), (b"x26", xreg(26)), (b"x28", xreg(28)), (b"x24", xreg(24)), (b"x20", xreg(20)), (b"x2", xreg(2)), (b"x19", xreg(19)), (b"x29m50", xreg(29).wrapping_sub(0x50)), (b"x29m1c", xreg(29).wrapping_sub(0x1c0))] {
+                    let mut buf = [0u8; 2048];
                     let mut n = 0usize;
                     put_str(&mut buf, &mut n, b"  mem@");
                     put_str(&mut buf, &mut n, name);
                     put_str(&mut buf, &mut n, b"=");
                     put_hex(&mut buf, &mut n, base);
                     put_str(&mut buf, &mut n, b":");
-                    if (0xf00000000..0xf20000000).contains(&base) || (0x6a0000000..0x6b0000000).contains(&base) || (0xf08000000..0xf09000000).contains(&base) {
-                        for i in 0..8u64 {
+                    if (0xf00000000..0xf20000000).contains(&base) || (0x6a0000000..0x6b0000000).contains(&base) || (0xf08000000..0xf09000000).contains(&base) || (0xf00000000..0xf20000000).contains(&base) {
+                        for i in 0..32u64 {
                             let w = *((base + i * 8) as *const u64);
                             buf[n] = b' ';
                             n += 1;
@@ -805,7 +836,7 @@ fn install_segv_reporter() {
                     }
                     let next = *(fp as *const u64);
                     let ret = *((fp + 8) as *const u64);
-                    let mut buf = [0u8; 512];
+                    let mut buf = [0u8; 2048];
                     let mut n = 0usize;
                     put_str(&mut buf, &mut n, b"  frame fp=");
                     put_hex(&mut buf, &mut n, fp);
@@ -864,6 +895,9 @@ fn install_segv_reporter() {
         action[0] = 4 | 0x0800_0000; // SA_SIGINFO | SA_ONSTACK
         action[1] = handler as usize as u64;
         let rc = sigaction(11, action.as_ptr(), core::ptr::null_mut());
+        for sig in [4, 5, 7] {
+            sigaction(sig, action.as_ptr(), core::ptr::null_mut());
+        }
         let mut old: [u64; 32] = [0; 32];
         let rc2 = sigaction(11, core::ptr::null(), old.as_mut_ptr());
         eprintln!(
@@ -1162,6 +1196,19 @@ fn swiftui_fixture_runs_on_guest_components() {
         assert!(session.unknown_dispatches().is_empty(), "0 unknown dispatches");
 
         // Write-watch the IAG node page (see handler).
+        if std::env::var_os("WATCH_RECOG").is_some() {
+            unsafe {
+                core::arch::asm!(
+                    "svc #0",
+                    in("x8") 226u64,
+                    in("x0") 0xf04000000u64,
+                    in("x1") 0x1000u64,
+                    in("x2") 1u64,
+                    lateout("x0") _,
+                );
+            }
+            eprintln!("phase: recog page write-watched");
+        }
         if std::env::var_os("WATCH_NODE_PAGE").is_some() {
             unsafe {
                 core::arch::asm!(
@@ -1295,9 +1342,20 @@ fn swiftui_fixture_runs_on_guest_components() {
             }
         }
 
+        if let Ok(off) = std::env::var("PATCH_BRK") {
+            let off = u64::from_str_radix(off.trim_start_matches("0x"), 16).unwrap_or(0);
+            let addr = 0x6a0000000u64 + off;
+            unsafe {
+                let page = addr & !0xfff;
+                core::arch::asm!("svc #0", in("x8") 226u64, in("x0") page, in("x1") 0x1000u64, in("x2") 7u64, lateout("x0") _);
+                let old = *(addr as *const u32);
+                *(addr as *mut u32) = 0xd4200000;
+                eprintln!("patched brk at {addr:#x} old={old:#x}");
+            }
+        }
         let tick_count: u32 = std::env::var("SWIFTUI_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
         for i in 0..tick_count {
-            eprintln!("phase: tick {i}");
+            eprintln!("phase: tick {i} recog isa={:#x} word8={:#x}", unsafe { *(0xf04000480u64 as *const u64) }, unsafe { *(0xf04000488u64 as *const u64) });
             session.tick(100).expect("tick");
         }
         eprintln!("phase: ticks done");
@@ -1333,7 +1391,17 @@ fn swiftui_fixture_runs_on_guest_components() {
         let cy = (button.1 + button.3) as f32 / 2.0 * (844.0 / h as f32);
         eprintln!("tapping button cluster at window ({cx}, {cy})");
         let before = session.dispatch_count();
-        tap(&mut session, cx, cy);
+        if std::env::var_os("TAP_SCAN").is_some() {
+            for ty in [435.0f32, 449.0, 456.0, 463.0, 470.0, 484.0, 422.0] {
+                for tx in [169.0f32, 195.0, 143.0] {
+                    tap(&mut session, tx, ty);
+                    session.tick(100).expect("tick after tap");
+                    eprintln!("tapscan ({tx},{ty}) presses={} dispatches={}", session.guest_presses(), session.dispatch_count());
+                }
+            }
+        } else {
+            tap(&mut session, cx, cy);
+        }
         for _ in 0..4 {
             session.tick(100).expect("tick after tap");
         }

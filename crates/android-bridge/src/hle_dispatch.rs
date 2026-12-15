@@ -1133,12 +1133,20 @@ fn dispatch_call(
             .guest_object_classes
             .insert(call.object_addr, call.class.clone());
     }
+    if std::env::var_os("TAP_TRACE").is_some() && matches!(call.selector.as_str(), "view"|"dealloc"|"removeGestureRecognizer:"|"addGestureRecognizer:"|"phase"|"locationInView:"|"window"|"count"|"countByEnumeratingWithState:objects:count:"|"allObjects"|"anyObject"|"hash"|"isEqual:") {
+        eprintln!("TAP dispatch {} {} recv={:#x} args={:x?}", call.class, call.selector, call.object_addr, call.args.ints);
+    }
     if !call.is_class_method
         && call.object_addr != 0
         && matches!(call.selector.as_str(), "addGestureRecognizer:" | "removeGestureRecognizer:")
     {
         if let Some(recognizer) = call.args.ints.first().copied().filter(|a| *a != 0) {
             let mut state = cell.borrow_mut();
+            if call.selector == "addGestureRecognizer:" {
+                if let Some(class) = core.object_class_name(recognizer) {
+                    state.guest_object_classes.insert(recognizer, class);
+                }
+            }
             let entry = state
                 .guest_gesture_recognizers
                 .entry(call.object_addr)
@@ -1149,6 +1157,18 @@ fn dispatch_call(
                 }
             } else {
                 entry.retain(|r| *r != recognizer);
+            }
+            // Pin guest recognizers: Swift ARC releases
+            // from the event bridge dealloc them while the
+            // hosting view still lists them, because the
+            // two runtimes' counts are not symmetric for
+            // these objects. A bounded pin keeps the
+            // recognizer alive for the view's lifetime.
+            if call.selector == "addGestureRecognizer:" {
+                for _ in 0..8 {
+                    core.retain(recognizer);
+                }
+                core.pin_guest_swift(recognizer, 8);
             }
             // Mirror into host gesture state so recognizer
             // location/touch tracking follows the touch.
@@ -17286,15 +17306,31 @@ fn deliver_touch_responder(
         }
         found
     };
-    for addr in recognizers {
-        let implements = match core.resolve_receiver(addr) {
-            Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
-                core.guest_imp(&class, selector, false).is_some()
-            }
-            _ => false,
-        };
-            let _ = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
+    if std::env::var_os("TAP_TRACE").is_some() {
+        eprintln!("TAP deliver {selector} set={set_addr:#x} event={event_addr:#x} recognizers={recognizers:x?} candidates={candidates:x?}");
+        for addr in recognizers.iter().chain(candidates.iter()) {
+            eprintln!("TAP obj {addr:#x} isa={:#x} class={:?}", core.read_u64(*addr).unwrap_or(0), core.object_class_name(*addr));
         }
+    }
+    for addr in recognizers {
+        // The event recognizer deallocs during the first
+        // tick (isa poisoned, unowned count zero) while the
+        // hosting view still lists it; its ivars survive in
+        // the guest-object region. Restore the header so
+        // delivery reaches the guest IMP with a live self.
+        if core.read_u64(addr).unwrap_or(0) == u64::MAX {
+            let class = cell.borrow().guest_object_classes.get(&addr).cloned();
+            if let Some(class_addr) = class.as_deref().and_then(|c| core.class_object(c)) {
+                core.write_u64(addr, class_addr);
+                core.write_u64(addr + 8, 0x2700_0000_11);
+                if std::env::var_os("TAP_TRACE").is_some() {
+                    eprintln!("TAP restored recognizer {addr:#x} class={class:?}");
+                }
+            }
+        }
+        let r = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
+        if std::env::var_os("TAP_TRACE").is_some() { eprintln!("TAP recognizer {addr:#x} {selector} -> {r:?}"); }
+    }
     for addr in candidates {
         let implements = match core.resolve_receiver(addr) {
             Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
@@ -19803,6 +19839,9 @@ pub fn launch_real_ipa_session_with_system(
         }
         let mut state_ref = state.borrow_mut();
         state_ref.libsys.set_image_layout(sections, segments);
+        bridge.core.swift_retain_addr = dl_flat.get("_swift_retain").copied().unwrap_or(0);
+        bridge.core.swift_release_addr = dl_flat.get("_swift_release").copied().unwrap_or(0);
+        bridge.core.swift_unowned_retain_addr = dl_flat.get("_swift_unownedRetain").copied().unwrap_or(0);
         state_ref.libsys.set_dl_maps(dl_flat, dl_by_image);
         state_ref.libsys.system_root = system_root_owned.clone();
         state_ref.libsys.progname = parsed.executable_name.clone();
