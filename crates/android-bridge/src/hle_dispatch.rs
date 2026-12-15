@@ -1135,7 +1135,7 @@ fn dispatch_call(
             .guest_object_classes
             .insert(call.object_addr, call.class.clone());
     }
-    if std::env::var_os("TAP_TRACE").is_some() && (TAP_ARMED.load(std::sync::atomic::Ordering::Relaxed) || matches!(call.selector.as_str(), "view"|"dealloc"|"removeGestureRecognizer:"|"addGestureRecognizer:"|"phase"|"locationInView:"|"window"|"count"|"countByEnumeratingWithState:objects:count:"|"allObjects"|"anyObject"|"hash"|"isEqual:")) {
+    if std::env::var_os("TAP_TRACE").is_some() && (TAP_ARMED.load(std::sync::atomic::Ordering::Relaxed) || call.class.contains("Bundle") || matches!(call.selector.as_str(), "view"|"dealloc"|"removeGestureRecognizer:"|"addGestureRecognizer:"|"phase"|"locationInView:"|"window"|"count"|"countByEnumeratingWithState:objects:count:"|"allObjects"|"anyObject"|"hash"|"isEqual:"|"localizedStringForKey:value:table:"|"localizedStringForKey:value:table:localization:"|"localizedAttributedStringForKey:value:table:"|"mainBundle"|"bundlePath"|"resourcePath")) {
         let dbl: Vec<f64> = call.args.floats.iter().take(4).map(|f| f64::from_bits(*f as u64)).collect();
         eprintln!("TAP dispatch {} {} recv={:#x} args={:x?} dbl={dbl:?}", call.class, call.selector, call.object_addr, call.args.ints);
     }

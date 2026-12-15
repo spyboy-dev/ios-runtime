@@ -3102,6 +3102,12 @@ fn service_classes() -> Vec<ObjCClass> {
             ("pathsForResourcesOfType:inDirectory:", "@@:@ @"),
             ("URLsForResourcesWithExtension:subdirectory:", "@@:@ @"),
             ("localizedStringForKey:value:table:", "@@:@ @@"),
+            ("localizedStringForKey:value:table:localization:", "@@:@ @@@"),
+            ("localizedAttributedStringForKey:value:table:", "@@:@ @@"),
+            (
+                "localizedAttributedStringForKey:value:table:localization:",
+                "@@:@ @@@",
+            ),
             ("load", "c@:"),
             ("preflightAndReturnError:", "c@:^^@"),
             ("loadAndReturnError:", "c@:^^@"),
@@ -24280,7 +24286,10 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
             }
-            "localizedStringForKey:value:table:" => {
+            "localizedStringForKey:value:table:"
+            | "localizedStringForKey:value:table:localization:"
+            | "localizedAttributedStringForKey:value:table:"
+            | "localizedAttributedStringForKey:value:table:localization:" => {
                 let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let value = a_opt_obj(args, 1)
                     .map(|id| self.string_of(id, selector))
@@ -24291,7 +24300,19 @@ impl FoundationRuntime {
                     .unwrap_or_else(|| "Localizable".to_string());
                 let localized = self.localized_string(&table, &key);
                 let text = localized.or(value).unwrap_or(key);
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+                if selector.starts_with("localizedAttributedString") {
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::AttributedString {
+                            text,
+                            runs: Vec::new(),
+                            mutable: false,
+                        },
+                    )))
+                } else {
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(text)),
+                    ))
+                }
             }
             "load" | "preflightAndReturnError:" | "loadAndReturnError:" => {
                 if let Some(FoundationObject::Bundle(state)) = self.objects.get_mut(&receiver) {
