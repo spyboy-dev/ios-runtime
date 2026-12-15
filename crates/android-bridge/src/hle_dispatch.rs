@@ -23,6 +23,8 @@
 //! updates flow back through HLE.
 
 use std::cell::{Cell, RefCell, UnsafeCell};
+
+pub static TAP_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -1133,8 +1135,9 @@ fn dispatch_call(
             .guest_object_classes
             .insert(call.object_addr, call.class.clone());
     }
-    if std::env::var_os("TAP_TRACE").is_some() && matches!(call.selector.as_str(), "view"|"dealloc"|"removeGestureRecognizer:"|"addGestureRecognizer:"|"phase"|"locationInView:"|"window"|"count"|"countByEnumeratingWithState:objects:count:"|"allObjects"|"anyObject"|"hash"|"isEqual:") {
-        eprintln!("TAP dispatch {} {} recv={:#x} args={:x?}", call.class, call.selector, call.object_addr, call.args.ints);
+    if std::env::var_os("TAP_TRACE").is_some() && (TAP_ARMED.load(std::sync::atomic::Ordering::Relaxed) || matches!(call.selector.as_str(), "view"|"dealloc"|"removeGestureRecognizer:"|"addGestureRecognizer:"|"phase"|"locationInView:"|"window"|"count"|"countByEnumeratingWithState:objects:count:"|"allObjects"|"anyObject"|"hash"|"isEqual:")) {
+        let dbl: Vec<f64> = call.args.floats.iter().take(4).map(|f| f64::from_bits(*f as u64)).collect();
+        eprintln!("TAP dispatch {} {} recv={:#x} args={:x?} dbl={dbl:?}", call.class, call.selector, call.object_addr, call.args.ints);
     }
     if !call.is_class_method
         && call.object_addr != 0
@@ -17205,6 +17208,7 @@ fn deliver_touch_responder(
     point: (f32, f32),
     touch_handle: u64,
 ) {
+    TAP_ARMED.store(true, std::sync::atomic::Ordering::Relaxed);
     let (set_addr, event_addr) = {
         let mut state = cell.borrow_mut();
         let now_ms = state.clock_ms;
@@ -17360,9 +17364,11 @@ fn deliver_touch_responder(
         };
         if implements {
             let _ = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
+            TAP_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
             return;
         }
     }
+    TAP_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Delegate gate: true when the delegate does not implement

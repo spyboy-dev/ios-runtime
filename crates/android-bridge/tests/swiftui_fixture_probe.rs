@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+static BRK_ORIG: [std::sync::atomic::AtomicU64; 32] = [const { std::sync::atomic::AtomicU64::new(0) }; 32];
 static VWT_WATCH_PAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static VWT_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static BITMAP_WATCH_ADDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -77,6 +78,47 @@ fn install_segv_reporter() {
                         reg(i + 1)
                     }
                 };
+                if _sig == 5 && (0x6a0000000..0x6b0000000).contains(&pc) {
+                    let mut buf = [0u8; 512];
+                    let mut n = 0usize;
+                    put_str(&mut buf, &mut n, b"BRKTRACE pc=");
+                    put_hex(&mut buf, &mut n, pc - 0x6a0000000);
+                    put_str(&mut buf, &mut n, b" lr=");
+                    put_hex(&mut buf, &mut n, xreg(30).wrapping_sub(0x6a0000000));
+                    for i in 0..4 {
+                        put_str(&mut buf, &mut n, b" x");
+                        buf[n] = b'0' + i as u8;
+                        n += 1;
+                        put_str(&mut buf, &mut n, b"=");
+                        put_hex(&mut buf, &mut n, xreg(i));
+                    }
+                    buf[n] = b'\n';
+                    n += 1;
+                    write(2, buf.as_ptr(), n);
+                    for slot in BRK_ORIG.iter() {
+                        let v = slot.load(std::sync::atomic::Ordering::Relaxed);
+                        if v >> 32 == pc - 0x6a0000000 {
+                            let insn = v as u32;
+                            // Emulate stp Xt1,Xt2,[sp,#imm]! and
+                            // keep the breakpoint armed for
+                            // counting; restore anything else.
+                            if insn & 0xffc0_0000 == 0xa980_0000 && insn & 0x3e0 == 0x3e0 {
+                                let imm = (((insn >> 15) & 0x7f) as i32) << 25 >> 25;
+                                let rt = (insn & 0x1f) as usize;
+                                let rt2 = ((insn >> 10) & 0x1f) as usize;
+                                let newsp = (sp as i64 + imm as i64 * 8) as u64;
+                                *(newsp as *mut u64) = xreg(rt);
+                                *((newsp + 8) as *mut u64) = xreg(rt2);
+                                *(mctx.add(32 * 8) as *mut u64) = newsp;
+                                *(mctx.add(33 * 8) as *mut u64) = pc + 4;
+                            } else {
+                                *(pc as *mut u32) = insn;
+                            }
+                            break;
+                        }
+                    }
+                    return;
+                }
                 // Write watch on the IAG node page: the page
                 // is mprotected read-only after launch; a
                 // store faulting here is performed by hand
@@ -1351,6 +1393,28 @@ fn swiftui_fixture_runs_on_guest_components() {
                 let old = *(addr as *const u32);
                 *(addr as *mut u32) = 0xd4200000;
                 eprintln!("patched brk at {addr:#x} old={old:#x}");
+            }
+        }
+        if let Ok(list) = std::env::var("PATCH_BRKS") {
+            for (i, off) in list.split(',').enumerate() {
+                let off = u64::from_str_radix(off.trim().trim_start_matches("0x"), 16).unwrap_or(0);
+                if off == 0 || i >= 32 { continue; }
+                let addr = 0x6a0000000u64 + off;
+                unsafe {
+                    let page = addr & !0xfff;
+                    core::arch::asm!("svc #0", in("x8") 226u64, in("x0") page, in("x1") 0x1000u64, in("x2") 7u64, lateout("x0") _);
+                    let old = *(addr as *const u32);
+                    BRK_ORIG[i].store((off << 32) | old as u64, std::sync::atomic::Ordering::Relaxed);
+                    *(addr as *mut u32) = 0xd4200000;
+                    eprintln!("patched brktrace at {addr:#x} old={old:#x}");
+                }
+            }
+        }
+        if let Ok(off) = std::env::var("DUMP_WITNESS") {
+            let off = u64::from_str_radix(off.trim().trim_start_matches("0x"), 16).unwrap_or(0);
+            let base = 0x6a0000000u64 + off;
+            for i in 0..16u64 {
+                eprintln!("witness[{i}] @{:#x} = {:#x}", base + i * 8, unsafe { *((base + i * 8) as *const u64) });
             }
         }
         let tick_count: u32 = std::env::var("SWIFTUI_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
