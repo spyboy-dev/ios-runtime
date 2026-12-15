@@ -195,7 +195,12 @@ fn install_segv_reporter() {
                             // Emulate stp Xt1,Xt2,[sp,#imm]! and
                             // keep the breakpoint armed for
                             // counting; restore anything else.
-                            if insn & 0xffc0_0000 == 0xa980_0000 && insn & 0x3e0 == 0x3e0 {
+                            if insn & 0xff00_03ff == 0xd100_03ff {
+                                // sub sp, sp, #imm12
+                                let imm = ((insn >> 10) & 0xfff) as u64;
+                                *(mctx.add(32 * 8) as *mut u64) = sp - imm;
+                                *(mctx.add(33 * 8) as *mut u64) = pc + 4;
+                            } else if insn & 0xffc0_0000 == 0xa980_0000 && insn & 0x3e0 == 0x3e0 {
                                 let imm = (((insn >> 15) & 0x7f) as i32) << 25 >> 25;
                                 let rt = (insn & 0x1f) as usize;
                                 let rt2 = ((insn >> 10) & 0x1f) as usize;
