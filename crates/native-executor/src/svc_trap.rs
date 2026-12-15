@@ -325,7 +325,10 @@ mod imp {
             let mut vregs = [0u128; 8];
             // fpsimd_context in __reserved: head magic/size,
             // fpsr, fpcr, then vregs[32] as u128 each.
-            let reserved = mc.__reserved.as_ptr() as *const u8;
+            // __reserved follows fault_address + regs[31] +
+            // sp + pc + pstate = 280 bytes into sigcontext;
+            // libc keeps the field private.
+            let reserved = (mc as *const libc::mcontext_t as *const u8).add(280);
             let magic = core::ptr::read_unaligned(reserved as *const u32);
             if magic == 0x4650_8001 {
                 let vbase = reserved.add(16) as *const u128;
