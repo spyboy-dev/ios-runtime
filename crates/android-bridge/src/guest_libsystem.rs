@@ -1407,6 +1407,11 @@ impl LibSysState {
         env.insert("USER".to_string(), "mobile".to_string());
         env.insert("LOGNAME".to_string(), "mobile".to_string());
         env.insert("SHELL".to_string(), "/bin/sh".to_string());
+        for key in ["OpenSWIFTUI_EVENT_DEBUG", "OPENSWIFTUI_GESTURE_CONTAINER"] {
+            if let Ok(value) = std::env::var(key) {
+                env.insert(key.to_string(), value);
+            }
+        }
         Self {
             heap_free: Vec::new(),
             heap_used: HashMap::new(),
@@ -9488,6 +9493,16 @@ fn call_libsys_fn_census(
             // _cVarArgEncoding witness. Logging has no
             // observable effect on the app; drop it here
             // instead of running the stub closure.
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                let mut parts = Vec::new();
+                for i in 0..7 {
+                    let text = decode_swift_string(core, x[i], x[i + 1]);
+                    if text.len() > 2 && text.chars().all(|c| !c.is_control() || c == '\n') {
+                        parts.push(format!("x{i}={text:?}"));
+                    }
+                }
+                eprintln!("swift_os_log lr={:#x} {}", gate.lr, parts.join(" "));
+            }
             ret(gate, 0);
         }
         f::DEMANGLE_SYMBOLIC_NAME_REF => {

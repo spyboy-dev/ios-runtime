@@ -79,18 +79,27 @@ fn install_segv_reporter() {
                     }
                 };
                 if _sig == 5 && (0x6a0000000..0x6b0000000).contains(&pc) {
-                    let mut buf = [0u8; 512];
+                    let mut buf = [0u8; 1024];
                     let mut n = 0usize;
                     put_str(&mut buf, &mut n, b"BRKTRACE pc=");
                     put_hex(&mut buf, &mut n, pc - 0x6a0000000);
                     put_str(&mut buf, &mut n, b" lr=");
                     put_hex(&mut buf, &mut n, xreg(30).wrapping_sub(0x6a0000000));
-                    for i in 0..4 {
+                    for i in [0usize, 1, 2, 3, 19, 20, 21] {
                         put_str(&mut buf, &mut n, b" x");
-                        buf[n] = b'0' + i as u8;
+                        if i >= 10 { buf[n] = b'0' + (i / 10) as u8; n += 1; }
+                        buf[n] = b'0' + (i % 10) as u8;
                         n += 1;
                         put_str(&mut buf, &mut n, b"=");
                         put_hex(&mut buf, &mut n, xreg(i));
+                    }
+                    let selfp = xreg(20);
+                    if (0xf00000000..0xf20000000).contains(&selfp) {
+                        put_str(&mut buf, &mut n, b" selfwords");
+                        for k in 0..12u64 {
+                            put_str(&mut buf, &mut n, b" ");
+                            put_hex(&mut buf, &mut n, *((selfp + k * 8) as *const u64));
+                        }
                     }
                     buf[n] = b'\n';
                     n += 1;
