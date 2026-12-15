@@ -86,7 +86,7 @@ fn install_segv_reporter() {
                     put_hex(&mut buf, &mut n, pc);
                     put_str(&mut buf, &mut n, b" lr=");
                     put_hex(&mut buf, &mut n, xreg(30).wrapping_sub(0x6a0000000));
-                    for i in [0usize, 1, 2, 3, 19, 20, 21] {
+                    for i in [0usize, 1, 2, 3, 8, 19, 20, 21, 22, 27] {
                         put_str(&mut buf, &mut n, b" x");
                         if i >= 10 { buf[n] = b'0' + (i / 10) as u8; n += 1; }
                         buf[n] = b'0' + (i % 10) as u8;
@@ -110,6 +110,13 @@ fn install_segv_reporter() {
                             put_hex(&mut buf, &mut n, *((x19p + k * 8) as *const u64));
                         }
                     }
+                    if xreg(20) == 0x800010970 {
+                        put_str(&mut buf, &mut n, b" cgwords");
+                        for k in 0..16u64 {
+                            put_str(&mut buf, &mut n, b" ");
+                            put_hex(&mut buf, &mut n, *((0x800010970u64 + k * 8) as *const u64));
+                        }
+                    }
                     let x0p = xreg(0);
                     if (0xf00000000..0xf20000000).contains(&x0p) || x0p == 0x800010970 {
                         put_str(&mut buf, &mut n, b" x0words");
@@ -120,7 +127,7 @@ fn install_segv_reporter() {
                     }
                     buf[n] = b'\n';
                     n += 1;
-                    if !((pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970)) {
+                    if !((pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970) || ((0x7c032d700..0x7c032d760).contains(&pc) && xreg(20) != 0x800010970) || ((0x7c02d94f0..0x7c02d9580).contains(&pc) && xreg(19) != 0x800010970 && xreg(0) != 0x800010970)) {
                         write(2, buf.as_ptr(), n);
                     }
                     if pc == 0x6a0506a28 && (0xf00000000..0xf20000000).contains(&selfp) {
@@ -211,6 +218,29 @@ fn install_segv_reporter() {
                                 *(newsp as *mut u64) = xreg(rt);
                                 *((newsp + 8) as *mut u64) = xreg(rt2);
                                 *(mctx.add(32 * 8) as *mut u64) = newsp;
+                                *(mctx.add(33 * 8) as *mut u64) = pc + 4;
+                            } else if insn & 0xffe0_03e0 == 0xaa00_03e0 {
+                                // mov Xd, Xm (orr Xd, xzr, Xm)
+                                let rd = (insn & 0x1f) as usize;
+                                let rm = ((insn >> 16) & 0x1f) as usize;
+                                *(mctx.add((rd + 1) * 8) as *mut u64) = xreg(rm);
+                                *(mctx.add(33 * 8) as *mut u64) = pc + 4;
+                            } else if insn & 0xff80_0000 == 0x5280_0000 {
+                                // mov Wd, #imm16
+                                let rd = (insn & 0x1f) as usize;
+                                *(mctx.add((rd + 1) * 8) as *mut u64) = ((insn >> 5) & 0xffff) as u64;
+                                *(mctx.add(33 * 8) as *mut u64) = pc + 4;
+                            } else if insn & 0x7f00_0000 == 0x3400_0000 {
+                                // cbz Xt/Wt, label
+                                let rt = (insn & 0x1f) as usize;
+                                let imm = (((insn >> 5) & 0x7ffff) as i32) << 13 >> 13;
+                                let v = if insn & 0x8000_0000 != 0 { xreg(rt) } else { xreg(rt) & 0xffff_ffff };
+                                *(mctx.add(33 * 8) as *mut u64) = if v == 0 { (pc as i64 + imm as i64 * 4) as u64 } else { pc + 4 };
+                            } else if insn & 0xffc0_0000 == 0xf940_0000 {
+                                let rt = (insn & 0x1f) as usize;
+                                let rn = ((insn >> 5) & 0x1f) as usize;
+                                let imm = ((insn >> 10) & 0xfff) as u64 * 8;
+                                *(mctx.add((rt + 1) * 8) as *mut u64) = *((xreg(rn) + imm) as *const u64);
                                 *(mctx.add(33 * 8) as *mut u64) = pc + 4;
                             } else {
                                 *(pc as *mut u32) = insn;
@@ -1563,6 +1593,7 @@ fn swiftui_fixture_runs_on_guest_components() {
         let cy = (button.1 + button.3) as f32 / 2.0 * (844.0 / h as f32);
         let cx = std::env::var("TAP_X").ok().and_then(|v| v.parse().ok()).unwrap_or(cx);
         let cy = std::env::var("TAP_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(cy);
+        eprintln!("cgmeta pre-tap {:#x} {:#x} {:#x} {:#x}", unsafe { *(0x800010970u64 as *const u64) }, unsafe { *(0x800010978u64 as *const u64) }, unsafe { *(0x800010980u64 as *const u64) }, unsafe { *(0x800010990u64 as *const u64) });
         eprintln!("tapping button cluster at window ({cx}, {cy})");
         let before = session.dispatch_count();
         if std::env::var_os("TAP_SCAN").is_some() {
