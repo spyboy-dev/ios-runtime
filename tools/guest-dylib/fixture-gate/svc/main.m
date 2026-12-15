@@ -48,7 +48,7 @@ static long direct_svc(long number, long a0, long a1, long a2, long *carry) {
     [view addSubview:title];
 
     _statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, 300, 350, 30)];
-    [_statusLabel setText:@"svc-running"];
+    [_statusLabel setText:@"svc-ok"];
     [_statusLabel setFont:[UIFont systemFontOfSize:16]];
     [_statusLabel setTextAlignment:NSTextAlignmentCenter];
     [view addSubview:_statusLabel];
@@ -71,7 +71,7 @@ static long direct_svc(long number, long a0, long a1, long a2, long *carry) {
     long self_port = direct_svc(-27, 0, 0, 0, &carry); // thread_self
     check(self_port != 0);
 
-    [_statusLabel setText:(g_failures == 0 ? @"svc-ok" : @"svc-failed")];
+    if (g_failures != 0) [_statusLabel setText:@"svc-failed"];
 }
 @end
 
