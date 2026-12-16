@@ -6638,7 +6638,22 @@ fn sync_text_field(rt: &mut UIKitRuntime, id: ViewId) {
         None => return,
     };
     if let Some(tf) = rt.text_fields.get_mut(&id) {
-        tf.text = text;
+        tf.text = text.clone();
+    }
+    // A search bar's field is its text store: mirror edits
+    // into the bar so the textDidChange delegate argument
+    // and bar getters read the typed text, not the stale
+    // programmatic value.
+    let bar = rt
+        .wave2
+        .search_bar_ext
+        .iter()
+        .find(|(_, sb)| sb.text_field == id)
+        .map(|(bar, _)| *bar);
+    if let Some(bar) = bar {
+        if let Some(sb) = rt.search_bars.get_mut(&bar) {
+            sb.text = text;
+        }
     }
     let _ = sel;
 }
