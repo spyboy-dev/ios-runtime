@@ -81,7 +81,7 @@ fn install_segv_reporter() {
                     }
                 };
                 if _sig == 5 && BRK_ADDR.iter().any(|a| a.load(std::sync::atomic::Ordering::Relaxed) == pc) {
-                    let mut buf = [0u8; 8192];
+                    let mut buf = [0u8; 32768];
                     let mut n = 0usize;
                     let brk_n = BRK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     put_str(&mut buf, &mut n, b"BRKTRACE n=");
@@ -195,9 +195,123 @@ fn install_segv_reporter() {
                             }
                         }
                     }
+                    if pc == 0x6a03060c0 && xreg(0) > 0x100000000 {
+                        let meta = xreg(0);
+                        let vwt = *((meta - 8) as *const u64);
+                        put_str(&mut buf, &mut n, b" visitmeta vwt=");
+                        put_hex(&mut buf, &mut n, vwt);
+                        if vwt > 0x100000000 {
+                            put_str(&mut buf, &mut n, b" size=");
+                            put_hex(&mut buf, &mut n, *((vwt + 0x40) as *const u64));
+                            put_str(&mut buf, &mut n, b" stride=");
+                            put_hex(&mut buf, &mut n, *((vwt + 0x48) as *const u64));
+                            put_str(&mut buf, &mut n, b" flags=");
+                            put_hex(&mut buf, &mut n, *((vwt + 0x50) as *const u64));
+                        }
+                        let desc = *((meta + 8) as *const u64);
+                        put_str(&mut buf, &mut n, b" desc=");
+                        put_hex(&mut buf, &mut n, desc);
+                        if desc > 0x100000000 {
+                            let rel = *((desc + 8) as *const u32) as i32 as i64;
+                            let name = (desc + 8).wrapping_add(rel as u64);
+                            put_str(&mut buf, &mut n, b" name=");
+                            for k in 0..40u64 {
+                                let c = *((name + k) as *const u8);
+                                if c == 0 { break; }
+                                if (0x20..0x7f).contains(&c) { buf[n] = c; n += 1; }
+                            }
+                            put_str(&mut buf, &mut n, b" descwords");
+                            for k in 0..8u64 {
+                                put_str(&mut buf, &mut n, b" ");
+                                put_hex(&mut buf, &mut n, *((desc + k * 8) as *const u64));
+                            }
+                        }
+                    }
+                    if pc == 0x6a030546c || pc == 0x6a03054b0 || pc == 0x6a030fae4 {
+                        // compare_partial(desc,a,b,offset,size,flags)
+                        for (tag, ptr) in [(b" cmpA".as_slice(), xreg(1)), (b" cmpB".as_slice(), xreg(2))] {
+                            if ptr > 0x100000000 {
+                                put_str(&mut buf, &mut n, tag);
+                                for k in 0..14u64 {
+                                    put_str(&mut buf, &mut n, b" ");
+                                    put_hex(&mut buf, &mut n, *((ptr - 16 + k * 8) as *const u64));
+                                }
+                            }
+                        }
+                        if xreg(0) > 0x100000000 {
+                            put_str(&mut buf, &mut n, b" descbytes");
+                            for k in 0..256u64 {
+                                put_str(&mut buf, &mut n, b" ");
+                                put_hex(&mut buf, &mut n, *((xreg(0) + k) as *const u8) as u64);
+                            }
+                        }
+                        if pc == 0x6a030546c && xreg(4) == 0x3c && xreg(0) > 0x100000000 {
+                            // Chain desc->A->B; B: 87 09 <meta ptr>
+                            let a_desc = *((xreg(0) + 1) as *const u64);
+                            if (0xf00000000..0xf20000000).contains(&a_desc) {
+                                let b_desc = *((a_desc + 1) as *const u64);
+                                if (0xf00000000..0xf20000000).contains(&b_desc) {
+                                    let meta = *((b_desc + 2) as *const u64);
+                                    put_str(&mut buf, &mut n, b" spacingmeta=");
+                                    put_hex(&mut buf, &mut n, meta);
+                                    if meta > 0x100000000 {
+                                        let vwt = *((meta - 8) as *const u64);
+                                        put_str(&mut buf, &mut n, b" vwt=");
+                                        put_hex(&mut buf, &mut n, vwt);
+                                        if vwt > 0x100000000 {
+                                            put_str(&mut buf, &mut n, b" size=");
+                                            put_hex(&mut buf, &mut n, *((vwt + 0x40) as *const u64));
+                                            put_str(&mut buf, &mut n, b" stride=");
+                                            put_hex(&mut buf, &mut n, *((vwt + 0x48) as *const u64));
+                                            put_str(&mut buf, &mut n, b" flags=");
+                                            put_hex(&mut buf, &mut n, *((vwt + 0x50) as *const u64));
+                                        }
+                                        let desc = *((meta + 8) as *const u64);
+                                        put_str(&mut buf, &mut n, b" desc=");
+                                        put_hex(&mut buf, &mut n, desc);
+                                        if desc > 0x100000000 {
+                                            let rel = *((desc + 8) as *const u32) as i32 as i64;
+                                            let name = (desc + 8).wrapping_add(rel as u64);
+                                            put_str(&mut buf, &mut n, b" name=");
+                                            for k in 0..40u64 {
+                                                let c = *((name + k) as *const u8);
+                                                if c == 0 { break; }
+                                                if (0x20..0x7f).contains(&c) { buf[n] = c; n += 1; }
+                                            }
+                                        }
+                                        put_str(&mut buf, &mut n, b" metawords");
+                                        for k in 0..6u64 {
+                                            put_str(&mut buf, &mut n, b" ");
+                                            put_hex(&mut buf, &mut n, *((meta + k * 8) as *const u64));
+                                        }
+                                    }
+                                }
+                            }
+                            for off in [1u64, 13, 25, 37, 49] {
+                                let mut ptr = *((xreg(0) + if off >= 37 { 1 } else { off }) as *const u64);
+                                if off == 37 && (0xf00000000..0xf20000000).contains(&ptr) {
+                                    ptr = *((ptr + 1) as *const u64);
+                                }
+                                if off == 49 && (0xf00000000..0xf20000000).contains(&ptr) {
+                                    ptr = *((ptr + 1) as *const u64);
+                                    if (0xf00000000..0xf20000000).contains(&ptr) {
+                                        ptr = *((ptr + 1) as *const u64);
+                                    }
+                                }
+                                if (0xf00000000..0xf20000000).contains(&ptr) {
+                                    put_str(&mut buf, &mut n, b" ptrbytes");
+                                    put_hex(&mut buf, &mut n, off);
+                                    for k in 0..96u64 {
+                                        put_str(&mut buf, &mut n, b" ");
+                                        put_hex(&mut buf, &mut n, *((ptr + k) as *const u8) as u64);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     buf[n] = b'\n';
                     n += 1;
-                    if brk_n < 4000 && !(((pc == 0x6a045fd0c || pc == 0x6a045fda8 || pc == 0x6a030546c) && *((xreg(1)) as *const u64) != 0x10000 && *((xreg(2)) as *const u64) != 0x10000) || (pc == 0x6a030fae4 && *((xreg(3) + 0x38) as *const u64) != 0x10000) || (pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970) || ((0x7c032d700..0x7c032d760).contains(&pc) && xreg(20) != 0x800010970) || ((0x7c02d94f0..0x7c02d9580).contains(&pc) && xreg(19) != 0x800010970 && xreg(0) != 0x800010970)) {
+                    if brk_n < 400000 && !(((pc == 0x6a0305700) || (pc == 0x6a0305678)) || ((pc == 0x6a03039ec) && xreg(4) != 0x18) || ((pc == 0x6a030546c) && xreg(4) != 0x3c) || ((pc == 0x6a03060c0) && !(xreg(2) == 8 && (xreg(3) == 9 || xreg(3) == 1 || xreg(3) == 17))) || ((pc == 0x6a03054b0) && xreg(20) != 0x3c) || ((pc == 0x6a045fd0c || pc == 0x6a045fda8) && *((xreg(1)) as *const u64) != 0x10000 && *((xreg(2)) as *const u64) != 0x10000) || (pc == 0x7c032c240 && xreg(1) != 0x6a09c2b28) || (pc == 0x7c032cbf4 && xreg(0) != 0x2100085) || (pc == 0x7c02d94f0 && xreg(0) != 0x800010970) || ((0x7c032d700..0x7c032d760).contains(&pc) && xreg(20) != 0x800010970) || ((0x7c02d94f0..0x7c02d9580).contains(&pc) && xreg(19) != 0x800010970 && xreg(0) != 0x800010970)) {
                         write(2, buf.as_ptr(), n);
                     }
                     if pc == 0x6a0506a28 && (0xf00000000..0xf20000000).contains(&selfp) {
@@ -266,6 +380,21 @@ fn install_segv_reporter() {
                                     }
                                 }
                             }
+                        }
+                    }
+                    if pc == 0x6a0305678 && xreg(21) == xreg(20) && *((xreg(22)) as *const u8) == 6 {
+                        // find_partial equality at struct entry:
+                        // parse it instead of returning prefix.
+                        *(mctx.add(33 * 8) as *mut u64) = 0x6a030563c;
+                        return;
+                    }
+                    if pc == 0x6a0305700 && xreg(26) > 0x100000000 && *((xreg(22)) as *const u8) != 0x16 {
+                        // find_partial tag9 exit: advance offset
+                        // by VWT size (hypothesis test).
+                        let vwt = *((xreg(26) - 8) as *const u64);
+                        if vwt > 0x100000000 {
+                            let size = *((vwt + 0x40) as *const u64);
+                            *(mctx.add(22 * 8) as *mut u64) = xreg(21) + size;
                         }
                     }
                     for (bi, slot) in BRK_ORIG.iter().enumerate() {
@@ -338,6 +467,10 @@ fn install_segv_reporter() {
                                 let imm = ((insn >> 10) & 0xfff) as u64 * 8;
                                 *(mctx.add((rt + 1) * 8) as *mut u64) = *((xreg(rn) + imm) as *const u64);
                                 *(mctx.add(33 * 8) as *mut u64) = pc + 4;
+                            } else if insn & 0xfc00_0000 == 0x1400_0000 {
+                                // b label
+                                let imm = ((insn & 0x3ff_ffff) as i32) << 6 >> 6;
+                                *(mctx.add(33 * 8) as *mut u64) = (pc as i64 + imm as i64 * 4) as u64;
                             } else {
                                 *(pc as *mut u32) = insn;
                             }
@@ -1630,6 +1763,21 @@ fn swiftui_fixture_runs_on_guest_components() {
                 let old = *(addr as *const u32);
                 *(addr as *mut u32) = 0xd4200000;
                 eprintln!("patched brk at {addr:#x} old={old:#x}");
+            }
+        }
+        if let Ok(list) = std::env::var("PATCH_WORDS") {
+            for pair in list.split(',') {
+                let mut it = pair.split(':');
+                let off = u64::from_str_radix(it.next().unwrap_or("0").trim().trim_start_matches("0x"), 16).unwrap_or(0);
+                let word = u32::from_str_radix(it.next().unwrap_or("0").trim().trim_start_matches("0x"), 16).unwrap_or(0);
+                if off == 0 || word == 0 { continue; }
+                let addr = if off > 0x100000000 { off } else { 0x6a0000000u64 + off };
+                unsafe {
+                    let page = addr & !0xfff;
+                    core::arch::asm!("svc #0", in("x8") 226u64, in("x0") page, in("x1") 0x1000u64, in("x2") 7u64, lateout("x0") _);
+                    eprintln!("patched word at {addr:#x} old={:#x} new={word:#x}", *(addr as *const u32));
+                    *(addr as *mut u32) = word;
+                }
             }
         }
         if let Ok(list) = std::env::var("PATCH_BRKS") {
