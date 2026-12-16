@@ -44,7 +44,7 @@ dependencies = [
  "app-environment",
  "app-extensions",
  "avfoundation",
- "combine 0.147.0",
+ "combine 0.152.0",
  "core-motion",
  "coreanimation",
  "coregraphics",
@@ -1947,7 +1947,7 @@ dependencies = [
 name = "swiftui"
 version = "0.152.0"
 dependencies = [
- "combine 0.147.0",
+ "combine 0.152.0",
  "coregraphics",
  "darwin-kernel",
  "guest-memory",

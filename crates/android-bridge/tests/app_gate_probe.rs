@@ -41,6 +41,10 @@ struct Row {
     app: String,
     ok: bool,
     detail: String,
+    /// Hard rows fail the gate. Wide rows (every remaining
+    /// fixture IPA) print their exact blocker without
+    /// failing until promoted once they pass.
+    hard: bool,
 }
 
 fn frame_rendered(session: &mut Session) -> bool {
@@ -101,6 +105,7 @@ fn gate_session_app(
                 app: app.into(),
                 ok: false,
                 detail: format!("launch error: {e:?}"),
+                hard: true,
             });
             return;
         }
@@ -144,6 +149,7 @@ fn gate_session_app(
         app: app.into(),
         ok: problems.is_empty(),
         detail,
+        hard: true,
     });
 }
 
@@ -304,12 +310,84 @@ fn gate_report_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, 
                 app: app.into(),
                 ok: problems.is_empty(),
                 detail,
+                hard: true,
             });
         }
         Err(e) => rows.push(Row {
             app: app.into(),
             ok: false,
             detail: format!("launch error: {e:?}"),
+            hard: true,
+        }),
+    }
+}
+
+/// Wide gate: every remaining fixture IPA through the real
+/// launch path. `hard` rows fail the gate; soft rows print
+/// PASS/FAIL with the exact first blocker so a regression
+/// or a fix is visible in every run. guest-xpc-service is
+/// excluded: it is the service half of the guest_xpc_probe
+/// pair, not a standalone app.
+fn gate_wide_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, hard: bool) {
+    eprintln!("GATE {app} launching");
+    clean_sandbox();
+    let path = fixture(ipa_name);
+    if !path.is_file() {
+        println!("GATE {app} SKIP (fixture not built)");
+        return;
+    }
+    let ipa = std::fs::read(&path).expect("fixture ipa present");
+    match android_bridge::hle_dispatch::launch_real_ipa_with_system(&ipa, root) {
+        Ok(report) => {
+            let mut problems: Vec<String> = Vec::new();
+            if report.fatal.is_some() {
+                problems.push(format!("fatal {:?}", report.fatal));
+            }
+            if !report.unresolved_symbols.is_empty() {
+                problems.push(format!("unresolved {:?}", report.unresolved_symbols));
+            }
+            if !report.unknown_dispatches.is_empty() {
+                problems.push(format!("unknown {:?}", report.unknown_dispatches));
+            }
+            if cfg!(target_arch = "aarch64") {
+                if !report.executed {
+                    problems.push("not executed".into());
+                }
+                if report.main_return.is_none() {
+                    problems.push("main_return None".into());
+                }
+            }
+            let tail: Vec<String> = report
+                .log_lines
+                .iter()
+                .rev()
+                .take(2)
+                .map(|l| l.chars().take(90).collect())
+                .collect();
+            let detail = format!(
+                "main_return={:?} dispatches={} guest_imp={} unknown={} log_tail={tail:?}{}",
+                report.main_return,
+                report.dispatch_count,
+                report.guest_imp_calls,
+                report.unknown_dispatches.len(),
+                if problems.is_empty() {
+                    String::new()
+                } else {
+                    format!(" PROBLEMS: {}", problems.join("; "))
+                }
+            );
+            rows.push(Row {
+                app: app.into(),
+                ok: problems.is_empty(),
+                detail,
+                hard,
+            });
+        }
+        Err(e) => rows.push(Row {
+            app: app.into(),
+            ok: false,
+            detail: format!("launch error: {e:?}"),
+            hard,
         }),
     }
 }
@@ -397,6 +475,31 @@ fn app_gate() {
         });
     }
 
+    // Wide gate: all remaining fixture IPAs in the repo.
+    for (app, ipa_name, hard) in [
+        ("audit", "audit-app.ipa", false),
+        ("test-app", "test-app.ipa", false),
+        ("framework", "framework-app.ipa", false),
+        ("guest-containers", "guest-containers-app.ipa", false),
+        ("guest-controls", "guest-controls-app.ipa", false),
+        ("guest-dotdot", "guest-dotdot-app.ipa", false),
+        ("guest-foundation", "guest-foundation-app.ipa", false),
+        ("guest-gestures", "guest-gestures-app.ipa", false),
+        ("guest-layers", "guest-layers-app.ipa", false),
+        ("guest-metal", "guest-metal-app.ipa", false),
+        ("guest-nib", "guest-nib-app.ipa", false),
+        ("guest-pipe2", "guest-pipe2-app.ipa", false),
+        ("guest-player", "guest-player-app.ipa", false),
+        ("guest-sockets", "guest-sockets-app.ipa", false),
+        ("guest-storyboard", "guest-storyboard-app.ipa", false),
+        ("guest-stub", "guest-stub-app.ipa", false),
+        ("guest-uikit", "guest-uikit-app.ipa", false),
+        ("guest-webview", "guest-webview-app.ipa", false),
+        ("guest-xpc", "guest-xpc-app.ipa", false),
+    ] {
+        gate_wide_app(&mut rows, app, ipa_name, &system, hard);
+    }
+
     // Swift + Combine fixtures on guest components.
     match merged_root() {
         Some(root) => {
@@ -420,21 +523,28 @@ fn app_gate() {
 
     println!("=== APP GATE ===");
     let mut failed = Vec::new();
+    let (mut hard_total, mut hard_pass, mut wide_total, mut wide_pass) = (0, 0, 0, 0);
     for row in &rows {
         println!(
-            "GATE {} {} {}",
+            "GATE {} {} {} {}",
             row.app,
             if row.ok { "PASS" } else { "FAIL" },
+            if row.hard { "hard" } else { "wide" },
             row.detail
         );
-        if !row.ok {
-            failed.push(row.app.clone());
+        if row.hard {
+            hard_total += 1;
+            hard_pass += row.ok as usize;
+            if !row.ok {
+                failed.push(row.app.clone());
+            }
+        } else {
+            wide_total += 1;
+            wide_pass += row.ok as usize;
         }
     }
     println!(
-        "=== APP GATE {}/{} pass ===",
-        rows.len() - failed.len(),
-        rows.len()
+        "=== APP GATE hard {hard_pass}/{hard_total} pass, wide {wide_pass}/{wide_total} pass ==="
     );
     assert!(failed.is_empty(), "app gate failures: {failed:?}");
 }
