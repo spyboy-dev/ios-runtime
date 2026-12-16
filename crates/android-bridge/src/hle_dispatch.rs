@@ -16965,6 +16965,34 @@ fn resolve_import(
     })
 }
 
+/// Guest Compute `LayoutDescriptor::find_partial` equality
+/// repair for the shipped OpenSwiftUI 0.26.0 SwiftUI image.
+/// At file offset 0x305670 the loop tail is
+/// `cmp x21, x20; b.lo loop; b exit`: when the running
+/// offset lands exactly on the requested partial offset at
+/// a nested struct entry, it returns that entry with the
+/// full prefix instead of entering it, so the caller's
+/// field offsets shift and the flush compare reads a tag
+/// word as a pointer. `b.ls` enters the item at equality;
+/// leaf items overshoot into the byte-compared prefix,
+/// which the caller already handles. Guarded on the exact
+/// instruction words so other guest builds stay untouched.
+fn patch_guest_swiftui_find_partial(install_name: &str, bytes: &mut [u8]) -> bool {
+    const OFF: usize = 0x305670;
+    const EXPECT: [u32; 3] = [0xeb14_02bf, 0x54ff_fe43, 0x1400_0060];
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < OFF + 12 {
+        return false;
+    }
+    for (i, want) in EXPECT.iter().enumerate() {
+        let got = u32::from_le_bytes(bytes[OFF + i * 4..OFF + i * 4 + 4].try_into().unwrap());
+        if got != *want {
+            return false;
+        }
+    }
+    bytes[OFF + 4..OFF + 8].copy_from_slice(&0x54ff_fe49u32.to_le_bytes());
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -19563,7 +19591,7 @@ pub fn launch_real_ipa_session_with_system(
             .iter()
             .map(|dep| dep.name.clone())
             .collect();
-        let (patched, _, _) = {
+        let (mut patched, _, _) = {
             let core_cell = RefCell::new(&mut bridge.core);
             let bulk_cell = RefCell::new(&mut bulk_bound_symbols);
             let shipped_cell = RefCell::new(&mut shipped_bound);
@@ -19584,6 +19612,7 @@ pub fn launch_real_ipa_session_with_system(
                 &stub_images,
             )?
         };
+        patch_guest_swiftui_find_partial(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -22468,6 +22497,29 @@ mod tests {
             super_class: None,
             stret_dest: 0,
         }
+    }
+
+    #[test]
+    fn guest_swiftui_find_partial_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x305670 + 12];
+        for (i, w) in [0xeb14_02bfu32, 0x54ff_fe43, 0x1400_0060].iter().enumerate() {
+            bytes[0x305670 + i * 4..0x305670 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        assert!(!patch_guest_swiftui_find_partial(
+            "/System/Library/Frameworks/UIKit.framework/UIKit",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftui_find_partial(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        let word =
+            u32::from_le_bytes(bytes[0x305674..0x305678].try_into().unwrap());
+        assert_eq!(word, 0x54ff_fe49);
+        assert!(!patch_guest_swiftui_find_partial(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
     }
 
     #[test]

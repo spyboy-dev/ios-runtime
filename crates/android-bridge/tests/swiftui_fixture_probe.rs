@@ -382,6 +382,28 @@ fn install_segv_reporter() {
                             }
                         }
                     }
+                    if pc == 0x6a0491de0 {
+                        // State setter: dump storage + location.
+                        let st = xreg(20);
+                        let mut b4 = [0u8; 512];
+                        let mut m4 = 0usize;
+                        put_str(&mut b4, &mut m4, b"STATESET storage");
+                        for k in 0..6u64 {
+                            put_str(&mut b4, &mut m4, b" ");
+                            put_hex(&mut b4, &mut m4, *((st + k * 8) as *const u64));
+                        }
+                        let loc = *((st + 8) as *const u64);
+                        if (0xf00000000..0xf20000000).contains(&loc) {
+                            put_str(&mut b4, &mut m4, b" locwords");
+                            for k in 0..12u64 {
+                                put_str(&mut b4, &mut m4, b" ");
+                                put_hex(&mut b4, &mut m4, *((loc + k * 8) as *const u64));
+                            }
+                        }
+                        b4[m4] = b'\n';
+                        m4 += 1;
+                        write(2, b4.as_ptr(), m4);
+                    }
                     if pc == 0x6a0305678 && xreg(21) == xreg(20) && *((xreg(22)) as *const u8) == 6 {
                         // find_partial equality at struct entry:
                         // parse it instead of returning prefix.
