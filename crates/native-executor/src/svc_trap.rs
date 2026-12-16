@@ -11,9 +11,16 @@
 //!   the SIGTRAP handler here instead of to the host Linux
 //!   kernel, which would read a Linux syscall number from x8
 //!   and execute the wrong call.
-//! - A seccomp filter (installed once, best effort) traps any
-//!   remaining `svc` executed from a low guest address (JIT or
-//!   self-modified code the rewrite never saw) as SIGSYS.
+//! - A seccomp filter (installed once, best effort, native
+//!   arm64 processes only) traps any remaining `svc` executed
+//!   from a low guest address (JIT or self-modified code the
+//!   rewrite never saw) as SIGSYS. Under ARM translation
+//!   (ndk_translation on x86_64 emulators, Houdini) or qemu,
+//!   `PR_SET_SECCOMP` is skipped entirely: the translation
+//!   layer aborts the process on it ("Unsupported guest
+//!   syscall number in PR_SET_SECCOMP", v0.152.0 tester
+//!   crash), and the load-time `brk` rewrite already covers
+//!   every loaded image there.
 //! - Both handlers record the full guest register file and
 //!   redirect execution to the trampoline return path with
 //!   `SVC_SENTINEL` in x0. `enter_guest` then dispatches the
@@ -84,6 +91,33 @@ static RECORD_VREGS: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 static RECORD_SP: AtomicU64 = AtomicU64::new(0);
 static RECORD_PC: AtomicU64 = AtomicU64::new(0);
 
+/// Whether this process is native arm64, where installing a
+/// seccomp filter is safe. Pure over the three probes so host
+/// tests can pin the decision: `/proc/self/maps` contents,
+/// Android `ro.product.cpu.abilist` (empty off Android), and
+/// `uname` machine (empty if unavailable). Any translation
+/// marker in maps, a non-arm64-first abilist, or a non-aarch64
+/// machine means skip `PR_SET_SECCOMP`.
+pub(crate) fn is_native_arm64_process(maps: &str, abilist: &str, machine: &str) -> bool {
+    const TRANSLATION_MARKERS: [&str; 5] = [
+        "ndk_translation",
+        "libhoudini",
+        "houdini",
+        "qemu-aarch64",
+        "qemu-arm",
+    ];
+    if TRANSLATION_MARKERS.iter().any(|m| maps.contains(m)) {
+        return false;
+    }
+    if !abilist.is_empty() && !abilist.starts_with("arm64-v8a") {
+        return false;
+    }
+    if !machine.is_empty() && machine != "aarch64" {
+        return false;
+    }
+    true
+}
+
 /// How many direct syscalls have trapped in this process.
 pub fn svc_trap_count() -> u64 {
     TRAP_COUNT.load(Ordering::Relaxed)
@@ -145,7 +179,9 @@ pub fn install_svc_trap() -> bool {
 
 #[cfg(all(unix, target_arch = "aarch64"))]
 mod imp {
-    use super::{store_record, GUEST_IP_LIMIT, SVC_BRK_INSN, SVC_SENTINEL};
+    use super::{
+        is_native_arm64_process, store_record, GUEST_IP_LIMIT, SVC_BRK_INSN, SVC_SENTINEL,
+    };
     use core::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
     extern "C" {
@@ -203,12 +239,58 @@ mod imp {
         }
     }
 
+    /// Probe maps/abilist/uname once at install. Under ARM
+    /// translation the maps name the translator, the abilist
+    /// starts with the host ABI, and uname reports the host
+    /// machine; any one of those vetoes the filter.
+    fn native_arm64_process() -> bool {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+        let mut abilist = String::new();
+        #[cfg(target_os = "android")]
+        {
+            extern "C" {
+                fn __system_property_get(
+                    name: *const core::ffi::c_char,
+                    value: *mut core::ffi::c_char,
+                ) -> core::ffi::c_int;
+            }
+            let mut buf = [0u8; 128];
+            // SAFETY: bionic property read into a stack buffer
+            // sized past PROP_VALUE_MAX for this key's value.
+            let len = unsafe {
+                __system_property_get(
+                    c"ro.product.cpu.abilist".as_ptr(),
+                    buf.as_mut_ptr() as *mut core::ffi::c_char,
+                )
+            };
+            if len > 0 {
+                abilist = String::from_utf8_lossy(&buf[..len as usize]).into_owned();
+            }
+        }
+        let mut machine = String::new();
+        // SAFETY: zeroed utsname filled by uname; machine is a
+        // NUL-terminated char array inside it.
+        unsafe {
+            let mut uts: libc::utsname = core::mem::zeroed();
+            if libc::uname(&mut uts) == 0 {
+                machine = core::ffi::CStr::from_ptr(uts.machine.as_ptr())
+                    .to_string_lossy()
+                    .into_owned();
+            }
+        }
+        is_native_arm64_process(&maps, &abilist, &machine)
+    }
+
     /// Seccomp filter in the iDroid shape: trap `svc` by
     /// instruction address. Only guest images live below
-    /// GUEST_IP_LIMIT, so host syscalls pass untouched. Best
-    /// effort: Android or qemu may refuse the filter, and the
-    /// load-time rewrite still covers loaded images.
+    /// GUEST_IP_LIMIT, so host syscalls pass untouched. Native
+    /// arm64 only: translation layers abort on PR_SET_SECCOMP
+    /// instead of refusing it, so it is never issued there;
+    /// the load-time rewrite still covers loaded images.
     fn install_seccomp_filter() {
+        if !native_arm64_process() {
+            return;
+        }
         // BPF over struct seccomp_data: arch at 4, instruction
         // pointer at 8 (u64, low word first on aarch64).
         const AUDIT_ARCH_AARCH64: u32 = 0xC000_00B7;
@@ -343,3 +425,34 @@ mod imp {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::is_native_arm64_process;
+
+    #[test]
+    fn native_arm64_installs() {
+        assert!(is_native_arm64_process(
+            "7f00000000-7f01000000 r-xp /apex/com.android.runtime/lib64/bionic/libc.so",
+            "arm64-v8a,armeabi-v7a,armeabi",
+            "aarch64",
+        ));
+        // Plain Linux aarch64: no Android property.
+        assert!(is_native_arm64_process("", "", "aarch64"));
+    }
+
+    #[test]
+    fn translation_skips() {
+        // x86_64 emulator + ndk_translation (v0.152.0 crash).
+        assert!(!is_native_arm64_process(
+            "7f00000000-7f01000000 r-xp /system/lib64/libndk_translation.so",
+            "x86_64,arm64-v8a",
+            "x86_64",
+        ));
+        // Each probe vetoes on its own.
+        assert!(!is_native_arm64_process("libhoudini.so", "arm64-v8a", "aarch64"));
+        assert!(!is_native_arm64_process("", "x86_64,arm64-v8a", "aarch64"));
+        assert!(!is_native_arm64_process("", "arm64-v8a", "x86_64"));
+        assert!(!is_native_arm64_process("/usr/bin/qemu-aarch64", "", "aarch64"));
+    }
+}

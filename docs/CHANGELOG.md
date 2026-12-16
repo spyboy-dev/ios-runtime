@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Seccomp guard hotfix: the svc-trap seccomp filter now installs only in a native arm64 process. On x86_64 emulators running the arm64 build through ndk_translation, `PR_SET_SECCOMP` aborted the process ("Unsupported guest syscall number in PR_SET_SECCOMP") at guest launch; detection probes `/proc/self/maps` for translation markers, `ro.product.cpu.abilist`, and `uname` machine, and skips both prctls when any says translated/qemu. The load-time `svc` to `brk` rewrite is unchanged and covers loaded images everywhere; native arm64 keeps the filter for JIT/self-modified code.
+
 ## v0.152.0 (2026-12-16)
 
 Coverage stays 15.7% (2026-12-08 audit); this release ships kernel semantics.
