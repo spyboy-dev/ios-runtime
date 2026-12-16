@@ -6622,7 +6622,9 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     {
         return scene_configuration_dispatch(rt, object, selector, args);
     }
-    if rt.wave2.connection_options.contains(&object) {
+    if rt.wave2.connection_options.contains(&object)
+        || rt.wave2.aux_class.get(&object).map(|c| c == "UISceneConnectionOptions").unwrap_or(false)
+    {
         return connection_options_dispatch(rt, object, selector, args);
     }
     if rt.wave2.coordinate_spaces.contains_key(&object) {
