@@ -62,7 +62,7 @@
 //! offset; `stur` drops the release and `stlr` has no
 //! offset).
 
-use crate::nopauth::{plain_equivalent, Counter, NOP};
+use crate::nopauth::NOP;
 
 /// Which family an unsupported instruction belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,76 +145,49 @@ pub fn decode(word: u32) -> Decode {
         }
         return Decode::NotUnsupported;
     }
-    // ldapr/ldaprb/ldaprh Rt, [Rn]: size in bits 31:30,
-    // fixed 0x38bfc000 in bits 29:10 (the unscaled-load
-    // class with opc 101 and the offset field all ones),
-    // Rn in bits 9:5, Rt in bits 4:0. Becomes ldar with
-    // the same size and registers: 0x08dffc00 in
-    // bits 29:10.
-    if word & 0x3fff_fc00 == 0x38bf_c000 {
-        let name = match word >> 30 {
-            0 => "ldaprb",
-            1 => "ldaprh",
-            _ => "ldapr",
-        };
-        return Decode::Plain {
-            kind: InstrKind::RcpcAcquire,
-            name,
-            replacement: (word & 0xc000_0000) | 0x08df_fc00 | (word & 0x3ff),
-        };
-    }
-    // LDAPUR/STLUR class (FEAT_LRCPC3): bits 29:24 are
-    // 011001, opc in bits 23:21, imm9 in bits 20:12,
-    // bits 11:10 zero, Rn/Rt as usual. opc 010 is the
-    // unsigned ldapur, 100/110 the sign-extending forms,
-    // 000 is stlur. The plain ldur family is the same
-    // word with bits 29:24 = 111000.
-    if (word >> 24) & 0x3f == 0x19 && (word >> 10) & 0x3 == 0 {
-        let size = word >> 30;
-        let opc = (word >> 21) & 0x7;
-        match (opc, size) {
-            (0, _) => return Decode::NoPlainEquivalent { name: "stlur" },
-            (2, _) | (4, 0..=2) | (6, 0..=1) => {
-                let name = match (opc, size) {
-                    (2, 0) => "ldapurb",
-                    (2, 1) => "ldapurh",
-                    (2, _) => "ldapur",
-                    (4, 0) => "ldapursb",
-                    (4, 1) => "ldapursh",
-                    (4, _) => "ldapursw",
-                    (6, 0) => "ldapursb",
-                    _ => "ldapursh",
-                };
-                return Decode::Plain {
-                    kind: InstrKind::RcpcAcquireOffset,
-                    name,
-                    replacement: (word & 0xc0ff_ffff) | 0x3800_0000,
-                };
-            }
-            // Unallocated size/opc combinations in this
-            // class are not instructions we can name.
-            _ => return Decode::NotUnsupported,
-        }
-    }
-    // Everything else PAuth (register sign/auth, xpac,
-    // authenticated branch/ret, ldraa, pacga) shares the
-    // load-time decoder so the two paths cannot drift.
-    match plain_equivalent(word) {
+    // PAC + RCpc share the load-time decoder
+    // (`guest_memory::isa`) so trap-time and load-time
+    // rewrites cannot drift; this layer only names them.
+    match guest_memory::isa::plain_equivalent(
+        word,
+        guest_memory::isa::IsaRewriteOptions::ALL,
+    ) {
         Some(Ok((replacement, counter))) => {
+            use guest_memory::isa::IsaCounter as C;
             let (kind, name) = match counter {
-                Counter::Xpaci => (InstrKind::Xpac, "xpaci"),
-                Counter::Xpacd => (InstrKind::Xpac, "xpacd"),
-                Counter::Sign => (InstrKind::PacSign, pac_reg_name(word, true)),
-                Counter::Auth => (InstrKind::PacAuth, pac_reg_name(word, false)),
-                Counter::Branch => (InstrKind::BranchAuth, "braa/blraa"),
-                Counter::Ret => (InstrKind::RetAuth, "retaa/retab"),
-                Counter::Ldraa => (InstrKind::Ldraa, "ldraa/ldrab"),
+                C::Xpaci => (InstrKind::Xpac, "xpaci"),
+                C::Xpacd => (InstrKind::Xpac, "xpacd"),
+                C::Sign => (InstrKind::PacSign, pac_reg_name(word, true)),
+                C::Auth => (InstrKind::PacAuth, pac_reg_name(word, false)),
+                C::Branch => (InstrKind::BranchAuth, "braa/blraa"),
+                C::Ret => (InstrKind::RetAuth, "retaa/retab"),
+                C::Ldraa => (InstrKind::Ldraa, "ldraa/ldrab"),
+                C::Rcpc => {
+                    if word & 0x3fff_fc00 == 0x38bf_c000 {
+                        let name = match word >> 30 {
+                            0 => "ldaprb",
+                            1 => "ldaprh",
+                            _ => "ldapr",
+                        };
+                        (InstrKind::RcpcAcquire, name)
+                    } else {
+                        let size = word >> 30;
+                        let opc = (word >> 21) & 0x7;
+                        let name = match (opc, size) {
+                            (2, 0) => "ldapurb",
+                            (2, 1) => "ldapurh",
+                            (2, _) => "ldapur",
+                            (4, 0) => "ldapursb",
+                            (4, 1) => "ldapursh",
+                            (4, _) => "ldapursw",
+                            (6, 0) => "ldapursb",
+                            _ => "ldapursh",
+                        };
+                        (InstrKind::RcpcAcquireOffset, name)
+                    }
+                }
             };
-            Decode::Plain {
-                kind,
-                name,
-                replacement,
-            }
+            Decode::Plain { kind, name, replacement }
         }
         Some(Err(name)) => Decode::NoPlainEquivalent { name },
         None => Decode::NotUnsupported,

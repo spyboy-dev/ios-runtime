@@ -72,6 +72,8 @@
 //! if the site executes.
 
 use crate::DyldError;
+use guest_memory::isa::{IsaCounter, IsaRewriteOptions};
+pub use guest_memory::isa::IsaRewriteOptions as RewriteOptions;
 use macho_parser::{decode_section_attributes, MachOImage};
 
 /// `nop`.
@@ -115,6 +117,9 @@ pub struct RewriteReport {
     pub ret_auth: usize,
     /// `ldraa`/`ldrab` to a plain load.
     pub ldraa: usize,
+    /// `ldapr`/`ldapur` families to `ldar`/`ldur` families
+    /// (host without FEAT_LRCPC).
+    pub rcpc: usize,
     /// Exact stub pairs rewritten in headerless regions.
     pub stub_pairs: usize,
     /// HINT-space PAC instructions counted, not rewritten.
@@ -132,6 +137,7 @@ impl RewriteReport {
             + self.branch_auth
             + self.ret_auth
             + self.ldraa
+            + self.rcpc
             + self.stub_pairs
     }
 
@@ -143,6 +149,7 @@ impl RewriteReport {
         self.branch_auth += other.branch_auth;
         self.ret_auth += other.ret_auth;
         self.ldraa += other.ldraa;
+        self.rcpc += other.rcpc;
         self.stub_pairs += other.stub_pairs;
         self.hint_pac_noop += other.hint_pac_noop;
         self.unrewritten.extend(other.unrewritten);
@@ -157,103 +164,15 @@ fn write_word(bytes: &mut [u8], offset: usize, word: u32) {
     bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
 }
 
-/// Which report counter a rewrite belongs to.
-#[derive(Clone, Copy)]
-pub(crate) enum Counter {
-    Xpaci,
-    Xpacd,
-    Sign,
-    Auth,
-    Branch,
-    Ret,
-    Ldraa,
-}
+/// Which report counter a rewrite belongs to. The decoder
+/// itself is `guest_memory::isa::plain_equivalent`, shared
+/// with the materialize scan and the trap-time core.
+pub(crate) type Counter = IsaCounter;
 
-/// The plain equivalent of one PAC instruction word, when
-/// one exists. Returns the replacement and which report
-/// counter it belongs to. `Err(kind)` names a PAC
-/// instruction with no single-instruction plain equivalent.
-pub(crate) fn plain_equivalent(word: u32) -> Option<Result<(u32, Counter), &'static str>> {
-    use Counter::*;
-    let rn = (word >> 5) & 0x1f;
-    let rd = word & 0x1f;
-    // xpaci/xpacd Xd: 0xdac143e0 / 0xdac147e0 with Rd in
-    // bits 4:0.
-    if word & 0xffff_ffe0 == 0xdac1_43e0 {
-        return Some(Ok((NOP, Xpaci)));
-    }
-    if word & 0xffff_ffe0 == 0xdac1_47e0 {
-        return Some(Ok((NOP, Xpacd)));
-    }
-    // pacia/pacib/pacda/pacdb Xd, Xn: 0xdac10000 with the
-    // key in bits 11:10, Rn in bits 9:5, Rd in bits 4:0.
-    if word & 0xffff_f000 == 0xdac1_0000 {
-        return Some(Ok((NOP, Sign)));
-    }
-    // autia/autib/autda/autdb Xd, Xn: 0xdac11000, same
-    // register fields.
-    if word & 0xffff_f000 == 0xdac1_1000 {
-        return Some(Ok((NOP, Auth)));
-    }
-    // braa/brab Xn, Xm: 0xd71f0800 with bit 10 selecting
-    // the B key, Xn in bits 9:5, Xm in bits 4:0. Becomes
-    // br Xn.
-    if word & 0xffff_f800 == 0xd71f_0800 {
-        return Some(Ok((0xd61f_0000 | (rn << 5), Branch)));
-    }
-    // blraa/blrab Xn, Xm: 0xd73f0800, same fields. Becomes
-    // blr Xn.
-    if word & 0xffff_f800 == 0xd73f_0800 {
-        return Some(Ok((0xd63f_0000 | (rn << 5), Branch)));
-    }
-    // braaz/brabz Xn: 0xd61f081f with Xn in bits 9:5 and
-    // Xm fixed at 31. Becomes br Xn.
-    if word & 0xffff_f81f == 0xd61f_081f {
-        return Some(Ok((0xd61f_0000 | (rn << 5), Branch)));
-    }
-    // blraaz/blrabz Xn: 0xd63f081f. Becomes blr Xn.
-    if word & 0xffff_f81f == 0xd63f_081f {
-        return Some(Ok((0xd63f_0000 | (rn << 5), Branch)));
-    }
-    // retaa/retab: 0xd65f0bff with bit 10 selecting the B
-    // key. Becomes ret (0xd65f03c0).
-    if word & 0xffff_fbff == 0xd65f_0bff {
-        return Some(Ok((0xd65f_03c0, Ret)));
-    }
-    // ldraa/ldrab Xt, [Xn, #offset]: 0xf8200400 with M in
-    // bit 23, S in bit 22, imm9 in bits 20:12, W in bit 11,
-    // Rn in bits 9:5, Rt in bits 4:0. The offset is the
-    // sign-extended 10-bit (S:imm9) scaled by 8.
-    if word & 0xff20_0400 == 0xf820_0400 {
-        let imm10 = (((word >> 22) & 1) << 9) | ((word >> 12) & 0x1ff);
-        let offset = ((imm10 << 22) as i32 >> 22) * 8;
-        let writeback = word & 0x800 != 0;
-        let plain = if writeback {
-            // Pre-index ldr takes a signed 9-bit byte offset.
-            (-256..=255)
-                .contains(&offset)
-                .then(|| 0xf840_0c00 | (((offset as u32) & 0x1ff) << 12) | (rn << 5) | rd)
-        } else if offset >= 0 {
-            // Unsigned-offset ldr: imm12 is offset / 8.
-            Some(0xf940_0000 | (((offset / 8) as u32) << 10) | (rn << 5) | rd)
-        } else if offset >= -256 {
-            // ldur: signed 9-bit byte offset.
-            Some(0xf840_0000 | (((offset as u32) & 0x1ff) << 12) | (rn << 5) | rd)
-        } else {
-            None
-        };
-        return Some(match plain {
-            Some(w) => Ok((w, Ldraa)),
-            None => Err("ldraa"),
-        });
-    }
-    // pacga Xd, Xn, Xm: 0x9ac03000 with Rm in bits 20:16.
-    // Generic authentication has no plain equivalent: the
-    // result is a PAC value guest code may compare.
-    if word & 0xffe0_fc00 == 0x9ac0_3000 {
-        return Some(Err("pacga"));
-    }
-    None
+pub(crate) fn plain_equivalent(
+    word: u32,
+) -> Option<Result<(u32, Counter), &'static str>> {
+    guest_memory::isa::plain_equivalent(word, IsaRewriteOptions::ALL)
 }
 
 /// Whether `word` is a HINT-space PAC instruction. These
@@ -274,13 +193,25 @@ fn is_hint_pac(word: u32) -> bool {
 /// the counts for this range; unrewritable sites are
 /// recorded with offsets relative to `bytes`.
 pub fn rewrite_instruction_section(bytes: &mut [u8]) -> RewriteReport {
+    rewrite_instruction_section_with(bytes, IsaRewriteOptions::ALL)
+}
+
+/// `rewrite_instruction_section` for exactly the families
+/// the host cannot execute (PAC and RCpc gate separately:
+/// a PAuth host without FEAT_LRCPC rewrites only RCpc).
+pub fn rewrite_instruction_section_with(
+    bytes: &mut [u8],
+    options: IsaRewriteOptions,
+) -> RewriteReport {
     let mut report = RewriteReport::default();
     let mut offset = 0;
     while offset + 4 <= bytes.len() {
         let word = read_word(bytes, offset);
         if is_hint_pac(word) {
             report.hint_pac_noop += 1;
-        } else if let Some(result) = plain_equivalent(word) {
+        } else if let Some(result) =
+            guest_memory::isa::plain_equivalent(word, options)
+        {
             match result {
                 Ok((replacement, counter)) => {
                     write_word(bytes, offset, replacement);
@@ -292,6 +223,7 @@ pub fn rewrite_instruction_section(bytes: &mut [u8]) -> RewriteReport {
                         Counter::Branch => report.branch_auth += 1,
                         Counter::Ret => report.ret_auth += 1,
                         Counter::Ldraa => report.ldraa += 1,
+                        Counter::Rcpc => report.rcpc += 1,
                     }
                 }
                 Err(kind) => report
@@ -361,6 +293,15 @@ pub fn rewrite_image_nopauth_lenient(
     image: &MachOImage,
     bytes: &mut [u8],
 ) -> Result<RewriteReport, DyldError> {
+    rewrite_image_nopauth_lenient_with(image, bytes, IsaRewriteOptions::ALL)
+}
+
+/// `rewrite_image_nopauth_lenient` with explicit families.
+pub fn rewrite_image_nopauth_lenient_with(
+    image: &MachOImage,
+    bytes: &mut [u8],
+    options: IsaRewriteOptions,
+) -> Result<RewriteReport, DyldError> {
     let mut report = RewriteReport::default();
     let mut instruction_ranges: Vec<(usize, usize)> = Vec::new();
     for segment in &image.segments {
@@ -375,7 +316,7 @@ pub fn rewrite_image_nopauth_lenient(
                 "instruction section",
             )?;
             instruction_ranges.push((start, end));
-            let mut sub = rewrite_instruction_section(&mut bytes[start..end]);
+            let mut sub = rewrite_instruction_section_with(&mut bytes[start..end], options);
             for site in &mut sub.unrewritten {
                 site.offset += start;
             }
@@ -389,6 +330,9 @@ pub fn rewrite_image_nopauth_lenient(
     // whole segment range and only fires outside sections.
     const PROT_EXEC: u32 = 0x4;
     for segment in &image.segments {
+        if !options.pac {
+            break;
+        }
         if segment.initprot & PROT_EXEC == 0 || segment.filesize == 0 {
             continue;
         }
@@ -413,7 +357,16 @@ pub fn rewrite_image_nopauth(
     image: &MachOImage,
     bytes: &mut [u8],
 ) -> Result<RewriteReport, DyldError> {
-    let report = rewrite_image_nopauth_lenient(image, bytes)?;
+    rewrite_image_nopauth_with(image, bytes, IsaRewriteOptions::ALL)
+}
+
+/// `rewrite_image_nopauth` with explicit families.
+pub fn rewrite_image_nopauth_with(
+    image: &MachOImage,
+    bytes: &mut [u8],
+    options: IsaRewriteOptions,
+) -> Result<RewriteReport, DyldError> {
+    let report = rewrite_image_nopauth_lenient_with(image, bytes, options)?;
     if let Some(first) = report.unrewritten.first() {
         return Err(DyldError::UnrewrittenPac {
             offset: first.offset,

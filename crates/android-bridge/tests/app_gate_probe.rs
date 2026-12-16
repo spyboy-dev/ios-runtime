@@ -372,6 +372,7 @@ fn app_gate() {
         ("gate-scroll", Some("Scroll Down"), Some("Offset: 1100")),
         ("gate-network", Some("Fetch"), Some("Fetched: gate-ok")),
         ("gate-svc", None, Some("svc-ok")),
+        ("gate-arm64e", None, Some("arm64e-ok")),
     ] {
         let path = fixture(&format!("{name}-app.ipa"));
         if !path.is_file() {

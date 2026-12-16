@@ -14,6 +14,7 @@ use std::fmt;
 use std::rc::Rc;
 
 pub mod cache;
+pub mod isa;
 pub mod pac;
 pub mod svc;
 pub mod round2;

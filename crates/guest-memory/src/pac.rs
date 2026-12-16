@@ -126,6 +126,25 @@ pub fn host_has_pauth() -> bool {
     }
 }
 
+/// Whether this host executes FEAT_LRCPC (`ldapr` family).
+/// HWCAP_LRCPC = 1<<15, HWCAP2_ILRCPC (LRCPC2) = 1<<26;
+/// either means RCpc loads execute instead of trapping
+/// SIGILL. Snapdragon 720G little cores (Cortex-A55) lack
+/// it, so guest `ldapr` must be rewritten there even though
+/// the big cores may execute it: threads migrate. Off
+/// AArch64 counts as present, matching `host_has_pauth`.
+pub fn host_has_lrcpc() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let (hwcap, hwcap2) = host_hwcaps();
+        hwcap & (1u64 << 15) != 0 || hwcap2 & (1u64 << 26) != 0
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        true
+    }
+}
+
 /// Strip any PAC from `ptr`, returning the canonical address.
 /// Key-independent: XPAC removes the PAC field whatever key
 /// signed it. The result is canonicalized to the 48-bit VA

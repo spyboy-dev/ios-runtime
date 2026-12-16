@@ -1014,6 +1014,23 @@ pub fn prepare_image_with_pauth(
     resolver: &dyn Fn(&str, i64, bool) -> Option<u64>,
     pauth_present: bool,
 ) -> Result<PreparedImage, DyldError> {
+    // LRCPC tracks PAuth in this wrapper; the host entry
+    // point below passes the real, independent detection.
+    prepare_image_with_features(image, file, slide, resolver, pauth_present, pauth_present)
+}
+
+/// `prepare_image_with_pauth` with independent FEAT_LRCPC
+/// detection: a PAuth host without LRCPC still rewrites
+/// `ldapr`/`ldapur` (RCpc only, signed pointers untouched),
+/// and a host with neither rewrites both families.
+pub fn prepare_image_with_features(
+    image: &MachOImage,
+    file: &[u8],
+    slide: u64,
+    resolver: &dyn Fn(&str, i64, bool) -> Option<u64>,
+    pauth_present: bool,
+    lrcpc_present: bool,
+) -> Result<PreparedImage, DyldError> {
     let policy = if pauth_present {
         PtrauthPolicy::permissive()
     } else {
@@ -1050,10 +1067,14 @@ pub fn prepare_image_with_pauth(
             (patched, applied)
         }
     };
-    let rewrite = if pauth_present {
-        None
+    let options = guest_memory::isa::IsaRewriteOptions {
+        pac: !pauth_present,
+        rcpc: !lrcpc_present,
+    };
+    let rewrite = if options.any() {
+        Some(nopauth::rewrite_image_nopauth_with(image, &mut bytes, options)?)
     } else {
-        Some(nopauth::rewrite_image_nopauth(image, &mut bytes)?)
+        None
     };
     Ok(PreparedImage {
         bytes,
@@ -1071,12 +1092,13 @@ pub fn prepare_image_for_host(
     slide: u64,
     resolver: &dyn Fn(&str, i64, bool) -> Option<u64>,
 ) -> Result<PreparedImage, DyldError> {
-    prepare_image_with_pauth(
+    prepare_image_with_features(
         image,
         file,
         slide,
         resolver,
         guest_memory::pac::host_has_pauth(),
+        guest_memory::pac::host_has_lrcpc(),
     )
 }
 
