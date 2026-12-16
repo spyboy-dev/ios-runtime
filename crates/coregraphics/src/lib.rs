@@ -1747,6 +1747,25 @@ impl CGFont {
         }
     }
 
+    /// Advance of one character at this size, from the face
+    /// metrics (the same advance `draw_text` pens by).
+    pub fn advance_for_char(&self, ch: char) -> f32 {
+        if self.mono {
+            return 0.6 * self.size;
+        }
+        if self.mono_digits && ch.is_ascii_digit() {
+            return self.face().metrics('0', self.size).advance_width;
+        }
+        self.face().metrics(ch, self.size).advance_width
+    }
+
+    pub fn leading(&self) -> f32 {
+        self.face()
+            .horizontal_line_metrics(self.size)
+            .map(|m| m.line_gap)
+            .unwrap_or(0.0)
+    }
+
     pub fn ascent(&self) -> f32 {
         self.face()
             .horizontal_line_metrics(self.size)

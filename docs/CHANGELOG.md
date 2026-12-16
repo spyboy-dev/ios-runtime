@@ -4,6 +4,14 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.155.0 (2026-12-16)
+
+Coverage 15.8% (2026-12-16 re-audit); SwiftUI registry re-audit owed, so the SwiftUI share is not yet recounted. This release folds in guest SwiftUI execution.
+
+Guest SwiftUI tap gate: the @State write, transaction flush, and graph invalidation already ran, but the scheduled render never executed because no setNeedsLayout reaches the host mirror and the hosting view executes its scheduled render from layoutSubviews. One host tick is now one full run loop turn: display links fire, CFRunLoop observers fire every registered activity in run loop order, guest views are marked dirty, layout runs, and the drain/layout pair repeats. Render-turn selectors are answered host-side (areAnimationsEnabled, large-content viewer isEnabled, setContentsFormat:, performWithoutAnimation: runs its block, instanceMethodForSelector: vends none). Under qemu-aarch64 the SwiftUI fixture tap changes Count: 0 to Count: 1 in the rendered frame (483 changed bytes, probe331).
+
+Guest SwiftUI runs from the guest-components image under qemu; the SwiftUI framework image is not yet packaged in the APK, so SwiftUI apps do not run on device yet. Resilient Combine ships in the guest system image. Bridge indices for the SwiftUI libSystem surface moved above the socket table (1079-1196) to avoid collisions with main.
+
 ## v0.154.0 (2026-12-16)
 
 Coverage 15.8% (2026-12-16 re-audit, +0.1pt over the 2026-12-08 audit); this release widens the app gate and folds in the registry re-audit.

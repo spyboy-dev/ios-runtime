@@ -20,7 +20,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use objc_runtime::bridge::BridgeError;
 use objc_runtime::direct::{BridgeCore, DirectGate};
 
-use crate::hle_dispatch::HleState;
+use crate::hle_dispatch::{HleCell, HleState, StateCell};
 
 pub mod libsys_fn {
     pub const MALLOC: u32 = 396;
@@ -550,7 +550,66 @@ pub mod libsys_fn {
     // setters (1056-1058), cache maintenance (1059-1060),
     // and __cxa_rethrow (1061) dispatch through this range,
     // and a LAST below them leaves them unreachable.
-    pub const LAST: u32 = 1078;
+        pub const CF_RUNTIME_REGISTER: u32 = 1079;
+    pub const CF_RUNTIME_CREATE: u32 = 1080;
+    pub const CF_GET_TYPE_ID: u32 = 1081;
+    pub const CF_COPY_DESCRIPTION: u32 = 1082;
+    pub const CF_RUNTIME_GET_CLASS: u32 = 1083;
+    pub const CF_GET_RETAIN_COUNT: u32 = 1084;
+    pub const CFSTRING_GET_LENGTH: u32 = 1085;
+    pub const CFSTRING_GET_CSTRING: u32 = 1086;
+    pub const CFSTRING_GET_TYPE_ID: u32 = 1087;
+    pub const PTHREAD_MAIN_THREAD_NP: u32 = 1088;
+    pub const KDEBUG_IS_ENABLED: u32 = 1089;
+    pub const KDEBUG_TRACE: u32 = 1090;
+    pub const CFSTRING_CREATE_WITH_CSTRING: u32 = 1093;
+    pub const CFSTRING_CREATE_COPY: u32 = 1094;
+    pub const OBJC_RETAIN_X_BASE: u32 = 1095;
+    pub const OBJC_RELEASE_X_BASE: u32 = 1124;
+    pub const OBJC_POOL_PUSH: u32 = 1153;
+    pub const OBJC_POOL_POP: u32 = 1154;
+    pub const OBJC_CLAIM_AUTORELEASED: u32 = 1155;
+    pub const OBJC_RETAIN_AUTORELEASED: u32 = 1156;
+    pub const OBJC_ROOT_AUTORELEASE: u32 = 1157;
+    pub const OBJC_BEGIN_CATCH: u32 = 1158;
+    pub const SWIFT_CAST_OBJC_CLASS: u32 = 1159;
+    pub const OBJC_END_CATCH: u32 = 1162;
+    pub const OBJC_EXCEPTION_RETHROW: u32 = 1160;
+    pub const OBJC_TERMINATE: u32 = 1161;
+    pub const BRIDGE_SET_FROM_OBJC: u32 = 1164;
+    pub const BRIDGE_ARRAY_FROM_OBJC: u32 = 1165;
+    pub const BRIDGE_DICT_FROM_OBJC: u32 = 1166;
+    pub const BRIDGE_STRING_FROM_OBJC: u32 = 1167;
+    pub const BRIDGE_SET_FROM_OBJC_OPT: u32 = 1168;
+    pub const BRIDGE_ARRAY_FROM_OBJC_OPT: u32 = 1169;
+    pub const BRIDGE_DICT_FROM_OBJC_OPT: u32 = 1170;
+    pub const BRIDGE_STRING_FROM_OBJC_OPT: u32 = 1171;
+    pub const DEMANGLE_SYMBOLIC_NAME_REF: u32 = 1172;
+    pub const OS_SYSTEM_VERSION_GET_CURRENT_VERSION: u32 = 1173;
+    pub const INIT_STRUCT_METADATA: u32 = 1174;
+    pub const GET_GENERIC_METADATA: u32 = 1175;
+    pub const CHECK_METADATA_STATE: u32 = 1176;
+    pub const TLV_GET_ADDR: u32 = 1177;
+    pub const ALLOCATE_UNINITIALIZED_ARRAY: u32 = 1178;
+    pub const BRIDGE_STRING_TO_OBJC: u32 = 1179;
+    pub const BRIDGE_DICT_TO_OBJC: u32 = 1180;
+    pub const BRIDGE_ARRAY_TO_OBJC: u32 = 1181;
+    pub const BRIDGE_SET_TO_OBJC: u32 = 1182;
+    pub const SWIFT_OS_LOG: u32 = 1183;
+    pub const DYLD_PROGRAM_SDK_AT_LEAST: u32 = 1184;
+    pub const DYLD_PROGRAM_MINOS_AT_LEAST: u32 = 1185;
+    pub const IS_PLATFORM_VERSION_AT_LEAST: u32 = 1186;
+    pub const CF_RUNLOOP_GET_CURRENT: u32 = 1187;
+    pub const CF_RUNLOOP_OBSERVER_CREATE: u32 = 1188;
+    pub const CF_RUNLOOP_ADD_OBSERVER: u32 = 1189;
+    pub const CF_RUNLOOP_CONTAINS_OBSERVER: u32 = 1190;
+    pub const CF_RUNLOOP_COPY_CURRENT_MODE: u32 = 1191;
+    pub const CF_RUNLOOP_PERFORM_BLOCK: u32 = 1192;
+    pub const CF_RUNLOOP_RUN_IN_MODE: u32 = 1193;
+    pub const CF_RUNLOOP_REMOVE_OBSERVER: u32 = 1194;
+    pub const CF_RUNLOOP_OBSERVER_INVALIDATE: u32 = 1195;
+    pub const SWIFT_IS_ESCAPING_CLOSURE: u32 = 1196;
+    pub const LAST: u32 = 1196;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -566,11 +625,25 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
     if let Some(kind) = math_kind(name) {
         return Some(f::MATH_BASE + kind);
     }
+    if let Some(rest) = name.strip_prefix("_objc_retain_x") {
+        if let Ok(n) = rest.parse::<u32>() {
+            if n <= 28 {
+                return Some(f::OBJC_RETAIN_X_BASE + n);
+            }
+        }
+    }
+    if let Some(rest) = name.strip_prefix("_objc_release_x") {
+        if let Ok(n) = rest.parse::<u32>() {
+            if n <= 28 {
+                return Some(f::OBJC_RELEASE_X_BASE + n);
+            }
+        }
+    }
     Some(match name {
-        "_malloc" => f::MALLOC,
-        "_calloc" => f::CALLOC,
-        "_realloc" => f::REALLOC,
-        "_free" => f::FREE,
+        "_malloc" | "_malloc_type_malloc" => f::MALLOC,
+        "_calloc" | "_malloc_type_calloc" => f::CALLOC,
+        "_realloc" | "_malloc_type_realloc" => f::REALLOC,
+        "_free" | "_malloc_type_free" => f::FREE,
         "_posix_memalign" => f::POSIX_MEMALIGN,
         "_aligned_alloc" => f::ALIGNED_ALLOC,
         "_malloc_size" => f::MALLOC_SIZE,
@@ -742,6 +815,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "__dyld_image_path_containing_address" => f::DYLD_IMAGE_PATH_CONTAINING_ADDRESS,
         "__dyld_find_unwind_sections" => f::DYLD_FIND_UNWIND_SECTIONS,
         "__dyld_is_objc_constant" => f::DYLD_IS_OBJC_CONSTANT,
+        "_dyld_program_sdk_at_least" => f::DYLD_PROGRAM_SDK_AT_LEAST,
+        "_dyld_program_minos_at_least" => f::DYLD_PROGRAM_MINOS_AT_LEAST,
+        "__isPlatformVersionAtLeast" => f::IS_PLATFORM_VERSION_AT_LEAST,
         "_fwrite" => f::FWRITE,
         "_fread" => f::FREAD,
         "_fputs" => f::FPUTS,
@@ -978,7 +1054,85 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_dispatch_get_context" => f::DISPATCH_GET_CONTEXT,
         "_dispatch_source_set_event_handler_f" => f::DISPATCH_SOURCE_SET_EVENT_HANDLER_F,
         "_dispatch_assert_queue$V2" => f::NOOP_ZERO,
-        "__os_log_impl" => f::OS_LOG_IMPL,
+        "_os_system_version_get_current_version" => f::OS_SYSTEM_VERSION_GET_CURRENT_VERSION,
+        "__os_log_impl" | "__os_log_error_impl" | "__os_log_fault_impl" | "__os_log_debug_impl"
+        | "__os_log_info_impl" => f::OS_LOG_IMPL,
+        "__CFRuntimeRegisterClass" => f::CF_RUNTIME_REGISTER,
+        "__CFRuntimeCreateInstance" => f::CF_RUNTIME_CREATE,
+        "__CFRuntimeGetClassWithTypeID" => f::CF_RUNTIME_GET_CLASS,
+        "_CFGetTypeID" => f::CF_GET_TYPE_ID,
+        "_CFCopyDescription" => f::CF_COPY_DESCRIPTION,
+        "_CFGetRetainCount" => f::CF_GET_RETAIN_COUNT,
+        "_CFStringGetLength" => f::CFSTRING_GET_LENGTH,
+        "_CFStringGetCString" => f::CFSTRING_GET_CSTRING,
+        "_CFStringGetTypeID" => f::CFSTRING_GET_TYPE_ID,
+        "_CFStringCreateWithCString" => f::CFSTRING_CREATE_WITH_CSTRING,
+        "_CFStringCreateCopy" => f::CFSTRING_CREATE_COPY,
+        "_CFRunLoopGetCurrent" | "_CFRunLoopGetMain" => f::CF_RUNLOOP_GET_CURRENT,
+        "_CFRunLoopObserverCreate" => f::CF_RUNLOOP_OBSERVER_CREATE,
+        "_CFRunLoopAddObserver" => f::CF_RUNLOOP_ADD_OBSERVER,
+        "_CFRunLoopContainsObserver" => f::CF_RUNLOOP_CONTAINS_OBSERVER,
+        "_CFRunLoopCopyCurrentMode" => f::CF_RUNLOOP_COPY_CURRENT_MODE,
+        "_CFRunLoopPerformBlock" => f::CF_RUNLOOP_PERFORM_BLOCK,
+        "_CFRunLoopRunInMode" => f::CF_RUNLOOP_RUN_IN_MODE,
+        "_CFRunLoopRemoveObserver" => f::CF_RUNLOOP_REMOVE_OBSERVER,
+        "_CFRunLoopObserverInvalidate" => f::CF_RUNLOOP_OBSERVER_INVALIDATE,
+        "_CFRunLoopWakeUp" => f::NOOP_ZERO,
+        "_pthread_main_thread_np" => f::PTHREAD_MAIN_THREAD_NP,
+        "_swift_dynamicCastObjCClass" | "_swift_dynamicCastObjCClassConditional" => {
+            f::SWIFT_CAST_OBJC_CLASS
+        }
+        "_kdebug_is_enabled" => f::KDEBUG_IS_ENABLED,
+        "_kdebug_trace" | "_kdebug_trace_string" => f::KDEBUG_TRACE,
+        "__objc_autoreleasePoolPush" => f::OBJC_POOL_PUSH,
+        "__objc_autoreleasePoolPop" => f::OBJC_POOL_POP,
+        "_objc_claimAutoreleasedReturnValue" => f::OBJC_CLAIM_AUTORELEASED,
+        "_objc_retainAutoreleasedReturnValue" => f::OBJC_RETAIN_AUTORELEASED,
+        "__objc_rootAutorelease" => f::OBJC_ROOT_AUTORELEASE,
+        "_objc_begin_catch" => f::OBJC_BEGIN_CATCH,
+        "_objc_end_catch" => f::OBJC_END_CATCH,
+        "_objc_exception_rethrow" => f::OBJC_EXCEPTION_RETHROW,
+        "_objc_terminate" => f::OBJC_TERMINATE,
+        "_$sSh10FoundationE36_unconditionallyBridgeFromObjectiveCyShyxGSo5NSSetCSgFZ" => {
+            f::BRIDGE_SET_FROM_OBJC
+        }
+        "_$sSh10FoundationE26_forceBridgeFromObjectiveCyShyxGSo5NSSetCSgFZ" => {
+            f::BRIDGE_SET_FROM_OBJC
+        }
+        "_$sSa10FoundationE36_unconditionallyBridgeFromObjectiveCySayxGSo7NSArrayCSgFZ" => {
+            f::BRIDGE_ARRAY_FROM_OBJC
+        }
+        "_$sSa10FoundationE26_forceBridgeFromObjectiveCySayxGSo7NSArrayCSgFZ" => {
+            f::BRIDGE_ARRAY_FROM_OBJC
+        }
+        "_$sSD10FoundationE36_unconditionallyBridgeFromObjectiveCySDyxq_GSo12NSDictionaryCSgFZ" => {
+            f::BRIDGE_DICT_FROM_OBJC
+        }
+        "_$sSD10FoundationE26_forceBridgeFromObjectiveCySDyxq_GSo12NSDictionaryCSgFZ" => {
+            f::BRIDGE_DICT_FROM_OBJC
+        }
+        "_$sSS10FoundationE36_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ" => {
+            f::BRIDGE_STRING_FROM_OBJC
+        }
+        "_$sSS10FoundationE26_forceBridgeFromObjectiveCySSSo8NSStringCSgFZ" => {
+            f::BRIDGE_STRING_FROM_OBJC
+        }
+        "_$sSh10FoundationE21_bridgeFromObjectiveCyShyxGSgSo5NSSetCSgFZ" => {
+            f::BRIDGE_SET_FROM_OBJC_OPT
+        }
+        "_$sSa10FoundationE21_bridgeFromObjectiveCySayxGSgSo7NSArrayCSgFZ" => {
+            f::BRIDGE_ARRAY_FROM_OBJC_OPT
+        }
+        "_$sSD10FoundationE21_bridgeFromObjectiveCySDyxq_GSgSo12NSDictionaryCSgFZ" => {
+            f::BRIDGE_DICT_FROM_OBJC_OPT
+        }
+        "_$sSS10FoundationE21_bridgeFromObjectiveCySSSgSo8NSStringCSgFZ" => {
+            f::BRIDGE_STRING_FROM_OBJC_OPT
+        }
+        "_$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF" => f::BRIDGE_STRING_TO_OBJC,
+        "_$sSD10FoundationE19_bridgeToObjectiveCSo12NSDictionaryCyF" => f::BRIDGE_DICT_TO_OBJC,
+        "_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF" => f::BRIDGE_ARRAY_TO_OBJC,
+        "_$sSh10FoundationE19_bridgeToObjectiveCSo5NSSetCyF" => f::BRIDGE_SET_TO_OBJC,
         "_os_log_type_enabled" => f::OS_LOG_TYPE_ENABLED,
         "_os_signpost_enabled" | "_os_signpost_id_generate" | "_os_signpost_id_make_with_pointer"
         | "__os_signpost_emit_with_name_impl" => f::OS_SIGNPOST,
@@ -1138,6 +1292,29 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___udivti3" => f::UDIVTI3,
         "___umodti3" => f::UMODTI3,
         "_swift_once" => f::SWIFT_ONCE,
+        "_swift_isEscapingClosureAtFileLocation" => f::SWIFT_IS_ESCAPING_CLOSURE,
+        "_$s2os0A4_log_3dso0B0__ySo0a1_B7_type_ta_SVSo03OS_a1_B0Cs12StaticStringVs7CVarArg_pdtF"
+        | "_$s2os0A9_signpost_3dso3log4name0B2ID__ySo0a1_B7_type_ta_SVSo03OS_a1_D0Cs12StaticStringVAA010OSSignpostF0VALs7CVarArg_pdtF"
+        | "_$s2os0A9_signpost_3dso3log4name0B2IDySo0a1_B7_type_ta_SVSo03OS_a1_D0Cs12StaticStringVAA010OSSignpostF0VtF" => {
+            f::SWIFT_OS_LOG
+        }
+        "_swift_initStructMetadata" => f::INIT_STRUCT_METADATA,
+        "_swift_getGenericMetadata" => f::GET_GENERIC_METADATA,
+        "_swift_checkMetadataState" => f::CHECK_METADATA_STATE,
+        "__tlv_get_addr" | "_tlv_get_addr" | "__tlv_bootstrap" => f::TLV_GET_ADDR,
+        "_$ss27_allocateUninitializedArrayySayxG_BptBwlF"
+        | "_$ss27_allocateUninitializedArrayySayxG_BptBwlFyp_Tg5" => {
+            f::ALLOCATE_UNINITIALIZED_ARRAY
+        }
+        // OpenSwiftUI imports the libswiftDemangle spelling;
+        // the guest libswiftCore only carries the __runtime
+        // spelling as a local symbol, so the import used to
+        // bulk-trap to an empty StringRef and every mangled
+        // name lookup failed.
+        "__ZN5swift8Demangle32makeSymbolicMangledNameStringRefEPKc"
+        | "__ZN5swift8Demangle9__runtime32makeSymbolicMangledNameStringRefEPKc" => {
+            f::DEMANGLE_SYMBOLIC_NAME_REF
+        }
         _ => return None,
     })
 }
@@ -1550,6 +1727,35 @@ pub struct LibSysState {
     /// (uid, gid, flags) by (device, inode). Mode and
     /// times live on the host file itself.
     attr_overrides: HashMap<(u64, u64), (u32, u32, u32)>,
+    cf_runloop_addr: u64,
+    cf_runloop_observers: Vec<(u64, u64, u64, bool, u64)>,
+    cf_runloop_blocks: Vec<u64>,
+    cf_runloop_generation: u64,
+    cf_classes: Vec<CfClass>,
+    cf_instances: HashMap<u64, CfInstance>,
+    cf_string_type_id: u64,
+}
+
+#[derive(Clone)]
+struct CfClass {
+    name: String,
+    class_addr: u64,
+    version: u64,
+    init: u64,
+    copy: u64,
+    finalize: u64,
+    equal: u64,
+    hash: u64,
+    fmt_desc: u64,
+    debug_desc: u64,
+    reclaim: u64,
+    refcount_cb: u64,
+}
+
+#[derive(Clone, Copy)]
+struct CfInstance {
+    type_id: u64,
+    rc: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -1648,6 +1854,24 @@ impl LibSysState {
         ca_override: Option<&str>,
     ) -> Self {
         let env = build_guest_env(driver, ca_override);
+        let mut env = HashMap::new();
+        env.insert("ICU_DATA".to_string(), "/usr/share/icu".to_string());
+        env.insert(
+            "HOME".to_string(),
+            "/var/mobile/Containers/Data/Application/GuestApp".to_string(),
+        );
+        env.insert("TMPDIR".to_string(), "/tmp/".to_string());
+        env.insert("PATH".to_string(), "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
+        env.insert("LANG".to_string(), "en_US.UTF-8".to_string());
+        env.insert("TZ".to_string(), "UTC".to_string());
+        env.insert("USER".to_string(), "mobile".to_string());
+        env.insert("LOGNAME".to_string(), "mobile".to_string());
+        env.insert("SHELL".to_string(), "/bin/sh".to_string());
+        for key in ["OpenSWIFTUI_EVENT_DEBUG", "OPENSWIFTUI_GESTURE_CONTAINER"] {
+            if let Ok(value) = std::env::var(key) {
+                env.insert(key.to_string(), value);
+            }
+        }
         Self {
             heap_free: Vec::new(),
             heap_used: HashMap::new(),
@@ -1727,6 +1951,13 @@ impl LibSysState {
             cxx_vmi_typeinfo_vtable: 0,
             cxx_length_error_vtable: 0,
             attr_overrides: HashMap::new(),
+            cf_runloop_addr: 0,
+            cf_runloop_observers: Vec::new(),
+            cf_runloop_blocks: Vec::new(),
+            cf_runloop_generation: 0,
+            cf_classes: Vec::new(),
+            cf_instances: HashMap::new(),
+            cf_string_type_id: 0,
         }
     }
 
@@ -1867,6 +2098,22 @@ impl LibSysState {
     fn heap_alloc(&mut self, core: &BridgeCore, size: u64, align: u64) -> u64 {
         let size = size.max(16);
         let align = align.max(16).next_power_of_two();
+        // Zero the block before handing it out. Real malloc
+        // does not guarantee this, but guest code in the
+        // wild (OpenSwiftUI's Compute Subgraph constructor
+        // leaves its parents vector word to the allocator)
+        // relies on fresh-page zeroes; recycled dirty blocks
+        // turn that into wild pointers. Zeroing is always
+        // safe for correct programs.
+        let zero = |addr: u64| {
+            let zeros = [0u8; 4096];
+            let mut done = 0u64;
+            while done < size {
+                let chunk = (size - done).min(4096) as usize;
+                let _ = core.write_bytes(addr + done, &zeros[..chunk]);
+                done += chunk as u64;
+            }
+        };
         // First fit over free blocks.
         let mut best: Option<usize> = None;
         for (i, &(addr, block_size)) in self.heap_free.iter().enumerate() {
@@ -1895,6 +2142,10 @@ impl LibSysState {
                 let entry = self.heap_used.get_mut(&aligned).unwrap();
                 entry.2 += tail;
             }
+            if (0xf10102f00..0xf10103000).contains(&aligned) || (aligned < 0xf10103000 && aligned + size > 0xf10102f00) {
+                eprintln!("HEAPALLOC size={size:#x} align={align:#x} -> {aligned:#x} from_free=({addr:#x},{block_size:#x})");
+            }
+            zero(aligned);
             return aligned;
         }
         let offset = self.heap_next.div_ceil(align) * align;
@@ -1905,10 +2156,17 @@ impl LibSysState {
         self.heap_next = total.div_ceil(16) * 16;
         let addr = core.heap_base + offset;
         self.heap_used.insert(addr, (size, addr, size));
+        if (0xf10102f00..0xf10103000).contains(&addr) || (addr < 0xf10103000 && addr + size > 0xf10102f00) {
+            eprintln!("HEAPALLOC-BUMP size={size:#x} align={align:#x} -> {addr:#x}");
+        }
+        zero(addr);
         addr
     }
 
     fn heap_free_block(&mut self, addr: u64) {
+        if (0xf10102f00..0xf10103000).contains(&addr) {
+            eprintln!("HEAPFREE addr={addr:#x} entry={:?}", self.heap_used.get(&addr));
+        }
         if let Some((_, base, total)) = self.heap_used.remove(&addr) {
             self.heap_free.push((base, total));
             self.heap_free.sort();
@@ -3089,6 +3347,123 @@ impl LibSysState {
     }
 }
 
+/// Guest export lookup by symbol name.
+fn dl_export(cell: &HleCell, name: &str) -> Option<u64> {
+    let state = cell.borrow();
+    state
+        .libsys
+        .dl_flat
+        .get(name)
+        .copied()
+        .or_else(|| state.libsys.dl_flat.get(&format!("_{name}")).copied())
+}
+
+/// Allocate a native _ContiguousArrayStorage buffer for
+/// `count` elements of `metadata`: returns (buffer,
+/// elementsPtr). Header: isa, refcount, count, capacity.
+fn alloc_native_array(
+    core: &mut BridgeCore,
+    cell: &HleCell,
+    count: u64,
+    metadata: u64,
+) -> (u64, u64) {
+    // The storage metadata accessor can re-enter array
+    // allocation through generic metadata completion; a
+    // nested call falls back instead of recursing.
+    thread_local! {
+        static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    let depth = DEPTH.with(|d| d.get());
+    if depth > 0 {
+        return (0, 0);
+    }
+    DEPTH.with(|d| d.set(depth + 1));
+    let result = alloc_native_array_inner(core, cell, count, metadata);
+    DEPTH.with(|d| d.set(depth));
+    result
+}
+
+fn alloc_native_array_inner(
+    core: &mut BridgeCore,
+    cell: &HleCell,
+    count: u64,
+    metadata: u64,
+) -> (u64, u64) {
+    // Allocate with the non-generic storage base metadata:
+    // completing _ContiguousArrayStorage<Element> metadata
+    // faults in the guest runtime's generic-argument state
+    // check (null generic argument metadata). The base isa
+    // keeps header/count/capacity semantics; element
+    // destruction on deinit is skipped (leak only).
+    eprintln!("ALLOCARR-ACCESSOR meta={metadata:#x}");
+    let storage_meta = dl_export(cell, "_$ss28__ContiguousArrayStorageBaseCMa")
+        .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+        .filter(|m| *m != 0)
+        .or_else(|| {
+            dl_export(cell, "_$ss18_emptyArrayStorages07__EmptybC0Cvg")
+                .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+                .and_then(|empty| core.read_u64(empty).ok())
+        })
+        .unwrap_or(0);
+    eprintln!("ALLOCARR-STORAGEMETA {storage_meta:#x}");
+    let alloc_object = dl_export(cell, "_swift_allocObject").unwrap_or(0);
+    if storage_meta == 0 || alloc_object == 0 || metadata == 0 {
+        return (0, 0);
+    }
+    let vwt = core.read_u64(metadata - 8).unwrap_or(0);
+    let stride = if vwt != 0 {
+        core.read_u64(vwt + 0x48).unwrap_or(8).max(1)
+    } else {
+        8
+    };
+    // Placeholder stub metadata can carry a garbage stride;
+    // refuse absurd allocations instead of spinning the
+    // guest allocator.
+    if stride > 4096 || count > 1_000_000 || count * stride > 64 * 1024 * 1024 {
+        return (0, 0);
+    }
+    let size = 32 + count * stride;
+    let buf = core
+        .call_guest_fn(alloc_object, &[storage_meta, size, 15], &[])
+        .unwrap_or(0);
+    if buf == 0 {
+        return (0, 0);
+    }
+    core.write_u64(buf + 16, count);
+    core.write_u64(buf + 24, count);
+    (buf, buf + 32)
+}
+
+/// Send a guest ObjC message to a guest object through its
+/// class IMP table. Returns x0.
+fn guest_send(
+    core: &mut BridgeCore,
+    obj: u64,
+    selector: &str,
+    int_args: &[u64],
+) -> u64 {
+    let Some(class) = core.object_class_name(obj) else {
+        return 0;
+    };
+    let Some(found) = core.guest_imp(&class, selector, false) else {
+        return 0;
+    };
+    let imp = found.imp;
+    let sel = core.intern_selector(selector);
+    let mut args = objc_runtime::bridge::MsgSendArgs {
+        ints: [0; 6],
+        floats: [0; 8],
+        stack: [0; 8],
+    };
+    for (i, a) in int_args.iter().enumerate().take(6) {
+        args.ints[i] = *a;
+    }
+    match core.call_guest_method(imp, obj, sel, &args, 0) {
+        Ok(ret) => ret.x0,
+        Err(_) => 0,
+    }
+}
+
 fn ret(gate: &mut DirectGate, value: u64) {
     gate.x[0] = value;
 }
@@ -3660,16 +4035,432 @@ fn fd_exception(state: &HleState, fd: i32) -> bool {
 
 /// The libSystem C-function handler. Indices 396+ (see
 /// libsys_fn) and MATH_BASE+kind for math symbols.
+// --- CFRuntime ---
+//
+// Instances carry a CFRuntimeBase header: _cfisa at +0
+// (the guest CFRuntimeClass struct address) and _cfinfoa
+// at +8 with the type ID in bits 16..31 and the refcount
+// in bits 32..63. Extra bytes follow at +16, zeroed.
+
+fn cf_info(type_id: u64, rc: u32) -> u64 {
+    ((rc as u64) << 32) | (type_id << 16)
+}
+
+fn cf_register_class(cell: &HleCell, core: &BridgeCore, class_ptr: u64) -> u64 {
+    if class_ptr == 0 {
+        return 0;
+    }
+    {
+        let state = cell.borrow();
+        if let Some((i, _)) = state
+            .libsys
+            .cf_classes
+            .iter()
+            .enumerate()
+            .find(|(_, c)| c.class_addr == class_ptr)
+        {
+            return (i + 1) as u64;
+        }
+    }
+    let read = |off: u64| core.read_u64(class_ptr + off).unwrap_or(0);
+    let version = read(0);
+    let name = read_cstr_lossy(core, read(8));
+    let class = CfClass {
+        name,
+        class_addr: class_ptr,
+        version,
+        init: read(16),
+        copy: read(24),
+        finalize: read(32),
+        equal: read(40),
+        hash: read(48),
+        fmt_desc: read(56),
+        debug_desc: read(64),
+        reclaim: if version != 0 { read(72) } else { 0 },
+        refcount_cb: if version != 0 { read(80) } else { 0 },
+    };
+    let mut state = cell.borrow_mut();
+    state.libsys.cf_classes.push(class);
+    let id = state.libsys.cf_classes.len() as u64;
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        let c = &state.libsys.cf_classes[(id - 1) as usize];
+        eprintln!(
+            "trace: cf register id={} name={:?} addr={:#x} version={} init={:#x} finalize={:#x}",
+            id, c.name, c.class_addr, c.version, c.init, c.finalize
+        );
+    }
+    id
+}
+
+fn cf_class_by_id(cell: &HleCell, type_id: u64) -> Option<CfClass> {
+    if type_id == 0 {
+        return None;
+    }
+    let state = cell.borrow();
+    state
+        .libsys
+        .cf_classes
+        .get((type_id - 1) as usize)
+        .cloned()
+}
+
+fn cf_create_instance(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    type_id: u64,
+    extra: u64,
+) -> Result<u64, BridgeError> {
+    let Some(class) = cf_class_by_id(cell, type_id) else {
+        return Ok(0);
+    };
+    if extra > 64 * 1024 * 1024 {
+        return Ok(0);
+    }
+    let size = 16 + extra;
+    let addr = {
+        let mut state = cell.borrow_mut();
+        let addr = state.libsys.heap_alloc(core, size, 16);
+        if addr == 0 {
+            return Ok(0);
+        }
+        state
+            .libsys
+            .cf_instances
+            .insert(addr, CfInstance { type_id, rc: 1 });
+        addr
+    };
+    core.mark_cf_live(addr);
+    let zeros = vec![0u8; size.min(1 << 24) as usize];
+    put_bytes(core, addr, &zeros);
+    core.write_u64(addr, class.class_addr);
+    core.write_u64(addr + 8, cf_info(type_id, 1));
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!(
+            "trace: cf create type={} name={:?} addr={:#x} extra={} init={:#x}",
+            type_id, class.name, addr, extra, class.init
+        );
+    }
+    if class.init != 0 {
+        core.call_guest_fn(class.init, &[addr], &[])?;
+    }
+    Ok(addr)
+}
+
+fn cf_retain_instance(cell: &HleCell, core: &mut BridgeCore, addr: u64) -> Option<u64> {
+    let type_id = {
+        let state = cell.borrow();
+        state.libsys.cf_instances.get(&addr)?.type_id
+    };
+    core.retain(addr);
+    let rc = core.refcount(addr).max(0) as u32;
+    eprintln!("CFRETAIN addr={addr:#x} type={type_id} rc={rc}");
+    {
+        let mut state = cell.borrow_mut();
+        if let Some(inst) = state.libsys.cf_instances.get_mut(&addr) {
+            inst.rc = rc;
+        }
+    }
+    core.write_u64(addr + 8, cf_info(type_id, rc));
+    Some(addr)
+}
+
+fn cf_release_instance(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    addr: u64,
+) -> Result<bool, BridgeError> {
+    let type_id = {
+        let state = cell.borrow();
+        let Some(inst) = state.libsys.cf_instances.get(&addr) else {
+            return Ok(false);
+        };
+        if inst.rc == u32::MAX {
+            return Ok(true);
+        }
+        inst.type_id
+    };
+    // One shared refcount (BridgeCore) serves objc_retain,
+    // swift_retain via objc_retain, and CFRetain/CFRelease:
+    // a Swift reference retained through objc_retain keeps
+    // the CF instance alive against CFRelease.
+    eprintln!("CFRELEASE addr={addr:#x} type={type_id} rc_before={}", core.refcount(addr));
+    match core.release(addr) {
+        Some((class, _)) if class == "__cf__" => {
+            eprintln!("CFFINALIZE addr={addr:#x} type={type_id}");
+            cf_finalize_instance(cell, core, addr)?;
+        }
+        _ => {
+            let rc = core.refcount(addr).max(0) as u32;
+            {
+                let mut state = cell.borrow_mut();
+                if let Some(inst) = state.libsys.cf_instances.get_mut(&addr) {
+                    inst.rc = rc;
+                }
+            }
+            core.write_u64(addr + 8, cf_info(type_id, rc));
+        }
+    }
+    Ok(true)
+}
+
+/// Run a CFRuntime instance's finalize/reclaim and free
+/// its block. Called when the shared refcount reaches
+/// zero, from CFRelease and from the dispatcher's dealloc
+/// hook (objc_release path).
+pub fn cf_finalize_instance(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    addr: u64,
+) -> Result<(), BridgeError> {
+    eprintln!("CFFINALIZE-ENTRY addr={addr:#x}");
+    let class = {
+        let mut state = cell.borrow_mut();
+        let Some(inst) = state.libsys.cf_instances.remove(&addr) else {
+            return Ok(());
+        };
+        state
+            .libsys
+            .cf_classes
+            .get((inst.type_id - 1) as usize)
+            .cloned()
+    };
+    core.unmark_cf_live(addr);
+    if let Some(class) = class {
+        if class.finalize != 0 {
+            core.call_guest_fn(class.finalize, &[addr], &[])?;
+        }
+        if class.reclaim != 0 {
+            core.call_guest_fn(class.reclaim, &[addr], &[])?;
+            return Ok(());
+        }
+    }
+    let mut state = cell.borrow_mut();
+    state.libsys.heap_free_block(addr);
+    Ok(())
+}
+
+fn cf_instance_type(cell: &HleCell, addr: u64) -> Option<u64> {
+    let state = cell.borrow();
+    state.libsys.cf_instances.get(&addr).map(|i| i.type_id)
+}
+
+fn cf_string_type_id(cell: &HleCell, core: &mut BridgeCore) -> u64 {
+    {
+        let state = cell.borrow();
+        if state.libsys.cf_string_type_id != 0 {
+            return state.libsys.cf_string_type_id;
+        }
+    }
+    let name_addr = core.data_alloc(16, 1);
+    write_cstr(core, name_addr, "CFString", 16);
+    let class_addr = core.data_alloc(88, 8);
+    core.write_u64(class_addr, 0);
+    core.write_u64(class_addr + 8, name_addr);
+    let mut state = cell.borrow_mut();
+    state.libsys.cf_classes.push(CfClass {
+        name: "CFString".to_string(),
+        class_addr,
+        version: 0,
+        init: 0,
+        copy: 0,
+        finalize: 0,
+        equal: 0,
+        hash: 0,
+        fmt_desc: 0,
+        debug_desc: 0,
+        reclaim: 0,
+        refcount_cb: 0,
+    });
+    let id = state.libsys.cf_classes.len() as u64;
+    state.libsys.cf_string_type_id = id;
+    id
+}
+
+fn cf_make_string(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    text: &str,
+) -> Result<u64, BridgeError> {
+    let type_id = cf_string_type_id(cell, core);
+    let bytes = text.as_bytes();
+    let addr = cf_create_instance(cell, core, type_id, 8 + bytes.len() as u64)?;
+    if addr == 0 {
+        return Ok(0);
+    }
+    core.write_u64(addr + 16, bytes.len() as u64);
+    put_bytes(core, addr + 24, bytes);
+    Ok(addr)
+}
+
+/// Decode a Swift String value from its two guts words
+/// (small inline, native/shared storage, or NSString-backed).
+fn decode_swift_string(core: &BridgeCore, w0: u64, w1: u64) -> String {
+    match (w1 >> 60) & 0xf {
+        0xe => {
+            let count = ((w1 >> 56) & 0xf) as usize;
+            let mut bytes = Vec::with_capacity(count);
+            bytes.extend_from_slice(&w0.to_le_bytes());
+            bytes.extend_from_slice(&(w1 & 0x00ff_ffff_ffff_ffff).to_le_bytes()[..7]);
+            bytes.truncate(count);
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        0xa | 0xb => {
+            let count_flags = core.read_u64(w0 + 24).unwrap_or(0);
+            let count = (count_flags >> 1) as usize;
+            let start = if (w1 >> 60) & 0xf == 0xb {
+                core.read_u64(w0 + 32).unwrap_or(0) as usize
+            } else {
+                0
+            };
+            let bytes = core
+                .read_bytes(w0 + 32 + start as u64, count.min(1 << 20))
+                .unwrap_or_default();
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        _ => String::new(),
+    }
+}
+
+fn cf_string_bytes(cell: &HleCell, core: &BridgeCore, addr: u64) -> Option<Vec<u8>> {
+    let type_id = cf_instance_type(cell, addr)?;
+    let string_id = {
+        let state = cell.borrow();
+        state.libsys.cf_string_type_id
+    };
+    if string_id == 0 || type_id != string_id {
+        return None;
+    }
+    let len = core.read_u64(addr + 16).unwrap_or(0) as usize;
+    Some(guest_bytes(core, addr + 24, len.min(1 << 20)))
+}
+
 pub fn call_libsys_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {
     use libsys_fn as f;
     let x = gate.x;
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: libsys {} x0={:#x} x1={:#x} x2={:#x} lr={:#x}", index, x[0], x[1], x[2], gate.lr);
+    }
+    if index == f::OS_UNFAIR_LOCK_LOCK {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LOCK_CALLS: AtomicU64 = AtomicU64::new(0);
+        let n = LOCK_CALLS.fetch_add(1, Ordering::Relaxed);
+        if n % 20000 == 0 && n > 0 {
+            eprintln!("lockwatch: {} locks, x0={:#x} lr={:#x}", n, x[0], gate.lr);
+        }
+        if n > 60000 {
+            eprintln!("lockwatch: aborting at {} locks, x0={:#x} lr={:#x}", n, x[0], gate.lr);
+            let base = gate as *const _ as *const u8;
+            let mut fp = unsafe { std::ptr::read_unaligned(base.add(320) as *const u64) };
+            let mut frames: Vec<u64> = Vec::new();
+            for depth in 0..24 {
+                if fp == 0 {
+                    break;
+                }
+                let ret = core.read_u64(fp + 8).unwrap_or(0);
+                eprintln!("lockwatch: frame {} fp={:#x} ret={:#x}", depth, fp, ret);
+                frames.push(fp);
+                fp = core.read_u64(fp).unwrap_or(0);
+            }
+            // Dump qwords below frame 2 (inside
+            // _swift_getGenericMetadata): the descriptor
+            // pointer lives in a callee-saved register slot.
+            // Resolve candidate descriptors to names.
+            if let Some(f2) = frames.get(2) {
+                for i in 0..40u64 {
+                    let addr = f2.wrapping_sub(320 - i * 8);
+                    let v = core.read_u64(addr).unwrap_or(0);
+                    if v == 0 {
+                        continue;
+                    }
+                    let mut name = String::new();
+                    if let Ok(rel) = core.read_u64(v + 8) {
+                        let rel32 = (rel & 0xffff_ffff) as u32 as i32 as i64;
+                        let name_addr = (v + 8).wrapping_add(rel32 as u64);
+                        if let Ok(bytes) = core.read_bytes(name_addr, 48) {
+                            let end = bytes.iter().position(|b| *b == 0).unwrap_or(0);
+                            if end > 0 && bytes[..end].iter().all(|b| (0x20..0x7f).contains(b)) {
+                                name = String::from_utf8_lossy(&bytes[..end]).into_owned();
+                            }
+                        }
+                    }
+                    eprintln!("lockwatch: stack[{i}] @{addr:#x} = {v:#x} {name}");
+                }
+            }
+            // Dump the UIHostingController specialization
+            // metadata (classpair addr from earlier logs).
+            for meta in [0x7c04fc8e8u64] {
+                let words: Vec<String> = (0..20)
+                    .map(|i| format!("{:#x}", core.read_u64(meta + i * 8).unwrap_or(0)))
+                    .collect();
+                eprintln!("lockwatch: meta {meta:#x} [{}]", words.join(", "));
+                let data = core.read_u64(meta + 32).unwrap_or(0);
+                let ro = data & !7;
+                let ro_flags = core.read_u64(ro).unwrap_or(0) as u32;
+                eprintln!("lockwatch: meta ro {ro:#x} flags {ro_flags:#x}");
+            }
+            // Identify the image owning gate.lr: scan down to the
+            // Mach-O header (magic at image base = slide cursor).
+            let mut base = gate.lr & !0x3fff;
+            for _ in 0..20000 {
+                let magic = core.read_u64(base).unwrap_or(0) as u32;
+                if magic == 0xfeedfacf {
+                    break;
+                }
+                if base == 0 {
+                    break;
+                }
+                base -= 0x4000;
+            }
+            eprintln!("lockwatch: lr image base={:#x} offset={:#x}", base, gate.lr - base);
+            if let Ok(hdr) = core.read_bytes(base, 4096) {
+                let ncmds = u32::from_le_bytes(hdr[16..20].try_into().unwrap_or([0; 4])) as usize;
+                let mut off = 32usize;
+                for _ in 0..ncmds.min(64) {
+                    if off + 8 > hdr.len() {
+                        break;
+                    }
+                    let cmd = u32::from_le_bytes(hdr[off..off + 4].try_into().unwrap_or([0; 4]));
+                    let size = u32::from_le_bytes(hdr[off + 4..off + 8].try_into().unwrap_or([0; 4])) as usize;
+                    if size < 8 {
+                        break;
+                    }
+                    if cmd == 0xd && off + 24 <= hdr.len() {
+                        let name_off = u32::from_le_bytes(hdr[off + 8..off + 12].try_into().unwrap_or([0; 4])) as usize;
+                        let start = off + name_off;
+                        if start < hdr.len() {
+                            let end = hdr[start..].iter().position(|b| *b == 0).map(|p| start + p).unwrap_or(hdr.len());
+                            eprintln!("lockwatch: lr image {}", String::from_utf8_lossy(&hdr[start..end]));
+                        }
+                    }
+                    off += size;
+                }
+            }
+            return Err(BridgeError::Dispatch("unfair lock loop".into()));
+        }
+    }
     if (f::MATH_BASE..f::MATH_BASE + 160).contains(&index) {
         return eval_math(core, index - f::MATH_BASE, gate);
+    }
+    if (f::OBJC_RETAIN_X_BASE..f::OBJC_RETAIN_X_BASE + 29).contains(&index) {
+        let obj = objc_runtime::direct::saved_reg(gate, index - f::OBJC_RETAIN_X_BASE);
+        if obj != 0 && cf_retain_instance(cell, core, obj).is_none() {
+            core.retain(obj);
+        }
+        ret(gate, obj);
+        return Ok(());
+    }
+    if (f::OBJC_RELEASE_X_BASE..f::OBJC_RELEASE_X_BASE + 29).contains(&index) {
+        let obj = objc_runtime::direct::saved_reg(gate, index - f::OBJC_RELEASE_X_BASE);
+        if obj != 0 && !cf_release_instance(cell, core, obj)? {
+            core.release(obj);
+        }
+        ret(gate, 0);
+        return Ok(());
     }
     match index {
         // --- heap ---
@@ -3699,6 +4490,9 @@ pub fn call_libsys_fn(
         f::REALLOC => {
             let mut state = cell.borrow_mut();
             let (ptr, size) = (x[0], x[1]);
+            if (0xf10102f00..0xf10103000).contains(&ptr) {
+                eprintln!("HEAPREALLOC ptr={ptr:#x} size={size:#x} old={:#x}", state.libsys.heap_size_of(ptr));
+            }
             if ptr == 0 {
                 let addr = state.libsys.heap_alloc(core, size, 16);
                 ret(gate, addr);
@@ -4705,6 +5499,23 @@ pub fn call_libsys_fn(
             ret(gate, 0);
         }
         f::ABORT => {
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                let msg = core
+                    .read_bytes(x[0], 160)
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .unwrap_or_default();
+                eprintln!("trace: guest abort lr={:#x} sp={:#x} x0msg={msg:?}", gate.lr, gate.sp);
+                let mut fp = gate.sp;
+                for i in 0..24 {
+                    let next = core.read_u64(fp).unwrap_or(0);
+                    let ret = core.read_u64(fp + 8).unwrap_or(0);
+                    eprintln!("trace: abort frame {i} fp={fp:#x} ret={ret:#x}");
+                    if next <= fp || next == 0 {
+                        break;
+                    }
+                    fp = next;
+                }
+            }
             return Err(BridgeError::Dispatch("guest abort".into()));
         }
         f::EXIT => {
@@ -5226,6 +6037,7 @@ pub fn call_libsys_fn(
             state.libsys.next_pthread_key += 1;
             state.libsys.pthread_keys.insert(key, x[1]);
             core.write_u64(x[0], key);
+            eprintln!("PTHREAD_KEY_CREATE key={key} slot={:#x} lr={:#x}", x[0], gate.lr);
             ret(gate, 0);
         }
         f::PTHREAD_KEY_DELETE => {
@@ -5236,9 +6048,16 @@ pub fn call_libsys_fn(
         }
         f::PTHREAD_GETSPECIFIC => {
             let state = cell.borrow();
-            ret(gate, state.libsys.pthread_values.get(&x[0]).copied().unwrap_or(0));
+            let v = state.libsys.pthread_values.get(&x[0]).copied().unwrap_or(0);
+            if (0xf10000000..0xf10200000).contains(&v) {
+                eprintln!("PTHREAD_GETSPECIFIC key={} val={v:#x} lr={:#x}", x[0], gate.lr);
+            }
+            ret(gate, v);
         }
         f::PTHREAD_SETSPECIFIC => {
+            if (0xf10000000..0xf10200000).contains(&x[1]) || x[1] == 0 {
+                eprintln!("PTHREAD_SETSPECIFIC key={} val={:#x} lr={:#x}", x[0], x[1], gate.lr);
+            }
             let mut state = cell.borrow_mut();
             if x[1] == 0 {
                 state.libsys.pthread_values.remove(&x[0]);
@@ -5446,6 +6265,32 @@ pub fn call_libsys_fn(
         }
         f::DYLD_GET_PROGRAM_SDK_VERSION | f::DYLD_GET_SDK_VERSION | f::DYLD_GET_MIN_OS_VERSION => {
             ret(gate, 18 << 16);
+        }
+        f::DYLD_PROGRAM_SDK_AT_LEAST | f::DYLD_PROGRAM_MINOS_AT_LEAST => {
+            // dyld version checks against the program SDK /
+            // minos this runtime reports (18.0, matching
+            // _dyld_get_program_sdk_version above). The
+            // argument is dyld_build_version_t packed in
+            // x0: platform in the low word, version in
+            // the high word. Platform max carries a
+            // date-based version set (year<<16 | minor<<8
+            // | patch; guest SwiftUI semantics use this,
+            // 0x07e8_0400 is the iOS 18.4 set), other
+            // platforms carry major<<16 | minor<<8 |
+            // patch. Reading x1 instead compared a
+            // leftover register.
+            let platform = x[0] as u32;
+            let version = (x[0] >> 32) as u32;
+            let at_least = if platform == u32::MAX {
+                version <= 0x07e8_0400
+            } else {
+                version <= 18 << 16
+            };
+            ret(gate, u64::from(at_least));
+        }
+        f::IS_PLATFORM_VERSION_AT_LEAST => {
+            let want = (x[1] << 16) | (x[2] << 8) | x[3];
+            ret(gate, u64::from(want <= 18 << 16));
         }
         f::DYLD_IMAGE_PATH_CONTAINING_ADDRESS => {
             ret(
@@ -6049,7 +6894,7 @@ fn parse_float_prefix(text: &str) -> (f64, usize) {
 }
 
 fn call_libsys_fn_rest(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -6354,6 +7199,10 @@ fn call_libsys_fn_rest(
         }
         // --- strings ---
         f::STRCMP | f::STRNCMP => {
+            // Compare raw bytes up to the limit; the operands may
+            // be length-delimited (Swift StringRef text) without a
+            // NUL terminator, so never read past the limit or
+            // require a terminator to exist.
             let limit = if index == f::STRNCMP {
                 x[2] as usize
             } else {
@@ -6762,7 +7611,7 @@ fn write_cmtime_range(core: &mut BridgeCore, addr: u64, start: CmTime, duration:
 }
 
 fn call_libsys_fn_tail(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -7447,19 +8296,17 @@ fn call_libsys_fn_tail(
         }
         // --- sincos / matrix invert ---
         f::SINCOS_STRET => {
+            // __double2 {sin, cos} is a two-double HFA:
+            // returned in d0/d1, not through x8.
             let value = arg_f64(gate, 0);
-            let mut b = [0u8; 16];
-            b[0..8].copy_from_slice(&value.sin().to_le_bytes());
-            b[8..16].copy_from_slice(&value.cos().to_le_bytes());
-            put_bytes(core, x[8], &b);
+            gate.v[0] = value.sin().to_bits() as u128;
+            gate.v[1] = value.cos().to_bits() as u128;
             ret(gate, 0);
         }
         f::SINCOSF_STRET => {
             let value = arg_f32(gate, 0);
-            let mut b = [0u8; 8];
-            b[0..4].copy_from_slice(&value.sin().to_le_bytes());
-            b[4..8].copy_from_slice(&value.cos().to_le_bytes());
-            put_bytes(core, x[8], &b);
+            gate.v[0] = value.sin().to_bits() as u128;
+            gate.v[1] = value.cos().to_bits() as u128;
             ret(gate, 0);
         }
         f::INVERT_D2 => {
@@ -8716,10 +9563,18 @@ fn call_libsys_fn_tail(
             ret(gate, 0);
         }
         f::CF_RETAIN => {
-            ret(gate, core.retain(x[0]));
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else if let Some(addr) = cf_retain_instance(cell, core, x[0]) {
+                ret(gate, addr);
+            } else {
+                ret(gate, core.retain(x[0]));
+            }
         }
         f::CF_RELEASE => {
-            core.release(x[0]);
+            if x[0] != 0 && !cf_release_instance(cell, core, x[0])? {
+                core.release(x[0]);
+            }
             ret(gate, 0);
         }
         f::CF_AUTORELEASE => {
@@ -9376,7 +10231,7 @@ fn frexp(x: f64) -> (f64, i32) {
 }
 
 fn fire_source_event(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     source: u64,
     handler: u64,
@@ -9529,8 +10384,51 @@ fn fill_statfs(core: &mut BridgeCore, addr: u64) {
     put_bytes(core, addr, &b);
 }
 
+/// Fire registered CFRunLoop observers (beforeWaiting) and
+/// queued perform blocks. The host tick is the run loop turn:
+/// guest code that defers work to a run loop observer (SwiftUI
+/// transaction flush) runs here, once per generation, until
+/// no new work was queued during the drain.
+pub fn drain_cf_runloop(cell: &HleCell, core: &mut BridgeCore) -> Result<(), BridgeError> {
+    for _ in 0..8 {
+        let (observers, blocks, generation) = {
+            let mut state = cell.borrow_mut();
+            let observers = state.libsys.cf_runloop_observers.clone();
+            state.libsys.cf_runloop_observers.retain(|o| o.3);
+            let blocks = std::mem::take(&mut state.libsys.cf_runloop_blocks);
+            (observers, blocks, state.libsys.cf_runloop_generation)
+        };
+        if observers.is_empty() && blocks.is_empty() {
+            return Ok(());
+        }
+        for block in blocks {
+            run_block_arg(core, block, &[])?;
+        }
+        for (observer, callout, info, _, activities) in observers {
+            if callout != 0 {
+                // One host tick is one run loop turn: fire
+                // every activity the observer registered for,
+                // in run loop order. SwiftUI registers its
+                // update observer for more than beforeWaiting;
+                // firing only that activity left scheduled
+                // renders unexecuted.
+                for activity in [1u64, 2, 4, 32, 64, 128] {
+                    if activities & activity != 0 {
+                        core.call_guest_fn(callout, &[observer, activity, info], &[])?;
+                    }
+                }
+            }
+        }
+        let now = cell.borrow().libsys.cf_runloop_generation;
+        if now == generation {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
 fn call_libsys_fn_census(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -9544,6 +10442,68 @@ fn call_libsys_fn_census(
                 core.call_guest_fn(x[2], &[x[1]], &[])?;
                 core.write_u64(x[0], u64::MAX);
             }
+            ret(gate, 0);
+        }
+        f::OS_SYSTEM_VERSION_GET_CURRENT_VERSION => {
+            // os_system_version_t { u32 major, minor, patch }.
+            // Report the guest components' deployment target
+            // so availability checks in guest Swift code take
+            // their modern paths. The Swift runtime calls
+            // this unconditionally through a weak import
+            // slot; leaving it bound to 0 branches to null.
+            if x[0] != 0 {
+                core.write_u32(x[0], 18);
+                core.write_u32(x[0] + 4, 0);
+                core.write_u32(x[0] + 8, 0);
+            }
+            ret(gate, 1);
+        }
+        f::CF_RUNLOOP_GET_CURRENT => {
+            let addr = {
+                let mut state = cell.borrow_mut();
+                if state.libsys.cf_runloop_addr == 0 {
+                    state.libsys.cf_runloop_addr = core.data_alloc(16, 8);
+                }
+                state.libsys.cf_runloop_addr
+            };
+            ret(gate, addr);
+        }
+        f::CF_RUNLOOP_OBSERVER_CREATE => {
+            // (allocator, activities, repeats, order, callout, context)
+            let addr = core.data_alloc(32, 8);
+            let info = if x[5] != 0 { core.read_u64(x[5] + 8).unwrap_or(0) } else { 0 };
+            let mut state = cell.borrow_mut();
+            state.libsys.cf_runloop_observers.push((addr, x[4], info, x[2] != 0, x[1]));
+            ret(gate, addr);
+        }
+        f::CF_RUNLOOP_ADD_OBSERVER => {
+            let mut state = cell.borrow_mut();
+            state.libsys.cf_runloop_generation += 1;
+            ret(gate, 0);
+        }
+        f::CF_RUNLOOP_CONTAINS_OBSERVER => {
+            let state = cell.borrow();
+            let found = state.libsys.cf_runloop_observers.iter().any(|o| o.0 == x[1]);
+            ret(gate, found as u64);
+        }
+        f::CF_RUNLOOP_COPY_CURRENT_MODE => {
+            // No mode is running between ticks; SwiftUI only
+            // checks observer membership for the returned mode.
+            ret(gate, 0);
+        }
+        f::CF_RUNLOOP_PERFORM_BLOCK => {
+            let mut state = cell.borrow_mut();
+            state.libsys.cf_runloop_blocks.push(x[2]);
+            state.libsys.cf_runloop_generation += 1;
+            ret(gate, 0);
+        }
+        f::CF_RUNLOOP_RUN_IN_MODE => {
+            drain_cf_runloop(cell, core)?;
+            ret(gate, 2);
+        }
+        f::CF_RUNLOOP_REMOVE_OBSERVER | f::CF_RUNLOOP_OBSERVER_INVALIDATE => {
+            let mut state = cell.borrow_mut();
+            state.libsys.cf_runloop_observers.retain(|o| o.0 != x[1] && o.0 != x[0]);
             ret(gate, 0);
         }
         f::DISPATCH_ASYNC_F | f::DISPATCH_SYNC_F => {
@@ -9637,9 +10597,53 @@ fn call_libsys_fn_census(
         }
         f::OS_LOG_IMPL => {
             let format = read_cstr_lossy(core, x[3]);
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!("trace: os_log format={format}");
+            }
+            // Decode the argument buffer so %s/%@ payloads (e.g.
+            // precondition failure messages) are visible: items
+            // are (descriptor, size, payload); string items carry
+            // a pointer payload, scalars inline bytes. Extract
+            // every plausible C string from pointer payloads and
+            // printable runs from the raw buffer.
+            let buf_len = (x[5] as usize).min(1024);
+            let buf = if x[4] != 0 && buf_len > 0 {
+                guest_bytes(core, x[4], buf_len)
+            } else {
+                Vec::new()
+            };
+            let mut decoded: Vec<String> = Vec::new();
+            // Scan every 8-byte-aligned slot for a pointer
+            // payload that reads as a C string (the buffer
+            // header layout varies by encoder version).
+            let mut offset = 0usize;
+            while offset + 8 <= buf.len() {
+                let ptr = u64::from_le_bytes(buf[offset..offset + 8].try_into().unwrap());
+                if ptr >= 0x10000 {
+                    let s = read_cstr_lossy(core, ptr);
+                    if s.len() >= 4 && s.chars().all(|c| !c.is_control()) {
+                        decoded.push(s);
+                    }
+                }
+                offset += 4;
+            }
             let mut state = cell.borrow_mut();
             if !format.is_empty() {
-                state.log_lines.push(format!("[os_log] {format}"));
+                if decoded.is_empty() {
+                    let hex: String = buf
+                        .iter()
+                        .take(64)
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    state
+                        .log_lines
+                        .push(format!("[os_log] {format} | buf[{hex}]"));
+                } else {
+                    state
+                        .log_lines
+                        .push(format!("[os_log] {format} | {}", decoded.join(" | ")));
+                }
             }
             ret(gate, 0);
         }
@@ -10168,12 +11172,53 @@ fn call_libsys_fn_census(
                 ret(gate, 1);
                 return Ok(());
             }
+            if let (Some(a), Some(b)) = (
+                cf_instance_type(cell, x[0]),
+                cf_instance_type(cell, x[1]),
+            ) {
+                if a == b {
+                    if let Some(class) = cf_class_by_id(cell, a) {
+                        if class.equal != 0 {
+                            let out = core.call_guest_fn(class.equal, &[x[0], x[1]], &[])?;
+                            ret(gate, out);
+                            return Ok(());
+                        }
+                    }
+                    if let (Some(sa), Some(sb)) = (
+                        cf_string_bytes(cell, core, x[0]),
+                        cf_string_bytes(cell, core, x[1]),
+                    ) {
+                        ret(gate, u64::from(sa == sb));
+                        return Ok(());
+                    }
+                }
+                ret(gate, 0);
+                return Ok(());
+            }
             let mut state = cell.borrow_mut();
             let a = state.nsstring_value_of(core, x[0]);
             let b = state.nsstring_value_of(core, x[1]);
             ret(gate, u64::from(a.is_some() && a == b));
         }
         f::CF_HASH => {
+            if let Some(type_id) = cf_instance_type(cell, x[0]) {
+                if let Some(class) = cf_class_by_id(cell, type_id) {
+                    if class.hash != 0 {
+                        let out = core.call_guest_fn(class.hash, &[x[0]], &[])?;
+                        ret(gate, out);
+                        return Ok(());
+                    }
+                }
+                if let Some(bytes) = cf_string_bytes(cell, core, x[0]) {
+                    let mut hash = 0xcbf29ce484222325u64;
+                    for byte in bytes {
+                        hash ^= byte as u64;
+                        hash = hash.wrapping_mul(0x100000001b3);
+                    }
+                    ret(gate, hash);
+                    return Ok(());
+                }
+            }
             let mut state = cell.borrow_mut();
             match state.nsstring_value_of(core, x[0]) {
                 Some(text) => {
@@ -10506,15 +11551,927 @@ fn call_libsys_fn_census(
             write_cstr(core, addr, "std::exception", 16);
             ret(gate, addr);
         }
+        f::CF_RUNTIME_REGISTER => {
+            let id = cf_register_class(cell, core, x[0]);
+            ret(gate, id);
+        }
+        f::CF_RUNTIME_CREATE => {
+            let addr = cf_create_instance(cell, core, x[1], x[2])?;
+            ret(gate, addr);
+        }
+        f::CF_RUNTIME_GET_CLASS => {
+            let addr = cf_class_by_id(cell, x[0]).map(|c| c.class_addr).unwrap_or(0);
+            ret(gate, addr);
+        }
+        f::CF_GET_TYPE_ID => {
+            ret(gate, cf_instance_type(cell, x[0]).unwrap_or(0));
+        }
+        f::CF_GET_RETAIN_COUNT => {
+            let state = cell.borrow();
+            let rc = state
+                .libsys
+                .cf_instances
+                .get(&x[0])
+                .map(|i| i.rc as u64)
+                .unwrap_or(1);
+            ret(gate, rc);
+        }
+        f::CF_COPY_DESCRIPTION => {
+            let mut out = 0u64;
+            if let Some(type_id) = cf_instance_type(cell, x[0]) {
+                if let Some(class) = cf_class_by_id(cell, type_id) {
+                    if class.debug_desc != 0 {
+                        out = core.call_guest_fn(class.debug_desc, &[x[0]], &[])?;
+                    }
+                    if out == 0 {
+                        out = cf_make_string(
+                            cell,
+                            core,
+                            &format!("<{} {:#x}>", class.name, x[0]),
+                        )?;
+                    }
+                }
+            }
+            if out == 0 {
+                out = cf_make_string(cell, core, &format!("<CFType {:#x}>", x[0]))?;
+            }
+            ret(gate, out);
+        }
+        f::CFSTRING_GET_TYPE_ID => {
+            let id = cf_string_type_id(cell, core);
+            ret(gate, id);
+        }
+        f::CFSTRING_CREATE_WITH_CSTRING => {
+            let text = read_cstr_lossy(core, x[1]);
+            let addr = cf_make_string(cell, core, &text)?;
+            ret(gate, addr);
+        }
+        f::BRIDGE_DICT_TO_OBJC | f::BRIDGE_ARRAY_TO_OBJC | f::BRIDGE_SET_TO_OBJC => {
+            // Collection _bridgeToObjectiveC: returning nil
+            // corrupts downstream bridging. Hand back a real
+            // (currently empty) host collection; storage
+            // words are traced for the decode follow-up.
+            let storage = x[0];
+            let words: Vec<u64> = (0..24)
+                .map(|i| core.read_u64(storage + i * 8).unwrap_or(0))
+                .collect();
+            let pre: Vec<u64> = (0..4)
+                .map(|i| core.read_u64(storage - 32 + i * 8).unwrap_or(0))
+                .collect();
+            eprintln!("BRTOOBJC-COLL pre={pre:x?}");
+            let buf = |p: u64| -> Vec<u64> {
+                (0..8).map(|i| core.read_u64(p + i * 8).unwrap_or(0)).collect()
+            };
+            eprintln!(
+                "BRTOOBJC-COLL index={index} storage={storage:#x} words={words:x?} x1={:#x} ({:?}) x2={:#x} ({:?}) x3={:#x} x4={:#x} buf6={:x?} buf7={:x?}",
+                x[1],
+                core.metadata_type_name(x[1]),
+                x[2],
+                core.metadata_type_name(x[2]),
+                x[3],
+                x[4],
+                buf(words[6]),
+                buf(words[7])
+            );
+            let (class, selector) = match index {
+                f::BRIDGE_DICT_TO_OBJC => ("NSDictionary", "dictionary"),
+                f::BRIDGE_ARRAY_TO_OBJC => ("NSArray", "array"),
+                _ => ("NSSet", "set"),
+            };
+            let mut state = cell.borrow_mut();
+            let mut addr = match state.foundation.send_class_message(class, selector, &[]) {
+                Ok(foundation::FoundationValue::Object(id)) => {
+                    core.object_addr_for(class, id.0)
+                }
+                _ => 0,
+            };
+            // Dictionary decode: _DictionaryStorage header
+            // carries count at +0x10, occupancy bitmap at
+            // +0x20, keys buffer at +0x30, values at +0x38.
+            if index == f::BRIDGE_DICT_TO_OBJC && addr != 0 {
+                let count = core.read_u64(storage + 0x10).unwrap_or(0);
+                let bitmap = core.read_u64(storage + 0x20).unwrap_or(0);
+                let keys_ptr = core.read_u64(storage + 0x30).unwrap_or(0);
+                let values_ptr = core.read_u64(storage + 0x38).unwrap_or(0);
+                let stride_of = |core: &BridgeCore, meta: u64| -> u64 {
+                    let vwt = core.read_u64(meta.wrapping_sub(8)).unwrap_or(0);
+                    if vwt == 0 {
+                        8
+                    } else {
+                        core.read_u64(vwt + 0x48).unwrap_or(8).max(8)
+                    }
+                };
+                let key_stride = stride_of(core, x[1]);
+                let value_stride = stride_of(core, x[2]);
+                if let Ok(foundation::FoundationValue::Object(dict_id)) =
+                    state
+                        .foundation
+                        .send_class_message("NSMutableDictionary", "dictionary", &[])
+                {
+                    let mut placed = 0u64;
+                    for bucket in 0..64u64 {
+                        // The occupancy bitmap's polarity
+                        // depends on the storage's capacity
+                        // encoding; empty buckets carry a null
+                        // key, which the check below skips.
+                        let _ = bitmap;
+                        if placed >= count {
+                            break;
+                        }
+                        let key_addr = keys_ptr + bucket * key_stride;
+                        let key_ptr = core.read_u64(key_addr).unwrap_or(0);
+                        if key_ptr == 0 {
+                            continue;
+                        }
+                        let key_text = cf_string_bytes(cell, core, key_ptr)
+                            .map(|b| String::from_utf8_lossy(&b).into_owned())
+                            .or_else(|| state.nsstring_value_of(core, key_ptr));
+                        let Some(key_text) = key_text else {
+                            continue;
+                        };
+                        let value_addr = values_ptr + bucket * value_stride;
+                        let value_id = {
+                            let meta = core.read_u64(value_addr + 24).unwrap_or(0);
+                            let payload = core.read_u64(value_addr).unwrap_or(0);
+                            let meta_name = core.metadata_type_name(meta);
+                            match meta_name.as_ref().map(|(m, n)| (m.as_str(), n.as_str())) {
+                                Some(("Swift", "String")) => {
+                                    let w1 = core.read_u64(value_addr + 8).unwrap_or(0);
+                                    let text = decode_swift_string(core, payload, w1);
+                                    Some(state.foundation.nsstring(&text))
+                                }
+                                _ => {
+                                    let is_class = meta != 0
+                                        && core.read_u64(meta + 0x40).unwrap_or(0) != 0
+                                        && core
+                                            .read_u32(
+                                                core.read_u64(meta + 32).unwrap_or(0)
+                                                    & !7,
+                                            )
+                                            .unwrap_or(0)
+                                            & 0x80
+                                            != 0;
+                                    if is_class && payload != 0 {
+                                        // The host dictionary retains
+                                        // its own model reference; the
+                                        // guest object needs a real
+                                        // retain or its CF/ObjC
+                                        // refcount reaches zero while
+                                        // the dictionary still points
+                                        // at it.
+                                        core.retain(payload);
+                                        state.foundation_id_or_external(core, payload)
+                                    } else {
+                                        match state.foundation.send_class_message(
+                                            "NSNumber",
+                                            "numberWithLongLong:",
+                                            &[foundation::FoundationValue::Int(
+                                                payload as i64,
+                                            )],
+                                        ) {
+                                            Ok(foundation::FoundationValue::Object(
+                                                id,
+                                            )) => Some(id),
+                                            _ => None,
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        let Some(value_id) = value_id else {
+                            continue;
+                        };
+                        let key_id = state.foundation.nsstring(&key_text);
+                        let _ = state.foundation.send_message(
+                            "NSMutableDictionary",
+                            "setObject:forKey:",
+                            dict_id,
+                            &[
+                                foundation::FoundationValue::Object(value_id),
+                                foundation::FoundationValue::Object(key_id),
+                            ],
+                        );
+                        placed += 1;
+                    }
+                    eprintln!("BRTOOBJC-DICT placed={placed}/{count}");
+                    addr = core.object_addr_for("NSMutableDictionary", dict_id.0);
+                }
+            }
+            ret(gate, addr);
+        }
+        f::BRIDGE_STRING_TO_OBJC => {
+            // String._bridgeToObjectiveC: decode the Swift
+            // String value in (x0, x1) and hand back a
+            // toll-free CFString.
+            let (w0, w1) = (x[0], x[1]);
+            let disc = (w1 >> 60) & 0xf;
+            let text = match disc {
+                0xe => {
+                    let count = ((w1 >> 56) & 0xf) as usize;
+                    let mut bytes = Vec::with_capacity(count);
+                    bytes.extend_from_slice(&w0.to_le_bytes());
+                    bytes.extend_from_slice(&(w1 & 0x00ff_ffff_ffff_ffff).to_le_bytes()[..7]);
+                    bytes.truncate(count);
+                    String::from_utf8_lossy(&bytes).into_owned()
+                }
+                0xa | 0xb => {
+                    // Native/shared storage: isa, refcount,
+                    // capacityAndFlags, countAndFlags, bytes.
+                    let count_flags = core.read_u64(w0 + 24).unwrap_or(0);
+                    let count = (count_flags >> 1) as usize;
+                    let start = if disc == 0xb {
+                        core.read_u64(w0 + 32).unwrap_or(0) as usize
+                    } else {
+                        0
+                    };
+                    let base = w0 + 32 + start as u64;
+                    let bytes = core.read_bytes(base, count.min(1 << 20)).unwrap_or_default();
+                    eprintln!(
+                        "BRTOOBJC disc={disc:#x} storage={w0:#x} count_flags={count_flags:#x} count={count} start={start} text={:?}",
+                        String::from_utf8_lossy(&bytes)
+                    );
+                    String::from_utf8_lossy(&bytes).into_owned()
+                }
+                0x8 => {
+                    let mut state = cell.borrow_mut();
+                    state
+                        .nsstring_value_of(core, w0)
+                        .unwrap_or_default()
+                }
+                _ => {
+                    eprintln!("BRTOOBJC unknown disc={disc:#x} w0={w0:#x} w1={w1:#x}");
+                    String::new()
+                }
+            };
+            let addr = cf_make_string(cell, core, &text)?;
+            ret(gate, addr);
+        }
+        f::CFSTRING_CREATE_COPY => {
+            if cf_string_bytes(cell, core, x[1]).is_some() {
+                let addr = cf_retain_instance(cell, core, x[1]).unwrap_or(0);
+                ret(gate, addr);
+            } else {
+                ret(gate, 0);
+            }
+        }
+        f::CFSTRING_GET_LENGTH => {
+            let len = cf_string_bytes(cell, core, x[0])
+                .map(|b| b.len() as u64)
+                .unwrap_or(0);
+            ret(gate, len);
+        }
+        f::CFSTRING_GET_CSTRING => {
+            let mut ok = 0u64;
+            if let Some(bytes) = cf_string_bytes(cell, core, x[0]) {
+                if (bytes.len() as u64) < x[2] {
+                    put_bytes(core, x[1], &bytes);
+                    put_bytes(core, x[1] + bytes.len() as u64, &[0]);
+                    ok = 1;
+                }
+            }
+            ret(gate, ok);
+        }
+        f::OBJC_POOL_PUSH => {
+            let token = core.pool_push();
+            ret(gate, token);
+        }
+        f::OBJC_POOL_POP => {
+            core.pool_pop(x[0]);
+            ret(gate, 0);
+        }
+        f::OBJC_CLAIM_AUTORELEASED | f::OBJC_RETAIN_AUTORELEASED => {
+            if x[0] != 0 && cf_retain_instance(cell, core, x[0]).is_none() {
+                core.retain(x[0]);
+            }
+            ret(gate, x[0]);
+        }
+        f::OBJC_ROOT_AUTORELEASE => {
+            if cf_instance_type(cell, x[0]).is_none() {
+                core.autorelease(x[0]);
+            }
+            ret(gate, x[0]);
+        }
+        f::OBJC_BEGIN_CATCH => ret(gate, x[0]),
+        f::OBJC_END_CATCH => ret(gate, 0),
+        f::OBJC_EXCEPTION_RETHROW => {
+            return Err(BridgeError::InvalidState("objc_exception_rethrow".into()));
+        }
+        f::OBJC_TERMINATE => {
+            return Err(BridgeError::InvalidState("objc_terminate".into()));
+        }
+        f::BRIDGE_SET_FROM_OBJC
+        | f::BRIDGE_ARRAY_FROM_OBJC
+        | f::BRIDGE_DICT_FROM_OBJC
+        | f::BRIDGE_STRING_FROM_OBJC
+        | f::BRIDGE_SET_FROM_OBJC_OPT
+        | f::BRIDGE_ARRAY_FROM_OBJC_OPT
+        | f::BRIDGE_DICT_FROM_OBJC_OPT
+        | f::BRIDGE_STRING_FROM_OBJC_OPT => {
+            // Foundation bridging from Objective-C collections
+            // and strings, built from guest stdlib cocoa
+            // storage constructors so the returned values are
+            // real Swift Set/Array/Dictionary/String values.
+            let optional = matches!(
+                index,
+                f::BRIDGE_SET_FROM_OBJC_OPT
+                    | f::BRIDGE_ARRAY_FROM_OBJC_OPT
+                    | f::BRIDGE_DICT_FROM_OBJC_OPT
+                    | f::BRIDGE_STRING_FROM_OBJC_OPT
+            );
+            let source = x[0];
+            eprintln!(
+                "BRFROM index={index} source={source:#x} lr={:#x} x1={:#x} x2={:#x}",
+                gate.lr, x[1], x[2]
+            );
+            let export = |name: &str| -> Option<u64> {
+                let state = cell.borrow();
+                state
+                    .libsys
+                    .dl_flat
+                    .get(name)
+                    .copied()
+                    .or_else(|| state.libsys.dl_flat.get(&format!("_{name}")).copied())
+            };
+            if source == 0 {
+                if optional {
+                    ret(gate, 0);
+                    gate.x[1] = 0;
+                    gate.x[2] = 1;
+                } else {
+                    match index {
+                        f::BRIDGE_SET_FROM_OBJC => {
+                            let empty = export(
+                                "_$ss15__RawSetStorageC5emptys07__EmptyB9SingletonCvgZ",
+                            )
+                            .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+                            .unwrap_or(0);
+                            ret(gate, empty);
+                        }
+                        f::BRIDGE_ARRAY_FROM_OBJC => {
+                            let empty = export(
+                                "_$ss18_emptyArrayStorages07__EmptybC0Cvg",
+                            )
+                            .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+                            .unwrap_or(0);
+                            ret(gate, empty);
+                        }
+                        f::BRIDGE_DICT_FROM_OBJC => {
+                            let empty = export(
+                                "_$ss22__RawDictionaryStorageC5emptys07__EmptyB9SingletonCvgZ",
+                            )
+                            .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+                            .unwrap_or(0);
+                            ret(gate, empty);
+                        }
+                        _ => {
+                            // Empty small string: (0, 0xE000...)
+                            // is the valid empty String value;
+                            // (0, 0) dereferences null storage
+                            // in getSharedUTF8Start.
+                            ret(gate, 0);
+                            gate.x[1] = 0xE000_0000_0000_0000;
+                        }
+                    }
+                }
+            } else {
+                match index {
+                    f::BRIDGE_SET_FROM_OBJC | f::BRIDGE_SET_FROM_OBJC_OPT => {
+                        let cocoa = export("_$ss10__CocoaSetVyAByXlncfC")
+                            .and_then(|addr| {
+                                core.call_guest_fn(addr, &[source], &[]).ok()
+                            })
+                            .unwrap_or(0);
+                        let set = export("_$sSh6_cocoaShyxGs10__CocoaSetVn_tcfC")
+                            .and_then(|addr| {
+                                core.call_guest_fn(addr, &[cocoa, x[1], x[2]], &[])
+                                    .ok()
+                            })
+                            .unwrap_or(0);
+                        ret(gate, set);
+                    }
+                    f::BRIDGE_ARRAY_FROM_OBJC | f::BRIDGE_ARRAY_FROM_OBJC_OPT => {
+                        // Build a native contiguous buffer:
+                        // _bridgeCocoaArray returns bridged
+                        // storage pointing at the source object,
+                        // and the stdlib contiguous-copy path
+                        // then reads elements inline from the
+                        // source object's header words. Convert
+                        // each element through the witness
+                        // table's _unconditionallyBridgeFrom-
+                        // ObjectiveC (slot at pwt+40) instead.
+                        let (elem_meta, elem_pwt) = (x[1], x[2]);
+                        let count = guest_send(core, source, "count", &[]);
+                        eprintln!(
+                            "BRARRN source={source:#x} class={:?} count={count} elem={:?}",
+                            core.object_class_name(source),
+                            core.metadata_type_name(elem_meta)
+                        );
+                        let count = if count > 1_000_000 { 0 } else { count };
+                        let (buf, elems) =
+                            alloc_native_array(core, cell, count, elem_meta);
+                        if buf == 0 {
+                            let empty = export(
+                                "_$ss18_emptyArrayStorages07__EmptybC0Cvg",
+                            )
+                            .and_then(|addr| {
+                                core.call_guest_fn(addr, &[], &[]).ok()
+                            })
+                            .unwrap_or(0);
+                            ret(gate, empty);
+                        } else {
+                            let vwt = core.read_u64(elem_meta - 8).unwrap_or(0);
+                            let (size, stride) = if vwt != 0 {
+                                (
+                                    core.read_u64(vwt + 0x40).unwrap_or(8),
+                                    core.read_u64(vwt + 0x48).unwrap_or(8).max(1),
+                                )
+                            } else {
+                                (8, 8)
+                            };
+                            let witness =
+                                core.read_u64(elem_pwt + 40).unwrap_or(0);
+                            eprintln!(
+                                "BRARRW pwt={elem_pwt:#x} words: {:#x} {:#x} {:#x} {:#x} {:#x} {:#x}",
+                                core.read_u64(elem_pwt).unwrap_or(0),
+                                core.read_u64(elem_pwt + 8).unwrap_or(0),
+                                core.read_u64(elem_pwt + 16).unwrap_or(0),
+                                core.read_u64(elem_pwt + 24).unwrap_or(0),
+                                core.read_u64(elem_pwt + 32).unwrap_or(0),
+                                witness
+                            );
+                            // Any elements convert through
+                            // _bridgeAnythingFromObjectiveC; the
+                            // Any _ObjectiveCBridgeable witness
+                            // table is a placeholder whose slots
+                            // are not callable.
+                            // _$sypN symbol addr is the word
+                            // before the Any metadata (its VWT
+                            // slot); callers pass symbol+8.
+                            let any_meta = dl_export(cell, "_$sypN").unwrap_or(0);
+                            let bridge_anything = if elem_meta == any_meta
+                                || elem_meta == any_meta + 8
+                            {
+                                dl_export(
+                                    cell,
+                                    "_$ss24_bridgeAnythingFromObjectiveCyypXlF",
+                                )
+                                .unwrap_or(0)
+                            } else {
+                                0
+                            };
+                            for i in 0..count {
+                                let slot = elems + i * stride;
+                                let obj = guest_send(
+                                    core,
+                                    source,
+                                    "objectAtIndex:",
+                                    &[i],
+                                );
+                                if bridge_anything != 0 {
+                                    let _ = core.call_guest_fn_sret(
+                                        bridge_anything,
+                                        &[obj],
+                                        slot,
+                                    );
+                                } else if elem_meta == any_meta
+                                    || elem_meta == any_meta + 8
+                                {
+                                    // _bridgeAnythingFromObjectiveC
+                                    // is not exported by the guest
+                                    // Foundation: build the Any
+                                    // existential directly (class
+                                    // instance + its class
+                                    // metadata, retained).
+                                    let meta = core
+                                        .object_class_name(obj)
+                                        .and_then(|n| core.guest_class_addr(&n))
+                                        .unwrap_or(0);
+                                    if meta != 0 {
+                                        // ObjC-ancestry objects carry
+                                        // no Swift refcount word at
+                                        // +8 (their first ivar lives
+                                        // there); retain them through
+                                        // the ObjC side table.
+                                        if core.has_objc_ancestry(meta) {
+                                            core.retain(obj);
+                                        } else if let Some(retain) =
+                                            dl_export(cell, "_swift_retain")
+                                        {
+                                            let _ = core.call_guest_fn(
+                                                retain,
+                                                &[obj],
+                                                &[],
+                                            );
+                                        }
+                                        core.write_u64(slot, obj);
+                                        core.write_u64(slot + 8, 0);
+                                        core.write_u64(slot + 16, 0);
+                                        core.write_u64(slot + 24, meta);
+                                    }
+                                } else if witness != 0 {
+                                    if size > 16 {
+                                        let _ = core.call_guest_fn_sret(
+                                            witness,
+                                            &[obj, elem_meta, elem_pwt],
+                                            slot,
+                                        );
+                                    } else if size > 8 {
+                                        if let Ok((a, b)) = core.call_guest_fn2(
+                                            witness,
+                                            &[obj, elem_meta, elem_pwt],
+                                            &[],
+                                        ) {
+                                            core.write_u64(slot, a);
+                                            core.write_u64(slot + 8, b);
+                                        }
+                                    } else {
+                                        let a = core
+                                            .call_guest_fn(
+                                                witness,
+                                                &[obj, elem_meta, elem_pwt],
+                                                &[],
+                                            )
+                                            .unwrap_or(0);
+                                        core.write_u64(slot, a);
+                                    }
+                                } else if let Some((module, name)) =
+                                    core.metadata_type_name(elem_meta)
+                                {
+                                    // No real witness (Foundation
+                                    // overlay conformance): convert
+                                    // stdlib scalars directly.
+                                    if module == "Swift" && name == "String" {
+                                        let (g0, g1) = export(
+                                            "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF",
+                                        )
+                                        .and_then(|addr| {
+                                            core.call_guest_fn2(
+                                                addr,
+                                                &[obj],
+                                                &[],
+                                            )
+                                            .ok()
+                                        })
+                                        .unwrap_or((0, 0));
+                                        core.write_u64(slot, g0);
+                                        core.write_u64(slot + 8, g1);
+                                    } else if module == "Swift" {
+                                        let v = guest_send(
+                                            core,
+                                            obj,
+                                            "longLongValue",
+                                            &[],
+                                        );
+                                        core.write_u64(slot, v);
+                                    }
+                                }
+                            }
+                            ret(gate, buf);
+                        }
+                    }
+                    f::BRIDGE_DICT_FROM_OBJC | f::BRIDGE_DICT_FROM_OBJC_OPT => {
+                        let cocoa = export("_$ss17__CocoaDictionaryVyAByXlncfC")
+                            .and_then(|addr| {
+                                core.call_guest_fn(addr, &[source], &[]).ok()
+                            })
+                            .unwrap_or(0);
+                        let dict =
+                            export("_$sSD6_cocoaSDyxq_Gs17__CocoaDictionaryVn_tcfC")
+                                .and_then(|addr| {
+                                    core.call_guest_fn(
+                                        addr,
+                                        &[cocoa, x[1], x[2], x[3]],
+                                        &[],
+                                    )
+                                    .ok()
+                                })
+                                .unwrap_or(0);
+                        ret(gate, dict);
+                    }
+                    _ => {
+                        // __SwiftString sources carry the Swift
+                        // String storage inline at +8; the cocoa
+                        // constructor's copyWithZone: dispatch
+                        // cannot reach them (their class pair is
+                        // not name-registered), so decode the
+                        // storage directly like the stdlib fast
+                        // path.
+                        let swift_string_words = {
+                            let w0 = core.read_u64(source + 8).unwrap_or(0);
+                            let w1 = core.read_u64(source + 16).unwrap_or(0);
+                            let disc = (w1 >> 60) & 0xf;
+                            let class_name = core.object_class_name(source);
+                            let looks_swift_string = class_name
+                                .as_deref()
+                                .is_some_and(|n| n.contains("SwiftString"));
+                            eprintln!(
+                                "BRFROM-STR source={source:#x} class={class_name:?} words={:#x?} fast={looks_swift_string}",
+                                (0..6u64)
+                                    .map(|i| core.read_u64(source + i * 8).unwrap_or(0))
+                                    .collect::<Vec<_>>()
+                            );
+                            if looks_swift_string
+                                && matches!(disc, 0xe | 0xa | 0xb | 0x8)
+                            {
+                                Some((w0, w1))
+                            } else {
+                                None
+                            }
+                        };
+                        // Inline-layout sources (__SwiftString /
+                        // CFString instances) decode directly to
+                        // a small string when they fit.
+                        let inline_small = {
+                            let cfinfo = core.read_u64(source + 8).unwrap_or(0);
+                            let length = core.read_u64(source + 16).unwrap_or(0) as usize;
+                            if (cfinfo >> 32) != 0
+                                && (cfinfo & 0xffff) == 0
+                                && length <= 15
+                            {
+                                let bytes = core
+                                    .read_bytes(source + 24, length)
+                                    .unwrap_or_default();
+                                if bytes.len() == length
+                                    && std::str::from_utf8(&bytes).is_ok()
+                                {
+                                    let mut w0 = [0u8; 8];
+                                    let mut w1 = [0u8; 8];
+                                    let split = length.min(8);
+                                    w0[..split].copy_from_slice(&bytes[..split]);
+                                    if length > 8 {
+                                        w1[..length - 8]
+                                            .copy_from_slice(&bytes[8..]);
+                                    }
+                                    let g1 = u64::from_le_bytes(w1)
+                                        | ((length as u64) << 56)
+                                        | 0xe000_0000_0000_0000;
+                                    Some((u64::from_le_bytes(w0), g1))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        };
+                        let (g0, g1) = match inline_small.or(swift_string_words) {
+                            Some((w0, w1)) => {
+                                if matches!((w1 >> 60) & 0xf, 0xa | 0xb) {
+                                    if let Some(retain) =
+                                        export("_swift_retain")
+                                    {
+                                        let _ = core
+                                            .call_guest_fn(retain, &[w0], &[]);
+                                    }
+                                }
+                                (w0, w1)
+                            }
+                            None => export("_$ss18_bridgeCocoaStringys01_C4GutsVyXlF")
+                                .and_then(|addr| {
+                                    core.call_guest_fn2(addr, &[source], &[]).ok()
+                                })
+                                .unwrap_or((0, 0)),
+                        };
+                        ret(gate, g0);
+                        gate.x[1] = g1;
+                        if optional {
+                            gate.x[2] = 0;
+                        }
+                    }
+                }
+            }
+        }
+        f::SWIFT_CAST_OBJC_CLASS => {
+            // Name-based ObjC class cast: the guest runtime's
+            // pointer walk fails when the object's isa is an
+            // HLE class struct but the target class pointer
+            // came from a stub dylib's class struct (same
+            // class, different struct address). Resolve both
+            // sides to class names and walk the superclass
+            // chain by name.
+            let object = x[0];
+            let target = x[1];
+            let mut result = 0u64;
+            if object != 0 && target != 0 {
+                let target_name = core
+                    .class_name(target)
+                    .map(|s| s.to_string())
+                    .or_else(|| core.name_from_class_struct(target).ok());
+                let object_class = core
+                    .lookup_object(object)
+                    .map(|(class, _)| class)
+                    .or_else(|| match core.resolve_receiver(object) {
+                        Ok(objc_runtime::direct::ResolvedReceiver::GuestObject {
+                            class, ..
+                        }) => Some(class),
+                        Ok(objc_runtime::direct::ResolvedReceiver::Object {
+                            class, ..
+                        }) => Some(class),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        let isa = core.read_u64(object).unwrap_or(0) & !0x7;
+                        if isa == 0 {
+                            None
+                        } else {
+                            core.class_name(isa)
+                                .map(|s| s.to_string())
+                                .or_else(|| core.name_from_class_struct(isa).ok())
+                        }
+                    });
+                if let (Some(target_name), Some(mut class)) = (target_name, object_class) {
+                    for _ in 0..64 {
+                        if class == target_name {
+                            result = object;
+                            break;
+                        }
+                        let next = core
+                            .superclass_name(&class)
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                core.guest_class(&class)
+                                    .and_then(|g| g.superclass_name.clone())
+                            });
+                        match next {
+                            Some(parent) => class = parent,
+                            None => break,
+                        }
+                    }
+                }
+            }
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!(
+                    "trace: dynamicCastObjCClass object={object:#x} target={target:#x} result={result:#x}"
+                );
+            }
+            ret(gate, result);
+        }
+        f::PTHREAD_MAIN_THREAD_NP => ret(gate, 1),
+        f::KDEBUG_IS_ENABLED => ret(gate, 0),
+        f::KDEBUG_TRACE => ret(gate, 0),
+        f::TLV_GET_ADDR => {
+            let addr = core.tlv_get_addr(x[0]);
+            ret(gate, addr);
+        }
+        f::ALLOCATE_UNINITIALIZED_ARRAY => {
+            // _allocateUninitializedArray(count, elementType)
+            // -> (buffer, elementsPtr). Bulk-trapping this
+            // returned a null buffer and every contiguous
+            // copy wrote through it.
+            eprintln!("ALLOCARR-ENTER count={} meta={:#x}", x[0], x[1]);
+            let (buf, ptr) = alloc_native_array(core, cell, x[0], x[1]);
+            eprintln!(
+                "ALLOCARR count={} meta={:#x} buf={buf:#x}",
+                x[0], x[1]
+            );
+            if buf == 0 {
+                let empty = dl_export(
+                    cell,
+                    "_$ss18_emptyArrayStorages07__EmptybC0Cvg",
+                )
+                .and_then(|addr| core.call_guest_fn(addr, &[], &[]).ok())
+                .unwrap_or(0);
+                ret(gate, empty);
+                gate.x[1] = empty + 32;
+            } else {
+                ret(gate, buf);
+                gate.x[1] = ptr;
+            }
+        }
+        f::SWIFT_IS_ESCAPING_CLOSURE => {
+            // Debug-only escaping check; closures here are
+            // called in place, never stored past the call.
+            ret(gate, 0);
+        }
         f::SWIFT_ONCE => {
-            // swift_once(token, init): token 0 = not run,
-            // -1 = complete.
+            // swift_once(token, initFunction, context): token
+            // 0 = not run, -1 = complete. The init function
+            // receives the context pointer in x0; lazy global
+            // initializers store through it.
             let token = core.read_u64(x[0]).unwrap_or(0);
             if token == 0 {
-                core.call_guest_fn(x[1], &[], &[])?;
+                core.call_guest_fn(x[1], &[x[2]], &[])?;
                 core.write_u64(x[0], u64::MAX);
             }
             ret(gate, 0);
+        }
+        f::INIT_STRUCT_METADATA | f::GET_GENERIC_METADATA | f::CHECK_METADATA_STATE => {
+            // Logging forwarders for the Swift metadata
+            // completion hunt: resolve the real libswiftCore
+            // entry, log descriptor + witness size before and
+            // after, then forward.
+            let (sym, nargs): (&str, usize) = match index {
+                f::INIT_STRUCT_METADATA => ("_swift_initStructMetadata", 5),
+                f::GET_GENERIC_METADATA => ("_swift_getGenericMetadata", 2),
+                _ => ("_swift_checkMetadataState", 2),
+            };
+            let real = {
+                let state = cell.borrow();
+                state.libsys.dl_flat.get(sym).copied().unwrap_or(0)
+            };
+            let meta_of = |core: &BridgeCore, m: u64| -> (u64, u64, String) {
+                if m == 0 {
+                    return (0, 0, String::new());
+                }
+                let wit = core.read_u64(m.wrapping_sub(8)).unwrap_or(0);
+                let (size, flags) = if wit != 0 {
+                    (
+                        core.read_u64(wit + 0x40).unwrap_or(0),
+                        core.read_u64(wit + 0x50).unwrap_or(0),
+                    )
+                } else {
+                    (0, 0)
+                };
+                let desc = core.read_u64(m + 8).unwrap_or(0);
+                let mut name = String::new();
+                if desc != 0 {
+                    if let Ok(rel) = core.read_u64(desc + 8) {
+                        let rel32 = (rel & 0xffff_ffff) as u32 as i32 as i64;
+                        let name_addr = (desc + 8).wrapping_add(rel32 as u64);
+                        if let Ok(bytes) = core.read_bytes(name_addr, 48) {
+                            let end = bytes.iter().position(|b| *b == 0).unwrap_or(0);
+                            if end > 0 && bytes[..end].iter().all(|b| (0x20..0x7f).contains(b)) {
+                                name = String::from_utf8_lossy(&bytes[..end]).into_owned();
+                            }
+                        }
+                    }
+                }
+                (size, flags, name)
+            };
+            let trace = std::env::var_os("IOS_RUNTIME_META_TRACE").is_some();
+            if real == 0 {
+                ret(gate, 0);
+                return Ok(());
+            }
+            let args: Vec<u64> = x[..nargs].to_vec();
+            let watch_meta = if index == f::GET_GENERIC_METADATA { 0 } else { x[0] };
+            let (pre_size, pre_flags, pre_name) = meta_of(core, watch_meta);
+            let result = core.call_guest_fn(real, &args, &[])?;
+            let post_meta = if index == f::GET_GENERIC_METADATA { result } else { watch_meta };
+            let (post_size, post_flags, post_name) = meta_of(core, post_meta);
+            if trace
+                || pre_size != post_size
+                || post_name.contains("DynamicView")
+                || post_name.contains("Time")
+            {
+                eprintln!(
+                    "metatrace: {} meta={:#x} name={} size {:#x}->{:#x} flags {:#x}->{:#x} lr={:#x}",
+                    sym, post_meta, post_name, pre_size, post_size, pre_flags, post_flags, gate.lr
+                );
+            }
+            ret(gate, result);
+        }
+        f::SWIFT_OS_LOG => {
+            // Swift os_log/os_signpost entry points: the
+            // guest libswiftosStub implementation walks the
+            // CVarArg existentials through witness tables
+            // that are bulk placeholders for Foundation
+            // conformances (String: CVarArg), calling a null
+            // _cVarArgEncoding witness. Logging has no
+            // observable effect on the app; drop it here
+            // instead of running the stub closure.
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                let mut parts = Vec::new();
+                for i in 0..7 {
+                    let text = decode_swift_string(core, x[i], x[i + 1]);
+                    if text.len() > 2 && text.chars().all(|c| !c.is_control() || c == '\n') {
+                        parts.push(format!("x{i}={text:?}"));
+                    }
+                }
+                eprintln!("swift_os_log lr={:#x} {}", gate.lr, parts.join(" "));
+            }
+            ret(gate, 0);
+        }
+        f::DEMANGLE_SYMBOLIC_NAME_REF => {
+            // makeSymbolicMangledNameStringRef(const char *)
+            // -> StringRef {ptr, len} in x0/x1. The scan skips
+            // symbolic references embedded in the name: a byte
+            // below 0x18 carries a 4-byte relative offset, a
+            // byte in 0x18..=0x1f an 8-byte one; the name ends
+            // at the first NUL outside a reference. Mirrors
+            // libswiftCore's __runtime implementation.
+            let ptr = x[0];
+            if ptr == 0 {
+                gate.x[1] = 0;
+                ret(gate, 0);
+            } else {
+                let mut p = ptr;
+                loop {
+                    let byte = core.read_bytes(p, 1).map(|b| b[0]).unwrap_or(0);
+                    if byte == 0 {
+                        break;
+                    }
+                    let extra: u64 = if byte < 0x18 {
+                        4
+                    } else if byte & 0xf8 == 0x18 {
+                        8
+                    } else {
+                        0
+                    };
+                    p += extra + 1;
+                }
+                gate.x[1] = p - ptr;
+                ret(gate, ptr);
+            }
         }
         _ => ret(gate, 0),
     }

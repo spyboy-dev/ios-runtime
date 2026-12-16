@@ -21,7 +21,7 @@ use objc_runtime::bridge::BridgeError;
 use objc_runtime::direct::{BridgeCore, DirectGate};
 
 use crate::guest_uikit::{cstr, double_at, guest_addr_array, image_handle};
-use crate::hle_dispatch::{guest_call_full, guest_view_handle, HleState};
+use crate::hle_dispatch::{guest_call_full, guest_view_handle, HleCell, HleState};
 
 pub mod layer_fn {
     pub const CREATED: u32 = 990;
@@ -200,7 +200,7 @@ fn gravity_name(gravity: u64) -> &'static str {
 }
 
 pub fn call_layer_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
@@ -226,6 +226,8 @@ pub fn call_layer_fn(
             let width = double_at(gate, 0);
             let height = double_at(gate, 1);
             let scale = double_at(gate, 2);
+            let width = if width.is_finite() { width } else { 390.0 };
+            let height = if height.is_finite() { height } else { 844.0 };
             let scale = if scale > 0.0 { scale } else { 1.0 };
             let px_w = (width * scale).round().clamp(1.0, 8192.0) as usize;
             let px_h = (height * scale).round().clamp(1.0, 8192.0) as usize;
@@ -258,6 +260,9 @@ pub fn call_layer_fn(
         _ => {}
     }
     let mut state = cell.borrow_mut();
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: layer_fn {index} layer={:#x} x1={:#x} x2={:#x}", x[0], x[1], x[2]);
+    }
     match index {
         layer_fn::CREATED => {
             let id = state.uikit.alloc_guest_layer(kind_name(x[1]));
@@ -315,16 +320,37 @@ pub fn call_layer_fn(
             }
         }
         layer_fn::SET_BOUNDS => {
-            let bounds = rect_at(gate, 0);
+            let mut bounds = rect_at(gate, 0);
+            // Non-finite geometry (unbounded layout
+            // proposals) cannot composite; clamp to the
+            // main screen size.
+            if !bounds.size.width.is_finite() {
+                bounds.size.width = 390.0;
+            }
+            if !bounds.size.height.is_finite() {
+                bounds.size.height = 844.0;
+            }
+            if !bounds.origin.x.is_finite() {
+                bounds.origin.x = 0.0;
+            }
+            if !bounds.origin.y.is_finite() {
+                bounds.origin.y = 0.0;
+            }
             if let Some(layer) = host_layer(&mut state, x[0]) {
                 layer.set_bounds(bounds);
             }
         }
         layer_fn::SET_POSITION_ANCHOR => {
-            let position =
+            let mut position =
                 coregraphics::CGPoint::new(double_at(gate, 0) as f32, double_at(gate, 1) as f32);
             let anchor =
                 coregraphics::CGPoint::new(double_at(gate, 2) as f32, double_at(gate, 3) as f32);
+            if !position.x.is_finite() {
+                position.x = 0.0;
+            }
+            if !position.y.is_finite() {
+                position.y = 0.0;
+            }
             if let Some(layer) = host_layer(&mut state, x[0]) {
                 layer.set_position_anchor(position, anchor);
             }
@@ -701,7 +727,7 @@ fn filter_of(value: u64) -> coreanimation::LayerFilter {
 /// guest link carries no frame count, so the fire's
 /// tick advance stays in the pacer's count; the stamp
 /// is the guest-visible half of the grid accounting.
-pub(crate) fn tick_display_links(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) {
+pub(crate) fn tick_display_links(cell: &HleCell, core: &mut BridgeCore) {
     let (links, timestamp) = {
         let mut state = cell.borrow_mut();
         if state.display_links.is_empty() {

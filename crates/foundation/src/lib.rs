@@ -1831,6 +1831,11 @@ impl FoundationRuntime {
         self.alloc(FoundationObject::Array(items.to_vec()))
     }
 
+    /// Create an NSSet from object handles.
+    pub fn nsset(&mut self, items: &[ObjectId]) -> ObjectId {
+        self.alloc(FoundationObject::Set(items.to_vec()))
+    }
+
     /// The shared NSNull instance.
     pub fn nsnull(&mut self) -> ObjectId {
         if let Some(id) = self.singletons.get("null") {

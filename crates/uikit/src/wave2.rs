@@ -306,6 +306,10 @@ pub struct Wave2State {
     pub responder_objects: HashMap<u64, ResponderState>,
     /// UIScene / UIWindowScene objects.
     pub scenes: HashMap<u64, SceneState>,
+    /// UISceneConfiguration objects.
+    pub scene_configurations: HashMap<u64, SceneConfigurationState>,
+    /// UISceneConnectionOptions handles.
+    pub connection_options: std::collections::HashSet<u64>,
     /// UIAppearance proxies.
     pub appearance_proxies: HashMap<u64, AppearanceProxy>,
     /// Recorded appearance setters per class name.
@@ -325,6 +329,15 @@ pub struct ResponderState {
     pub a11y: AccessibilityProps,
 }
 
+/// UISceneConfiguration state.
+#[derive(Debug, Clone, Default)]
+pub struct SceneConfigurationState {
+    pub name: String,
+    pub role: String,
+    pub delegate_class: String,
+    pub storyboard: String,
+}
+
 /// UIScene / UIWindowScene state.
 #[derive(Debug, Clone, Default)]
 pub struct SceneState {
@@ -332,6 +345,7 @@ pub struct SceneState {
     pub windows: Vec<u64>,
     pub delegate: ObjRef,
     pub session: u64,
+    pub configuration: u64,
     pub title: String,
     pub subtitle: String,
     pub interface_orientation: i64,
@@ -432,6 +446,11 @@ pub struct ViewExt {
     pub input_view: ObjRef,
     pub input_accessory_view: ObjRef,
     pub last_super_size: (f32, f32),
+    /// Frame at the last layout pass that queued
+    /// LayoutSubviews; a frame set outside layout (window
+    /// insertion, direct setFrame) still owes the view a
+    /// layoutSubviews callback.
+    pub laid_out_frame: Option<CGRect>,
     pub ambiguous: bool,
     pub a11y: AccessibilityProps,
     pub focus_group: String,
@@ -476,6 +495,7 @@ impl Default for ViewExt {
             input_view: ObjRef::default(),
             input_accessory_view: ObjRef::default(),
             last_super_size: (0.0, 0.0),
+            laid_out_frame: None,
             ambiguous: false,
             a11y: AccessibilityProps::default(),
             focus_group: String::new(),
@@ -4151,7 +4171,11 @@ impl UIKitRuntime {
         // layout, and their controllers.
         let mut controllers: Vec<ControllerId> = Vec::new();
         for view in &views {
-            let needs = self.view_ext(*view).needs_layout || changed.contains(view);
+            let frame = frames[view];
+            let needs = self.view_ext(*view).needs_layout
+                || changed.contains(view)
+                || self.view_ext(*view).laid_out_frame != Some(frame);
+            self.view_ext_mut(*view).laid_out_frame = Some(frame);
             if needs {
                 self.wave2.queue(Wave2Event::LayoutSubviews { view: *view });
                 if let Some(controller) = self.controller_of_view(*view) {

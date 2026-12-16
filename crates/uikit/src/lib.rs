@@ -3241,6 +3241,9 @@ pub enum DispatchValue {
     /// An NSDate as seconds since 1970.
     Date(f64),
     Text(String),
+    /// A Class object by name (class-typed returns such as
+    /// UISceneConfiguration.delegateClass).
+    Class(String),
 }
 
 /// The UIKit runtime: views, controls, controllers, windows, and
@@ -3698,6 +3701,9 @@ impl UIKitRuntime {
             ("UIWindowScene", Some("UIScene")),
             ("UISceneSession", Some("NSObject")),
             ("UISceneConfiguration", Some("NSObject")),
+            ("UISceneConnectionOptions", Some("NSObject")),
+            ("UISceneOpenURLOptions", Some("NSObject")),
+            ("UISceneActivationConditions", Some("NSObject")),
             ("UIAppearanceProxy", Some("NSObject")),
             ("UIMotionEffect", Some("NSObject")),
             ("UIInterpolatingMotionEffect", Some("UIMotionEffect")),
@@ -7342,6 +7348,7 @@ impl UIKitRuntime {
             | DispatchValue::Texts(_)
             | DispatchValue::Attributed(_)
             | DispatchValue::Attrs(_)
+            | DispatchValue::Class(_)
             | DispatchValue::Date(_) => Ok(0),
         }
     }

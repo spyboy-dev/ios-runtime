@@ -22,9 +22,86 @@
 //! guest handler runs with the button as sender and its
 //! updates flow back through HLE.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell, UnsafeCell};
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// Re-entrant state cell. Guest execution is single-threaded
+/// and dispatch re-enters itself through guest calls (a
+/// handler holding the state borrow calls a guest IMP, which
+/// sends messages back into dispatch). A plain RefCell
+/// panics on that re-entry; this cell hands out references
+/// through the raw pointer with a depth counter instead.
+/// Soundness follows the BridgeCore model: the outer
+/// reference is never used while a nested dispatch runs,
+/// because control only returns to it after the guest call
+/// that re-entered has completed.
+pub struct StateCell<T> {
+    inner: UnsafeCell<T>,
+    depth: Cell<usize>,
+}
+
+pub struct StateRef<'a, T> {
+    cell: &'a StateCell<T>,
+}
+
+pub struct StateRefMut<'a, T> {
+    cell: &'a StateCell<T>,
+}
+
+impl<T> StateCell<T> {
+    pub fn new(value: T) -> Self {
+        Self {
+            inner: UnsafeCell::new(value),
+            depth: Cell::new(0),
+        }
+    }
+
+    pub fn borrow(&self) -> StateRef<'_, T> {
+        self.depth.set(self.depth.get() + 1);
+        StateRef { cell: self }
+    }
+
+    pub fn borrow_mut(&self) -> StateRefMut<'_, T> {
+        self.depth.set(self.depth.get() + 1);
+        StateRefMut { cell: self }
+    }
+}
+
+impl<T> std::ops::Deref for StateRef<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        unsafe { &*self.cell.inner.get() }
+    }
+}
+
+impl<T> Drop for StateRef<'_, T> {
+    fn drop(&mut self) {
+        self.cell.depth.set(self.cell.depth.get() - 1);
+    }
+}
+
+impl<T> std::ops::Deref for StateRefMut<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        unsafe { &*self.cell.inner.get() }
+    }
+}
+
+impl<T> std::ops::DerefMut for StateRefMut<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        unsafe { &mut *self.cell.inner.get() }
+    }
+}
+
+impl<T> Drop for StateRefMut<'_, T> {
+    fn drop(&mut self) {
+        self.cell.depth.set(self.cell.depth.get() - 1);
+    }
+}
+
+pub type HleCell = Rc<StateCell<HleState>>;
 
 use app_environment::{ApplicationState, UIApplication};
 use coregraphics::CGRect;
@@ -228,6 +305,7 @@ pub struct HleState {
     pub(crate) foundation_clock_base: Option<f64>,
     app: UIApplication,
     app_delegate_addr: u64,
+    scene_delegate_addr: u64,
     pub(crate) app_window_addr: u64,
     pub(crate) root_controller_addr: u64,
     /// Guest UIWindow address and its mirror window handle
@@ -278,6 +356,15 @@ pub struct HleState {
     /// Guest recognizers currently in a begun/changed
     /// sequence (shouldBegin already passed).
     pub(crate) gesture_begun: Vec<u64>,
+    /// NSStringDrawingContext values by object address:
+    /// (scaledLineHeight, baselineOffset, actualScaleFactor,
+    /// minimumScaleFactor, numberOfLineFragments).
+    pub(crate) drawing_contexts: HashMap<u64, (f64, f64, f64, f64, i64)>,
+    /// Object-valued NSStringDrawingContext fields by
+    /// (object address, selector).
+    pub(crate) drawing_context_objects: HashMap<(u64, String), u64>,
+    /// Session start for CACurrentMediaTime.
+    pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
     /// handle: the HLE half of a guest controller.
     guest_controllers: HashMap<u64, u64>,
@@ -336,6 +423,17 @@ pub struct HleState {
     /// Guest view address to its UIKit view handle: the HLE
     /// half of a guest view or cell.
     pub(crate) guest_views: HashMap<u64, u64>,
+    /// Guest view address to guest gesture recognizer
+    /// addresses added to it. The guest UIView IMP stores
+    /// recognizers in its own ivar array, invisible to the
+    /// host touch path, so dispatch records them here for
+    /// touch delivery.
+    guest_gesture_recognizers: HashMap<u64, Vec<u64>>,
+    /// Guest object address to the class name dispatch last
+    /// saw for it. Swift guest objects in the bridge address
+    /// range are not in the host object table, so touch
+    /// delivery needs this to find their IMPs.
+    guest_object_classes: HashMap<u64, String>,
     /// Registered guest cell classes by (table or collection
     /// handle, reuse identifier).
     cell_registrations: HashMap<(u64, String), String>,
@@ -451,6 +549,7 @@ impl HleState {
             foundation_clock_base: None,
             app: UIApplication::new(),
             app_delegate_addr: 0,
+            scene_delegate_addr: 0,
             app_window_addr: 0,
             root_controller_addr: 0,
             guest_window_addr: 0,
@@ -474,6 +573,9 @@ impl HleState {
             ),
             present_damage_rects: Vec::new(),
             present_damage_full: false,
+            drawing_contexts: HashMap::new(),
+            drawing_context_objects: HashMap::new(),
+            media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
             stub_classes: HashSet::new(),
@@ -503,6 +605,8 @@ impl HleState {
             cf_runloop_addr: 0,
             mutable_data_slots: HashMap::new(),
             guest_views: HashMap::new(),
+            guest_gesture_recognizers: HashMap::new(),
+            guest_object_classes: HashMap::new(),
             cell_registrations: HashMap::new(),
             uikit_foundation_ids: HashSet::new(),
             foundation_paragraph_styles: HashMap::new(),
@@ -619,6 +723,31 @@ impl HleState {
             self.cf_ids.insert(addr, id);
             return Some(id);
         }
+        // Guest-defined Foundation objects (guest NSString /
+        // NSDictionary from guest dylib IMPs) materialize
+        // into host Foundation objects so host dispatch can
+        // read their contents.
+        if let Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) =
+            core.resolve_receiver(addr)
+        {
+            if let Some(&id) = self.cf_ids.get(&addr) {
+                return Some(id);
+            }
+            let materialized = match class.as_str() {
+                "NSString" | "NSMutableString" => guest_string_value(core, addr)
+                    .map(|value| self.foundation.nsstring(&value)),
+                "NSDictionary" | "NSMutableDictionary" => {
+                    self.materialize_guest_dictionary(core, addr)
+                }
+                "NSArray" | "NSMutableArray" => self.materialize_guest_array(core, addr),
+                "NSNumber" => self.materialize_guest_number(core, addr),
+                _ => None,
+            };
+            if let Some(id) = materialized {
+                self.cf_ids.insert(addr, id);
+                return Some(id);
+            }
+        }
         let (class, handle) = core.lookup_object(addr)?;
         if self.is_foundation_class(&class) {
             return Some(ObjectId(handle));
@@ -636,11 +765,89 @@ impl HleState {
         None
     }
 
+    /// Materialize a guest NSDictionary into a host
+    /// Foundation dictionary (keys/values materialized
+    /// recursively through foundation_id_of).
+    fn materialize_guest_dictionary(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let keys_imp = core.guest_imp("NSDictionary", "allKeys", false)?.imp;
+        let keys_sel = core.intern_selector("allKeys");
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let keys_array = core
+            .call_guest_method(keys_imp, addr, keys_sel, &empty, 0)
+            .ok()?
+            .x0;
+        if keys_array == 0 {
+            return None;
+        }
+        let keys = guest_array_elements(core, keys_array)?;
+        let get_imp = core.guest_imp("NSDictionary", "objectForKey:", false)?.imp;
+        let get_sel = core.intern_selector("objectForKey:");
+        let mut entries: Vec<(ObjectId, ObjectId)> = Vec::new();
+        for key_addr in keys {
+            let mut args = empty.clone();
+            args.ints[0] = key_addr;
+            let value_addr = core
+                .call_guest_method(get_imp, addr, get_sel, &args, 0)
+                .ok()?
+                .x0;
+            let key_id = self.foundation_id_or_external(core, key_addr)?;
+            let value_id = if value_addr == 0 {
+                self.foundation.external_object(0, "NSNull")
+            } else {
+                self.foundation_id_or_external(core, value_addr)?
+            };
+            entries.push((key_id, value_id));
+        }
+        self.foundation.nsdictionary(&entries).ok()
+    }
+
+    /// Materialize a guest NSArray into a host Foundation
+    /// array.
+    fn materialize_guest_array(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let elements = guest_array_elements(core, addr)?;
+        let mut ids = Vec::new();
+        for elem in elements {
+            ids.push(self.foundation_id_or_external(core, elem)?);
+        }
+        Some(self.foundation.nsarray(&ids))
+    }
+
+    /// Materialize a guest NSNumber into a host Foundation
+    /// number (doubleValue is enough for attribute values).
+    fn materialize_guest_number(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let imp = core.guest_imp("NSNumber", "doubleValue", false)?.imp;
+        let sel = core.intern_selector("doubleValue");
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let ret = core.call_guest_method(imp, addr, sel, &empty, 0).ok()?;
+        let value = f64::from_bits(ret.v[0] as u64);
+        Some(self.foundation.nsnumber_double(value))
+    }
+
     /// The Foundation id for any guest object address: bridge
     /// Foundation objects map to their handle; guest and UIKit
     /// objects become External stand-ins so Foundation code
     /// can hold and compare them. None only for nil.
-    fn foundation_id_or_external(
+    pub(crate) fn foundation_id_or_external(
         &mut self,
         core: &mut BridgeCore,
         addr: u64,
@@ -673,6 +880,9 @@ impl HleState {
             return Some(value);
         }
         if let Some(value) = guest_string_value(core, addr) {
+            return Some(value);
+        }
+        if let Some(value) = swift_string_layout(core, addr) {
             return Some(value);
         }
         let (class, handle) = core.lookup_object(addr)?;
@@ -1000,6 +1210,9 @@ const BASICS: &[&str] = &[
     "performSelector:withObject:withObject:",
     "isProxy",
     "zone",
+    "self",
+    "copyWithZone:",
+    "mutableCopyWithZone:",
 ];
 
 /// Extra selectors the dispatcher implements for Foundation
@@ -1046,7 +1259,7 @@ fn foundation_extra(class: &str, selector: &str) -> bool {
 }
 
 pub struct HleDispatcher {
-    state: Rc<RefCell<HleState>>,
+    state: HleCell,
 }
 
 impl DirectDispatcher for HleDispatcher {
@@ -1058,7 +1271,13 @@ impl DirectDispatcher for HleDispatcher {
         dispatch_call(&self.state, core, call)
     }
 
-    fn dealloc(&mut self, _core: &mut BridgeCore, _class: &str, _handle: u64) {
+    fn dealloc(&mut self, core: &mut BridgeCore, class: &str, handle: u64) {
+        if class == "__cf__" {
+            // CFRuntime instance whose shared refcount hit
+            // zero through objc_release: run its finalize.
+            let _ = crate::guest_libsystem::cf_finalize_instance(&self.state, core, handle);
+            return;
+        }
         // Host objects stay in their runtime maps; the bridge
         // mapping is already dropped. Removing views from the
         // hierarchy on dealloc is R2 work.
@@ -1076,7 +1295,7 @@ impl DirectDispatcher for HleDispatcher {
 /// categories), then HLE routing; the NSObject basics run at
 /// the NSObject step so guest overrides win.
 pub(crate) fn dispatch_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -1095,6 +1314,160 @@ pub(crate) fn dispatch_call(
     // process; NSObject basics stay on the normal chain.
     if crate::guest_xpc::is_proxy_call(cell, call) {
         return crate::guest_xpc::proxy_dispatch(cell, core, call);
+    }
+    if !call.is_class_method && call.object_addr != 0 {
+        cell.borrow_mut()
+            .guest_object_classes
+            .insert(call.object_addr, call.class.clone());
+    }
+    if !call.is_class_method
+        && call.object_addr != 0
+        && matches!(call.selector.as_str(), "addGestureRecognizer:" | "removeGestureRecognizer:")
+    {
+        if let Some(recognizer) = call.args.ints.first().copied().filter(|a| *a != 0) {
+            let mut state = cell.borrow_mut();
+            if call.selector == "addGestureRecognizer:" {
+                if let Some(class) = core.object_class_name(recognizer) {
+                    state.guest_object_classes.insert(recognizer, class);
+                }
+            }
+            let entry = state
+                .guest_gesture_recognizers
+                .entry(call.object_addr)
+                .or_default();
+            if call.selector == "addGestureRecognizer:" {
+                if !entry.contains(&recognizer) {
+                    entry.push(recognizer);
+                }
+            } else {
+                entry.retain(|r| *r != recognizer);
+            }
+            // Pin guest recognizers: Swift ARC releases
+            // from the event bridge dealloc them while the
+            // hosting view still lists them, because the
+            // two runtimes' counts are not symmetric for
+            // these objects. A bounded pin keeps the
+            // recognizer alive for the view's lifetime.
+            if call.selector == "addGestureRecognizer:" {
+                for _ in 0..8 {
+                    core.retain(recognizer);
+                }
+                core.pin_guest_swift(recognizer, 8);
+            }
+            // Mirror into host gesture state so recognizer
+            // location/touch tracking follows the touch.
+            if let Some(handle) = state.guest_views.get(&call.object_addr).copied() {
+                let view = uikit::ViewId(handle as u32);
+                if call.selector == "addGestureRecognizer:" {
+                    let _ = uikit::wave2::misc::attach_gesture(
+                        &mut state.uikit,
+                        view,
+                        recognizer,
+                    );
+                } else {
+                    uikit::wave2::misc::detach_gesture(&mut state.uikit, view, recognizer);
+                }
+            }
+        }
+    }
+    if std::env::var_os("IOS_RUNTIME_TRACE_ALL").is_some()
+        || (std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+            && (call.class.contains("Window")
+                || call.class.contains("Hosting")
+                || call.class.contains("ViewController")
+                || call.selector.contains("Window")
+                || call.selector.contains("rootViewController")
+                || call.selector.contains("makeKey")
+                || call.selector.contains("loadView")
+                || call.selector.contains("viewDidLoad")))
+    {
+        eprintln!(
+            "trace: dispatch {} {} addr={:#x} class_method={} super={:?} bridge_recv={}",
+            call.class,
+            call.selector,
+            call.object_addr,
+            call.is_class_method,
+            call.super_class,
+            !call.is_class_method && core.lookup_object(call.object_addr).is_some()
+        );
+    }
+    if (call.class.contains("Hosting") || call.class.contains("CGDrawingView"))
+        && matches!(call.selector.as_str(), "setFrame:" | "setBounds:" | "layoutSubviews" | "addSubview:" | "setCenter:" | "sizeThatFits:" | "preferredContentSize" | "viewWillLayoutSubviews" | "viewDidLayoutSubviews")
+    {
+        eprintln!(
+            "HOSTINGCALL class={} sel={} addr={:#x} d=({},{},{},{})",
+            call.class,
+            call.selector,
+            call.object_addr,
+            call.args.double(0),
+            call.args.double(1),
+            call.args.double(2),
+            call.args.double(3)
+        );
+    }
+    if call.class.contains("AttributedString") {
+        eprintln!(
+            "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x}",
+            call.class,
+            call.selector,
+            call.object_addr,
+            call.is_class_method,
+            call.args.ints.first().copied().unwrap_or(0),
+            call.args.ints.get(1).copied().unwrap_or(0)
+        );
+    }
+    if call.class == "UITraitCollection" && !call.is_class_method {
+        let result = match call.selector.as_str() {
+            "displayScale" => MsgSendResult::Double(3.0),
+            "horizontalSizeClass" => MsgSendResult::Value(1),
+            "verticalSizeClass" => MsgSendResult::Value(2),
+            "layoutDirection" | "userInterfaceIdiom" => MsgSendResult::Value(0),
+            "userInterfaceStyle" => MsgSendResult::Value(1),
+            "displayGamut" => MsgSendResult::Value(1),
+            "preferredContentSizeCategory" => {
+                let mut state = cell.borrow_mut();
+                let id = state.foundation.nsstring("UICTContentSizeCategoryL");
+                MsgSendResult::Value(state.addr_of(core, id))
+            }
+            _ if call.selector.starts_with("set") => MsgSendResult::Void,
+            _ => MsgSendResult::Value(0),
+        };
+        return Ok(result);
+    }
+    // SwiftUI render turns query these every layout pass.
+    // Animations are enabled, large-content viewer is off,
+    // layer contents format is accepted and ignored, and
+    // no method object is vended for graphics renderers.
+    match call.selector.as_str() {
+        "areAnimationsEnabled" => return Ok(MsgSendResult::Value(1)),
+        "isEnabled" if call.class == "UILargeContentViewerInteraction" => {
+            return Ok(MsgSendResult::Value(0));
+        }
+        "setContentsFormat:" => return Ok(MsgSendResult::Void),
+        "performWithoutAnimation:" => {
+            run_block(core, call.args.ints.first().copied().unwrap_or(0))?;
+            return Ok(MsgSendResult::Void);
+        }
+        "instanceMethodForSelector:" => return Ok(MsgSendResult::Value(0)),
+        "_registerForGeometryChanges" => return Ok(MsgSendResult::Void),
+        "setState:" if call.class.contains("GestureRecognizer") => {
+            return Ok(MsgSendResult::Void);
+        }
+        "convertRect:toCoordinateSpace:" | "convertRect:fromCoordinateSpace:" => {
+            return Ok(MsgSendResult::Rect(
+                call.args.double(0),
+                call.args.double(1),
+                call.args.double(2),
+                call.args.double(3),
+            ));
+        }
+        _ => {}
+    }
+    // NSStringDrawingContext values live host-side; the
+    // guest class IMPs would read zeroed ivars.
+    if call.class == "NSStringDrawingContext" && !call.is_class_method {
+        let mut state = cell.borrow_mut();
+        return drawing_context_dispatch(&mut state, call);
     }
     // alloc and new allocate the receiver class; they are not
     // chain-dispatched. A guest alloc/new IMP still wins.
@@ -1270,6 +1643,9 @@ pub(crate) fn dispatch_call(
                 if stub {
                     core.log_trap(&call.class, &call.selector);
                 }
+                if call.class.contains("HostingView") && std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!("trace: dispatch {} {} -> guest IMP {imp:#x} in {class}", call.class, call.selector);
+                }
                 return call_guest_imp(core, call, imp, &types);
             }
             match core.superclass_name(&class).map(|s| s.to_string()) {
@@ -1348,6 +1724,19 @@ pub(crate) fn dispatch_call(
     if !tried_registry_step {
         core.dispatch_cache_put(cache_key, CachedResolution::Unknown);
     }
+    // An unimplemented initializer on a live receiver
+    // returns the receiver, not nil: NSObject init is
+    // identity, and a nil here poisons every field the
+    // caller stores the result into (SwiftUI hosting
+    // crashed in weakAssign on a nil gesture recognizer
+    // whose super initWithTarget:action: had no host
+    // routing for the guest subclass instance).
+    if !call.is_class_method
+        && call.object_addr != 0
+        && (call.selector == "init" || call.selector.starts_with("initWith"))
+    {
+        return Ok(MsgSendResult::Value(call.object_addr));
+    }
     Err(unknown_selector(&call.class, &call.selector))
 }
 
@@ -1372,7 +1761,7 @@ fn object_of_result(result: &MsgSendResult) -> Option<u64> {
 
 /// Allocate an instance of the receiver class.
 fn alloc_dispatch(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -1381,7 +1770,7 @@ fn alloc_dispatch(
     // behavior (windows, views, strings) needs a host object
     // behind the receiver. Real guest classes allocate in
     // guest memory as before.
-    let is_stub = cell.borrow().stub_classes.contains(&call.class);
+    let is_stub = core.stub_classes.contains(&call.class);
     if core.is_guest_class(&call.class) && !is_stub {
         return Ok(MsgSendResult::Value(core.alloc_guest_object(&call.class)?));
     }
@@ -1420,6 +1809,12 @@ fn call_guest_imp(
     types: &str,
 ) -> Result<MsgSendResult, BridgeError> {
     core.log_guest_imp(&call.class, &call.selector);
+    if call.class.contains("AttributedString") || call.selector.contains("initWithString") {
+        eprintln!(
+            "ATTRDISP class={} sel={} obj={:#x} imp={imp:#x}",
+            call.class, call.selector, call.object_addr
+        );
+    }
     let sel = core.intern_selector(&call.selector);
     // x8 is a struct-return destination only for indirect
     // returns: non-HFA structs over 16 bytes (CMTime and
@@ -1447,7 +1842,13 @@ fn convert_guest_return(
     stret_dest: u64,
 ) -> MsgSendResult {
     let return_type = types.trim_start_matches(['r', 'n', 'N', 'o', 'O', 'R', 'V']);
-    let double_at = |index: usize| -> f64 {
+    // HFA returns (CGRect/CGPoint/CGSize/double) travel in
+    // v0-v3 even when the send used the stret entry point;
+    // only larger structs (CGAffineTransform) use the x8
+    // buffer. Reading the buffer for an HFA return yields
+    // whatever the caller left there.
+    let double_at = |index: usize| -> f64 { f64::from_bits(ret.v[index] as u64) };
+    let buffer_at = |index: usize| -> f64 {
         if stret_dest != 0 {
             core.read_f64(stret_dest + (index as u64) * 8)
                 .unwrap_or(0.0)
@@ -1471,12 +1872,12 @@ fn convert_guest_return(
                 "CGPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
                 "CGSize" => MsgSendResult::Size(double_at(0), double_at(1)),
                 "CGAffineTransform" => MsgSendResult::AffineTransform(
-                    double_at(0),
-                    double_at(1),
-                    double_at(2),
-                    double_at(3),
-                    double_at(4),
-                    double_at(5),
+                    buffer_at(0),
+                    buffer_at(1),
+                    buffer_at(2),
+                    buffer_at(3),
+                    buffer_at(4),
+                    buffer_at(5),
                 ),
                 "NSRange" | "_NSRange" => MsgSendResult::Pair(ret.x0, ret.x1),
                 _ if stret_dest != 0 => MsgSendResult::StructWritten,
@@ -1524,7 +1925,7 @@ pub(crate) fn guest_controller_addr(state: &HleState, handle: u64) -> Option<u64
 /// The UIKit controller handle hosting a guest view
 /// controller, created on first use.
 pub(crate) fn guest_controller_handle(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
 ) -> u64 {
@@ -1555,7 +1956,7 @@ pub(crate) fn guest_controller_handle(
 /// access from inside loadView/viewDidLoad returns at once
 /// (the loading set guards it).
 pub(crate) fn drive_guest_view_load(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
 ) -> Result<(), BridgeError> {
@@ -1585,7 +1986,7 @@ pub(crate) fn drive_guest_view_load(
         let sel = core.intern_selector("loadView");
         core.call_guest_method(imp, addr, sel, &empty, 0)?;
     }
-    if core.is_guest_class("UIView") && !cell.borrow().stub_classes.contains("UIView") {
+    if core.is_guest_class("UIView") && !core.stub_classes.contains("UIView") {
         // Guest UIKit dylib: the view lives in guest code.
         // loadView's guest IMP sets it through the bridge;
         // create a default guest view through dispatch when
@@ -1695,7 +2096,7 @@ pub(crate) fn drive_guest_view_load(
 /// result converts back to a guest or bridge address.
 /// `None` falls through to the guest IMP (nil ancestry).
 fn guest_container_ancestor(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Option<MsgSendResult> {
@@ -1722,7 +2123,7 @@ fn guest_container_ancestor(
 /// load its view in guest code, and root it. Returns `None`
 /// for the ordinary bridge-object path.
 fn set_root_view_controller(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<Option<MsgSendResult>, BridgeError> {
@@ -1754,7 +2155,7 @@ fn set_root_view_controller(
 /// when needed, make the window key and visible, then run the
 /// guest appearance methods.
 fn make_key_and_visible(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -1788,7 +2189,7 @@ fn self_result(call: &MsgCall) -> MsgSendResult {
 /// `new` never reach here: dispatch handles them before the
 /// walk.
 fn basics(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -1858,6 +2259,8 @@ fn basics(
             "autorelease" => Ok(MsgSendResult::Value(core.autorelease(call.object_addr))),
             "retainCount" => Ok(MsgSendResult::Value(core.refcount(call.object_addr) as u64)),
             "copy" | "mutableCopy" => copy_object(state, core, call, selector == "mutableCopy"),
+            "copyWithZone:" => copy_object(state, core, call, false),
+            "mutableCopyWithZone:" => copy_object(state, core, call, true),
             "description" => {
                 if call.class == "NSString" || call.class == "NSMutableString" {
                     return Ok(self_result(call));
@@ -1909,6 +2312,12 @@ fn basics(
                     }
                     class = core.superclass_name(&name).map(|s| s.to_string());
                 }
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: isKindOfClass {} is {} -> {}",
+                        call.class, target, found
+                    );
+                }
                 Ok(MsgSendResult::Value(u64::from(found)))
             }
             "isMemberOfClass:" => {
@@ -1916,6 +2325,7 @@ fn basics(
                 Ok(MsgSendResult::Value(u64::from(target == call.class)))
             }
             "conformsToProtocol:" => Ok(MsgSendResult::Value(0)),
+            "self" => Ok(MsgSendResult::Value(call.object_addr)),
             "isProxy" => Ok(MsgSendResult::Value(0)),
             "zone" => Ok(MsgSendResult::Value(0)),
             "performSelector:" | "performSelector:withObject:"
@@ -2053,7 +2463,7 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
 }
 
 fn try_class(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -2105,6 +2515,10 @@ fn try_class(
     {
         return foundation_dispatch(cell, core, class, call);
     }
+    if class == "UIApplication" || guest_class_inherits(core, class, "UIApplication") {
+        let mut state = cell.borrow_mut();
+        return application_dispatch(&mut state, core, call);
+    }
     if cell.borrow().is_uikit_class(class) {
         let result = {
             let mut state = cell.borrow_mut();
@@ -2114,6 +2528,10 @@ fn try_class(
             drain_uikit_pending(cell, core);
         }
         return result;
+    }
+    if class == "NSStringDrawingContext" {
+        let mut state = cell.borrow_mut();
+        return drawing_context_dispatch(&mut state, call);
     }
     if matches!(
         class,
@@ -2157,6 +2575,15 @@ fn resolve_uikit_handle(state: &mut HleState, core: &mut BridgeCore, call: &MsgC
     }
     if is_guest_receiver(core, call) && guest_class_inherits(core, &call.class, "UIView") {
         return guest_view_handle(state, core, call.object_addr);
+    }
+    // Guest gesture recognizers key host gesture state by
+    // guest address (attach_gesture), so resolve to the
+    // address itself; falling through to handle 0 made
+    // recognizer.view nil and every touch fail.
+    if is_guest_receiver(core, call)
+        && guest_class_inherits(core, &call.class, "UIGestureRecognizer")
+    {
+        return call.object_addr;
     }
     call.object
         .or_else(|| core.lookup_object(call.object_addr).map(|(_, handle)| handle))
@@ -2359,6 +2786,56 @@ fn uikit_method_types_uncached(state: &HleState, class: &str, selector: &str) ->
 /// through its UTF8String IMP. The IMP is a leaf in the
 /// guest string implementation, so calling it while the
 /// state borrow is held does not reenter dispatch.
+/// Decode a __SwiftString / __NSCFString inline layout:
+/// isa, cfinfo, length, then inline bytes for short
+/// strings or a byte pointer for long ones. The class
+/// registration name for __SwiftString is unreliable, so
+/// identification is by ro name when present and by the
+/// cfinfo/length/inline-bytes signature otherwise.
+fn swift_string_layout(core: &BridgeCore, addr: u64) -> Option<String> {
+    let isa = core.read_u64(addr).ok()? & !7;
+    let ro_name = core.name_from_class_struct(isa).ok();
+    let named = ro_name.as_deref().is_some_and(|n| {
+        n.contains("SwiftString") || n.contains("NSCFString")
+    });
+    let cfinfo = core.read_u64(addr + 8).unwrap_or(0);
+    let length = core.read_u64(addr + 16).unwrap_or(0) as usize;
+    if length > (1 << 20) {
+        return None;
+    }
+    if !named {
+        // cfinfo signature: refcount-ish high word, type
+        // bits in the middle, zero low halfword; inline
+        // bytes must be valid UTF-8 with zero padding.
+        if (cfinfo >> 32) == 0 || (cfinfo & 0xffff) != 0 || length > 4096 {
+            return None;
+        }
+        let raw = core.read_bytes(addr + 24, length).unwrap_or_default();
+        if raw.len() == length {
+            if let Ok(text) = String::from_utf8(raw) {
+                return Some(text);
+            }
+        }
+        let ptr = core.read_u64(addr + 24).unwrap_or(0);
+        let raw = core.read_bytes(ptr, length).unwrap_or_default();
+        if raw.len() == length {
+            return String::from_utf8(raw).ok();
+        }
+        return None;
+    }
+    let bytes = if length <= 24 {
+        core.read_bytes(addr + 24, length).unwrap_or_default()
+    } else {
+        let ptr = core.read_u64(addr + 24).unwrap_or(0);
+        core.read_bytes(ptr, length).unwrap_or_default()
+    };
+    if bytes.len() == length {
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    } else {
+        None
+    }
+}
+
 fn guest_string_value(core: &mut BridgeCore, addr: u64) -> Option<String> {
     let class = match core.resolve_receiver(addr) {
         Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => class,
@@ -3455,6 +3932,14 @@ fn uikit_value_result(
             let id = state.foundation.nsstring(&t);
             state.object_result(core, id)
         }
+        DispatchValue::Class(name) => {
+            let addr = if let Some(guest) = core.guest_class(&name) {
+                guest.class_addr
+            } else {
+                core.register_hle_class_chain(&name, &|c| state.superclass_of(c))
+            };
+            MsgSendResult::Value(addr)
+        }
     }
 }
 
@@ -4240,6 +4725,8 @@ fn basics_types(selector: &str) -> Option<&'static str> {
         "performSelector:withObject:" => "@@::@",
         "performSelector:withObject:withObject:" => "@@::@@",
         "isProxy" => "c@:",
+        "self" => "@@:",
+        "copyWithZone:" | "mutableCopyWithZone:" => "@@:^{_NSZone=}",
         "zone" => "^{_NSZone=}@:",
         _ => return None,
     })
@@ -4280,6 +4767,36 @@ fn convert_arg(
             let addr = cursor.next_int(call);
             if enc == "@?" {
                 return FoundationValue::GuestAddr(addr);
+            }
+            // Guest string objects (__SwiftString and
+            // friends) materialize into host strings; an
+            // external wrapper would fail every host
+            // string read with a type mismatch.
+            let guest_class = match core.resolve_receiver(addr) {
+                Ok(objc_runtime::direct::ResolvedReceiver::GuestObject {
+                    class, ..
+                }) => Some(class),
+                _ => None,
+            };
+            let ro_name = core
+                .read_u64(addr)
+                .ok()
+                .and_then(|isa| core.name_from_class_struct(isa & !7).ok());
+            let is_string_class = guest_class
+                .as_deref()
+                .is_some_and(|c| {
+                    c.contains("String") && !c.contains("AttributedString")
+                })
+                || ro_name.as_deref().is_some_and(|n| {
+                    n.contains("SwiftString")
+                        || n.contains("NSCFString")
+                        || n == "NSString"
+                        || n == "NSMutableString"
+                });
+            if is_string_class || swift_string_layout(core, addr).is_some() {
+                if let Some(text) = state.nsstring_value_of(core, addr) {
+                    return FoundationValue::Object(state.foundation.nsstring(&text));
+                }
             }
             match state.foundation_id_or_external(core, addr) {
                 Some(id) => FoundationValue::Object(id),
@@ -4521,7 +5038,7 @@ fn write_error_out(
 }
 
 fn foundation_dispatch(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -4536,7 +5053,14 @@ fn foundation_dispatch(
     let result = {
         let mut state = cell.borrow_mut();
         foundation_state_dispatch(&mut state, core, class, call)
-    }?;
+    };
+    if class.contains("AttributedString") {
+        eprintln!(
+            "ATTRRESULT class={class} sel={} result={result:?}",
+            call.selector
+        );
+    }
+    let result = result?;
     foundation_post_dispatch(cell, core, class, call);
     Ok(result)
 }
@@ -4770,6 +5294,39 @@ fn foundation_interception(
     if selector == "predicateWithFormat:arguments:" {
         let mut cursor = ValueCursor::va_list(core, ints[1]);
         return Some(finish_predicate_format(state, core, call, &mut cursor));
+    }
+
+    // Fast string contents: Swift String bridging reads the
+    // NSString's internal buffers through these. Return a
+    // guest buffer holding the bytes (ASCII C string for
+    // _fastCStringContents:, UTF-16 for
+    // _fastCharacterContents:), or nil when the fast path
+    // does not apply.
+    if matches!(selector, "_fastCStringContents:" | "_fastCharacterContents:")
+        && matches!(class, "NSString" | "NSMutableString")
+        && !call.is_class_method
+    {
+        let text = state.nsstring_value_of(core, call.object_addr);
+        return Some(Ok(match text {
+            Some(text) if selector == "_fastCStringContents:" => {
+                if text.is_ascii() {
+                    let mut bytes = text.into_bytes();
+                    bytes.push(0);
+                    MsgSendResult::Value(core.data_slot(&bytes))
+                } else {
+                    MsgSendResult::Value(0)
+                }
+            }
+            Some(text) => {
+                let mut bytes = Vec::with_capacity(text.len() * 2 + 2);
+                for unit in text.encode_utf16() {
+                    bytes.extend_from_slice(&unit.to_le_bytes());
+                }
+                bytes.extend_from_slice(&[0, 0]);
+                MsgSendResult::Value(core.data_slot(&bytes))
+            }
+            None => MsgSendResult::Value(0),
+        }));
     }
 
     // String constructors that read guest memory.
@@ -6508,7 +7065,7 @@ fn fast_enumeration(
 /// Interceptions that call guest code (blocks, guest KVC,
 /// delegate callbacks). Run with the state borrow released.
 fn foundation_guest_interception(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -6643,20 +7200,23 @@ fn foundation_guest_interception(
     block_enumeration(cell, core, class, call)
 }
 
-fn addr_of_id(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, id: ObjectId) -> u64 {
+fn addr_of_id(cell: &HleCell, core: &mut BridgeCore, id: ObjectId) -> u64 {
     cell.borrow_mut().addr_of(core, id)
 }
 
 fn guest_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
     int_args: &[u64],
 ) -> Result<MsgSendResult, BridgeError> {
-    let class = core
-        .lookup_object(addr)
-        .map(|(class, _)| class)
+    let class = cell
+        .borrow()
+        .guest_object_classes
+        .get(&addr)
+        .cloned()
+        .or_else(|| core.lookup_object(addr).map(|(class, _)| class))
         .or_else(|| match core.resolve_receiver(addr) {
             Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => Some(class),
             _ => None,
@@ -6708,7 +7268,7 @@ impl StopFlag {
 }
 
 fn collection_items(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -6728,7 +7288,7 @@ fn collection_items(
 }
 
 fn block_enumeration(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -7346,7 +7906,7 @@ fn block_enumeration(
 }
 
 fn enumerate_substrings(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7511,7 +8071,7 @@ fn is_word_unit(unit: u16) -> bool {
 }
 
 fn enumerate_attributes(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     _class: &str,
     call: &MsgCall,
@@ -7584,7 +8144,7 @@ fn enumerate_attributes(
 }
 
 fn enumerate_tags(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7653,7 +8213,7 @@ fn enumerate_tags(
 }
 
 fn enumerate_matches(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7707,7 +8267,7 @@ fn enumerate_matches(
 }
 
 fn enumerate_dates(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7755,7 +8315,7 @@ fn enumerate_dates(
 }
 
 fn difference_transform(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7804,7 +8364,7 @@ fn difference_transform(
 // --- Guest-receiver KVC ---
 
 fn kvc_guest(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -7871,7 +8431,7 @@ fn capitalized(key: &str) -> String {
 }
 
 fn kvc_value_for_key(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     key: &str,
@@ -7940,7 +8500,7 @@ fn dummy_call(addr: u64) -> MsgCall {
 }
 
 fn kvc_value_for_key_path(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     path: &str,
@@ -7994,7 +8554,7 @@ fn kvc_value_for_key_path(
 }
 
 fn kvc_set_value_for_key(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     value_addr: u64,
@@ -8050,7 +8610,7 @@ fn kvc_set_value_for_key(
 // --- Invocation guest invoke ---
 
 fn invocation_guest_invoke(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Option<Result<MsgSendResult, BridgeError>> {
@@ -8269,7 +8829,7 @@ fn url_error_id(state: &mut HleState, code: i64, description: &str) -> ObjectId 
 }
 
 fn stream_task_read(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -8361,7 +8921,7 @@ fn stream_task_read(
 }
 
 fn stream_task_write(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -8407,7 +8967,7 @@ fn stream_task_write(
 }
 
 fn ws_send(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -8481,7 +9041,7 @@ fn ws_send(
 }
 
 fn ws_receive(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
@@ -8571,7 +9131,7 @@ fn ws_receive(
 /// Run guest encodeWithCoder: for every guest object in the
 /// archive graph that has not been harvested yet, recording
 /// the encoded fields for the archiver.
-fn harvest_encodes(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, root: ObjectId) {
+fn harvest_encodes(cell: &HleCell, core: &mut BridgeCore, root: ObjectId) {
     for _ in 0..10_000 {
         let candidates = {
             let mut state = cell.borrow_mut();
@@ -8636,7 +9196,7 @@ impl DrainBatch {
 /// Deliver queued Foundation work to guest code: unarchived
 /// objects, KVO, performs, notifications, timers, XML parser
 /// events, and completion blocks.
-fn drain_foundation_pending(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) {
+fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
     for _ in 0..100_000 {
         let batch = {
             let mut state = cell.borrow_mut();
@@ -8678,7 +9238,7 @@ fn drain_foundation_pending(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore)
 }
 
 fn deliver_unarchive(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     placeholder: ObjectId,
     fields: Vec<(String, foundation::wave1::ArchivedField)>,
@@ -8718,7 +9278,7 @@ fn deliver_unarchive(
 }
 
 fn deliver_kvo(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingKvo,
 ) {
@@ -8772,7 +9332,7 @@ fn deliver_kvo(
 }
 
 fn deliver_perform(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingPerform,
 ) {
@@ -8808,7 +9368,7 @@ fn deliver_perform(
 }
 
 fn deliver_notification(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingNotification,
 ) {
@@ -8845,7 +9405,7 @@ fn deliver_notification(
 }
 
 fn deliver_timer(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingTimer,
 ) {
@@ -8882,7 +9442,7 @@ fn deliver_timer(
 }
 
 fn deliver_xml_event(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingXmlEvent,
 ) {
@@ -8892,7 +9452,7 @@ fn deliver_xml_event(
         let state = cell.borrow_mut();
         state.foundation.external_addr(item.delegate)
     };
-    let string_addr = |cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, text: &str| -> u64 {
+    let string_addr = |cell: &HleCell, core: &mut BridgeCore, text: &str| -> u64 {
         let mut state = cell.borrow_mut();
         let id = state.foundation.nsstring(text);
         state.addr_of(core, id)
@@ -9009,7 +9569,7 @@ fn deliver_xml_event(
 }
 
 fn deliver_block(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingBlock,
 ) {
@@ -9053,7 +9613,7 @@ fn delegate_responds(core: &mut BridgeCore, addr: u64, selector: &str) -> bool {
 }
 
 fn delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
@@ -9091,7 +9651,7 @@ fn delegate_call(
 }
 
 fn task_delegate(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     session: Option<ObjectId>,
@@ -9109,7 +9669,7 @@ fn task_delegate(
 }
 
 fn session_addr_of(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
 ) -> u64 {
@@ -9125,7 +9685,7 @@ fn session_addr_of(
 
 /// Execute a resumed NSURLSessionTask over the networking
 /// crate and deliver delegate callbacks.
-fn execute_task(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, call: &MsgCall) {
+fn execute_task(cell: &HleCell, core: &mut BridgeCore, call: &MsgCall) {
     let task_addr = call.object_addr;
     let (task_id, info) = {
         let mut state = cell.borrow_mut();
@@ -9197,7 +9757,7 @@ fn execute_task(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, call: &MsgC
 }
 
 fn complete_task_with_error(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9215,7 +9775,7 @@ fn complete_task_with_error(
 }
 
 fn notify_task_complete(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9359,7 +9919,7 @@ fn base64_encode(data: &[u8]) -> String {
 }
 
 fn execute_http_task(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9544,7 +10104,7 @@ fn execute_http_task(
 }
 
 fn make_response_id(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     url: &str,
     response: &networking::UrlResponse,
@@ -9561,7 +10121,7 @@ fn make_response_id(
 }
 
 fn cached_response_for_task(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     info: &foundation::wave1::TaskRequestInfo,
@@ -9619,7 +10179,7 @@ fn cached_response_for_task(
 }
 
 fn cookie_header_for_task(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     info: &foundation::wave1::TaskRequestInfo,
@@ -9689,7 +10249,7 @@ fn cookie_header_for_task(
 }
 
 fn store_response_cookies_and_cache(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     info: &foundation::wave1::TaskRequestInfo,
@@ -9784,7 +10344,7 @@ fn store_response_cookies_and_cache(
 }
 
 fn deliver_response(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -9866,7 +10426,7 @@ enum RedirectOutcome {
 }
 
 fn redirect_delegate_hook(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -10029,7 +10589,7 @@ enum AuthOutcome {
 }
 
 fn auth_challenge_hook(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     task_id: ObjectId,
     task_addr: u64,
@@ -10159,7 +10719,7 @@ fn auth_challenge_hook(
 }
 
 fn stored_credential(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     info: &foundation::wave1::TaskRequestInfo,
     host: &str,
@@ -10238,7 +10798,7 @@ fn parse_url_authority(url: &str) -> (String, i64, String) {
 }
 
 fn foundation_post_dispatch(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     call: &MsgCall,
@@ -10285,6 +10845,13 @@ fn application_dispatch(
         "keyWindow" => Ok(MsgSendResult::Value(state.app_window_addr)),
         "windows" => {
             let id = state.foundation.nsarray(&[]);
+            Ok(state.object_result(core, id))
+        }
+        "connectedScenes" => {
+            let scene_h = uikit::wave2::misc::default_scene(&mut state.uikit);
+            let scene_addr = core.object_addr_for("UIWindowScene", scene_h);
+            let scene_id = state.foundation.external(scene_addr, "UIWindowScene");
+            let id = state.foundation.nsset(&[scene_id]);
             Ok(state.object_result(core, id))
         }
         "applicationState" => Ok(MsgSendResult::Value(match state.app.state {
@@ -10489,6 +11056,46 @@ mod c_fn {
     pub const CG_FONT_GET_GLYPH_COUNT: u32 = 154;
     pub const CG_FONT_GET_UNITS_PER_EM: u32 = 155;
     pub const CG_FONT_GET_X_HEIGHT: u32 = 156;
+    pub const CT_FONT_CREATE_WITH_NAME: u32 = 1200;
+    pub const CT_FONT_CREATE_WITH_FONT_DESCRIPTOR: u32 = 1201;
+    pub const CT_FONT_COPY_FONT_DESCRIPTOR: u32 = 1202;
+    pub const CT_FONT_COPY_GRAPHICS_FONT: u32 = 1203;
+    pub const CT_FONT_GET_SIZE: u32 = 1204;
+    pub const CT_FONT_GET_ASCENT: u32 = 1205;
+    pub const CT_FONT_GET_DESCENT: u32 = 1206;
+    pub const CT_FONT_GET_LEADING: u32 = 1207;
+    pub const CT_FONT_GET_CAP_HEIGHT: u32 = 1208;
+    pub const CT_FONT_GET_X_HEIGHT: u32 = 1209;
+    pub const CT_FONT_GET_SYMBOLIC_TRAITS: u32 = 1210;
+    pub const CT_FONT_GET_WEIGHT: u32 = 1211;
+    pub const CT_FONT_IS_SYSTEM_UI_FONT: u32 = 1212;
+    pub const CT_FONT_GET_TYPE_ID: u32 = 1213;
+    pub const CT_FONT_GET_GLYPHS_FOR_CHARACTERS: u32 = 1214;
+    pub const CT_FONT_GET_ADVANCES_FOR_GLYPHS: u32 = 1215;
+    pub const CT_FONT_GET_BOUNDING_RECTS_FOR_GLYPHS: u32 = 1216;
+    pub const CT_FONT_GET_CLIPPING_METRICS: u32 = 1217;
+    pub const CT_FONT_GET_LANGUAGE_AWARE_OUTSETS: u32 = 1218;
+    pub const CT_FONT_COPY_SYSTEM_UI_FONT_EXCESSIVE_LINE_HEIGHT_CHARACTER_SET: u32 = 1219;
+    pub const CT_FONT_COPY_TALLEST_TEXT_STYLE_LANGUAGE_FOR_STRING: u32 = 1220;
+    pub const CT_FONT_GET_ACCESSIBILITY_BOLD_WEIGHT_OF_WEIGHT: u32 = 1221;
+    pub const CT_FONT_DESCRIPTOR_CREATE_WITH_NAME_AND_SIZE: u32 = 1222;
+    pub const CT_FONT_DESCRIPTOR_CREATE_FOR_UI_TYPE: u32 = 1223;
+    pub const CT_FONT_DESCRIPTOR_CREATE_WITH_TEXT_STYLE_AND_ATTRIBUTES: u32 = 1224;
+    pub const CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES: u32 = 1225;
+    pub const CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES_AND_OPTIONS: u32 = 1226;
+    pub const CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_ATTRIBUTES: u32 = 1227;
+    pub const CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_SYMBOLIC_TRAITS: u32 = 1228;
+    pub const CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_FEATURE: u32 = 1229;
+    pub const CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_VARIATION: u32 = 1230;
+    pub const CT_FONT_DESCRIPTOR_COPY_ATTRIBUTE: u32 = 1231;
+    pub const CT_FONT_DESCRIPTOR_COPY_ATTRIBUTES: u32 = 1232;
+    pub const CT_FONT_DESCRIPTOR_GET_SYMBOLIC_TRAITS: u32 = 1233;
+    pub const CT_FONT_DESCRIPTOR_GET_WEIGHT: u32 = 1234;
+    pub const CT_FONT_DESCRIPTOR_GET_TEXT_STYLE_SIZE: u32 = 1235;
+    pub const CT_FONT_DESCRIPTOR_IS_SYSTEM_UI_FONT: u32 = 1236;
+    pub const CT_GLYPH_INFO_GET_TYPE_ID: u32 = 1237;
+    pub const CT_PARAGRAPH_STYLE_GET_COMPOSITION_LANGUAGE_FOR_LANGUAGE: u32 = 1238;
+    pub const CG_CONTEXT_SHOW_GLYPHS_AT_POSITIONS: u32 = 1239;
     pub const CG_GET_TYPE_ID: u32 = 157;
     pub const CG_GRADIENT_CREATE_WITH_COLORS: u32 = 158;
     pub const CG_GRADIENT_CREATE_WITH_COLOR_COMPONENTS: u32 = 159;
@@ -10785,6 +11392,46 @@ fn c_fn_for_symbol(name: &str) -> Option<u32> {
         "_CGFontGetGlyphCount" => c_fn::CG_FONT_GET_GLYPH_COUNT,
         "_CGFontGetUnitsPerEm" => c_fn::CG_FONT_GET_UNITS_PER_EM,
         "_CGFontGetXHeight" => c_fn::CG_FONT_GET_X_HEIGHT,
+        "_CGContextShowGlyphsAtPositions" => c_fn::CG_CONTEXT_SHOW_GLYPHS_AT_POSITIONS,
+        "_CTFontCreateWithName" => c_fn::CT_FONT_CREATE_WITH_NAME,
+        "_CTFontCreateWithFontDescriptor" => c_fn::CT_FONT_CREATE_WITH_FONT_DESCRIPTOR,
+        "_CTFontCopyFontDescriptor" => c_fn::CT_FONT_COPY_FONT_DESCRIPTOR,
+        "_CTFontCopyGraphicsFont" => c_fn::CT_FONT_COPY_GRAPHICS_FONT,
+        "_CTFontGetSize" => c_fn::CT_FONT_GET_SIZE,
+        "_CTFontGetAscent" => c_fn::CT_FONT_GET_ASCENT,
+        "_CTFontGetDescent" => c_fn::CT_FONT_GET_DESCENT,
+        "_CTFontGetLeading" => c_fn::CT_FONT_GET_LEADING,
+        "_CTFontGetCapHeight" => c_fn::CT_FONT_GET_CAP_HEIGHT,
+        "_CTFontGetXHeight" => c_fn::CT_FONT_GET_X_HEIGHT,
+        "_CTFontGetSymbolicTraits" => c_fn::CT_FONT_GET_SYMBOLIC_TRAITS,
+        "_CTFontGetWeight" => c_fn::CT_FONT_GET_WEIGHT,
+        "_CTFontIsSystemUIFont" => c_fn::CT_FONT_IS_SYSTEM_UI_FONT,
+        "_CTFontGetTypeID" => c_fn::CT_FONT_GET_TYPE_ID,
+        "_CTFontGetGlyphsForCharacters" => c_fn::CT_FONT_GET_GLYPHS_FOR_CHARACTERS,
+        "_CTFontGetAdvancesForGlyphs" => c_fn::CT_FONT_GET_ADVANCES_FOR_GLYPHS,
+        "_CTFontGetBoundingRectsForGlyphs" => c_fn::CT_FONT_GET_BOUNDING_RECTS_FOR_GLYPHS,
+        "_CTFontGetClippingMetrics" => c_fn::CT_FONT_GET_CLIPPING_METRICS,
+        "_CTFontGetLanguageAwareOutsets" => c_fn::CT_FONT_GET_LANGUAGE_AWARE_OUTSETS,
+        "_CTFontCopySystemUIFontExcessiveLineHeightCharacterSet" => c_fn::CT_FONT_COPY_SYSTEM_UI_FONT_EXCESSIVE_LINE_HEIGHT_CHARACTER_SET,
+        "_CTFontCopyTallestTextStyleLanguageForString" => c_fn::CT_FONT_COPY_TALLEST_TEXT_STYLE_LANGUAGE_FOR_STRING,
+        "_CTFontGetAccessibilityBoldWeightOfWeight" => c_fn::CT_FONT_GET_ACCESSIBILITY_BOLD_WEIGHT_OF_WEIGHT,
+        "_CTFontDescriptorCreateWithNameAndSize" => c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_NAME_AND_SIZE,
+        "_CTFontDescriptorCreateForUIType" => c_fn::CT_FONT_DESCRIPTOR_CREATE_FOR_UI_TYPE,
+        "_CTFontDescriptorCreateWithTextStyleAndAttributes" => c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_TEXT_STYLE_AND_ATTRIBUTES,
+        "_CTFontDescriptorCreateWithAttributes" => c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES,
+        "_CTFontDescriptorCreateWithAttributesAndOptions" => c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES_AND_OPTIONS,
+        "_CTFontDescriptorCreateCopyWithAttributes" => c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_ATTRIBUTES,
+        "_CTFontDescriptorCreateCopyWithSymbolicTraits" => c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_SYMBOLIC_TRAITS,
+        "_CTFontDescriptorCreateCopyWithFeature" => c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_FEATURE,
+        "_CTFontDescriptorCreateCopyWithVariation" => c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_VARIATION,
+        "_CTFontDescriptorCopyAttribute" => c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTE,
+        "_CTFontDescriptorCopyAttributes" => c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTES,
+        "_CTFontDescriptorGetSymbolicTraits" => c_fn::CT_FONT_DESCRIPTOR_GET_SYMBOLIC_TRAITS,
+        "_CTFontDescriptorGetWeight" => c_fn::CT_FONT_DESCRIPTOR_GET_WEIGHT,
+        "_CTFontDescriptorGetTextStyleSize" => c_fn::CT_FONT_DESCRIPTOR_GET_TEXT_STYLE_SIZE,
+        "_CTFontDescriptorIsSystemUIFont" => c_fn::CT_FONT_DESCRIPTOR_IS_SYSTEM_UI_FONT,
+        "_CTGlyphInfoGetTypeID" => c_fn::CT_GLYPH_INFO_GET_TYPE_ID,
+        "_CTParagraphStyleGetCompositionLanguageForLanguage" => c_fn::CT_PARAGRAPH_STYLE_GET_COMPOSITION_LANGUAGE_FOR_LANGUAGE,
         "_CGGradientCreateWithColors" => c_fn::CG_GRADIENT_CREATE_WITH_COLORS,
         "_CGGradientCreateWithColorComponents" => c_fn::CG_GRADIENT_CREATE_WITH_COLOR_COMPONENTS,
         "_CGImageCreate" => c_fn::CG_IMAGE_CREATE,
@@ -10943,7 +11590,7 @@ fn c_fn_for_symbol(name: &str) -> Option<u32> {
 }
 
 pub struct HleCFns {
-    state: Rc<RefCell<HleState>>,
+    state: HleCell,
 }
 
 impl CFnHandler for HleCFns {
@@ -11026,8 +11673,19 @@ fn call_delegate_method(
     selector: &str,
     int_args: &[u64],
 ) -> Result<(), BridgeError> {
+    call_delegate_method_ret(core, class, delegate, selector, int_args)?;
+    Ok(())
+}
+
+fn call_delegate_method_ret(
+    core: &mut BridgeCore,
+    class: &str,
+    delegate: u64,
+    selector: &str,
+    int_args: &[u64],
+) -> Result<Option<u64>, BridgeError> {
     let Some(method) = core.guest_imp(class, selector, false) else {
-        return Ok(());
+        return Ok(None);
     };
     let imp = method.imp;
     let sel = core.intern_selector(selector);
@@ -11038,7 +11696,125 @@ fn call_delegate_method(
         floats: [0; 8],
         stack: [0; 8],
     };
-    core.call_guest_method(imp, delegate, sel, &args, 0)?;
+    let ret = core.call_guest_method(imp, delegate, sel, &args, 0)?;
+    Ok(Some(ret.x0))
+}
+
+/// Scene-based launch: ask the app delegate for a scene
+/// configuration, instantiate its scene delegate, and
+/// connect the default window scene (willConnect, then
+/// foreground/active). SwiftUI's AppDelegate only builds
+/// its window through this path.
+fn connect_scene(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    delegate_class: &str,
+    delegate: u64,
+    app_addr: u64,
+) -> Result<(), BridgeError> {
+    if core
+        .guest_imp(
+            delegate_class,
+            "application:configurationForConnectingSceneSession:options:",
+            false,
+        )
+        .is_none()
+    {
+        return Ok(());
+    }
+    let (scene_h, session_h, options_h) = {
+        let mut state = cell.borrow_mut();
+        uikit::wave2::misc::make_scene_connection(&mut state.uikit)
+    };
+    let scene_addr = core.object_addr_for("UIWindowScene", scene_h);
+    let session_addr = core.object_addr_for("UISceneSession", session_h);
+    let options_addr = core.object_addr_for("UISceneConnectionOptions", options_h);
+    let Some(config_addr) = call_delegate_method_ret(
+        core,
+        delegate_class,
+        delegate,
+        "application:configurationForConnectingSceneSession:options:",
+        &[app_addr, session_addr, options_addr],
+    )?
+    else {
+        return Ok(());
+    };
+    if config_addr == 0 {
+        return Ok(());
+    }
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: scene config addr={config_addr:#x}");
+    }
+    let Some((_, config_h)) = core.lookup_object(config_addr) else {
+        return Ok(());
+    };
+    let delegate_class_found = {
+        let state = cell.borrow();
+        uikit::wave2::misc::scene_configuration_delegate_class(&state.uikit, config_h)
+    };
+    let Some(scene_delegate_class) = delegate_class_found else {
+        return Ok(());
+    };
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: scene delegate class {scene_delegate_class}");
+    }
+    if !core.is_guest_class(&scene_delegate_class) {
+        return Ok(());
+    }
+    let scene_delegate = core.alloc_guest_object(&scene_delegate_class)?;
+    let scene_delegate = if let Some(method) = core.guest_imp(&scene_delegate_class, "init", false) {
+        let imp = method.imp;
+        let sel = core.intern_selector("init");
+        let args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let ret = core.call_guest_method(imp, scene_delegate, sel, &args, 0)?;
+        if ret.x0 != 0 {
+            ret.x0
+        } else {
+            scene_delegate
+        }
+    } else {
+        scene_delegate
+    };
+    {
+        let mut state = cell.borrow_mut();
+        state.scene_delegate_addr = scene_delegate;
+        uikit::wave2::misc::scene_link(&mut state.uikit, scene_h, config_h, scene_delegate);
+    }
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: scene willConnect delegate={scene_delegate:#x}");
+    }
+    call_delegate_method(
+        core,
+        &scene_delegate_class,
+        scene_delegate,
+        "scene:willConnectToSession:options:",
+        &[scene_addr, session_addr, options_addr],
+    )?;
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        let state = cell.borrow();
+        eprintln!(
+            "trace: scene willConnect done app_window={:#x} root_controller={:#x} guest_window_handle={:#x}",
+            state.app_window_addr, state.root_controller_addr, state.guest_window_handle
+        );
+    }
+    call_delegate_method(
+        core,
+        &scene_delegate_class,
+        scene_delegate,
+        "sceneWillEnterForeground:",
+        &[scene_addr],
+    )?;
+    call_delegate_method(
+        core,
+        &scene_delegate_class,
+        scene_delegate,
+        "sceneDidBecomeActive:",
+        &[scene_addr],
+    )?;
     Ok(())
 }
 
@@ -11048,7 +11824,7 @@ fn call_delegate_method(
 /// didBecomeActive). Without a guest delegate the host launch
 /// sequence runs alone, as in R1.
 fn ui_application_main(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {
@@ -11144,6 +11920,7 @@ fn ui_application_main(
                 "application:didFinishLaunchingWithOptions:",
                 &[app_addr, options],
             )?;
+            connect_scene(cell, core, name, delegate, app_addr)?;
             cell.borrow_mut().app.launch();
             crate::guest_nib::storyboard_launch_if_needed(cell, core)?;
             call_delegate_method(
@@ -11204,12 +11981,20 @@ fn ui_application_main(
 }
 
 fn call_c_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     index: u32,
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {
     let x = gate.x;
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+        && ((80..=170).contains(&index) || (1200..=1245).contains(&index))
+    {
+        eprintln!(
+            "trace: c_fn {index} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x}",
+            x[0], x[1], x[2], x[3], gate.lr
+        );
+    }
     // Guest bridge ranges dispatch before libSystem: the
     // guest UIKit table (275..=395) predates the libSystem
     // table, and the QuartzCore table sits after it.
@@ -11218,7 +12003,7 @@ fn call_c_fn(
     if index == crate::guest_uikit::guest_fn::APPLICATION_MAIN {
         return ui_application_main(cell, core, gate);
     }
-    if (crate::guest_uikit::guest_fn::VIEW_CREATED
+    if (crate::guest_uikit::guest_fn::VIEW_SET_NEEDS_LAYOUT
         ..=crate::guest_uikit::guest_fn::PICKER_SET_SHOWS)
         .contains(&index)
     {
@@ -11258,7 +12043,7 @@ fn call_c_fn(
         crate::guest_uikit::guest_fn::APPLICATION_MAIN => {
             return ui_application_main(cell, core, gate);
         }
-        crate::guest_uikit::guest_fn::VIEW_CREATED
+        crate::guest_uikit::guest_fn::VIEW_SET_NEEDS_LAYOUT
             ..=crate::guest_uikit::guest_fn::PICKER_SET_SHOWS => {
             return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
         }
@@ -11506,6 +12291,101 @@ fn gate_double(gate: &DirectGate, index: usize) -> f64 {
     f64::from_bits(gate.v[index] as u64)
 }
 
+/// The font behind a CTFont/CTFontDescriptor handle (both
+/// ride the UIFont registry), or the system font at 17pt.
+fn ct_font_of(state: &HleState, handle: u64) -> coregraphics::CGFont {
+    state
+        .uikit
+        .fonts
+        .get(&handle)
+        .cloned()
+        .unwrap_or_else(|| coregraphics::CGFont::new("System", 17.0))
+}
+
+/// A CTFont traits dictionary (symbolic/weight/width/slant)
+/// as a host NSDictionary object.
+fn ct_traits_dict(state: &mut HleState, font: &coregraphics::CGFont) -> ObjectId {
+    let dict = state.foundation.nsmutable_dictionary();
+    let num = |state: &mut HleState, v: f64| -> ObjectId {
+        match state.foundation.send_class_message(
+            "NSNumber",
+            "numberWithDouble:",
+            &[foundation::FoundationValue::Double(v)],
+        ) {
+            Ok(foundation::FoundationValue::Object(id)) => id,
+            _ => state.foundation.nsstring("0"),
+        }
+    };
+    let entries = [
+        ("NSFontSymbolicTrait", ct_symbolic_traits(font) as f64),
+        ("NSFontWeightTrait", font.weight as f64),
+        ("NSFontWidthTrait", 0.0),
+        ("NSFontSlantTrait", if font.italic { 0.1 } else { 0.0 }),
+    ];
+    for (key, value) in entries {
+        let key_id = state.foundation.nsstring(key);
+        let value_id = num(state, value);
+        let _ = state
+            .foundation
+            .nsmutabledictionary_set_object_for_key(dict, value_id, key_id);
+    }
+    dict
+}
+
+fn ct_symbolic_traits(font: &coregraphics::CGFont) -> u32 {
+    let mut traits = 0u32;
+    if font.italic {
+        traits |= 1 << 0;
+    }
+    if font.weight >= 0.3 {
+        traits |= 1 << 1;
+    }
+    if font.mono {
+        traits |= 1 << 10;
+    }
+    traits
+}
+
+/// (size, weight, mono) for a CTFontUIFontType value.
+fn ct_ui_type_style(ui_type: u32) -> (f32, f32, bool) {
+    match ui_type {
+        1 | 5 => (17.0, 0.4, false),
+        2 => (13.0, 0.0, false),
+        3 => (13.0, 0.4, false),
+        4 => (12.0, 0.0, false),
+        6 => (13.0, 0.0, true),
+        9 | 20 => (34.0, 0.0, false),
+        10 => (28.0, 0.0, false),
+        11 => (22.0, 0.0, false),
+        12 => (20.0, 0.0, false),
+        13 => (17.0, 0.4, false),
+        14 => (15.0, 0.0, false),
+        16 => (16.0, 0.0, false),
+        17 => (13.0, 0.0, false),
+        18 => (12.0, 0.0, false),
+        19 => (11.0, 0.0, false),
+        _ => (17.0, 0.0, false),
+    }
+}
+
+/// (size, weight) for a UICTFontTextStyle name.
+fn ct_text_style(style: &str) -> (f32, f32) {
+    let s = style.rsplit("TextStyle").next().unwrap_or(style);
+    match s {
+        "LargeTitle" | "Title0" => (34.0, 0.0),
+        "Title1" => (28.0, 0.0),
+        "Title2" => (22.0, 0.0),
+        "Title3" => (20.0, 0.0),
+        "Headline" => (17.0, 0.4),
+        "Subheadline" => (15.0, 0.0),
+        "Callout" => (16.0, 0.0),
+        "Footnote" => (13.0, 0.0),
+        "Caption1" => (12.0, 0.0),
+        "Caption2" => (11.0, 0.0),
+        _ => (17.0, 0.0),
+    }
+}
+
 fn gate_rect(gate: &DirectGate) -> CGRect {
     CGRect::new(
         gate_double(gate, 0) as f32,
@@ -11524,6 +12404,19 @@ fn gate_size(gate: &DirectGate) -> coregraphics::CGSize {
 }
 
 fn write_doubles_stret(core: &BridgeCore, gate: &mut DirectGate, values: &[f64]) {
+    // HFA results (CGRect/CGSize/CGPoint, at most four
+    // doubles) travel in v0-v3 on arm64; the caller never
+    // sets x8 for them, so x8 holds a leftover value.
+    // Writing through it corrupted guest heap (CGRectOffset
+    // in DisplayList canonicalize overwrote a text content
+    // box payload with the offset rect). Only composites
+    // over four doubles are struct-returned through x8.
+    if values.len() <= 4 {
+        for (index, value) in values.iter().enumerate() {
+            gate.v[index] = value.to_bits() as u128;
+        }
+        return;
+    }
     let mut bytes = Vec::with_capacity(values.len() * 8);
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
@@ -11798,6 +12691,19 @@ fn cg_c_fn(
     gate: &mut DirectGate,
 ) -> Result<bool, BridgeError> {
     let x = gate.x;
+    if std::env::var_os("IOS_RUNTIME_CGTRACE").is_some() {
+        use std::collections::HashSet;
+        use std::sync::Mutex;
+        static SEEN: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+        let mut seen = SEEN.lock().unwrap();
+        let seen = seen.get_or_insert_with(HashSet::new);
+        if seen.insert(index) {
+            eprintln!(
+                "cgfn index={index} x0={:#x} x1={:#x} x2={:#x} x3={:#x}",
+                x[0], x[1], x[2], x[3]
+            );
+        }
+    }
     macro_rules! done {
         () => {
             return Ok(true)
@@ -11813,6 +12719,7 @@ fn cg_c_fn(
             let size = gate_size(gate);
             let opaque = x[0] != 0;
             let scale = gate_double(gate, 2) as f32;
+            eprintln!("BEGINIMG size=({},{}) opaque={opaque} scale={scale}", size.width, size.height);
             uikit::wave2::misc::graphics_begin_image(&mut state.uikit, size, opaque, scale);
             gate.x[0] = 0;
         }
@@ -12969,6 +13876,366 @@ fn cg_c_fn(
                 })
                 .unwrap_or(0);
             gate.x[0] = value as u64;
+        }
+        c_fn::CT_FONT_CREATE_WITH_NAME | c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_NAME_AND_SIZE => {
+            let name = state.nsstring_value_of(core, x[0]).unwrap_or_default();
+            let size = gate_double(gate, 0) as f32;
+            gate.x[0] = state.uikit.register_font(coregraphics::CGFont::new(
+                if name.is_empty() { "System" } else { &name },
+                if size > 0.0 { size } else { 17.0 },
+            ));
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_FOR_UI_TYPE => {
+            let (size, weight, mono) = ct_ui_type_style(x[0] as u32);
+            let requested = gate_double(gate, 0) as f32;
+            gate.x[0] = state.uikit.register_font(coregraphics::CGFont::styled(
+                "System",
+                if requested > 0.0 { requested } else { size },
+                weight,
+                false,
+                mono,
+                false,
+            ));
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_TEXT_STYLE_AND_ATTRIBUTES => {
+            let style = state.nsstring_value_of(core, x[0]).unwrap_or_default();
+            let (size, weight) = ct_text_style(&style);
+            let requested = gate_double(gate, 0) as f32;
+            gate.x[0] = state.uikit.register_font(coregraphics::CGFont::styled(
+                "System",
+                if requested > 0.0 { requested } else { size },
+                weight,
+                false,
+                false,
+                false,
+            ));
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES
+        | c_fn::CT_FONT_DESCRIPTOR_CREATE_WITH_ATTRIBUTES_AND_OPTIONS => {
+            let mut name = "System".to_string();
+            let mut size = 17.0f32;
+            let mut weight = 0.0f32;
+            let mut italic = false;
+            let mut mono = false;
+            if let Some(dict_id) = state.foundation_id_of(core, x[0]) {
+                if let Ok(entries) = state.foundation.nsdictionary_entries(dict_id) {
+                    for (key_id, value) in entries {
+                        let key = state
+                            .foundation
+                            .nsstring_value(key_id)
+                            .unwrap_or_default();
+                        match key.as_str() {
+                            "NSFontNameAttribute" | "UIFontDescriptorNameAttribute" => {
+                                let id = value;
+                                if let Some(n) = state.foundation.nsstring_value(id) {
+                                    name = n;
+                                }
+                            }
+                            "NSFontSizeAttribute" | "UIFontDescriptorSizeAttribute" => {
+                                let id = value;
+                                if let Ok(s) =
+                                    state.foundation.nsnumber_double_value(id)
+                                {
+                                    if s > 0.0 {
+                                        size = s as f32;
+                                    }
+                                }
+                            }
+                            "NSFontTraitsAttribute"
+                            | "UIFontDescriptorTraitsAttribute" => {
+                                let traits_id = value;
+                                if let Ok(traits) =
+                                    state.foundation.nsdictionary_entries(traits_id)
+                                {
+                                    for (tk, tv) in traits {
+                                        let tkey = state
+                                            .foundation
+                                            .nsstring_value(tk)
+                                            .unwrap_or_default();
+                                        {
+                                            let vid = tv;
+                                            let v = state
+                                                .foundation
+                                                .nsnumber_double_value(vid)
+                                                .unwrap_or(0.0);
+                                            match tkey.as_str() {
+                                                "NSFontWeightTrait" => {
+                                                    weight = v as f32
+                                                }
+                                                "NSFontSymbolicTrait" => {
+                                                    let bits = v as u32;
+                                                    italic = bits & 1 != 0;
+                                                    mono = bits & (1 << 10) != 0;
+                                                    if bits & 2 != 0 && weight == 0.0 {
+                                                        weight = 0.4;
+                                                    }
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            gate.x[0] = state.uikit.register_font(coregraphics::CGFont::styled(
+                &name, size, weight, italic, mono, false,
+            ));
+        }
+        c_fn::CT_FONT_CREATE_WITH_FONT_DESCRIPTOR => {
+            let base = ct_font_of(state, x[0]);
+            let requested = gate_double(gate, 0) as f32;
+            gate.x[0] = state.uikit.register_font(base.with_size(if requested > 0.0 {
+                requested
+            } else {
+                base.size
+            }));
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_ATTRIBUTES
+        | c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_FEATURE
+        | c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_VARIATION
+        | c_fn::CT_FONT_COPY_FONT_DESCRIPTOR
+        | c_fn::CT_FONT_COPY_GRAPHICS_FONT => {
+            let base = ct_font_of(state, x[0]);
+            gate.x[0] = state.uikit.register_font(base);
+        }
+        c_fn::CT_FONT_DESCRIPTOR_CREATE_COPY_WITH_SYMBOLIC_TRAITS => {
+            let base = ct_font_of(state, x[0]);
+            let traits = x[1] as u32;
+            let mask = x[2] as u32;
+            let mut weight = base.weight;
+            let mut italic = base.italic;
+            let mut mono = base.mono;
+            if mask & (1 << 1) != 0 {
+                weight = if traits & (1 << 1) != 0 { 0.4 } else { 0.0 };
+            }
+            if mask & (1 << 0) != 0 {
+                italic = traits & (1 << 0) != 0;
+            }
+            if mask & (1 << 10) != 0 {
+                mono = traits & (1 << 10) != 0;
+            }
+            gate.x[0] = state
+                .uikit
+                .register_font(base.with_traits(weight, italic, mono));
+        }
+        c_fn::CT_FONT_GET_SIZE => {
+            gate.v[0] = (ct_font_of(state, x[0]).size as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_ASCENT => {
+            eprintln!("CTASCENT handle={:#x} size={} ascent={}", x[0], ct_font_of(state, x[0]).size, ct_font_of(state, x[0]).ascent());
+            gate.v[0] = (ct_font_of(state, x[0]).ascent() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_DESCENT => {
+            gate.v[0] = (ct_font_of(state, x[0]).descent() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_LEADING => {
+            gate.v[0] = (ct_font_of(state, x[0]).leading() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_CAP_HEIGHT => {
+            gate.v[0] = (ct_font_of(state, x[0]).cap_height() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_X_HEIGHT => {
+            gate.v[0] = (ct_font_of(state, x[0]).x_height() as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_SYMBOLIC_TRAITS | c_fn::CT_FONT_DESCRIPTOR_GET_SYMBOLIC_TRAITS => {
+            gate.x[0] = ct_symbolic_traits(&ct_font_of(state, x[0])) as u64;
+        }
+        c_fn::CT_FONT_GET_WEIGHT | c_fn::CT_FONT_DESCRIPTOR_GET_WEIGHT => {
+            gate.v[0] = (ct_font_of(state, x[0]).weight as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_DESCRIPTOR_GET_TEXT_STYLE_SIZE => {
+            gate.v[0] = (ct_font_of(state, x[0]).size as f64).to_bits() as u128;
+        }
+        c_fn::CT_FONT_IS_SYSTEM_UI_FONT | c_fn::CT_FONT_DESCRIPTOR_IS_SYSTEM_UI_FONT => {
+            gate.x[0] = 1;
+        }
+        c_fn::CT_FONT_GET_TYPE_ID | c_fn::CT_GLYPH_INFO_GET_TYPE_ID => {
+            gate.x[0] = 1;
+        }
+        c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTE => {
+            let font = ct_font_of(state, x[0]);
+            let key = state
+                .nsstring_value_of(core, x[1])
+                .unwrap_or_default();
+            eprintln!("CTDESCATTR key={key} size={}", font.size);
+            gate.x[0] = match key.as_str() {
+                "NSFontTraitsAttribute" | "UIFontDescriptorTraitsAttribute" => {
+                    let id = ct_traits_dict(state, &font);
+                    state.addr_of(core, id)
+                }
+                "NSFontSizeAttribute" | "UIFontDescriptorSizeAttribute" => {
+                    match state.foundation.send_class_message(
+                        "NSNumber",
+                        "numberWithDouble:",
+                        &[foundation::FoundationValue::Double(font.size as f64)],
+                    ) {
+                        Ok(foundation::FoundationValue::Object(id)) => {
+                            state.addr_of(core, id)
+                        }
+                        _ => 0,
+                    }
+                }
+                _ => {
+                    let id = state.foundation.nsstring(&font.name);
+                    state.addr_of(core, id)
+                }
+            };
+        }
+        c_fn::CT_FONT_DESCRIPTOR_COPY_ATTRIBUTES => {
+            let font = ct_font_of(state, x[0]);
+            let dict = state.foundation.nsmutable_dictionary();
+            let name_key = state.foundation.nsstring("NSFontNameAttribute");
+            let name_id = state.foundation.nsstring(&font.name);
+            let _ = state
+                .foundation
+                .nsmutabledictionary_set_object_for_key(dict, name_id, name_key);
+            let traits_key = state.foundation.nsstring("NSFontTraitsAttribute");
+            let traits_id = ct_traits_dict(state, &font);
+            let _ = state
+                .foundation
+                .nsmutabledictionary_set_object_for_key(dict, traits_id, traits_key);
+            gate.x[0] = state.addr_of(core, dict);
+        }
+        c_fn::CT_FONT_COPY_SYSTEM_UI_FONT_EXCESSIVE_LINE_HEIGHT_CHARACTER_SET => {
+            let id = foundation_alloc(state, "NSCharacterSet");
+            gate.x[0] = state.addr_of(core, id);
+        }
+        c_fn::CT_FONT_COPY_TALLEST_TEXT_STYLE_LANGUAGE_FOR_STRING => {
+            let id = state.foundation.nsstring("en");
+            gate.x[0] = state.addr_of(core, id);
+        }
+        c_fn::CT_PARAGRAPH_STYLE_GET_COMPOSITION_LANGUAGE_FOR_LANGUAGE => {
+            gate.x[0] = x[0];
+        }
+        c_fn::CT_FONT_GET_ACCESSIBILITY_BOLD_WEIGHT_OF_WEIGHT => {
+            gate.v[0] = (gate_double(gate, 0) + 0.3).clamp(-1.0, 1.0).to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_GLYPHS_FOR_CHARACTERS => {
+            let count = (x[3] as usize).min(65536);
+            let bytes = core.read_bytes(x[1], count * 2).unwrap_or_default();
+            let mut glyphs = Vec::with_capacity(count * 2);
+            for i in 0..count {
+                let ch = u16::from_le_bytes([
+                    bytes.get(i * 2).copied().unwrap_or(0),
+                    bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                ]);
+                let glyph: u16 = if ch < 256 { ch } else { b'?' as u16 };
+                glyphs.extend_from_slice(&glyph.to_le_bytes());
+            }
+            let _ = core.write_bytes(x[2], &glyphs);
+            gate.x[0] = 1;
+        }
+        c_fn::CT_FONT_GET_ADVANCES_FOR_GLYPHS => {
+            let font = ct_font_of(state, x[0]);
+            let count = (x[4] as usize).min(65536);
+            let bytes = core.read_bytes(x[2], count * 2).unwrap_or_default();
+            let mut total = 0.0f64;
+            if x[3] != 0 {
+                let mut out = Vec::with_capacity(count * 16);
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        bytes.get(i * 2).copied().unwrap_or(0),
+                        bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    let advance = font.advance_for_char(glyph as u8 as char) as f64;
+                    total += advance;
+                    out.extend_from_slice(&advance.to_le_bytes());
+                    out.extend_from_slice(&0.0f64.to_le_bytes());
+                }
+                let _ = core.write_bytes(x[3], &out);
+            } else {
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        bytes.get(i * 2).copied().unwrap_or(0),
+                        bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    total += font.advance_for_char(glyph as u8 as char) as f64;
+                }
+            }
+            gate.v[0] = total.to_bits() as u128;
+        }
+        c_fn::CT_FONT_GET_BOUNDING_RECTS_FOR_GLYPHS | c_fn::CT_FONT_GET_CLIPPING_METRICS => {
+            let font = ct_font_of(state, x[0]);
+            let (glyphs_ptr, rects_ptr, count) = if index == c_fn::CT_FONT_GET_BOUNDING_RECTS_FOR_GLYPHS {
+                (x[2], x[3], (x[4] as usize).min(65536))
+            } else {
+                (x[2], x[4], (x[3] as usize).min(65536))
+            };
+            let bytes = core.read_bytes(glyphs_ptr, count * 2).unwrap_or_default();
+            let height = (font.ascent() + font.descent()) as f64;
+            let mut total = 0.0f64;
+            if rects_ptr != 0 {
+                let mut out = Vec::with_capacity(count * 32);
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        bytes.get(i * 2).copied().unwrap_or(0),
+                        bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    let advance = font.advance_for_char(glyph as u8 as char) as f64;
+                    total += advance;
+                    for v in [0.0, -(font.descent() as f64), advance, height] {
+                        out.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+                let _ = core.write_bytes(rects_ptr, &out);
+            } else {
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        bytes.get(i * 2).copied().unwrap_or(0),
+                        bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    total += font.advance_for_char(glyph as u8 as char) as f64;
+                }
+            }
+            write_doubles_stret(core, gate, &[0.0, -(font.descent() as f64), total, height]);
+        }
+        c_fn::CT_FONT_GET_LANGUAGE_AWARE_OUTSETS => {
+            let _ = core.write_bytes(x[3], &[0u8; 32]);
+            gate.x[0] = 0;
+        }
+        c_fn::CG_CONTEXT_SHOW_GLYPHS_AT_POSITIONS => {
+            let count = (x[3] as usize).min(65536);
+            let glyph_bytes = core.read_bytes(x[1], count * 2).unwrap_or_default();
+            let pos_bytes = core.read_bytes(x[2], count * 16).unwrap_or_default();
+            let (font_handle, size) = state.cg_text.get(&x[0]).copied().unwrap_or((0, 12.0));
+            let font = state
+                .uikit
+                .fonts
+                .get(&font_handle)
+                .cloned()
+                .unwrap_or_else(|| coregraphics::CGFont::test_font(size))
+                .with_size(size);
+            let fill = state
+                .cg_colors
+                .get(&x[0])
+                .map(|colors| colors.0)
+                .unwrap_or_else(coregraphics::CGColor::black);
+            if let Some(context) = cg_context_mut(state, x[0]) {
+                for i in 0..count {
+                    let glyph = u16::from_le_bytes([
+                        glyph_bytes.get(i * 2).copied().unwrap_or(0),
+                        glyph_bytes.get(i * 2 + 1).copied().unwrap_or(0),
+                    ]);
+                    let px = f64::from_le_bytes(
+                        pos_bytes[i * 16..i * 16 + 8].try_into().unwrap_or([0; 8]),
+                    ) as f32;
+                    let py = f64::from_le_bytes(
+                        pos_bytes[i * 16 + 8..i * 16 + 16].try_into().unwrap_or([0; 8]),
+                    ) as f32;
+                    let text = (glyph as u8 as char).to_string();
+                    context.draw_text(
+                        &text,
+                        coregraphics::CGPoint::new(px, py - font.ascent()),
+                        &font,
+                        fill,
+                    );
+                }
+            }
+            gate.x[0] = 0;
         }
         c_fn::CG_PATH_CREATE_MUTABLE => {
             gate.x[0] = uikit::wave2::misc::path_new(&mut state.uikit);
@@ -14743,6 +16010,14 @@ fn draw_lines_into(
     let Some(context) = uikit::wave2::misc::graphics_current(&mut state.uikit) else {
         return;
     };
+    eprintln!(
+        "DRAWLINES canvas={}x{} origin=({},{}) lines={}",
+        context.width,
+        context.height,
+        origin.x,
+        origin.y,
+        lines.len()
+    );
     let mut y = origin.y;
     for line in lines {
         if let Some(bottom) = clip_bottom {
@@ -14822,6 +16097,95 @@ pub(crate) fn guest_measure_string(
 
 /// The UIKit drawing categories on NSString and
 /// NSAttributedString. Returns None for other selectors.
+/// NSStringDrawingContext: plain value storage. The
+/// drawing interception writes scaledLineHeight,
+/// baselineOffset, and actualScaleFactor after measuring;
+/// SwiftUI text layout reads them back for its height.
+fn drawing_context_dispatch(
+    state: &mut HleState,
+    call: &MsgCall,
+) -> Result<MsgSendResult, BridgeError> {
+    eprintln!("DRAWCTX sel={} addr={:#x} dbl0={}", call.selector, call.object_addr, call.args.double(0));
+    let entry = state
+        .drawing_contexts
+        .entry(call.object_addr)
+        .or_insert((0.0, 0.0, 1.0, 0.0, 0));
+    let result = match call.selector.as_str() {
+        "init" => MsgSendResult::Value(call.object_addr),
+        "scaledLineHeight" => MsgSendResult::Double(entry.0),
+        "setScaledLineHeight:" => {
+            entry.0 = call.args.double(0);
+            MsgSendResult::Void
+        }
+        "baselineOffset" | "firstBaselineOffset" | "scaledBaselineOffset" => {
+            MsgSendResult::Double(entry.1)
+        }
+        "setScaledBaselineOffset:" => {
+            entry.1 = call.args.double(0);
+            MsgSendResult::Void
+        }
+        "actualScaleFactor" => MsgSendResult::Double(entry.2),
+        "minimumScaleFactor" => MsgSendResult::Double(entry.3),
+        "setMinimumScaleFactor:" => {
+            entry.3 = call.args.double(0);
+            MsgSendResult::Void
+        }
+        "numberOfLineFragments" => MsgSendResult::Value(entry.4 as u64),
+        "hasTruncatedRanges" => MsgSendResult::Value(0),
+        "setWantsNumberOfLineFragments:"
+        | "setWantsBaselineOffset:"
+        | "setWantsScaledLineHeight:"
+        | "setWantsScaledBaselineOffset:"
+        | "setCachesLayout:"
+        | "setWrapsForTruncationMode:" => {
+            let key = call.selector[3..call.selector.len() - 1].to_lowercase();
+            state.drawing_context_objects.insert(
+                (call.object_addr, key),
+                call.args.ints.first().copied().unwrap_or(0),
+            );
+            MsgSendResult::Void
+        }
+        "wantsNumberOfLineFragments"
+        | "wantsBaselineOffset"
+        | "wantsScaledLineHeight"
+        | "wantsScaledBaselineOffset"
+        | "cachesLayout"
+        | "wrapsForTruncationMode" => {
+            let key = call.selector.to_lowercase();
+            MsgSendResult::Value(
+                state
+                    .drawing_context_objects
+                    .get(&(call.object_addr, key))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        }
+        "setLayout:" | "setActiveRenderers:" | "setLinkTextAttributesProvider:"
+        | "setMaximumNumberOfLines:" => {
+            let key = call.selector[3..call.selector.len() - 1].to_lowercase();
+            state.drawing_context_objects.insert(
+                (call.object_addr, key),
+                call.args.ints.first().copied().unwrap_or(0),
+            );
+            MsgSendResult::Void
+        }
+        "layout" | "activeRenderers" | "linkTextAttributesProvider"
+        | "maximumNumberOfLines" => {
+            let key = call.selector.to_lowercase();
+            MsgSendResult::Value(
+                state
+                    .drawing_context_objects
+                    .get(&(call.object_addr, key))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        }
+        _ if call.selector.starts_with("set") => MsgSendResult::Void,
+        _ => MsgSendResult::Value(0),
+    };
+    Ok(result)
+}
+
 fn string_drawing_interception(
     state: &mut HleState,
     core: &mut BridgeCore,
@@ -14848,6 +16212,7 @@ fn string_drawing_interception(
             | "size"
             | "boundingRectWithSize:options:context:"
             | "drawWithRect:options:attributes:context:"
+            | "drawWithRect:options:context:"
     );
     if !drawing {
         return None;
@@ -14934,6 +16299,7 @@ fn string_drawing_interception(
             };
             let lines = layout_draw_lines(&runs, &font, color, max_width, truncate, spacing);
             let (w, h) = measure_lines(&lines);
+            eprintln!("BOUNDBRECT size=({},{}) options={options:#x} -> ({w},{h})", size.width, size.height);
             MsgSendResult::Rect(0.0, 0.0, w, h)
         }
         "drawAtPoint:withFont:" => {
@@ -15113,6 +16479,18 @@ fn string_drawing_interception(
                 spacing,
             );
             let (w, h) = measure_lines(&lines);
+            eprintln!("BOUNDBRECT-CTX size=({},{}) options={options:#x} -> ({w},{h})", size.width, size.height);
+            let context_addr = call.args.ints.get(1).copied().unwrap_or(0);
+            if context_addr != 0 {
+                let entry = state
+                    .drawing_contexts
+                    .entry(context_addr)
+                    .or_insert((0.0, 0.0, 1.0, 0.0, 0));
+                entry.0 = h;
+                entry.1 = default_draw_font().ascent() as f64;
+                entry.2 = 1.0;
+                entry.4 = lines.len() as i64;
+            }
             MsgSendResult::Rect(0.0, 0.0, w, h)
         }
         "drawWithRect:options:attributes:context:" => {
@@ -15142,6 +16520,53 @@ fn string_drawing_interception(
                 Some(rect.size.width),
                 alignment,
                 Some(rect.origin.y + rect.size.height),
+            );
+            MsgSendResult::Void
+        }
+        "drawWithRect:options:context:" => {
+            // NSAttributedString drawing: style comes from
+            // the runs themselves; the NSStringDrawingContext
+            // carries scale/line-height hints the fixture
+            // text does not need.
+            let options = call.args.ints[0];
+            let wraps = options & 1 != 0;
+            eprintln!(
+                "DRAWWITHRECT runs={} text={:?} fontsize={:?} rect=({},{},{},{}) ctx={}",
+                runs.len(),
+                runs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+                runs.iter().map(|r| r.font.as_ref().map(|f| f.size)).collect::<Vec<_>>(),
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+                uikit::wave2::misc::graphics_current(&mut state.uikit).is_some()
+            );
+            let lines = layout_draw_lines(
+                &runs,
+                &default_draw_font(),
+                coregraphics::CGColor::black(),
+                Some(rect.size.width),
+                !wraps,
+                0.0,
+            );
+            // Guest text layers pass a rect height in
+            // display-scale units (1/3 pt at scale 3) and
+            // rely on the context transform; clipping to
+            // it would erase the glyphs. Only clip when
+            // the rect can hold the laid-out lines.
+            let lines_height: f32 = lines.iter().map(|l| l.height).sum();
+            let bottom = if rect.size.height >= lines_height {
+                Some(rect.origin.y + rect.size.height)
+            } else {
+                None
+            };
+            draw_lines_into(
+                state,
+                &lines,
+                rect.origin,
+                Some(rect.size.width),
+                0,
+                bottom,
             );
             MsgSendResult::Void
         }
@@ -15776,6 +17201,7 @@ fn graph_resolve(
     self_name: &str,
     name: &str,
     ordinal: i64,
+    stub_images: &HashSet<String>,
 ) -> Option<(u64, String)> {
     let resolution = if ordinal > 0 {
         let dep = deps.get((ordinal - 1) as usize)?;
@@ -15800,10 +17226,50 @@ fn graph_resolve(
         return None;
     };
     match resolution {
-        GraphResolution::Defined { image, address, .. } => Some((address, image)),
+        GraphResolution::Defined { image, address, .. } => {
+            // A survey stub dylib exports recording traps for
+            // symbols a real guest component also defines
+            // (Foundation.framework stubs vs libswiftFoundation's
+            // bridging surface). Real guest code wins: fall back
+            // to flat lookup and prefer a non-stub definition.
+            if stub_images.contains(&image) {
+                if let GraphResolution::Defined {
+                    image: flat_image,
+                    address: flat_address,
+                    ..
+                } = graph.resolve_flat(name)
+                {
+                    if !stub_images.contains(&flat_image) {
+                        return Some((flat_address, flat_image));
+                    }
+                }
+            }
+            Some((address, image))
+        }
         GraphResolution::StubAndResolver { image, stub, .. } => Some((stub, image)),
         GraphResolution::Unresolved { .. } => None,
     }
+}
+
+/// NSString-valued data constants with a known string value.
+/// Guest code compares these by value (scene session roles
+/// gate window creation), so a zeroed stub slot is not a
+/// usable stand-in.
+fn string_constant_text(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "_UIWindowSceneSessionRoleApplication" => "UIWindowSceneSessionRoleApplication",
+        "_UIWindowSceneSessionRoleExternalDisplay" => {
+            "UIWindowSceneSessionRoleExternalDisplay"
+        }
+        "_UIWindowSceneSessionRoleCarTemplate" => "UIWindowSceneSessionRoleCarTemplate",
+        "_UIWindowSceneSessionRoleVolumetricApplication" => {
+            "UIWindowSceneSessionRoleVolumetricApplication"
+        }
+        "_UIWindowSceneSessionRoleImmersiveSpaceApplication" => {
+            "UIWindowSceneSessionRoleImmersiveSpaceApplication"
+        }
+        _ => return None,
+    })
 }
 
 /// Resolve one import: shipped-image definitions first
@@ -15825,11 +17291,86 @@ fn resolve_import(
     shipped_bound: &mut HashSet<String>,
     system_bound: &mut HashSet<String>,
     system_names: &HashSet<String>,
+    stub_images: &HashSet<String>,
     name: &str,
     ordinal: i64,
     weak: bool,
 ) -> Option<u64> {
-    if let Some((address, image)) = graph_resolve(graph, deps, self_name, name, ordinal) {
+    // Implemented CF/libobjc runtime symbols win over survey
+    // stub exports: the stub dylibs export these names as
+    // recording traps, which would shadow the real HLE
+    // implementations (CFRuntime, objc_retain_xN, pools).
+    let hle_priority = (name.starts_with("_CF")
+        || name.starts_with("__CF")
+        || name.starts_with("_objc_")
+        || name.starts_with("__objc")
+        || name.starts_with("_dyld_")
+        || name.starts_with("__dyld_")
+        || name == "_pthread_main_thread_np"
+        || name.starts_with("_swift_dynamicCastObjCClass")
+        || name.starts_with("_$s2os0A")
+        || name.starts_with("_kdebug")
+        || name.contains("BridgeFromObjectiveC")
+        || name.contains("bridgeFromObjectiveC"))
+        && crate::guest_libsystem::libsys_fn_for_symbol(name).is_some();
+    if hle_priority {
+        if let Some(address) = resolve_hle_symbol(core, state, name) {
+            return Some(address);
+        }
+    }
+    // NSString-valued data constants the guest compares by
+    // value (scene session roles): the survey stub exports
+    // them as zeroed slots, which reads as nil and fails
+    // every comparison. Bind them to a real NSString object.
+    if let Some(text) = string_constant_text(name) {
+        let slot = core.bulk_data_addr(name);
+        if core.read_u64(slot).unwrap_or(0) == 0 {
+            let id = state.foundation.nsstring(text);
+            let result = state.object_result(core, id);
+            let addr = result_addr(core, &result);
+            let _ = core.write_u64(slot, addr);
+        }
+        return Some(slot);
+    }
+    if let Some((address, image)) = graph_resolve(graph, deps, self_name, name, ordinal, stub_images) {
+        // A survey stub definition loses to a real libSystem
+        // implementation: the stub dylibs export recording
+        // traps for libSystem names (the libSystem stub's
+        // _memcpy trap hashes its first argument as a name
+        // string), which would shadow the bridge's working
+        // C functions. The same holds for every C function
+        // the bridge implements (CG/CT/CF surface): a survey
+        // trap returning zero must not shadow it.
+        if stub_images.contains(&image)
+            && (crate::guest_libsystem::libsys_fn_for_symbol(name).is_some()
+                || c_fn_for_symbol(name).is_some())
+        {
+            if let Some(hle) = resolve_hle_symbol(core, state, name) {
+                return Some(hle);
+            }
+        }
+        if system_names.contains(&image) {
+            system_bound.insert(name.to_string());
+        } else {
+            shipped_bound.insert(name.to_string());
+        }
+        return Some(address);
+    }
+    // Guest stub frameworks lack the reexport load commands
+    // their Apple counterparts carry (Foundation reexports
+    // libswiftFoundation, UIKit reexports libswiftUIKit,
+    // QuartzCore reexports libswiftQuartzCore), so two-level
+    // resolution misses symbols that exist in the image set.
+    // Fall back to a flat lookup before trapping.
+    if let GraphResolution::Defined { address, image, .. } = graph.resolve_flat(name) {
+        if stub_images.contains(&image)
+            && (crate::guest_libsystem::libsys_fn_for_symbol(name).is_some()
+                || c_fn_for_symbol(name).is_some())
+        {
+            if let Some(hle) = resolve_hle_symbol(core, state, name) {
+                return Some(hle);
+            }
+        }
         if system_names.contains(&image) {
             system_bound.insert(name.to_string());
         } else {
@@ -15859,18 +17400,119 @@ fn resolve_hle_or_bulk(
         return None;
     }
     None.or_else(|| {
-        if bulk_seen.insert(name.to_string()) {
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+            && !bulk_bound.iter().any(|n| n == name)
+        {
+            eprintln!(
+                "trace: bulk bind {name} weak {weak}"
+            );
+        }
+        if !bulk_bound.iter().any(|n| n == name) {
             bulk_bound.push(name.to_string());
         }
         // The registry says what the symbol is: a data
         // constant binds to a zeroed slot so guest reads
         // see a nil/empty value; a function (or an unknown
         // name) binds to a recording trap stub.
+        if name.contains("WP") || name.ends_with("Ma") || name.ends_with("Mc") {
+            eprintln!("trace: bulk bind data-like {name}");
+        }
+        // Swift descriptor symbols (Mn/Mp/Mc) are data:
+        // symbolic references resolve their GOT slots
+        // directly to descriptor pointers, so they bind to
+        // fabricated descriptor data, never trap code.
+        if let Some(addr) = core.stub_descriptor_addr(name) {
+            return Some(addr);
+        }
+        // Other Swift data symbols (variable storage,
+        // witness tables, requirement descriptors, field
+        // offset vectors) bind to zeroed data slots: guest
+        // code loads values from these addresses, and trap
+        // code bytes read as values corrupt execution.
+        if (name.starts_with("_$s") || name.starts_with("_$S"))
+            && ["TL", "Tn", "Tb", "WP", "vp", "ML", "Mf", "Tq", "vpMV"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        {
+            return Some(core.bulk_data_addr(name));
+        }
+        // C data constants the registry does not know
+        // (NSString* attribute/notification names, CF/CT
+        // constants) bind to zeroed data slots: guest code
+        // dereferences these GOT slots as variable
+        // addresses, and trap code bytes read as values
+        // crash NSString bridging.
+        if !name.starts_with("_$s")
+            && !name.starts_with("_$S")
+            && (name.starts_with("_kCF")
+                || name.starts_with("_kCT")
+                || name.starts_with("_kCA")
+                || name.ends_with("AttributeName")
+                || name.ends_with("Notification")
+                || name.ends_with("DidChangeNotification"))
+        {
+            return Some(core.bulk_data_addr(name));
+        }
         match api_registry::symbol_kind(name) {
             Some(api_registry::ApiKind::Constant) => Some(core.bulk_data_addr(name)),
             _ => Some(core.bulk_stub_addr(name)),
         }
     })
+}
+
+/// Guest Compute `LayoutDescriptor::find_partial` equality
+/// repair for the shipped OpenSwiftUI 0.26.0 SwiftUI image.
+/// At file offset 0x305670 the loop tail is
+/// `cmp x21, x20; b.lo loop; b exit`: when the running
+/// offset lands exactly on the requested partial offset at
+/// a nested struct entry, it returns that entry with the
+/// full prefix instead of entering it, so the caller's
+/// field offsets shift and the flush compare reads a tag
+/// word as a pointer. `b.ls` enters the item at equality;
+/// leaf items overshoot into the byte-compared prefix,
+/// which the caller already handles. Guarded on the exact
+/// instruction words so other guest builds stay untouched.
+fn patch_guest_swiftui_find_partial(install_name: &str, bytes: &mut [u8]) -> bool {
+    const OFF: usize = 0x305670;
+    const EXPECT: [u32; 3] = [0xeb14_02bf, 0x54ff_fe43, 0x1400_0060];
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < OFF + 12 {
+        return false;
+    }
+    for (i, want) in EXPECT.iter().enumerate() {
+        let got = u32::from_le_bytes(bytes[OFF + i * 4..OFF + i * 4 + 4].try_into().unwrap());
+        if got != *want {
+            return false;
+        }
+    }
+    bytes[OFF + 4..OFF + 8].copy_from_slice(&0x54ff_fe49u32.to_le_bytes());
+    true
+}
+
+/// Guest SwiftUI `withMainThreadRender` escaping-closure
+/// assertion repair for the same shipped image. The debug
+/// check calls `swift_isEscapingClosureAtFileLocation` on
+/// the render closure and traps (`brk #1` at 0x151250)
+/// when it reports escaping; under this runtime the
+/// closure context is heap allocated by the host bridge,
+/// so the check fires on ordinary synchronous renders.
+/// The render itself is correct, so the conditional
+/// branch to the trap at 0x151204 becomes a nop and
+/// execution falls through to the normal cleanup.
+/// Guarded on the exact instruction words.
+fn patch_guest_swiftui_render_assert(install_name: &str, bytes: &mut [u8]) -> bool {
+    const OFF: usize = 0x151204;
+    const EXPECT: [u32; 3] = [0x3700_0276, 0xf000_56a8, 0xf940_cd15];
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < OFF + 12 {
+        return false;
+    }
+    for (i, want) in EXPECT.iter().enumerate() {
+        let got = u32::from_le_bytes(bytes[OFF + i * 4..OFF + i * 4 + 4].try_into().unwrap());
+        if got != *want {
+            return false;
+        }
+    }
+    bytes[OFF..OFF + 4].copy_from_slice(&0xd503_201fu32.to_le_bytes());
+    true
 }
 
 /// Apply an image's fixups (chained or classic dyld-info)
@@ -15887,12 +17529,13 @@ fn apply_image_fixups(
     deps: &[String],
     self_name: &str,
     core_cell: &RefCell<&mut BridgeCore>,
-    state: &Rc<RefCell<HleState>>,
+    state: &HleCell,
     bulk_cell: &RefCell<&mut Vec<String>>,
     bulk_seen_cell: &RefCell<&mut HashSet<String>>,
     shipped_cell: &RefCell<&mut HashSet<String>>,
     system_cell: &RefCell<&mut HashSet<String>>,
     system_names: &HashSet<String>,
+    stub_images: &HashSet<String>,
 ) -> Result<(Vec<u8>, usize, Vec<String>), BridgeError> {
     // Bind slots repeat imports (every GOT entry and data
     // bind for one symbol re-resolves it). Resolution is a
@@ -15927,6 +17570,7 @@ fn apply_image_fixups(
             &mut shipped,
             &mut system,
             system_names,
+            stub_images,
             name,
             ordinal,
             weak,
@@ -16485,7 +18129,7 @@ fn gesture_cancels_control(state: &HleState, chain: &[uikit::ViewId]) -> bool {
 /// deliver touchesBegan/Moved/Ended/Cancelled to the first
 /// guest responder that implements it.
 fn deliver_touch_responder(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     chain: &[uikit::ViewId],
     selector: &str,
@@ -16599,6 +18243,39 @@ fn deliver_touch_responder(
             candidates.push(state.app_delegate_addr);
         }
     }
+    // Gesture recognizers attached to views on the chain
+    // receive the touch alongside the responder chain;
+    // SwiftUI's hosting recognizer is how Button taps enter
+    // the view graph.
+    let recognizers: Vec<u64> = {
+        let state = cell.borrow();
+        let mut found = Vec::new();
+        for addr in &candidates {
+            if let Some(list) = state.guest_gesture_recognizers.get(addr) {
+                for recognizer in list {
+                    if !found.contains(recognizer) {
+                        found.push(*recognizer);
+                    }
+                }
+            }
+        }
+        found
+    };
+    for addr in recognizers {
+        // The event recognizer deallocs during the first
+        // tick (isa poisoned, unowned count zero) while the
+        // hosting view still lists it; its ivars survive in
+        // the guest-object region. Restore the header so
+        // delivery reaches the guest IMP with a live self.
+        if core.read_u64(addr).unwrap_or(0) == u64::MAX {
+            let class = cell.borrow().guest_object_classes.get(&addr).cloned();
+            if let Some(class_addr) = class.as_deref().and_then(|c| core.class_object(c)) {
+                core.write_u64(addr, class_addr);
+                core.write_u64(addr + 8, 0x2700_0000_11);
+            }
+        }
+        let r = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
+    }
     for addr in candidates {
         let implements = match core.resolve_receiver(addr) {
             Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
@@ -16616,7 +18293,7 @@ fn deliver_touch_responder(
 /// Delegate gate: true when the delegate does not implement
 /// the selector or returns nonzero.
 fn delegate_gate(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     delegate_raw: u64,
     selector: &str,
@@ -16648,7 +18325,7 @@ fn delegate_gate(
     }
 }
 
-fn view_addr(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) -> u64 {
+fn view_addr(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) -> u64 {
     let state = cell.borrow();
     addr_for_handle(&state, core, view.0 as u64)
 }
@@ -16656,7 +18333,7 @@ fn view_addr(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::V
 /// Make a text field or text view first responder with
 /// delegate gates. Returns true when editing began.
 fn focus_text_input(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
 ) -> bool {
@@ -16724,7 +18401,7 @@ fn focus_text_input(
     true
 }
 
-fn resign_text_input(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) {
+fn resign_text_input(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) {
     let _ = core;
     let mut state = cell.borrow_mut();
     let is_field = state.uikit.wave2.text_field_ext.contains_key(&view);
@@ -16756,7 +18433,7 @@ fn guest_addr_for_view(state: &HleState, view: uikit::ViewId) -> Option<u64> {
 /// and tick pipelines own live control state; the guest
 /// object is the app's source of truth, so every fired
 /// action and delegate callback syncs first.
-fn sync_guest_view_state(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) {
+fn sync_guest_view_state(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) {
     let guest_addr = {
         let state = cell.borrow();
         match guest_addr_for_view(&state, view) {
@@ -16920,7 +18597,7 @@ fn event_view(event: &uikit::wave2::Wave2Event) -> Option<uikit::ViewId> {
 /// host focus path (delegate gates, keyboard) and sync the
 /// guest editing state.
 pub(crate) fn guest_text_focus(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     guest_addr: u64,
 ) -> bool {
@@ -16940,7 +18617,7 @@ pub(crate) fn guest_text_focus(
 /// Guest `resignFirstResponder` on a text input: apply the
 /// shouldEnd gate, resign, and sync the guest state.
 pub(crate) fn guest_text_resign(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     guest_addr: u64,
 ) -> bool {
@@ -17047,7 +18724,7 @@ fn bar_tap_of(state: &HleState, view: uikit::ViewId, point: (f32, f32)) -> Optio
 }
 
 fn deliver_bar_item(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     bar: uikit::ViewId,
     handle: u64,
@@ -17142,7 +18819,7 @@ fn window_frame_of(state: &HleState, view: uikit::ViewId) -> coregraphics::CGRec
 }
 
 fn bridge_touch(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     window_handle: u64,
     phase: crate::touch::TouchPhase,
@@ -18136,7 +19813,7 @@ fn bridge_touch(
                 } else {
                     "touchesEnded:withEvent:"
                 },
-                if cancelled { 3 } else { 2 },
+                if cancelled { 4 } else { 3 },
                 point,
                 touch.touch_handle,
             );
@@ -18150,7 +19827,7 @@ fn bridge_touch(
 /// Table/collection cell tap: delegate gate, host selection,
 /// didSelect event.
 fn select_cell_tap(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     table: uikit::ViewId,
     s: usize,
@@ -18262,7 +19939,7 @@ fn select_cell_tap(
 /// Advance time: gesture timers, stepper auto-repeat, scroll
 /// deceleration. Returns TouchUpInside deliveries.
 fn bridge_tick(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     ms: u64,
 ) -> Result<usize, BridgeError> {
@@ -18364,7 +20041,7 @@ fn bridge_tick(
 /// Keyboard text insertion into the first responder, with
 /// the shouldChange delegate gate.
 fn bridge_keyboard_insert(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     text: &str,
 ) -> Result<(), BridgeError> {
@@ -18437,7 +20114,7 @@ fn bridge_keyboard_insert(
 }
 
 fn bridge_keyboard_delete(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
 ) -> Result<(), BridgeError> {
     let Some(view) = cell.borrow().uikit.first_responder else {
@@ -18513,7 +20190,7 @@ fn bridge_keyboard_delete(
 }
 
 fn bridge_keyboard_return(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
 ) -> Result<(), BridgeError> {
     let Some(view) = cell.borrow().uikit.first_responder else {
@@ -18556,8 +20233,42 @@ fn bridge_keyboard_return(
 
 /// Run guest `drawRect:` for views that need display, into
 /// their draw caches, before rendering.
+/// Run host layout passes until no view asks for layout:
+/// layout_pass queues LayoutSubviews/ViewWillLayoutSubviews
+/// events, draining delivers them to guest code (a SwiftUI
+/// hosting view lays out its view graph and marks itself
+/// needing display, which can dirty layout again).
+fn run_layout_cycle(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    window_handle: u64,
+) {
+    if window_handle == 0 {
+        return;
+    }
+    let backing = uikit::ViewId(window_handle as u32);
+    for _ in 0..8 {
+        {
+            let mut state = cell.borrow_mut();
+            state.uikit.layout_pass(backing);
+        }
+        drain_uikit_pending(cell, core);
+        let dirty = {
+            let state = cell.borrow();
+            state
+                .uikit
+                .views
+                .keys()
+                .any(|id| state.uikit.view_ext(*id).needs_layout)
+        };
+        if !dirty {
+            break;
+        }
+    }
+}
+
 fn prepare_guest_draw(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     window_handle: u64,
 ) {
@@ -18777,7 +20488,7 @@ pub fn launch_real_ipa_session_with_system(
     // lock is held for exactly the session's lifetime.
     let data_lock = crate::lifeline::acquire_data_dir_lock(&crate::lifeline::guest_data_dir())
         .map_err(|e| BridgeError::Dispatch(format!("{e}")))?;
-    let state = Rc::new(RefCell::new(HleState::new()));
+    let state = Rc::new(StateCell::new(HleState::new()));
     {
         // NSUserDefaults persistence: load the sandbox
         // preferences file written by previous launches.
@@ -18886,6 +20597,15 @@ pub fn launch_real_ipa_session_with_system(
     all_images.extend(system_images);
     all_images.extend(shipped_images);
     let all_images = order_images(all_images);
+    if std::env::var_os("IOS_RUNTIME_IMAGE_MAP").is_some() {
+        for image in &all_images {
+            eprintln!(
+                "imagemap {:#x} {}",
+                image.slide.wrapping_add(image_span(&image.image).0),
+                image.install_name
+            );
+        }
+    }
     let mut graph = ExportGraph::new();
     // Survey stub classes are marked at registration so
     // alloc keeps host allocation for them. The image's
@@ -18960,6 +20680,14 @@ pub fn launch_real_ipa_session_with_system(
                 .map(|entry| entry.name.clone())
         })
         .collect();
+    // The Swift field-offset repair in the objc runtime
+    // resolves field types through the guest runtime's
+    // mangled-name lookup; hand it the resolved address.
+    if let GraphResolution::Defined { address, .. } =
+        graph.resolve_flat("_swift_getTypeByMangledNameInContext")
+    {
+        bridge.core.swift_get_type_by_mangled_name_in_context = address;
+    }
     let mut bulk_bound_symbols: Vec<String> = Vec::new();
     let mut bulk_seen: HashSet<String> = HashSet::new();
     let mut shipped_bound: HashSet<String> = HashSet::new();
@@ -19025,6 +20753,7 @@ pub fn launch_real_ipa_session_with_system(
                             &mut shipped_bound,
                             &mut system_bound,
                             &system_names,
+                            &stub_images,
                             &bind.symbol,
                             bind.ordinal,
                             bind.weak,
@@ -19075,12 +20804,38 @@ pub fn launch_real_ipa_session_with_system(
                         &shipped_cell,
                         &system_cell,
                         &system_names,
+                        &stub_images,
                     )?
                 };
                 patched
             }
         };
         let fixup_us = image_mark.elapsed().as_micros() as u64;
+        let (mut patched, _, _) = {
+            let core_cell = RefCell::new(&mut bridge.core);
+            let bulk_cell = RefCell::new(&mut bulk_bound_symbols);
+            let bulk_seen_cell = RefCell::new(&mut bulk_seen);
+            let shipped_cell = RefCell::new(&mut shipped_bound);
+            let system_cell = RefCell::new(&mut system_bound);
+            apply_image_fixups(
+                &shipped.image,
+                &shipped.file,
+                shipped.slide,
+                &graph,
+                &deps,
+                &shipped.install_name,
+                &core_cell,
+                &state,
+                &bulk_cell,
+                &bulk_seen_cell,
+                &shipped_cell,
+                &system_cell,
+                &system_names,
+                &stub_images,
+            )?
+        };
+        patch_guest_swiftui_find_partial(&shipped.install_name, &mut patched);
+        patch_guest_swiftui_render_assert(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -19169,6 +20924,7 @@ pub fn launch_real_ipa_session_with_system(
                 &shipped_cell,
                 &system_cell,
                 &system_names,
+                &stub_images,
             )?
         };
         main_fixup_us += fixup_start.elapsed().as_micros() as u64;
@@ -19251,6 +21007,9 @@ pub fn launch_real_ipa_session_with_system(
             .register_guest_classes(&shipped.image, shipped.slide, provenance)?;
         bridge
             .core
+            .patch_swift_ro_instance_starts(&shipped.image, shipped.slide);
+        bridge
+            .core
             .register_guest_protocols(&shipped.image, shipped.slide)?;
         if is_stub_image {
             let mut marked = false;
@@ -19293,6 +21052,14 @@ pub fn launch_real_ipa_session_with_system(
     bridge
         .core
         .register_guest_classes(image, slide, ImageProvenance::App)?;
+    bridge.core.patch_swift_ro_instance_starts(image, slide);
+    // Second pass: a Swift image may register before the
+    // image defining its ObjC superclasses.
+    for shipped in &all_images {
+        bridge
+            .core
+            .patch_swift_ro_instance_starts(&shipped.image, shipped.slide);
+    }
     bridge.core.register_guest_protocols(image, slide)?;
     categories_merged +=
         bridge
@@ -19491,6 +21258,9 @@ pub fn launch_real_ipa_session_with_system(
         }
         let mut state_ref = state.borrow_mut();
         state_ref.libsys.set_image_layout(sections, segments);
+        bridge.core.swift_retain_addr = dl_flat.get("_swift_retain").copied().unwrap_or(0);
+        bridge.core.swift_release_addr = dl_flat.get("_swift_release").copied().unwrap_or(0);
+        bridge.core.swift_unowned_retain_addr = dl_flat.get("_swift_unownedRetain").copied().unwrap_or(0);
         state_ref.libsys.set_dl_maps(dl_flat, dl_by_image);
         state_ref.libsys.system_root = system_root_owned.clone();
         state_ref.libsys.progname = parsed.executable_name.clone();
@@ -19550,7 +21320,14 @@ pub fn launch_real_ipa_session_with_system(
         &mut initializers,
     );
 
-    let stack = RealMapping::new_stack(4 * 1024 * 1024)?;
+    // Guest stack below 2^36 like the bridge arenas: guest
+    // runtime code masks pointers taken from stack slots.
+    let stack = RealMapping::new_fixed(
+        &vec![0u8; 4 * 1024 * 1024],
+        0xF0A00_0000,
+        guest_memory::PROT_READ | guest_memory::PROT_WRITE,
+    )
+    .or_else(|_| RealMapping::new_stack(4 * 1024 * 1024))?;
     let stack_base = stack.as_ptr() as u64;
     let stack_top = stack_base + stack.len() as u64;
     bridge
@@ -19594,9 +21371,57 @@ pub fn launch_real_ipa_session_with_system(
     // on it. Repeat launches re-pin harmlessly.
     let _pin = crate::fast_core::pin_current_thread();
     let _guard = bridge.activate();
+
+    // Register Swift metadata sections with the guest Swift
+    // runtime, the way dyld does for every loaded image:
+    // dynamic conformance lookup (swift_getWitnessTable and
+    // friends) scans only registered sections, so without
+    // this every dynamic conformance lookup misses.
+    {
+        let register_fns: Vec<(u64, &str)> = [
+            ("_swift_registerTypeMetadataRecords", "__swift5_types"),
+            ("_swift_registerProtocols", "__swift5_protos"),
+            ("_swift_registerProtocolConformances", "__swift5_proto"),
+        ]
+        .into_iter()
+        .filter_map(|(symbol, section)| match graph.resolve_flat(symbol) {
+            GraphResolution::Defined { address, .. } => Some((address, section)),
+            _ => None,
+        })
+        .collect();
+        if !register_fns.is_empty() {
+            let register_image = |core: &mut BridgeCore,
+                                  img: &macho_parser::MachOImage,
+                                  img_slide: u64| {
+                for segment in &img.segments {
+                    for section in &segment.sections {
+                        for (fn_addr, wanted) in &register_fns {
+                            if section.name == *wanted && section.size > 0 {
+                                let start = section.addr + img_slide;
+                                let end = start + section.size;
+                                eprintln!(
+                                    "LAUNCH-REGISTER-CALL fn={fn_addr:#x} section={wanted} {start:#x}..{end:#x}"
+                                );
+                                let _ = core.call_guest_fn(*fn_addr, &[start, end], &[]);
+                            }
+                        }
+                    }
+                }
+            };
+            for shipped in &all_images {
+                eprintln!("LAUNCH-REGISTER image slide={:#x}", shipped.slide);
+                register_image(&mut bridge.core, &shipped.image, shipped.slide);
+            }
+            eprintln!("LAUNCH-REGISTER main image");
+            register_image(&mut bridge.core, image, slide);
+            bridge.core.fix_all_swift_field_offsets();
+        }
+    }
+
     let mut initializers_run = 0usize;
     let mut executed = true;
     for &init in &initializers {
+        eprintln!("LAUNCH-INIT {init:#x} run={initializers_run}");
         match bridge
             .core
             .call_guest_fn(init, &[argc, argv_ptr, envp_ptr, apple_ptr], &[])
@@ -19642,7 +21467,16 @@ pub fn launch_real_ipa_session_with_system(
                 .map(|code| (code, state_ref.libsys.exit_skip_atexit))
         };
         if let Some((code, skip_atexit)) = exit {
-            if executed && !skip_atexit {
+            // An app that called UIApplicationMain is still
+            // alive: the session keeps driving it after launch
+            // (ticks, layout, render). Its exit() here is an
+            // artifact of UIApplicationMain returning into
+            // main; running static destructors now would tear
+            // down live framework state (the IAG table frees
+            // its page bitmap) under the running app. Keep
+            // the handlers registered and skip the drain.
+            let app_alive = state.borrow().main_record.is_some();
+            if executed && !skip_atexit && !app_alive {
                 let handlers = state.borrow_mut().libsys.take_atexit();
                 for (handler, arg) in handlers {
                     if handler != 0 {
@@ -19818,7 +21652,7 @@ pub fn launch_real_ipa_session_with_system(
 /// float arguments through the full dispatch chain. Missing
 /// optional delegate methods resolve to a zero result.
 pub(crate) fn guest_call_full(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
@@ -19828,9 +21662,12 @@ pub(crate) fn guest_call_full(
     if addr == 0 {
         return Ok(MsgSendResult::Value(0));
     }
-    let class = core
-        .lookup_object(addr)
-        .map(|(class, _)| class)
+    let class = cell
+        .borrow()
+        .guest_object_classes
+        .get(&addr)
+        .cloned()
+        .or_else(|| core.lookup_object(addr).map(|(class, _)| class))
         .or_else(|| match core.resolve_receiver(addr) {
             Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
                 Some(class)
@@ -19870,7 +21707,7 @@ pub(crate) fn guest_call_full(
 /// Whether the object at `addr` implements a selector (guest
 /// IMP, or a routed host class declaring it).
 fn object_implements(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
@@ -19907,7 +21744,7 @@ fn object_implements(
 /// responder implementing the action wins; the app delegate
 /// is the last stop). Returns whether a handler ran.
 fn deliver_action(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     sender: uikit::ViewId,
     target: u64,
@@ -19953,7 +21790,7 @@ fn deliver_action(
 /// as delivered; an unimplemented action records a census
 /// miss and delivers nothing.
 fn deliver_action_to(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     target_addr: u64,
     action: &str,
@@ -20018,7 +21855,7 @@ fn run_guest_block(core: &mut BridgeCore, block: u64, arg: Option<u64>) -> Resul
 /// guest code. Returns how many TouchUpInside deliveries
 /// reached a handler. Reentrant drains return at once; the
 /// outer loop runs until the queues stay empty.
-pub(crate) fn drain_uikit_pending(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) -> usize {
+pub(crate) fn drain_uikit_pending(cell: &HleCell, core: &mut BridgeCore) -> usize {
     {
         // Materialize guest defaults values (guest NSArray /
         // NSString) into foundation values so they persist.
@@ -20113,21 +21950,21 @@ pub(crate) fn drain_uikit_pending(cell: &Rc<RefCell<HleState>>, core: &mut Bridg
 
 /// Deliver one UIKit event to guest code.
 fn deliver_wave2_event(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     event: uikit::wave2::Wave2Event,
 ) {
     use uikit::wave2::Wave2Event as E;
-    let view_addr = |cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId| {
+    let view_addr = |cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId| {
         let state = cell.borrow();
         addr_for_handle(&state, core, view.0 as u64)
     };
     let controller_addr =
-        |cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, cid: uikit::ControllerId| {
+        |cell: &HleCell, core: &mut BridgeCore, cid: uikit::ControllerId| {
             let state = cell.borrow();
             addr_for_handle(&state, core, cid.0 as u64)
         };
-    let delegate_addr = |cell: &Rc<RefCell<HleState>>,
+    let delegate_addr = |cell: &HleCell,
                          core: &mut BridgeCore,
                          reference: uikit::wave2::ObjRef| {
         let state = cell.borrow();
@@ -20597,6 +22434,12 @@ fn deliver_wave2_event(
         }
         E::LayoutSubviews { view } => {
             let addr = view_addr(cell, core, view);
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!(
+                    "trace: LayoutSubviews view={view:?} addr={addr:#x} implements={}",
+                    object_implements(cell, core, addr, "layoutSubviews")
+                );
+            }
             if object_implements(cell, core, addr, "layoutSubviews") {
                 let _ = guest_call_full(cell, core, addr, "layoutSubviews", &[], &[]);
             }
@@ -20676,7 +22519,7 @@ fn deliver_wave2_event(
 /// Host-created recognizers (no guest mirror) already
 /// delivered through their Action events and skip here.
 fn deliver_gesture_fired(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gesture: uikit::GestureId,
 ) {
@@ -20882,7 +22725,7 @@ fn deliver_gesture_fired(
 }
 
 fn scroll_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
     selector: &str,
@@ -20907,7 +22750,7 @@ fn scroll_delegate_call(
 }
 
 fn table_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
     selector: &str,
@@ -20950,7 +22793,7 @@ fn table_delegate_call(
 }
 
 fn collection_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
     selector: &str,
@@ -20993,7 +22836,7 @@ fn collection_delegate_call(
 }
 
 fn search_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     bar: uikit::ViewId,
     selector: &str,
@@ -21044,7 +22887,7 @@ fn search_delegate_call(
 }
 
 fn text_delegate_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
     selector: &str,
@@ -21074,7 +22917,7 @@ fn text_delegate_call(
 
 /// An index-path guest address for data-source calls.
 fn indexpath_addr(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     section: usize,
     row: usize,
@@ -21097,7 +22940,7 @@ fn guest_int_result(result: &Result<MsgSendResult, BridgeError>) -> Option<i64> 
 /// Re-query a table's data source in guest code: counts,
 /// titles, heights, then a cell per row (guest cells keep
 /// their guest identity).
-fn refresh_table_data_source(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) {
+fn refresh_table_data_source(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) {
     let (ds_addr, table_addr) = {
         let state = cell.borrow();
         let ds = state
@@ -21292,7 +23135,7 @@ fn refresh_table_data_source(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore
 
 /// Re-query a collection's data source in guest code.
 fn refresh_collection_data_source(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     view: uikit::ViewId,
 ) {
@@ -21490,7 +23333,7 @@ fn refresh_collection_data_source(
 }
 
 /// Re-query a picker's data source in guest code.
-fn refresh_picker_data_source(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore, view: uikit::ViewId) {
+fn refresh_picker_data_source(cell: &HleCell, core: &mut BridgeCore, view: uikit::ViewId) {
     let (ds_addr, picker_addr) = {
         let state = cell.borrow();
         let ds = state
@@ -21578,7 +23421,7 @@ fn refresh_picker_data_source(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCor
 /// whether at least one reached a handler.
 #[cfg(test)]
 fn deliver_fired_actions(
-    state: &Rc<RefCell<HleState>>,
+    state: &HleCell,
     core: &mut BridgeCore,
     fired: &[uikit::FiredAction],
 ) -> Result<bool, String> {
@@ -21608,7 +23451,7 @@ const TOUCH_UP_INSIDE: u64 = 1 << 6;
 /// A launched real app, kept alive for rendering and touch.
 pub struct RealAppSession {
     bridge: DirectBridge,
-    state: Rc<RefCell<HleState>>,
+    state: HleCell,
     /// Guest data-dir lock, held for the session's
     /// lifetime and released when the session drops.
     _data_lock: crate::lifeline::DataDirLock,
@@ -21723,6 +23566,7 @@ impl RealAppSession {
         let _guard = self.bridge.activate();
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
         crate::guest_media::tick_players(&self.state, &mut self.bridge.core);
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         prepare_guest_draw(&self.state, &mut self.bridge.core, self.window_handle);
         drain_uikit_pending(&self.state, &mut self.bridge.core);
         let frame = {
@@ -21893,6 +23737,7 @@ impl RealAppSession {
         let _guard = self.bridge.activate();
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
         crate::guest_media::tick_players(&self.state, &mut self.bridge.core);
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         prepare_guest_draw(&self.state, &mut self.bridge.core, self.window_handle);
         drain_uikit_pending(&self.state, &mut self.bridge.core);
         let state = self.state.borrow();
@@ -21978,6 +23823,39 @@ impl RealAppSession {
         let presses =
             bridge_tick(&self.state, &mut self.bridge.core, ms).map_err(|e| e.to_string())?;
         self.guest_presses += presses as u64;
+        // Run loop turn: fire CFRunLoop observers and perform
+        // blocks queued by guest code (SwiftUI defers its
+        // transaction flush to a beforeWaiting observer).
+        crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
+        crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
+            .map_err(|e| e.to_string())?;
+        // SwiftUI schedules its render on the hosting view
+        // and executes it from layoutSubviews, but the
+        // schedule flag is guest-private and no
+        // setNeedsLayout reaches the host mirror. A real
+        // run loop turn lays out dirty views; mark hosting
+        // views dirty each turn so scheduled renders run.
+        {
+            let mut state = self.state.borrow_mut();
+            let handles: Vec<u64> = state
+                .guest_views
+                .iter()
+                .filter(|(addr, _)| {
+                    state
+                        .guest_object_classes
+                        .get(addr)
+                        .is_some_and(|class| class.contains("Hosting"))
+                })
+                .map(|(_, handle)| *handle)
+                .collect();
+            for handle in handles {
+                state.uikit.set_needs_layout(uikit::ViewId(handle as u32));
+            }
+        }
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
+        crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
+            .map_err(|e| e.to_string())?;
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         Ok(presses > 0)
     }
 
@@ -22045,6 +23923,19 @@ impl RealAppSession {
     /// Selectors no class implemented, live.
     pub fn unknown_dispatches(&self) -> Vec<(String, String)> {
         self.bridge.core.unknown_dispatches.clone()
+    }
+
+    /// Bulk-trap C function hits so far, live, most-used first.
+    pub fn bulk_trap_hits(&self) -> Vec<(String, u64)> {
+        let mut out: Vec<(String, u64)> = self
+            .bridge
+            .core
+            .bulk_trap_hits
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out
     }
 
     /// P3 census: dispatches served by guest IMPs so far,
@@ -22220,12 +24111,12 @@ impl RealAppSession {
 /// drift from bind behavior.
 pub struct CoverageProbe {
     bridge: DirectBridge,
-    state: Rc<RefCell<HleState>>,
+    state: HleCell,
 }
 
 impl CoverageProbe {
     pub fn new() -> Result<Self, BridgeError> {
-        let state = Rc::new(RefCell::new(HleState::new()));
+        let state = Rc::new(StateCell::new(HleState::new()));
         let mut bridge = DirectBridge::new(
             Box::new(HleDispatcher {
                 state: state.clone(),
@@ -22474,8 +24365,8 @@ mod tests {
     use super::*;
     use objc_runtime::bridge::MsgSendArgs;
 
-    fn test_bridge() -> (DirectBridge, Rc<RefCell<HleState>>) {
-        let state = Rc::new(RefCell::new(HleState::new()));
+    fn test_bridge() -> (DirectBridge, HleCell) {
+        let state = Rc::new(StateCell::new(HleState::new()));
         let mut bridge = DirectBridge::new(
             Box::new(HleDispatcher {
                 state: state.clone(),
@@ -22514,6 +24405,47 @@ mod tests {
             super_class: None,
             stret_dest: 0,
         }
+    }
+
+    #[test]
+    fn guest_swiftui_find_partial_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x305670 + 12];
+        for (i, w) in [0xeb14_02bfu32, 0x54ff_fe43, 0x1400_0060].iter().enumerate() {
+            bytes[0x305670 + i * 4..0x305670 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        assert!(!patch_guest_swiftui_find_partial(
+            "/System/Library/Frameworks/UIKit.framework/UIKit",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftui_find_partial(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        let word =
+            u32::from_le_bytes(bytes[0x305674..0x305678].try_into().unwrap());
+        assert_eq!(word, 0x54ff_fe49);
+        assert!(!patch_guest_swiftui_find_partial(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+    }
+
+    #[test]
+    fn guest_swiftui_render_assert_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x151204 + 12];
+        for (i, w) in [0x3700_0276u32, 0xf000_56a8, 0xf940_cd15].iter().enumerate() {
+            bytes[0x151204 + i * 4..0x151204 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        assert!(!patch_guest_swiftui_render_assert(
+            "/System/Library/Frameworks/UIKit.framework/UIKit",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftui_render_assert(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        let word = u32::from_le_bytes(bytes[0x151204..0x151208].try_into().unwrap());
+        assert_eq!(word, 0xd503_201f);
     }
 
     #[test]
@@ -23442,10 +25374,10 @@ mod tests {
     fn dispatch_routes_split_guest_from_host() {
         let mut bridge = DirectBridge::new(
             Box::new(HleDispatcher {
-                state: Rc::new(RefCell::new(HleState::new())),
+                state: Rc::new(StateCell::new(HleState::new())),
             }),
             Box::new(HleCFns {
-                state: Rc::new(RefCell::new(HleState::new())),
+                state: Rc::new(StateCell::new(HleState::new())),
             }),
         )
         .expect("bridge");

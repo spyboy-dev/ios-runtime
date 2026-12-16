@@ -388,6 +388,25 @@ pub struct DirectGate {
     pub lr: u64,        // 232: return address (host may redirect)
 }
 
+/// Read a caller register saved by the direct stub frame
+/// (x0-x8 in the gate, x9-x15 and x19-x28 in the saved
+/// area past the gate). Used by objc_retain_xN /
+/// objc_release_xN handlers, whose object lives in a
+/// callee-saved register. x16-x18 are not preserved by
+/// the stub and read as 0.
+pub fn saved_reg(gate: &DirectGate, n: u32) -> u64 {
+    if n <= 8 {
+        return gate.x[n as usize];
+    }
+    let offset = match n {
+        9..=15 => 336 + (n - 9) * 8,
+        19..=28 => 240 + (n - 19) * 8,
+        _ => return 0,
+    };
+    let base = gate as *const DirectGate as *const u8;
+    unsafe { std::ptr::read_unaligned(base.add(offset as usize) as *const u64) }
+}
+
 /// Stub frame size: gate (240) + saved callee-saved registers
 /// (96) + saved x9-x15 (56), padded to a 16-byte multiple so
 /// the gate pointer (the frame base) stays 16-aligned for the
@@ -591,6 +610,159 @@ fn emit_once_fastpath_stub(test: FastpathTest, slow_target_off: i32) -> [u8; FAS
 
 /// Emit one direct stub. `host_fn` is the address of
 /// `hle_direct_entry`.
+/// Whether a method type encoding's return type travels
+/// through the x8 struct-return buffer: composite size over
+/// 16 bytes and not a homogeneous floating-point aggregate
+/// of at most four members.
+fn encoding_returns_stret(types: &str) -> bool {
+    let ret = types.trim_start_matches(['r', 'n', 'N', 'o', 'O', 'R', 'V']);
+    let bytes = ret.as_bytes();
+    if bytes.first() != Some(&b'{') {
+        return false;
+    }
+    let mut pos = 0usize;
+    let Some((size, hfa)) = encoding_composite(bytes, &mut pos) else {
+        return false;
+    };
+    size > 16 && !hfa
+}
+
+/// Parse one composite (`{...}` or `[...]`) at `pos`,
+/// returning its size and whether it is a homogeneous
+/// floating-point aggregate of at most four members.
+fn encoding_composite(bytes: &[u8], pos: &mut usize) -> Option<(usize, bool)> {
+    let open = *bytes.get(*pos)?;
+    if open == b'{' {
+        *pos += 1;
+        // Skip the struct name up to '='.
+        while let Some(&b) = bytes.get(*pos) {
+            *pos += 1;
+            if b == b'=' {
+                break;
+            }
+        }
+        let mut size = 0usize;
+        let mut align = 1usize;
+        let mut fp_kind: Option<u8> = None;
+        let mut fp_count = 0usize;
+        let mut homogeneous = true;
+        while let Some(&b) = bytes.get(*pos) {
+            if b == b'}' {
+                *pos += 1;
+                let padded = size.div_ceil(align) * align;
+                return Some((padded, homogeneous && fp_count <= 4 && fp_kind.is_some()));
+            }
+            let (field_size, field_align, field_fp) = encoding_field(bytes, pos)?;
+            size = size.div_ceil(field_align) * field_align + field_size;
+            align = align.max(field_align);
+            match field_fp {
+                Some((kind, count)) => {
+                    match fp_kind {
+                        None => fp_kind = Some(kind),
+                        Some(existing) if existing != kind => homogeneous = false,
+                        _ => {}
+                    }
+                    fp_count += count;
+                }
+                None => homogeneous = false,
+            }
+        }
+        None
+    } else if open == b'[' {
+        *pos += 1;
+        let mut count = 0usize;
+        while let Some(&b) = bytes.get(*pos) {
+            if b.is_ascii_digit() {
+                count = count * 10 + usize::from(b - b'0');
+                *pos += 1;
+            } else {
+                break;
+            }
+        }
+        let (elem_size, elem_align, elem_fp) = encoding_field(bytes, pos)?;
+        if bytes.get(*pos) != Some(&b']') {
+            return None;
+        }
+        *pos += 1;
+        let stride = elem_size.div_ceil(elem_align) * elem_align;
+        // Swift-emitted ObjC encodings spell HFA structs as
+        // anonymous integer arrays (CGRect is {?=[4Q]},
+        // CGSize {?=[2d]}): arm64 returns those in v0-v3
+        // and x8 is a leftover, so [nQ]/[nq] with n <= 4
+        // must not classify as stret.
+        let hfa = matches!(elem_fp, Some((_, c)) if c * count <= 4)
+            || (count <= 4
+                && matches!(bytes.get(*pos - 2), Some(b'Q') | Some(b'q')));
+        Some((stride * count, hfa))
+    } else {
+        None
+    }
+}
+
+/// Parse one field type: (size, alignment, FP member info
+/// as (kind byte, member count) when purely floating-point).
+fn encoding_field(bytes: &[u8], pos: &mut usize) -> Option<(usize, usize, Option<(u8, usize)>)> {
+    let b = *bytes.get(*pos)?;
+    match b {
+        b'{' | b'[' => {
+            let (size, hfa) = encoding_composite(bytes, pos)?;
+            let align = if size >= 8 { 8 } else { 4 };
+            let fp = if hfa {
+                // Member kind/count recovered approximately:
+                // HFA composites here are float/double nests.
+                Some((b'd', 1))
+            } else {
+                None
+            };
+            Some((size, align, fp))
+        }
+        b'd' => {
+            *pos += 1;
+            Some((8, 8, Some((b'd', 1))))
+        }
+        b'f' => {
+            *pos += 1;
+            Some((4, 4, Some((b'f', 1))))
+        }
+        b'q' | b'Q' | b'l' | b'L' | b'^' | b'@' | b'#' | b':' | b'*' => {
+            *pos += 1;
+            if b == b'^' {
+                // Pointer: skip the pointee type.
+                let _ = encoding_field(bytes, pos);
+            }
+            if b == b'@' && bytes.get(*pos) == Some(&b'"') {
+                while let Some(&c) = bytes.get(*pos) {
+                    *pos += 1;
+                    if c == b'"' {
+                        break;
+                    }
+                }
+            }
+            Some((8, 8, None))
+        }
+        b'i' | b'I' => {
+            *pos += 1;
+            Some((4, 4, None))
+        }
+        b's' | b'S' => {
+            *pos += 1;
+            Some((2, 2, None))
+        }
+        b'c' | b'C' | b'B' => {
+            *pos += 1;
+            Some((1, 1, None))
+        }
+        b'b' => {
+            *pos += 1;
+            while bytes.get(*pos).is_some_and(|c| c.is_ascii_digit()) {
+                *pos += 1;
+            }
+            Some((4, 4, None))
+        }
+        _ => None,
+    }
+}
+
 fn emit_direct_stub(kind: u64, index: u64, host_fn: u64) -> [u8; STUB_SLOT] {
     emit_direct_stub_with(kind, index, host_fn, guest_memory::pac::pauth_available())
 }
@@ -802,6 +974,16 @@ pub struct BridgeCore {
     /// a range outside every known guest mapping).
     pub cache_refusal_count: u64,
     classes: HashMap<String, ClassInfo>,
+    /// Survey-stub class names, mirrored from the bridge
+    /// state at load time so dispatch can test membership
+    /// without borrowing the state cell (nested dispatch
+    /// re-enters while an outer handler holds the borrow).
+    pub stub_classes: HashSet<String>,
+    /// Per-image thread-local storage layout for __tlv_get_addr:
+    /// (vars_start, vars_end, data_addr, data_size, bss_size,
+    /// allocated block). One guest thread, so one block per
+    /// image, allocated on first use with __thread_data copied.
+    tlv_images: Vec<(u64, u64, u64, u64, u64, u64)>,
     class_by_addr: HashMap<u64, String>,
     metaclass_addrs: HashSet<u64>,
     guest_classes: HashMap<String, GuestClass>,
@@ -830,6 +1012,7 @@ pub struct BridgeCore {
     objects_by_addr: HashMap<u64, (String, u64)>,
     objects_by_key: HashMap<(String, u64), u64>,
     guest_object_addrs: HashSet<u64>,
+    cf_live_addrs: HashSet<u64>,
     refcounts: HashMap<u64, i64>,
     weak_slots: HashMap<u64, u64>,
     associated: HashMap<(u64, u64), u64>,
@@ -849,6 +1032,16 @@ pub struct BridgeCore {
     /// the entry shim's `ret`, which returns control to the host
     /// trampoline. Set by the launch code; 0 disables redirect.
     pub abort_lr: u64,
+    /// Guest libswiftCore retain/release entry points, set
+    /// once the image set is loaded. ObjC retains of guest
+    /// Swift objects forward here so both runtimes share
+    /// one count.
+    pub swift_retain_addr: u64,
+    pub swift_release_addr: u64,
+    pub swift_unowned_retain_addr: u64,
+    /// Reentrancy guard: guest swift_retain of an
+    /// ObjC-ancestry class calls back into objc_retain.
+    swift_refcount_forwarding: bool,
     /// Fatal error message once one occurs; the launch aborts.
     pub fatal: Option<String>,
     /// Interned class/selector names for the dispatch
@@ -926,6 +1119,16 @@ pub struct BridgeCore {
     /// symbol name. A data import must read as zeros, never
     /// as stub code bytes.
     bulk_data_slots: HashMap<String, u64>,
+    /// Fabricated placeholder Swift metadata for bulk-bound
+    /// metadata accessors (Ma/Mn), by symbol name: returns
+    /// (metadata, descriptor). A null metadata crashes the
+    /// Swift runtime's metadata-state checks; a minimal
+    /// struct metadata keeps type-identity queries working
+    /// for types the guest image does not provide.
+    stub_metadata: HashMap<String, (u64, u64)>,
+    /// Guest address of a bare `ret` stub used as the
+    /// placeholder value-witness function.
+    identity_stub: u64,
     /// Guest heap region backing the libSystem malloc bridge.
     #[allow(dead_code)]
     heap: RealMapping,
@@ -962,6 +1165,24 @@ pub struct BridgeCore {
     pub dyld_images: Vec<DyldImageInfo>,
     /// Callbacks registered through objc_addLoadImageFunc.
     load_image_funcs: Vec<u64>,
+    /// Guest address of _swift_getTypeByMangledNameInContext
+    /// (0 when libswiftCore is not loaded), resolved by the
+    /// launch code from the export graph. Used to repair
+    /// Swift field offsets computed against a zero-size
+    /// ObjC superclass.
+    pub swift_get_type_by_mangled_name_in_context: u64,
+    /// Swift class metadata addresses whose field-offset
+    /// repair is deferred until a safe flush point (alloc,
+    /// dispatch, subclass realization). Repair resolves field
+    /// types through the guest runtime with a Complete
+    /// request; running it during objc_readClassPair (inside
+    /// the runtime's own metadata initialization) re-enters
+    /// metadata resolution and can deadlock on a dependency
+    /// cycle back to the class being initialized.
+    pending_field_repairs: Vec<u64>,
+    /// Metadata addresses whose repair is currently running,
+    /// guarding against flush re-entry.
+    field_repairs_in_progress: Vec<u64>,
 }
 
 /// A memoized dispatch resolution: where a (class,
@@ -1139,9 +1360,36 @@ const CALLBACK_SLICE: u64 = 1024 * 1024;
 /// runtime and Foundation allocate heavily here.
 const HEAP_REGION_BYTES: usize = 256 * 1024 * 1024;
 
+/// Fixed low bases for the bridge arenas. Guest Swift and
+/// Objective-C runtime code masks class pointers out of
+/// non-pointer isa words with a 36-bit mask, so every arena
+/// that can hold a class object, a metadata record, or a
+/// guest object must live below 2^36. Plain host mmaps land
+/// far above that on both qemu and Android, which corrupts
+/// isa decoding in guest runtime code. Each arena tries its
+/// fixed base first and falls back to a plain mapping when
+/// the range is taken.
+const ARENA_DATA_BASE: u64 = 0xF0000_0000;
+const ARENA_STUB_BASE: u64 = 0xF0100_0000;
+const ARENA_OBJECT_BASE: u64 = 0xF0200_0000;
+const ARENA_GUEST_OBJECT_BASE: u64 = 0xF0400_0000;
+const ARENA_CALLBACK_STACK_BASE: u64 = 0xF0800_0000;
+const ARENA_HEAP_BASE: u64 = 0xF1000_0000;
+
+fn arena_mapping(
+    bytes: &[u8],
+    prot: u32,
+    fixed_base: u64,
+) -> Result<RealMapping, BridgeError> {
+    match RealMapping::new_fixed(bytes, fixed_base, prot) {
+        Ok(mapping) => Ok(mapping),
+        Err(_) => Ok(RealMapping::new_with_prot(bytes, prot)?),
+    }
+}
+
 impl BridgeCore {
     pub fn new() -> Result<Self, BridgeError> {
-        let data = RealMapping::new_with_prot(&vec![0u8; DATA_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE)?;
+        let data = arena_mapping(&vec![0u8; DATA_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE, ARENA_DATA_BASE)?;
         let data_base = data.as_ptr() as u64;
         // Entry shim: saves the trampoline return label (x30 at
         // entry) into a data slot, calls the guest entry address
@@ -1195,6 +1443,10 @@ impl BridgeCore {
             stub_bytes.extend_from_slice(&w.to_le_bytes());
         }
         stub_bytes.extend_from_slice(&shim_slot.to_le_bytes());
+        // Bare `ret`: placeholder value-witness function for
+        // fabricated stub metadata (returns x0 unchanged).
+        let identity_stub_off = stub_bytes.len() as u64;
+        stub_bytes.extend_from_slice(&enc_ret().to_le_bytes());
         debug_assert!(
             stub_bytes.len() <= STUB_REGION_BYTES,
             "stub region overflow: {} > {}",
@@ -1202,21 +1454,27 @@ impl BridgeCore {
             STUB_REGION_BYTES
         );
         stub_bytes.resize(STUB_REGION_BYTES, 0);
-        let stubs = RealMapping::new_with_prot(
+        let stubs = arena_mapping(
             &stub_bytes,
             guest_memory::PROT_READ | guest_memory::PROT_EXEC,
+            ARENA_STUB_BASE,
         )?;
         let stub_base = stubs.as_ptr() as u64;
         let shim_addr = stub_base + shim_addr;
-        let objects = RealMapping::new_with_prot(&vec![0u8; OBJECT_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE)?;
+        let objects = arena_mapping(&vec![0u8; OBJECT_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE, ARENA_OBJECT_BASE)?;
         let object_base = objects.as_ptr() as u64;
-        let guest_objects = RealMapping::new_with_prot(&vec![0u8; GUEST_OBJECT_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE)?;
+        let guest_objects = arena_mapping(&vec![0u8; GUEST_OBJECT_REGION_BYTES], guest_memory::PROT_READ | guest_memory::PROT_WRITE, ARENA_GUEST_OBJECT_BASE)?;
         let guest_object_base = guest_objects.as_ptr() as u64;
-        let callback_stack = RealMapping::new_stack(CALLBACK_STACK_BYTES)?;
+        let callback_stack = arena_mapping(
+            &vec![0u8; CALLBACK_STACK_BYTES],
+            guest_memory::PROT_READ | guest_memory::PROT_WRITE,
+            ARENA_CALLBACK_STACK_BASE,
+        )?;
         let callback_top = callback_stack.as_ptr() as u64 + CALLBACK_STACK_BYTES as u64;
-        let heap = RealMapping::new_with_prot(
+        let heap = arena_mapping(
             &vec![0u8; HEAP_REGION_BYTES],
             guest_memory::PROT_READ | guest_memory::PROT_WRITE,
+            ARENA_HEAP_BASE,
         )?;
         let heap_base = heap.as_ptr() as u64;
 
@@ -1247,6 +1505,8 @@ impl BridgeCore {
             cache_maintenance_count: 0,
             cache_refusal_count: 0,
             classes: HashMap::new(),
+            stub_classes: HashSet::new(),
+            tlv_images: Vec::new(),
             class_by_addr: HashMap::new(),
             metaclass_addrs: HashSet::new(),
             guest_classes: HashMap::new(),
@@ -1257,6 +1517,7 @@ impl BridgeCore {
             objects_by_addr: HashMap::new(),
             objects_by_key: HashMap::new(),
             guest_object_addrs: HashSet::new(),
+            cf_live_addrs: HashSet::new(),
             refcounts: HashMap::new(),
             weak_slots: HashMap::new(),
             associated: HashMap::new(),
@@ -1273,6 +1534,10 @@ impl BridgeCore {
             malloc_block_isa: 0,
             rng_state: 0x9e37_79b9_7f4a_7c15,
             abort_lr: 0,
+            swift_retain_addr: 0,
+            swift_release_addr: 0,
+            swift_unowned_retain_addr: 0,
+            swift_refcount_forwarding: false,
             fatal: None,
             intern_names: Vec::new(),
             intern_ids: HashMap::new(),
@@ -1298,6 +1563,8 @@ impl BridgeCore {
             next_host_block: 0,
             bulk_trap_hits: HashMap::new(),
             bulk_data_slots: HashMap::new(),
+            stub_metadata: HashMap::new(),
+            identity_stub: stub_base + identity_stub_off,
             heap,
             heap_base,
             protocols: HashMap::new(),
@@ -1311,6 +1578,9 @@ impl BridgeCore {
             ivar_slots: HashMap::new(),
             dyld_images: Vec::new(),
             load_image_funcs: Vec::new(),
+            swift_get_type_by_mangled_name_in_context: 0,
+            pending_field_repairs: Vec::new(),
+            field_repairs_in_progress: Vec::new(),
         };
         core.add_range(stub_base, stub_base, STUB_REGION_BYTES as u64);
         core.executable_ranges
@@ -1485,6 +1755,27 @@ impl BridgeCore {
         result
     }
 
+    /// Whether the method's return type travels through the
+    /// x8 struct-return buffer on arm64: a composite larger
+    /// (see encoding_returns_stret below)
+    /// than 16 bytes that is not a homogeneous floating-point
+    /// aggregate of at most four members (those return in
+    /// v0-v3). Plain objc_msgSend carries stret returns in
+    /// x8 on arm64 (there is no separate stret entry point),
+    /// so the send kind alone does not say: CGAffineTransform
+    /// (six doubles) is the common case.
+    pub fn method_returns_stret(
+        &self,
+        class: &str,
+        selector: &str,
+        is_class_method: bool,
+    ) -> bool {
+        let Some(method) = self.guest_imp(class, selector, is_class_method) else {
+            return false;
+        };
+        encoding_returns_stret(&method.types)
+    }
+
     /// Whether `guest` can be a struct-return buffer: writable
     /// and outside every loaded image (stret buffers live on
     /// the stack or in heap objects, never in image globals;
@@ -1514,6 +1805,7 @@ impl BridgeCore {
                 return (g + len - guest) as usize;
             }
         }
+        // (encoding_returns_stret is defined below)
         for &(g, len) in &self.writable_ranges {
             if guest >= g && guest < g + len {
                 self.last_writable.set(Some((g, len)));
@@ -1665,6 +1957,28 @@ impl BridgeCore {
         let _ = self.write_bytes(guest, &value.to_le_bytes());
     }
 
+    pub fn read_u32(&self, guest: u64) -> Result<u32, BridgeError> {
+        let bytes = self.read_bytes(guest, 4)?;
+        Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    pub fn read_i32(&self, guest: u64) -> Result<i32, BridgeError> {
+        Ok(self.read_u32(guest)? as i32)
+    }
+
+    pub fn read_u16(&self, guest: u64) -> Result<u16, BridgeError> {
+        let bytes = self.read_bytes(guest, 2)?;
+        Ok(u16::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    pub fn write_u32(&self, guest: u64, value: u32) {
+        let _ = self.write_bytes(guest, &value.to_le_bytes());
+    }
+
+    pub fn write_u16(&self, guest: u64, value: u16) {
+        let _ = self.write_bytes(guest, &value.to_le_bytes());
+    }
+
     pub fn read_f64(&self, guest: u64) -> Result<f64, BridgeError> {
         Ok(f64::from_bits(self.read_u64(guest)?))
     }
@@ -1729,6 +2043,507 @@ impl BridgeCore {
     /// to their fast stub, which returns the done case in
     /// guest code and tail-branches to the normal stub
     /// otherwise.
+    /// Guest class object address for a guest-defined
+    /// class name, if registered.
+    pub fn guest_class_addr(&self, name: &str) -> Option<u64> {
+        self.guest_classes.get(name).map(|g| g.class_addr)
+    }
+
+    /// Decode a Swift String value (x0 = object word,
+    /// x1 = count/flags word) to its UTF-8 bytes. Handles
+    /// small (inline) and native storage forms.
+    pub fn decode_swift_string(&mut self, x0: u64, x1: u64) -> Option<Vec<u8>> {
+        let discriminator = x1 >> 60;
+        if discriminator == 0xE {
+            // Small string: count in bits 56..60, bytes in
+            // x0 (0..8) then x1 low bytes (8..15).
+            let count = ((x1 >> 56) & 0xF) as usize;
+            if count > 15 {
+                return None;
+            }
+            let mut bytes = Vec::with_capacity(count);
+            bytes.extend_from_slice(&x0.to_le_bytes());
+            bytes.extend_from_slice(&x1.to_le_bytes()[..7]);
+            bytes.truncate(count);
+            return Some(bytes);
+        }
+        // Native storage: x0 is a bridge object pointer to
+        // _StringStorage (heap header 16 bytes, capacity at
+        // +16, count at +24, UTF-8 bytes at +32). Shared
+        // (ObjC-bridged) storage has the NSString pointer
+        // in x0 with the low bridge bit set and count in
+        // x1 low bits; route those through UTF8String.
+        let count = (x1 & 0x0000_FFFF_FFFF_FFFF) as usize;
+        if count > 1 << 24 {
+            return None;
+        }
+        let storage = x0 & !0x7;
+        if storage == 0 {
+            return Some(Vec::new());
+        }
+        if x0 & 0x1 != 0 {
+            // Bridged NSString storage: read via UTF8String.
+            let imp = self.guest_imp("NSString", "UTF8String", false)?.imp;
+            let sel = self.intern_selector("UTF8String");
+            let args = MsgSendArgs {
+                ints: [0; 6],
+                floats: [0; 8],
+                stack: [0; 8],
+            };
+            let ret = self.call_guest_method(imp, storage, sel, &args, 0).ok()?;
+            if ret.x0 == 0 {
+                return Some(Vec::new());
+            }
+            return self.read_bytes(ret.x0, count).ok();
+        }
+        self.read_bytes(storage + 32, count).ok()
+    }
+
+    /// Create a guest NSString holding `bytes` through the
+    /// guest Foundation +[NSString stringWithUTF8String:].
+    pub fn make_guest_nsstring(&mut self, bytes: &[u8]) -> u64 {
+        let mut buf = bytes.to_vec();
+        buf.push(0);
+        let cstr = self.data_slot(&buf);
+        let Some(found) = self.guest_imp("NSString", "stringWithUTF8String:", true) else {
+            return 0;
+        };
+        let imp = found.imp;
+        let Some(class_addr) = self.guest_class_addr("NSString") else {
+            return 0;
+        };
+        let sel = self.intern_selector("stringWithUTF8String:");
+        let mut args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        args.ints[0] = cstr;
+        match self.call_guest_method(imp, class_addr, sel, &args, 0) {
+            Ok(ret) => ret.x0,
+            Err(_) => 0,
+        }
+    }
+
+    /// Bridge one element through its _ObjectiveCBridgeable
+    /// witness table: calls _bridgeToObjectiveC (witness
+    /// slot 2: conformance descriptor, associated-type
+    /// metadata, then requirement witnesses in order).
+    /// `elem` points at the element value in guest memory.
+    /// (module, name) of a Swift metadata's descriptor,
+    /// for recognizing stdlib types in bridging fallbacks.
+    pub fn metadata_type_name(&self, metadata: u64) -> Option<(String, String)> {
+        let descriptor = self.read_u64(metadata + 8).ok()?;
+        if descriptor == 0 {
+            return None;
+        }
+        let name_rel = self.read_u64(descriptor + 8).ok()? as u32 as i32 as i64;
+        let name_addr = (descriptor as i64 + 8 + name_rel) as u64;
+        let name = self.read_cstr(name_addr).ok()?;
+        let parent_rel = self.read_u64(descriptor + 4).ok()? as u32 as i32 as i64;
+        let module = if parent_rel != 0 {
+            let parent = (descriptor as i64 + 4 + parent_rel) as u64;
+            let mname_rel = self.read_u64(parent + 8).ok()? as u32 as i32 as i64;
+            self.read_cstr((parent as i64 + 8 + mname_rel) as u64)
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        Some((module, name))
+    }
+
+    /// Bridge a stdlib scalar element (String, Int, UInt,
+    /// Double, Float, Bool) to its ObjC counterpart when
+    /// no real _ObjectiveCBridgeable witness exists.
+    pub fn bridge_stdlib_scalar(&mut self, elem: u64, metadata: u64) -> u64 {
+        let Some((module, name)) = self.metadata_type_name(metadata) else {
+            return 0;
+        };
+        if module != "Swift" {
+            return 0;
+        }
+        match name.as_str() {
+            "String" => {
+                let x0 = self.read_u64(elem).unwrap_or(0);
+                let x1 = self.read_u64(elem + 8).unwrap_or(0);
+                match self.decode_swift_string(x0, x1) {
+                    Some(bytes) => self.make_guest_nsstring(&bytes),
+                    None => 0,
+                }
+            }
+            "Int" | "Int64" | "Int32" | "Int16" | "Int8" => {
+                let v = self.read_u64(elem).unwrap_or(0);
+                self.make_guest_nsnumber_int(v)
+            }
+            "UInt" | "UInt64" | "UInt32" | "UInt16" | "UInt8" => {
+                let v = self.read_u64(elem).unwrap_or(0);
+                self.make_guest_nsnumber_uint(v)
+            }
+            "Double" => {
+                let bits = self.read_u64(elem).unwrap_or(0);
+                self.make_guest_nsnumber_double(f64::from_bits(bits))
+            }
+            "Float" => {
+                let bits = self.read_u64(elem).unwrap_or(0) as u32;
+                self.make_guest_nsnumber_double(f32::from_bits(bits) as f64)
+            }
+            "Bool" => {
+                let v = self.read_u64(elem).unwrap_or(0) & 1;
+                self.make_guest_nsnumber_bool(v != 0)
+            }
+            _ => 0,
+        }
+    }
+
+    fn make_guest_nsnumber(&mut self, selector: &str, arg: u64, float_arg: Option<f64>) -> u64 {
+        let Some(found) = self.guest_imp("NSNumber", selector, true) else {
+            return 0;
+        };
+        let imp = found.imp;
+        let Some(class_addr) = self.guest_class_addr("NSNumber") else {
+            return 0;
+        };
+        let sel = self.intern_selector(selector);
+        let mut args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        args.ints[0] = arg;
+        if let Some(f) = float_arg {
+            args.floats[0] = f.to_bits() as u128;
+        }
+        match self.call_guest_method(imp, class_addr, sel, &args, 0) {
+            Ok(ret) => ret.x0,
+            Err(_) => 0,
+        }
+    }
+
+    pub fn make_guest_nsnumber_int(&mut self, v: u64) -> u64 {
+        self.make_guest_nsnumber("numberWithLongLong:", v, None)
+    }
+
+    pub fn make_guest_nsnumber_uint(&mut self, v: u64) -> u64 {
+        self.make_guest_nsnumber("numberWithUnsignedLongLong:", v, None)
+    }
+
+    pub fn make_guest_nsnumber_double(&mut self, v: f64) -> u64 {
+        self.make_guest_nsnumber("numberWithDouble:", 0, Some(v))
+    }
+
+    pub fn make_guest_nsnumber_bool(&mut self, v: bool) -> u64 {
+        self.make_guest_nsnumber("numberWithBool:", v as u64, None)
+    }
+
+    pub fn bridge_element_to_objc(
+        &mut self,
+        elem: u64,
+        metadata: u64,
+        pwt: u64,
+    ) -> u64 {
+        if pwt == 0 || metadata == 0 {
+            return 0;
+        }
+        let witness = self.read_u64(pwt + 16).unwrap_or(0);
+        if witness == 0 || witness == self.identity_stub {
+            // Foundation-overlay conformances are not in the
+            // guest image; bridge stdlib scalars directly.
+            return self.bridge_stdlib_scalar(elem, metadata);
+        }
+        // Value size from the metadata's VWT (at metadata-8,
+        // size at VWT+0x40). Values up to 16 bytes pass in
+        // registers; larger values pass indirectly (x0 =
+        // pointer to value).
+        let vwt = self.read_u64(metadata - 8).unwrap_or(0);
+        let size = if vwt != 0 {
+            self.read_u64(vwt + 0x40).unwrap_or(0)
+        } else {
+            0
+        };
+        eprintln!(
+            "BRELEM meta={:?} pwt={pwt:#x} witness={witness:#x} size={size} elem0={:#x} elem8={:#x}",
+            self.metadata_type_name(metadata),
+            self.read_u64(elem).unwrap_or(0),
+            self.read_u64(elem + 8).unwrap_or(0)
+        );
+        let args: Vec<u64> = if size == 0 {
+            vec![metadata, pwt]
+        } else if size <= 8 {
+            vec![self.read_u64(elem).unwrap_or(0), metadata, pwt]
+        } else if size <= 16 {
+            vec![
+                self.read_u64(elem).unwrap_or(0),
+                self.read_u64(elem + 8).unwrap_or(0),
+                metadata,
+                pwt,
+            ]
+        } else {
+            vec![elem, metadata, pwt]
+        };
+        self.call_guest_fn(witness, &args, &[]).unwrap_or(0)
+    }
+
+    /// Dictionary._bridgeToObjectiveC: x0 = storage,
+    /// x1 = Key metadata, x2 = Value metadata, x3 = Key
+    /// Hashable PWT, x4 = Key _ObjectiveCBridgeable PWT,
+    /// x5 = Value _ObjectiveCBridgeable PWT.
+    pub fn bridge_dictionary_to_objc(&mut self, x: &[u64; 9]) -> u64 {
+        let storage = x[0] & !0x7;
+        let (key_meta, value_meta, key_pwt, value_pwt) = (x[1], x[2], x[4], x[5]);
+        eprintln!(
+            "BRDICT storage={:#x} key={:?} value={:?} pwts={:#x},{:#x},{:#x} count={}",
+            x[0],
+            self.metadata_type_name(key_meta),
+            self.metadata_type_name(value_meta),
+            x[3],
+            x[4],
+            x[5],
+            if storage != 0 {
+                self.read_u64(storage + 16).unwrap_or(0)
+            } else {
+                0
+            }
+        );
+        let mut pairs: Vec<(u64, u64)> = Vec::new();
+        if storage != 0 && x[0] & 0x1 == 0 {
+            // Native dictionary buffer: heap header (16),
+            // count, capacity, scale, seed, rawCapacity,
+            // hash table (rawCapacity bytes, padded), then
+            // keys and values arrays.
+            let count = self.read_u64(storage + 16).unwrap_or(0);
+            let capacity = self.read_u64(storage + 24).unwrap_or(0);
+            let raw_capacity = self.read_u64(storage + 48).unwrap_or(0);
+            if count > 0 && count <= 65536 && capacity >= count {
+                let kvwt = self.read_u64(key_meta - 8).unwrap_or(0);
+                let vvwt = self.read_u64(value_meta - 8).unwrap_or(0);
+                let kstride = if kvwt != 0 {
+                    self.read_u64(kvwt + 0x48).unwrap_or(0)
+                } else {
+                    0
+                };
+                let vstride = if vvwt != 0 {
+                    self.read_u64(vvwt + 0x48).unwrap_or(0)
+                } else {
+                    0
+                };
+                if kstride > 0 && vstride > 0 {
+                    let hash_bytes = (raw_capacity + 15) & !15;
+                    let keys = storage + 56 + hash_bytes;
+                    let values = keys + capacity * kstride;
+                    for i in 0..count {
+                        let k = self.bridge_element_to_objc(
+                            keys + i * kstride,
+                            key_meta,
+                            key_pwt,
+                        );
+                        let v = self.bridge_element_to_objc(
+                            values + i * vstride,
+                            value_meta,
+                            value_pwt,
+                        );
+                        eprintln!("BRDICT pair k={k:#x} v={v:#x}");
+                        if k != 0 {
+                            pairs.push((k, v));
+                        }
+                    }
+                }
+            }
+        }
+        self.make_guest_nsdictionary(&pairs)
+    }
+
+    /// Create a guest NSDictionary from bridged pairs via
+    /// +[NSDictionary dictionaryWithObjects:forKeys:count:].
+    pub fn make_guest_nsdictionary(&mut self, pairs: &[(u64, u64)]) -> u64 {
+        let Some(found) =
+            self.guest_imp("NSDictionary", "dictionaryWithObjects:forKeys:count:", true)
+        else {
+            return 0;
+        };
+        let imp = found.imp;
+        let Some(class_addr) = self.guest_class_addr("NSDictionary") else {
+            return 0;
+        };
+        let mut objects = Vec::new();
+        let mut keys = Vec::new();
+        for (k, v) in pairs {
+            keys.extend_from_slice(&k.to_le_bytes());
+            objects.extend_from_slice(&v.to_le_bytes());
+        }
+        if objects.is_empty() {
+            objects.extend_from_slice(&0u64.to_le_bytes());
+            keys.extend_from_slice(&0u64.to_le_bytes());
+        }
+        let objects_addr = self.data_slot(&objects);
+        let keys_addr = self.data_slot(&keys);
+        let sel = self.intern_selector("dictionaryWithObjects:forKeys:count:");
+        let mut args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        args.ints[0] = objects_addr;
+        args.ints[1] = keys_addr;
+        args.ints[2] = pairs.len() as u64;
+        match self.call_guest_method(imp, class_addr, sel, &args, 0) {
+            Ok(ret) => ret.x0,
+            Err(_) => 0,
+        }
+    }
+
+    /// Array._bridgeToObjectiveC: x0 = storage, x1 =
+    /// Element metadata, x2 = Element _ObjectiveCBridgeable
+    /// PWT. Contiguous storage: heap header (16), count,
+    /// capacity, then elements. Bridged (NSArray-backed)
+    /// storage has the low bridge bit set on x0.
+    pub fn bridge_array_to_objc(&mut self, x: &[u64; 9]) -> u64 {
+        eprintln!(
+            "BRARR storage={:#x} elem={:?} pwt={:#x} count={}",
+            x[0],
+            self.metadata_type_name(x[1]),
+            x[2],
+            if x[0] & !0x7 != 0 {
+                self.read_u64((x[0] & !0x7) + 16).unwrap_or(0)
+            } else {
+                0
+            }
+        );
+        if x[0] & 0x1 != 0 {
+            return x[0] & !0x7;
+        }
+        let storage = x[0] & !0x7;
+        let (elem_meta, elem_pwt) = (x[1], x[2]);
+        let mut objects: Vec<u64> = Vec::new();
+        if storage != 0 {
+            let count = self.read_u64(storage + 16).unwrap_or(0);
+            if count > 0 && count <= 65536 {
+                let vwt = self.read_u64(elem_meta - 8).unwrap_or(0);
+                let stride = if vwt != 0 {
+                    self.read_u64(vwt + 0x48).unwrap_or(0)
+                } else {
+                    0
+                };
+                if stride > 0 {
+                    for i in 0..count {
+                        let o = self.bridge_element_to_objc(
+                            storage + 32 + i * stride,
+                            elem_meta,
+                            elem_pwt,
+                        );
+                        objects.push(o);
+                    }
+                }
+            }
+        }
+        let Some(found) = self.guest_imp("NSArray", "arrayWithObjects:count:", true) else {
+            return 0;
+        };
+        let imp = found.imp;
+        let Some(class_addr) = self.guest_class_addr("NSArray") else {
+            return 0;
+        };
+        let mut buf = Vec::new();
+        for o in &objects {
+            buf.extend_from_slice(&o.to_le_bytes());
+        }
+        if buf.is_empty() {
+            buf.extend_from_slice(&0u64.to_le_bytes());
+        }
+        let objects_addr = self.data_slot(&buf);
+        let sel = self.intern_selector("arrayWithObjects:count:");
+        let mut args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        args.ints[0] = objects_addr;
+        args.ints[1] = objects.len() as u64;
+        match self.call_guest_method(imp, class_addr, sel, &args, 0) {
+            Ok(ret) => ret.x0,
+            Err(_) => 0,
+        }
+    }
+
+    /// Fabricated placeholder Swift struct metadata for a
+    /// bulk-bound metadata accessor symbol. Returns
+    /// (metadata, descriptor), cached per symbol. The
+    /// metadata passes swift_checkMetadataState and carries
+    /// a trivial value witness table (16-byte POD), so
+    /// type-identity queries on types the guest image does
+    /// not provide stop crashing the Swift runtime.
+    pub fn stub_metadata_for(&mut self, name: &str) -> (u64, u64) {
+        if let Some(pair) = self.stub_metadata.get(name) {
+            return *pair;
+        }
+        let base = self.data_alloc(0x200, 16);
+        let vwt = base;
+        let descriptor = base + 0x80;
+        let metadata = base + 0x100;
+        let name_addr = base + 0x180;
+        // Value witness table: copy witnesses perform a
+        // real memcpy of the VWT size (identity witnesses
+        // would leave copied values uninitialized), destroy
+        // and enum-tag witnesses are no-ops. Size, stride,
+        // flags (align 8, POD), extra inhabitants follow.
+        let copy_witness = self.bulk_stub_addr("__stub_vwt_copy");
+        let noop_witness = self.bulk_stub_addr("__stub_vwt_noop");
+        // Slots: 0 initializeBufferWithCopyOfBuffer,
+        // 1 destroy, 2 initializeWithCopy, 3 assignWithCopy,
+        // 4 initializeWithTake, 5 assignWithTake,
+        // 6 getEnumTagSinglePayload, 7 storeEnumTagSinglePayload.
+        for i in 0..8u64 {
+            let witness = if matches!(i, 0 | 2 | 3 | 4 | 5) {
+                copy_witness
+            } else {
+                noop_witness
+            };
+            self.write_u64(vwt + i * 8, witness);
+        }
+        self.write_u64(vwt + 0x40, 16);
+        self.write_u64(vwt + 0x48, 16);
+        self.write_u64(vwt + 0x50, 7);
+        self.write_u64(vwt + 0x58, 0);
+        // Module context descriptor (kind Module = 0) as the
+        // struct's parent: demangler parent walks must
+        // terminate at a module, not at a null parent.
+        let module = base + 0x140;
+        let module_name = base + 0x190;
+        self.write_u64(module, 0);
+        self.write_u64(module + 4, 0);
+        let module_name_rel = (module_name as i64 - (module as i64 + 8)) as i32;
+        self.write_u64(module + 8, module_name_rel as u32 as u64);
+        self.write_bytes(module_name, b"StubModule\0").expect("data region write");
+        // Struct descriptor: flags (ContextDescriptorKind
+        // Struct = 17), parent rel ptr (module), name rel
+        // ptr, access function rel ptr (null), field
+        // descriptor rel ptr (null), numFields,
+        // fieldOffsetVectorOffset.
+        self.write_u64(descriptor, 17);
+        let parent_rel = (module as i64 - (descriptor as i64 + 4)) as i32;
+        self.write_u64(descriptor + 4, parent_rel as u32 as u64);
+        let name_rel = (name_addr as i64 - (descriptor as i64 + 8)) as i32;
+        self.write_u64(descriptor + 8, name_rel as u32 as u64);
+        // Access function: a dedicated bulk-trap stub whose
+        // handler returns this fabricated metadata. Type
+        // lookup by mangled name reaches metadata only
+        // through the descriptor's access function.
+        let accessor = self.bulk_stub_addr(&format!("__stub_access_{name}"));
+        let access_rel = (accessor as i64 - (descriptor as i64 + 12)) as i32;
+        self.write_u64(descriptor + 12, access_rel as u32 as u64);
+        self.write_u64(descriptor + 16, 0);
+        self.write_u64(descriptor + 20, 0);
+        self.write_u64(descriptor + 24, 0);
+        self.write_bytes(name_addr, b"StubType\0").expect("data region write");
+        // Metadata: VWT pointer at -8, kind (Struct = 0x200),
+        // descriptor.
+        self.write_u64(metadata - 8, vwt);
+        self.write_u64(metadata, 0x200);
+        self.write_u64(metadata + 8, descriptor);
+        self.stub_metadata.insert(name.to_string(), (metadata, descriptor));
+        (metadata, descriptor)
+    }
+
+    /// Address of the stub for (kind, index).
     pub fn stub_addr(&self, stub_kind: u64, index: u64) -> u64 {
         let offset = if stub_kind == kind::C_FN {
             match fastpath_position(index) {
@@ -1789,6 +2604,92 @@ impl BridgeCore {
         let addr = self.data_alloc(64, 8);
         self.bulk_data_slots.insert(name.to_string(), addr);
         addr
+    }
+
+    /// Fabricated Swift descriptor data for a bulk-bound
+    /// descriptor symbol (Mn nominal type descriptor, Mp
+    /// protocol descriptor, Mc protocol conformance).
+    /// Symbolic references resolve GOT slots directly to
+    /// descriptor pointers, so these symbols must bind to
+    /// descriptor-shaped data, never to trap-stub code.
+    /// Returns None for non-descriptor symbols.
+    pub fn stub_descriptor_addr(&mut self, name: &str) -> Option<u64> {
+        if !(name.starts_with("_$s") || name.starts_with("_$S")) {
+            return None;
+        }
+        if name.ends_with("Mn") {
+            let (_, descriptor) = self.stub_metadata_for(name);
+            return Some(descriptor);
+        }
+        if name.ends_with("Mp") {
+            return Some(self.stub_protocol_descriptor(name));
+        }
+        if name.ends_with("Mc") {
+            return Some(self.stub_conformance_descriptor(name));
+        }
+        None
+    }
+
+    fn stub_protocol_descriptor(&mut self, name: &str) -> u64 {
+        if let Some(addr) = self.bulk_data_slots.get(name) {
+            return *addr;
+        }
+        let base = self.data_alloc(0x100, 16);
+        let module = base + 0x80;
+        let module_name = base + 0xc0;
+        let proto_name = base + 0xe0;
+        self.write_u64(module, 0);
+        self.write_u64(module + 4, 0);
+        let mn_rel = (module_name as i64 - (module as i64 + 8)) as i32;
+        self.write_u64(module + 8, mn_rel as u32 as u64);
+        self.write_bytes(module_name, b"StubModule\0").expect("data region write");
+        // Protocol descriptor: flags (kind Protocol = 3),
+        // parent rel ptr, name rel ptr, numRequirementsIn
+        // Signature, numRequirements, associatedTypeNames
+        // rel ptr, requirementSignature rel ptr,
+        // requirements rel ptr.
+        self.write_u64(base, 3);
+        let parent_rel = (module as i64 - (base as i64 + 4)) as i32;
+        self.write_u64(base + 4, parent_rel as u32 as u64);
+        let name_rel = (proto_name as i64 - (base as i64 + 8)) as i32;
+        self.write_u64(base + 8, name_rel as u32 as u64);
+        self.write_u64(base + 12, 0);
+        self.write_u64(base + 16, 0);
+        self.write_u64(base + 20, 0);
+        self.write_u64(base + 24, 0);
+        self.write_u64(base + 28, 0);
+        self.write_bytes(proto_name, b"StubProtocol\0").expect("data region write");
+        self.bulk_data_slots.insert(name.to_string(), base);
+        base
+    }
+
+    fn stub_conformance_descriptor(&mut self, name: &str) -> u64 {
+        if let Some(addr) = self.bulk_data_slots.get(name) {
+            return *addr;
+        }
+        let base = self.data_alloc(0x100, 16);
+        let protocol = self.stub_protocol_descriptor(&format!("{name}Mp"));
+        let (_, type_descriptor) = self.stub_metadata_for(name);
+        let pattern = base + 0x40;
+        // Generic witness table pattern: size 0 words,
+        // private size 0, instantiator rel ptr to the
+        // identity ret stub, private data rel ptr null.
+        self.write_u64(pattern, 0);
+        let inst_rel = (self.identity_stub as i64 - (pattern as i64 + 4)) as i32;
+        self.write_u64(pattern + 4, inst_rel as u32 as u64);
+        self.write_u64(pattern + 8, 0);
+        // Conformance descriptor: protocol rel ptr, type
+        // ref rel ptr (direct type descriptor), witness
+        // table pattern rel ptr, flags.
+        let proto_rel = (protocol as i64 - base as i64) as i32;
+        self.write_u64(base, proto_rel as u32 as u64);
+        let type_rel = (type_descriptor as i64 - (base as i64 + 4)) as i32;
+        self.write_u64(base + 4, type_rel as u32 as u64);
+        let pattern_rel = (pattern as i64 - (base as i64 + 8)) as i32;
+        self.write_u64(base + 8, pattern_rel as u32 as u64);
+        self.write_u64(base + 12, 0);
+        self.bulk_data_slots.insert(name.to_string(), base);
+        base
     }
 
     /// Point the entry shim at `target` and return
@@ -1985,6 +2886,43 @@ impl BridgeCore {
             .map(|s| s.as_str())
     }
 
+    /// Class name for an address that may be a runtime
+    /// class pair address (superclass fields in Swift
+    /// super calls carry runtime metadata addresses, not
+    /// always the registered class struct): map lookup
+    /// first, then the class struct's own name.
+    pub fn resolve_class_name(&self, addr: u64) -> Option<String> {
+        if let Some(name) = self.class_by_addr.get(&addr) {
+            return Some(name.clone());
+        }
+        // ObjCClassWrapper metadata (kind 0x305) wraps the
+        // ObjC class pointer at +8; Swift super calls pass
+        // the wrapper for ObjC superclasses.
+        if self.read_u64(addr).unwrap_or(0) == 0x305 {
+            if let Ok(class_addr) = self.read_u64(addr + 8) {
+                if class_addr != 0 {
+                    return self.resolve_class_name(class_addr);
+                }
+            }
+        }
+        let resolved = self.name_from_class_struct(addr).ok();
+        if resolved.is_none() {
+            eprintln!(
+                "RESOLVE-CLASS-FAIL addr={addr:#x} words: {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x}",
+                self.read_u64(addr).unwrap_or(0),
+                self.read_u64(addr + 8).unwrap_or(0),
+                self.read_u64(addr + 16).unwrap_or(0),
+                self.read_u64(addr + 24).unwrap_or(0),
+                self.read_u64(addr + 32).unwrap_or(0),
+                self.read_u64(addr + 40).unwrap_or(0),
+                self.read_u64(addr + 48).unwrap_or(0),
+                self.read_u64(addr + 56).unwrap_or(0),
+                self.read_u64(addr + 64).unwrap_or(0)
+            );
+        }
+        resolved
+    }
+
     pub fn is_metaclass(&self, addr: u64) -> bool {
         self.metaclass_addrs
             .contains(&guest_memory::pac::strip_pac(addr))
@@ -2152,13 +3090,15 @@ impl BridgeCore {
     /// Read a class name out of a class struct's class_ro_t (works
     /// for HLE and guest structs alike).
     pub fn name_from_class_struct(&self, class_addr: u64) -> Result<String, BridgeError> {
-        let data = self.read_ptr(class_addr + 32)?;
-        let ro = data & !7;
-        let name_ptr = self.read_ptr(ro + 24)?;
-        if name_ptr != 0 {
-            if let Ok(name) = self.read_cstr(name_ptr) {
-                if !name.is_empty() {
-                    return Ok(name);
+        if let Ok(data) = self.read_u64(class_addr + 32) {
+            let ro = data & !7;
+            if let Ok(name_ptr) = self.read_u64(ro + 24) {
+                if name_ptr != 0 {
+                    if let Ok(name) = self.read_cstr(name_ptr) {
+                        if !name.is_empty() {
+                            return Ok(name);
+                        }
+                    }
                 }
             }
         }
@@ -2191,6 +3131,39 @@ impl BridgeCore {
     /// size, and methods from the guest method lists. Returns
     /// the number of classes registered. Categories merge
     /// through `register_guest_categories`.
+    /// __tlv_get_addr: resolve a thread-local descriptor
+    /// ({thunk, key, offset} in __thread_vars) to its
+    /// variable address. The image's block is allocated on
+    /// first use with __thread_data copied in.
+    pub fn tlv_get_addr(&mut self, descriptor: u64) -> u64 {
+        let offset = self.read_u64(descriptor + 16).unwrap_or(0);
+        let found = self
+            .tlv_images
+            .iter()
+            .position(|e| descriptor >= e.0 && descriptor < e.1);
+        if let Some(i) = found {
+            if self.tlv_images[i].5 == 0 {
+                let (data_addr, data_size, bss_size) = {
+                    let e = &self.tlv_images[i];
+                    (e.2, e.3, e.4)
+                };
+                let total = (data_size + bss_size) as usize;
+                let block = self.data_alloc(total.max(8), 16);
+                if data_size > 0 {
+                    if let Ok(bytes) = self.read_bytes(data_addr, data_size as usize) {
+                        let _ = self.write_bytes(block, &bytes);
+                    }
+                }
+                self.tlv_images[i].5 = block;
+            }
+            return self.tlv_images[i].5 + offset;
+        }
+        // Unknown descriptor: hand back a zeroed slot so the
+        // caller reads a nil/zero variable instead of
+        // dereferencing null.
+        self.data_alloc(8, 8)
+    }
+
     pub fn register_guest_classes(
         &mut self,
         image: &MachOImage,
@@ -2205,6 +3178,25 @@ impl BridgeCore {
         // category methods, in `register_guest_categories`.
         let _ = provenance;
         self.note_image_executable_segments(image, slide);
+        // Record thread-local layout for __tlv_get_addr.
+        {
+            let (mut vars, mut data, mut bss) = ((0u64, 0u64), (0u64, 0u64), 0u64);
+            for segment in &image.segments {
+                for section in &segment.sections {
+                    match section.name.as_str() {
+                        "__thread_vars" => {
+                            vars = (section.addr + slide, section.addr + slide + section.size)
+                        }
+                        "__thread_data" => data = (section.addr + slide, section.size),
+                        "__thread_bss" => bss = section.size,
+                        _ => {}
+                    }
+                }
+            }
+            if vars.0 != 0 && !self.tlv_images.iter().any(|e| e.0 == vars.0) {
+                self.tlv_images.push((vars.0, vars.1, data.0, data.1, bss, 0));
+            }
+        }
         let mut class_addrs: Vec<u64> = Vec::new();
         for segment in &image.segments {
             for section in &segment.sections {
@@ -2245,12 +3237,31 @@ impl BridgeCore {
         loop {
             let mut progress = false;
             let mut deferred = Vec::new();
+            let pending_names: Vec<String> =
+                remaining.iter().map(|(_, _, n, _, _)| n.clone()).collect();
             for (class_addr, metaclass_addr, name, superclass_addr, _compiled_size) in remaining {
+                // The superclass struct may belong to an image
+                // whose classes register later (SwiftUI's
+                // AppDelegate over guest UIKit's UIResponder);
+                // its ro name is readable as soon as the image
+                // is mapped, so fall back to it rather than
+                // registering the class as a root, which made
+                // super dispatch recurse into the class itself.
                 let superclass_name = if superclass_addr == 0 {
                     None
                 } else {
-                    self.class_by_addr.get(&superclass_addr).cloned()
+                    self.class_by_addr
+                        .get(&superclass_addr)
+                        .cloned()
+                        .or_else(|| self.name_from_class_struct(superclass_addr).ok())
+                        .filter(|name| !name.is_empty())
                 };
+                // A superclass still pending in this image's
+                // registration pass is a guest class even
+                // though it has no registry entry yet; realizing
+                // the subclass first would size it against the
+                // fallback root size and shift its ivars into
+                // the superclass's storage.
                 let superclass_is_guest = superclass_name
                     .as_deref()
                     .map(|super_name| {
@@ -2258,6 +3269,7 @@ impl BridgeCore {
                             .get(super_name)
                             .map(|info| info.is_guest)
                             .unwrap_or(false)
+                            || pending_names.iter().any(|n| n == super_name)
                     })
                     .unwrap_or(false);
                 let superclass_realized = superclass_name
@@ -2279,7 +3291,13 @@ impl BridgeCore {
                 }
                 let instance_size =
                     self.realize_ivars(class_addr, superclass_name.as_deref())?;
-                if let Ok(data) = self.read_ptr(class_addr + 32) {
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: realized {name} super {:?} size {instance_size}",
+                        superclass_name
+                    );
+                }
+                if let Ok(data) = self.read_u64(class_addr + 32) {
                     self.record_ro_protocols(&name, data & !7);
                 }
                 let instance_methods = self.parse_method_list(class_addr)?;
@@ -2373,8 +3391,28 @@ impl BridgeCore {
         class_addr: u64,
         superclass_name: Option<&str>,
     ) -> Result<u64, BridgeError> {
+        let data = self.read_u64(class_addr + 32)?;
+        let ro = data & !7;
+        // SwiftObject is realized by the Swift runtime
+        // itself; its ro lacks RO_IS_SWIFT, so the ObjC
+        // path below would rewrite its isa/refCounts ivar
+        // offset variables and publish a wrong instance
+        // size. Its layout is fixed: isa plus refcount.
+        if self
+            .name_from_class_struct(class_addr)
+            .is_ok_and(|name| name == "_TtCs12_SwiftObject")
+        {
+            return Ok(16);
+        }
+        // Root classes have no superclass: their emitted
+        // ivar offsets are already absolute, so the shift
+        // base is the compiled instanceStart, not 8.
         let superclass_size = match superclass_name {
-            None => 8,
+            // Reserve the Swift refcount word at +8 in every
+            // ObjC-rooted layout: Swift subclasses of ObjC
+            // classes carry their inline refcount there, and
+            // ObjC ivars starting at +8 would clobber it.
+            None => ((self.read_u64(ro)? >> 32) as u32 as u64).max(16),
             Some(super_name) => self
                 .classes
                 .get(super_name)
@@ -2393,6 +3431,10 @@ impl BridgeCore {
         // size as realized.
         let ro_flags = (self.read_u64(ro)? & 0xffff_ffff) as u32;
         if ro_flags & 0x80 != 0 {
+            // Publish the actual superclass size as
+            // instanceStart: the Swift runtime lays out this
+            // class's fields from it for ObjC superclasses.
+            self.write_u32(ro + 4, superclass_size as u32);
             let compiled = self.read_u64(ro + 8)? & 0xffff_ffff;
             return Ok(compiled.max(superclass_size).max(8));
         }
@@ -2406,6 +3448,8 @@ impl BridgeCore {
             eprintln!("trace: ivars @{ivars:#x} ro @{ro:#x}");
         }
         if ivars == 0 {
+            self.write_u32(ro + 4, superclass_size as u32);
+            self.write_u32(ro + 8, superclass_size as u32);
             return Ok(superclass_size);
         }
         let header = self.read_u64(ivars)?;
@@ -2429,7 +3473,14 @@ impl BridgeCore {
             self.write_bytes(offset_var, &(final_offset as u32).to_le_bytes())?;
             span = span.max(relative + size.max(8));
         }
-        Ok((superclass_size + span).max(8))
+        let instance_size = (superclass_size + span).max(8);
+        // Publish the realized layout in the ro: the Swift
+        // runtime sizes subclasses of this class from the ro
+        // instanceSize, and the compiled value assumes the
+        // SDK superclass layout.
+        self.write_u32(ro + 4, superclass_size as u32);
+        self.write_u32(ro + 8, instance_size as u32);
+        Ok(instance_size)
     }
 
     /// Realize one guest class from its class struct, the
@@ -2505,8 +3556,8 @@ impl BridgeCore {
         } else {
             self.realize_swift_class_depth(superclass_addr, depth + 1).ok()
         };
-        if trace_enabled() {
-            eprintln!("trace: realize swift class {name} @{class_addr:#x}");
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            eprintln!("trace: realize swift class {name} @{class_addr:#x} super {superclass_name:?} super_addr {superclass_addr:#x}");
         }
         let instance_size = match self.realize_ivars(class_addr, superclass_name.as_deref()) {
             Ok(size) => size,
@@ -2538,6 +3589,10 @@ impl BridgeCore {
                 instance_size,
             },
         );
+        if name.contains("HostingView") && std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            let names: Vec<&str> = instance_methods.iter().map(|m| m.name.as_str()).collect();
+            eprintln!("trace: swift class {name} methods {names:?}");
+        }
         self.guest_classes.insert(
             name.clone(),
             GuestClass {
@@ -2555,6 +3610,735 @@ impl BridgeCore {
         // past (unknown or host-routed).
         self.bump_method_epoch();
         Ok(name)
+    }
+
+    /// Instance size and alignment mask of a superclass
+    /// struct/metadata, for field-offset repair. Swift
+    /// superclasses carry both in their metadata header;
+    /// ObjC superclasses resolve through the registry (the
+    /// runtime's own extents path needs a realized header
+    /// our guest structs do not have).
+    fn superclass_instance_layout(&self, superclass: u64) -> Option<(u64, u64)> {
+        let data = self.read_u64(superclass + 32).ok()?;
+        // SwiftObject's ro carries only RO_ROOT (no
+        // RO_IS_SWIFT) and its registry size is polluted by
+        // the ObjC ivar path; its layout is fixed by the
+        // runtime: isa plus the refcount word.
+        if self
+            .name_from_class_struct(superclass)
+            .is_ok_and(|name| name == "_TtCs12_SwiftObject")
+        {
+            return Some((16, 7));
+        }
+        // Swift superclasses (RO_IS_SWIFT in the ro flags)
+        // carry a real metadata header; their
+        // runtime-computed header size is the layout truth
+        // (ro sizes are compile-time assumptions).
+        let ro_flags = self.read_u32(data & !7).unwrap_or(0);
+        if ro_flags & 0x80 != 0 {
+            let size = u64::from(self.read_u32(superclass + 0x30).ok()?);
+            let align = u64::from(self.read_u16(superclass + 0x34).ok()?);
+            if size > 0 {
+                return Some((size, align));
+            }
+        }
+        let name = self
+            .class_name(superclass)
+            .map(|s| s.to_string())
+            .or_else(|| self.name_from_class_struct(superclass).ok())?;
+        if let Some(guest) = self.guest_classes.get(&name) {
+            if guest.instance_size > 0 {
+                return Some((guest.instance_size, 15));
+            }
+        }
+        if let Some(info) = self.classes.get(&name) {
+            if info.instance_size > 0 {
+                return Some((info.instance_size, 15));
+            }
+        }
+        let ro = data & !7;
+        let size = u64::from(self.read_u32(ro + 8).ok()?);
+        if size > 0 {
+            return Some((size, 15));
+        }
+        None
+    }
+
+    /// Length of a symbolic mangled name at `addr`, using
+    /// the runtime scan: a byte below 0x18 carries a 4-byte
+    /// relative offset, a byte in 0x18..=0x1f an 8-byte one.
+    fn symbolic_mangled_name_len(&self, addr: u64) -> Option<u64> {
+        if addr == 0 {
+            return None;
+        }
+        let mut p = addr;
+        for _ in 0..8192 {
+            let byte = self.read_bytes(p, 1).ok()?[0];
+            if byte == 0 {
+                return Some(p - addr);
+            }
+            let extra: u64 = if byte < 0x18 {
+                4
+            } else if byte & 0xf8 == 0x18 {
+                8
+            } else {
+                0
+            };
+            p += extra + 1;
+        }
+        None
+    }
+
+    /// Repair a Swift class metadata field-offset vector
+    /// that libswiftCore computed against a zero-size ObjC
+    /// superclass. The runtime reads the superclass size
+    /// from the superclass metadata header when the
+    /// superclass looks realized (data bit 1), and from the
+    /// subclass ro instanceStart otherwise; guest ObjC
+    /// structs never carry the bit, and resilient
+    /// superclasses compile instanceStart as 0, so fields
+    /// land at offset 0 and the first field store
+    /// overwrites the isa. Recompute the vector from the
+    /// registry superclass size and each field type's
+    /// value-witness layout. Runs at objc_readClassPair,
+    /// after the runtime computed the vector and before it
+    /// publishes the offsets to ivar offset globals.
+    /// Publish actual guest superclass sizes as ro
+    /// instanceStart for every Swift class in an image whose
+    /// superclass is ObjC. The Swift runtime lays out such
+    /// classes' fields from the ro instanceStart (the SDK
+    /// superclass size baked at compile time, a placeholder
+    /// for resilient superclasses) and updates the
+    /// field-offset globals from its computed vector, so the
+    /// value must be right before the runtime initializes
+    /// the class. Runs at load, after guest class
+    /// registration has sized the superclasses.
+    pub fn patch_swift_ro_instance_starts(&mut self, image: &MachOImage, slide: u64) {
+        // Trailing component of a mangled class name
+        // (_TtC7SwiftUI15_UIGraphicsView -> _UIGraphicsView;
+        // private contexts carry a P<len> component).
+        let mangled_class_short_name = |name: &str| -> Option<String> {
+            let bytes = name.as_bytes();
+            let mut pos = if name.starts_with("_TtC") { 4 } else { return None };
+            let mut last: Option<String> = None;
+            while pos < bytes.len() {
+                if bytes[pos] == b'P' {
+                    pos += 1;
+                }
+                let mut len = 0usize;
+                let start_digits = pos;
+                while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+                    len = len * 10 + (bytes[pos] - b'0') as usize;
+                    pos += 1;
+                }
+                if pos == start_digits || len == 0 || pos + len > bytes.len() {
+                    return None;
+                }
+                last = Some(name[pos..pos + len].to_string());
+                pos += len;
+            }
+            last
+        };
+        let mut types_range = None;
+        let mut data_ranges: Vec<(u64, Vec<u8>)> = Vec::new();
+        for segment in &image.segments {
+            for section in &segment.sections {
+                if section.name == "__swift5_types" {
+                    types_range = Some((section.addr + slide, section.size));
+                }
+                // Class ro structures live across the data
+                // segments (__objc_data, __const, __data).
+                if segment.name.starts_with("__DATA") && section.size > 0 {
+                    if let Ok(bytes) =
+                        self.read_bytes(section.addr + slide, section.size as usize)
+                    {
+                        data_ranges.push((section.addr + slide, bytes));
+                    }
+                }
+            }
+        }
+        let Some((types_addr, types_size)) = types_range else {
+            return;
+        };
+        let Ok(types_bytes) = self.read_bytes(types_addr, types_size as usize) else {
+            return;
+        };
+        let read_rel = |core: &Self, addr: u64| -> Option<u64> {
+            let rel = core.read_i32(addr).ok()?;
+            if rel == 0 {
+                return None;
+            }
+            Some(addr.wrapping_add(rel as u64))
+        };
+        let count = (types_size / 4) as usize;
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            eprintln!("trace: ro patch scan types {count}");
+        }
+        // Index class ro structures by the name their name
+        // pointer references (the descriptor name string and
+        // the ro name string are different copies).
+        let mut ro_by_name: std::collections::HashMap<String, u64> =
+            std::collections::HashMap::new();
+        for (data_addr, data_bytes) in &data_ranges {
+            let mut offset = 24usize;
+            while offset + 8 <= data_bytes.len() {
+                let value = u64::from_le_bytes(
+                    data_bytes[offset..offset + 8].try_into().unwrap(),
+                );
+                if value > slide && value < slide + (1 << 28) {
+                    let ro_flags = u32::from_le_bytes(
+                        data_bytes[offset - 24..offset - 20].try_into().unwrap(),
+                    );
+                    // RO_IS_SWIFT without RO_META: the
+                    // metaclass ro shares the class name and
+                    // must not shadow the class ro.
+                    if ro_flags & 0x81 == 0x80 {
+                        if let Ok(name) = self.read_cstr(value) {
+                            if !name.is_empty() && name.len() < 256 {
+                                let ro_addr = data_addr + (offset as u64) - 24;
+                                // The descriptor name is the plain
+                                // class name; the ro name is the
+                                // full mangled name
+                                // (_TtC7SwiftUI15_UIGraphicsView).
+                                // Index by the trailing mangled
+                                // component so the lookup below
+                                // finds it.
+                                if let Some(short) = mangled_class_short_name(&name) {
+                                    ro_by_name.entry(short).or_insert(ro_addr);
+                                }
+                                ro_by_name.entry(name).or_insert(ro_addr);
+                            }
+                        }
+                    }
+                }
+                offset += 8;
+            }
+        }
+        for i in 0..count {
+            let entry = types_addr + (i as u64) * 4;
+            let rel = i32::from_le_bytes([
+                types_bytes[i * 4],
+                types_bytes[i * 4 + 1],
+                types_bytes[i * 4 + 2],
+                types_bytes[i * 4 + 3],
+            ]);
+            if rel == 0 {
+                continue;
+            }
+            let descriptor = entry.wrapping_add(rel as u64);
+            let Ok(flags) = self.read_u32(descriptor) else {
+                continue;
+            };
+            // ContextDescriptorKind::Class = 16.
+            if flags & 0x1f != 16 {
+                continue;
+            }
+            let Some(name_addr) = read_rel(self, descriptor + 8) else {
+                continue;
+            };
+            let Ok(class_name) = self.read_cstr(name_addr) else {
+                continue;
+            };
+            // Superclass typeref: resolve to an ObjC class
+            // name when it names one directly or through a
+            // symbolic reference to a class struct.
+            let Some(super_type) = read_rel(self, descriptor + 20) else {
+                continue;
+            };
+            let super_name = match self.swift_typeref_objc_class_name(super_type) {
+                Some(name) => name,
+                None => {
+                    if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                        && (class_name.contains("Hosting") || class_name.contains("AppDelegate"))
+                    {
+                        eprintln!("trace: ro patch skip {class_name} typeref unresolved");
+                    }
+                    continue;
+                }
+            };
+            let super_size = match self.classes.get(&super_name) {
+                Some(info) if info.instance_size >= 8 => info.instance_size,
+                _ => continue,
+            };
+            let ro_found = ro_by_name.get(&class_name).copied();
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                && class_name.contains("HostingController")
+            {
+                eprintln!(
+                    "trace: ro patch {class_name} super {super_name} size {super_size} ro {ro_found:?} name_addr {name_addr:#x}"
+                );
+            }
+            if let Some(ro) = ro_found {
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                    && class_name.contains("UIGraphicsView")
+                {
+                    eprintln!(
+                        "trace: ro patch write {class_name} super {super_name} size {super_size} ro {ro:#x}"
+                    );
+                }
+                self.write_u32(ro + 4, super_size as u32);
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: ro instanceStart {class_name} super {super_name} size {super_size}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Resolve a Swift superclass typeref (mangled name with
+    /// possible symbolic references) to an ObjC class name.
+    /// Returns None for Swift superclasses and unresolvable
+    /// typerefs.
+    fn swift_typeref_objc_class_name(&self, typeref: u64) -> Option<String> {
+        // Symbolic reference: byte < 0x18 carries a 4-byte
+        // relative offset to the referenced descriptor or
+        // class; 0x18..=0x1f an 8-byte one; kind 2 is
+        // indirect through a GOT slot.
+        let first = self.read_bytes(typeref, 1).ok()?[0];
+        if first < 0x20 {
+            let (kind, target) = if first < 0x18 {
+                let rel = self.read_i32(typeref + 1).ok()?;
+                (first, (typeref + 1).wrapping_add(rel as u64))
+            } else {
+                let rel = self.read_u64(typeref + 1).ok()? as i64;
+                (first - 0x18, (typeref + 1).wrapping_add(rel as u64))
+            };
+            let class_addr = if kind == 2 {
+                self.read_u64(target).ok()?
+            } else {
+                target
+            };
+            return self.class_name(class_addr).map(|s| s.to_string());
+        }
+        // Plain mangled name: So<len><name>C names an ObjC
+        // class.
+        let bytes = self.read_bytes(typeref, 128).ok()?;
+        if bytes.len() < 4 || &bytes[0..2] != b"So" {
+            return None;
+        }
+        let mut pos = 2usize;
+        let mut len = 0usize;
+        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+            len = len * 10 + (bytes[pos] - b'0') as usize;
+            pos += 1;
+        }
+        if len == 0 || pos + len > bytes.len() {
+            return None;
+        }
+        let name = std::str::from_utf8(&bytes[pos..pos + len]).ok()?;
+        if bytes.get(pos + len) != Some(&b'C') {
+            return None;
+        }
+        Some(name.to_string())
+    }
+
+    /// Entry point from class-pair realization: record the
+    /// repair as pending and flush superclass repairs (their
+    /// metadata initialization has finished, so resolving
+    /// their field types cannot cycle back). This class's own
+    /// repair runs at the next alloc or dispatch.
+    /// Publish superclass sizes into every guest Swift
+    /// class's ro instanceStart and repair field offsets.
+    /// Host-registered classlist classes never pass
+    /// through objc_readClassPair, so without this the
+    /// guest runtime lays their fields from the SDK
+    /// placeholder (0 for resilient superclasses) and the
+    /// first field lands on the refcount word. Call after
+    /// Swift metadata records are registered with the
+    /// guest runtime (field-type resolution needs it).
+    pub fn fix_all_swift_field_offsets(&mut self) {
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            if let Some(addr) = self.class_object("_TtC7SwiftUI15_UIGraphicsView") {
+                let header_size = self.read_u32(addr + 0x30).unwrap_or(0);
+                let data = self.read_u64(addr + 32).unwrap_or(0);
+                let ro_start = self.read_u32((data & !7) + 4).unwrap_or(0);
+                eprintln!(
+                    "trace: fix_all entry UIGraphicsView header_size {header_size} ro_start {ro_start}"
+                );
+            }
+        }
+        let addrs: Vec<u64> = self
+            .guest_classes
+            .values()
+            .map(|g| g.class_addr)
+            .filter(|addr| self.is_swift_class_metadata(*addr))
+            .collect();
+        for addr in addrs {
+            self.fix_swift_field_offsets(addr);
+        }
+    }
+
+    pub fn fix_swift_field_offsets(&mut self, meta: u64) {
+        if meta == 0 {
+            return;
+        }
+        // The Swift runtime sizes this class's fields from
+        // the ro instanceStart when the superclass is ObjC
+        // (the SDK superclass size baked at compile time, a
+        // placeholder for resilient superclasses). Publish
+        // the actual guest superclass size there before the
+        // runtime's layout pass reads it, so its field-offset
+        // vector and the field-offset globals it updates
+        // agree with the guest ivar layout.
+        if let Ok(superclass) = self.read_u64(meta + 8) {
+            if superclass != 0 {
+                if let Some((super_size, _)) = self.superclass_instance_layout(superclass) {
+                    if let Ok(data) = self.read_u64(meta + 32) {
+                        let ro = data & !7;
+                        let ro_flags = self.read_u32(ro).unwrap_or(0);
+                        if ro_flags & 0x80 != 0 {
+                            self.write_u32(ro + 4, super_size as u32);
+                        }
+                    }
+                }
+            }
+        }
+        if !self.pending_field_repairs.contains(&meta) {
+            self.pending_field_repairs.push(meta);
+        }
+        // Fix the superclass first (publishes its own ro
+        // instanceStart and repairs its vector) so this
+        // class's layout reads the corrected superclass
+        // size; a plain chain flush only runs repairs
+        // already pending.
+        if let Ok(superclass) = self.read_u64(meta + 8) {
+            if superclass != 0 && !self.field_repairs_in_progress.contains(&superclass) {
+                self.fix_swift_field_offsets(superclass);
+            }
+        }
+        // Repair now, before the generated singleton
+        // initializer copies the vector into the field-offset
+        // globals; an unresolved field type leaves the repair
+        // pending for the alloc/dispatch flush.
+        self.flush_field_repair(meta);
+    }
+
+    /// Run pending field-offset repairs for `meta` and its
+    /// superclass chain, superclass first.
+    pub fn flush_field_repair_chain(&mut self, meta: u64) {
+        let mut chain = Vec::new();
+        let mut current = meta;
+        for _ in 0..32 {
+            if current == 0 {
+                break;
+            }
+            chain.push(current);
+            match self.read_u64(current + 8) {
+                Ok(superclass) => current = superclass,
+                Err(_) => break,
+            }
+        }
+        for addr in chain.into_iter().rev() {
+            self.flush_field_repair(addr);
+        }
+    }
+
+    /// Flush the pending repair for a class by name (dispatch
+    /// and alloc paths resolve classes by name).
+    pub fn flush_field_repair_for_class(&mut self, class: &str) {
+        if let Some(addr) = self.class_object(class) {
+            self.flush_field_repair_chain(addr);
+        }
+    }
+
+    fn flush_field_repair(&mut self, meta: u64) {
+        if !self.pending_field_repairs.contains(&meta)
+            || self.field_repairs_in_progress.contains(&meta)
+        {
+            return;
+        }
+        self.field_repairs_in_progress.push(meta);
+        let completed = self.run_field_offset_repair(meta);
+        self.field_repairs_in_progress.retain(|addr| *addr != meta);
+        if completed {
+            self.pending_field_repairs.retain(|addr| *addr != meta);
+        }
+    }
+
+    /// Whether a field's symbolic mangled type name denotes
+    /// a class reference (or an Optional of one, or a
+    /// metatype): pointer-sized with pointer alignment, so
+    /// field layout needs no metadata resolution. Covers
+    /// nominal class types (trailing `C`), ObjC class types
+    /// (`So...C`), bound generics whose generic type's
+    /// descriptor is a class, and symbolic references to a
+    /// class descriptor.
+    fn field_type_is_class_reference(&self, name_addr: u64, name_len: u64) -> bool {
+        let Ok(bytes) = self.read_bytes(name_addr, name_len as usize) else {
+            return false;
+        };
+        let mut end = bytes.len();
+        // Optional<T> of a class reference stays one word.
+        while end >= 2 && &bytes[end - 2..end] == b"Sg" {
+            end -= 2;
+        }
+        if end == 0 {
+            return false;
+        }
+        let last = bytes[end - 1];
+        if last == b'M' {
+            return true;
+        }
+        if last == b'C' {
+            return true;
+        }
+        // Bound generic or plain symbolic reference: decode
+        // the first symbolic reference's descriptor.
+        if bytes[0] == 0x01 || bytes[0] == 0x02 {
+            if bytes.len() < 5 {
+                return false;
+            }
+            let rel = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+            let target = name_addr.wrapping_add(1).wrapping_add(rel as u64);
+            let descriptor = if bytes[0] == 0x01 {
+                target
+            } else {
+                match self.read_u64(target) {
+                    Ok(value) => value,
+                    Err(_) => return false,
+                }
+            };
+            if descriptor == 0 {
+                return false;
+            }
+            let Ok(flags) = self.read_u32(descriptor) else {
+                return false;
+            };
+            let kind = flags & 0x1f;
+            let type_kind = (flags >> 8) & 0x1f;
+            return (kind == 16 || kind == 17) && type_kind == 0;
+        }
+        false
+    }
+
+    /// Recompute a Swift class's field-offset vector against
+    /// the actual guest superclass size. Returns false when a
+    /// field type could not be resolved yet (repair stays
+    /// pending); true when the vector is correct or no repair
+    /// applies.
+    fn run_field_offset_repair(&mut self, meta: u64) -> bool {
+        let lookup = self.swift_get_type_by_mangled_name_in_context;
+        if lookup == 0 || meta == 0 {
+            return true;
+        }
+        let Ok(descriptor) = self.read_u64(meta + 0x40) else {
+            return true;
+        };
+        if descriptor == 0 {
+            return true;
+        }
+        let (Ok(num_fields), Ok(fovo)) = (
+            self.read_u32(descriptor + 36),
+            self.read_u32(descriptor + 40),
+        ) else {
+            return true;
+        };
+        if num_fields > 512 || (num_fields != 0 && fovo == 0) {
+            return true;
+        }
+        let Ok(superclass) = self.read_u64(meta + 8) else {
+            return true;
+        };
+        if superclass == 0 {
+            return true;
+        }
+        // A fieldless Swift class over a resilient superclass
+        // keeps its compiled placeholder header size: the
+        // runtime singleton init does not recompute it in
+        // this environment, and subclasses lay out from the
+        // header, so publish the actual superclass size as
+        // this class's instance size.
+        if num_fields == 0 {
+            if let Some((super_size, _)) = self.superclass_instance_layout(superclass) {
+                let current = self.read_u32(meta + 0x30).unwrap_or(0);
+                if u64::from(current) != super_size {
+                    self.write_u32(meta + 0x30, super_size as u32);
+                    if let Ok(data) = self.read_u64(meta + 32) {
+                        let ro = data & !7;
+                        self.write_u32(ro + 4, super_size as u32);
+                        self.write_u32(ro + 8, super_size as u32);
+                    }
+                    if let Some(name) = self.class_name(meta).map(|s| s.to_string()) {
+                        if let Some(guest) = self.guest_classes.get_mut(&name) {
+                            guest.instance_size = super_size;
+                        }
+                        if let Some(info) = self.classes.get_mut(&name) {
+                            info.instance_size = super_size;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        // Only ObjC superclasses need repair: their guest
+        // instance size differs from the SDK size the
+        // runtime used (ro instanceStart, 0 when resilient).
+        // Swift superclasses (RO_IS_SWIFT in the ro flags)
+        // lay out correctly by construction, and
+        // non-resilient subclasses bake those offsets into
+        // compiled code.
+        let Ok(super_data) = self.read_u64(superclass + 32) else {
+            return true;
+        };
+        let super_ro = super_data & !7;
+        let Ok(super_ro_flags) = self.read_u32(super_ro) else {
+            return true;
+        };
+        if super_ro_flags & 0x80 != 0 {
+            return true;
+        }
+        let Some((super_size, super_align)) = self.superclass_instance_layout(superclass)
+        else {
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!(
+                    "trace: field offset repair no superclass layout meta {meta:#x} super {superclass:#x}"
+                );
+            }
+            return true;
+        };
+        let vector = meta + u64::from(fovo) * 8;
+        // The runtime computes the vector against the
+        // superclass size it can see: the superclass header
+        // when the superclass data carries bit 1, else the
+        // subclass ro instanceStart (the SDK superclass
+        // size, 0 for resilient superclasses). Guest ObjC
+        // superclasses have their own instance sizes, so
+        // recompute against the actual superclass size and
+        // rewrite only when the vector differs.
+        let mut existing: Vec<u64> = Vec::with_capacity(num_fields as usize);
+        for i in 0..u64::from(num_fields) {
+            let Ok(value) = self.read_u64(vector + i * 8) else {
+                return true;
+            };
+            existing.push(value);
+        }
+        // The runtime lays fields out from the ro
+        // instanceStart; when that already covers the actual
+        // superclass storage, its vector and the field-offset
+        // globals agree and no repair is needed. Resolving
+        // field types anyway would re-enter metadata
+        // resolution during class realization, which can
+        // deadlock on a dependency cycle back to this class.
+        if existing.first().copied().unwrap_or(0) >= super_size {
+            return true;
+        }
+        let Ok(field_rel) = self.read_i32(descriptor + 16) else {
+            return true;
+        };
+        if field_rel == 0 {
+            return true;
+        }
+        let field_desc = descriptor.wrapping_add(16).wrapping_add(field_rel as u64);
+        let (Ok(record_size), Ok(fd_fields)) = (
+            self.read_u16(field_desc + 10),
+            self.read_u32(field_desc + 12),
+        ) else {
+            return true;
+        };
+        if record_size < 12 || fd_fields != num_fields {
+            return true;
+        }
+        let generic_args = meta + 0x50;
+        let mut offsets: Vec<u64> = Vec::with_capacity(num_fields as usize);
+        let mut offset = super_size;
+        let mut max_align = super_align;
+        for i in 0..u64::from(num_fields) {
+            let record = field_desc + 16 + i * u64::from(record_size);
+            let Ok(name_rel) = self.read_i32(record + 4) else {
+                return true;
+            };
+            let name_addr = record.wrapping_add(4).wrapping_add(name_rel as u64);
+            let Some(name_len) = self.symbolic_mangled_name_len(name_addr) else {
+                return true;
+            };
+            // Class-typed fields are pointer-sized: their
+            // layout needs no metadata resolution. Resolving
+            // one through the Complete-request lookup while
+            // this class is mid-initialization can cycle back
+            // to this class's in-progress entry and spin the
+            // metadata worker (UIHostingController.host is a
+            // _UIHostingView whose viewController field points
+            // back). Value-type fields complete without this
+            // class reaching LayoutComplete, so the lookup is
+            // safe for them.
+            if self.field_type_is_class_reference(name_addr, name_len) {
+                offset = (offset + 7) & !7;
+                offsets.push(offset);
+                offset += 8;
+                max_align = max_align.max(7);
+                continue;
+            }
+            let Ok(field_meta) =
+                self.call_guest_fn(lookup, &[name_addr, name_len, descriptor, generic_args], &[])
+            else {
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!("trace: field offset repair abort field {i} lookup error");
+                }
+                return false;
+            };
+            if field_meta == 0 {
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: field offset repair abort field {i} unresolved type @{name_addr:#x} len {name_len}"
+                    );
+                }
+                return false;
+            }
+            let Ok(vwt) = self.read_u64(field_meta.wrapping_sub(8)) else {
+                return true;
+            };
+            if vwt == 0 {
+                return true;
+            }
+            let (Ok(size), Ok(align_mask)) = (
+                self.read_u64(vwt + 64),
+                self.read_u32(vwt + 80).map(|f| u64::from(f & 0xff)),
+            ) else {
+                return true;
+            };
+            if size > (1 << 20) || align_mask > 0x7f || (align_mask + 1) & align_mask != 0 {
+                return true;
+            }
+            offset = (offset + align_mask) & !align_mask;
+            offsets.push(offset);
+            offset += size;
+            max_align = max_align.max(align_mask);
+        }
+        if offsets == existing {
+            return true;
+        }
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            eprintln!(
+                "trace: field offset repair candidate meta {meta:#x} super {superclass:#x} super_size {super_size} fields {num_fields} first {} -> {}",
+                existing.first().copied().unwrap_or(0),
+                offsets.first().copied().unwrap_or(0)
+            );
+        }
+        for (i, value) in offsets.iter().enumerate() {
+            self.write_u64(vector + i as u64 * 8, *value);
+        }
+        self.write_u32(meta + 0x30, offset as u32);
+        self.write_u16(meta + 0x34, max_align as u16);
+        if let Ok(data) = self.read_u64(meta + 32) {
+            let ro = data & !7;
+            self.write_u32(ro + 4, super_size as u32);
+            self.write_u32(ro + 8, offset as u32);
+        }
+        if let Some(name) = self.class_name(meta).map(|s| s.to_string()) {
+            if let Some(guest) = self.guest_classes.get_mut(&name) {
+                guest.instance_size = offset;
+            }
+            if let Some(info) = self.classes.get_mut(&name) {
+                info.instance_size = offset;
+            }
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!(
+                    "trace: fixed field offsets {name} super_size {super_size} instance_size {offset}"
+                );
+            }
+        }
+        true
     }
 
     /// Parse `__objc_catlist` from a materialized image and
@@ -2616,6 +4400,14 @@ impl BridgeCore {
         selector: &str,
         is_class_method: bool,
     ) -> Option<&GuestMethod> {
+        if class.contains("HostingView") && std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            let entry = self.guest_classes.get(class);
+            eprintln!(
+                "trace: guest_imp_in_class {class} {selector} class_method={is_class_method} entry={} methods={}",
+                entry.is_some(),
+                entry.map(|g| g.instance_methods.len()).unwrap_or(0)
+            );
+        }
         if let Some(guest) = self.guest_classes.get(class) {
             let methods = if is_class_method {
                 &guest.class_methods
@@ -2647,9 +4439,21 @@ impl BridgeCore {
         selector: &str,
         is_class_method: bool,
     ) -> Option<&GuestMethod> {
+        let trace_gu = selector.starts_with("gu_") && std::env::var_os("IOS_RUNTIME_TRACE").is_some();
         let mut current = Some(class.to_string());
         for _ in 0..64 {
             let name = current?;
+            if trace_gu {
+                let in_guest = self.guest_classes.get(&name).map(|g| g.instance_methods.len());
+                let in_cat = self.category_methods.get(&name).map(|c| c.0.len());
+                eprintln!("trace: guest_imp {selector} walk {name} guest_methods={in_guest:?} cat_methods={in_cat:?}");
+                if name == "CALayer" {
+                    if let Some(g) = self.guest_classes.get(&name) {
+                        let gu: Vec<&str> = g.instance_methods.iter().map(|m| m.name.as_str()).filter(|n| n.starts_with("gu_")).collect();
+                        eprintln!("trace: CALayer gu_ methods {gu:?}");
+                    }
+                }
+            }
             if let Some(method) = self.guest_imp_in_class(&name, selector, is_class_method) {
                 return Some(method);
             }
@@ -3382,31 +5186,6 @@ impl BridgeCore {
         false
     }
 
-    /// objc_readClassPair: for dynamic pairs, report the
-    /// name and the superclass slot so the Swift runtime can
-    /// finish realization. Static classes return false.
-    pub fn read_class_pair(&mut self, addr: u64, out: u64) -> bool {
-        // The Swift runtime reads the pair info for classes
-        // it realizes from metadata, so any class struct
-        // with a readable ro name answers, not only dynamic
-        // pairs. The superclass slot is the class struct's
-        // superclass field, which the caller may patch.
-        let name = match self.class_name_of_addr(addr) {
-            Some(name) => name,
-            None => match self.name_from_class_struct(addr) {
-                Ok(name) if !name.is_empty() => name,
-                _ => return false,
-            },
-        };
-        let name_cstr = self.data_alloc(name.len() + 1, 1);
-        let mut nb = name.as_bytes().to_vec();
-        nb.push(0);
-        self.write_bytes(name_cstr, &nb).ok();
-        self.write_u64(out, name_cstr);
-        self.write_u64(out + 8, addr + 8);
-        true
-    }
-
     /// Parse `__objc_protolist` from a materialized image
     /// and register every protocol by name, with its adopted
     /// protocols. Returns the number registered.
@@ -3527,6 +5306,156 @@ impl BridgeCore {
     /// ivars at direct offsets from this base.
     /// alloc_guest_object with `extra` bytes past the
     /// instance size (class_createInstance).
+    /// Instance size from a Swift class metadata header,
+    /// 0 for non-Swift classes. Swift field stores run to
+    /// the metadata size, which can exceed the registry
+    /// size (ro sizes assume the SDK superclass layout).
+    fn swift_metadata_instance_size(&self, class_addr: u64) -> u64 {
+        let Ok(data) = self.read_u64(class_addr + 32) else {
+            return 0;
+        };
+        let ro_flags = self.read_u32(data & !7).unwrap_or(0);
+        if ro_flags & 0x80 == 0 {
+            return 0;
+        }
+        self.read_u32(class_addr + 0x30)
+            .map(u64::from)
+            .unwrap_or(0)
+    }
+
+
+    /// Write the instance header for a host-allocated guest
+    /// object: ObjC classes take the class struct as isa;
+    /// Swift classes take the metaclass metadata as isa and
+    /// a live refcount word (strong 1, unowned 1), without
+    /// which guest swift_retain takes the side-table slow
+    /// path on a zeroed word and faults.
+    fn init_guest_instance_header(&mut self, addr: u64, class_addr: u64, metaclass_addr: u64) {
+        // Swift instances carry the metaclass metadata as
+        // isa: the guest runtime's retain path reads it to
+        // decide between inline Swift refcounting and ObjC
+        // refcounting for ObjC-ancestry classes (whose +8
+        // word is superclass ivar storage, not a refcount).
+        // Keep the class metadata as isa: the guest
+        // runtime's cast machinery derives type metadata
+        // from it directly, while the static ObjC
+        // metaclass struct breaks conformance lookup. The
+        // refcount word at +8 is reserved by ivar layout
+        // (root classes start ivars at +16).
+        self.write_u64(addr, class_addr);
+        if self.is_swift_class_metadata(class_addr) {
+            self.write_u64(addr + 8, 0x0000_0001_0000_0001);
+            if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                eprintln!("trace: swift refcount init @{addr:#x} class {class_addr:#x}");
+            }
+        }
+    }
+
+    /// Swift class metadata carries its type descriptor at
+    /// +64 (after isa, superclass, cache, ro data, and the
+    /// size/flags words); ObjC class structs have no such
+    /// descriptor. The descriptor name must parse.
+    fn is_swift_class_metadata(&self, class_addr: u64) -> bool {
+        let Ok(desc) = self.read_u64(class_addr + 64) else {
+            return false;
+        };
+        if desc == 0 {
+            return false;
+        }
+        let Ok(name_rel) = self.read_u64(desc + 8) else {
+            return false;
+        };
+        let name_rel = name_rel as u32 as i32 as i64;
+        let name_addr = (desc as i64 + 8 + name_rel) as u64;
+        match self.read_cstr(name_addr) {
+            Ok(name) => {
+                !name.is_empty()
+                    && name.bytes().all(|b| (0x20..0x7f).contains(&b))
+            }
+            Err(_) => false,
+        }
+    }
+    /// Run the guest Swift runtime's singleton metadata
+    /// initialization for a class (its descriptor access
+    /// function), the step swift_allocObject performs
+    /// before allocating. Host-side allocation bypasses it,
+    /// leaving the field-offset globals at their compiled
+    /// values: for a Swift class over a resilient ObjC
+    /// superclass those assume the SDK superclass size, so
+    /// the first field lands on the refcount word.
+    fn ensure_swift_metadata_initialized(&mut self, class_addr: u64) {
+        // Initialize Swift superclasses first: the runtime
+        // lays a subclass out from its superclass header
+        // without completing the superclass singleton init,
+        // so a superclass over a resilient ObjC class keeps
+        // its compiled placeholder size and the subclass
+        // fields land inside the superclass storage.
+        let mut chain: Vec<u64> = Vec::new();
+        let mut current = class_addr;
+        for _ in 0..32 {
+            let Ok(superclass) = self.read_u64(current + 8) else {
+                break;
+            };
+            if superclass == 0 {
+                break;
+            }
+            let Ok(super_data) = self.read_u64(superclass + 32) else {
+                break;
+            };
+            if self.read_u32(super_data & !7).unwrap_or(0) & 0x80 == 0 {
+                break;
+            }
+            chain.push(superclass);
+            current = superclass;
+        }
+        for superclass in chain.into_iter().rev() {
+            self.ensure_swift_metadata_initialized(superclass);
+        }
+        let Ok(descriptor) = self.read_u64(class_addr + 0x40) else {
+            return;
+        };
+        if descriptor == 0 {
+            return;
+        }
+        // Generic classes take generic arguments at their
+        // access function; calling with none builds metadata
+        // with null arguments and faults in the runtime's
+        // completeness check. Their specializations are
+        // initialized by guest code with real arguments.
+        let Ok(flags) = self.read_u32(descriptor) else {
+            return;
+        };
+        if flags & 0x80 != 0 {
+            return;
+        }
+        let Ok(access_rel) = self.read_i32(descriptor + 12) else {
+            return;
+        };
+        if access_rel == 0 {
+            return;
+        }
+        let accessor = descriptor
+            .wrapping_add(12)
+            .wrapping_add(access_rel as u64);
+        if accessor == 0 {
+            return;
+        }
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() && class_addr == 0x6a08f9e70 {
+            let ugro_start = self.read_u32(0x6a08fa270 + 4).unwrap_or(0);
+            let ug_header = self.read_u32(0x6a08fa2d0 + 0x30).unwrap_or(0);
+            eprintln!(
+                "trace: singleton init CGDrawingView pre ugro_start {ugro_start} ug_header {ug_header}"
+            );
+        }
+        let result = self.call_guest_fn(accessor, &[], &[]);
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            let header_size = self.read_u32(class_addr + 0x30).unwrap_or(0);
+            eprintln!(
+                "trace: singleton init class {class_addr:#x} accessor {accessor:#x} result {result:?} header_size {header_size}"
+            );
+        }
+    }
+
     pub fn alloc_guest_object_sized(
         &mut self,
         class: &str,
@@ -3537,12 +5466,21 @@ impl BridgeCore {
             .get(class)
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
-        let size = ((guest.instance_size.max(16) as usize + extra) + 15) & !15;
+        self.fix_swift_field_offsets(class_addr);
+        self.ensure_swift_metadata_initialized(class_addr);
+        let guest = self
+            .guest_classes
+            .get(class)
+            .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
+        let instance_size = guest
+            .instance_size
+            .max(self.swift_metadata_instance_size(class_addr));
+        let size = ((instance_size.max(16) as usize + extra) + 15) & !15;
         let aligned = (self.guest_object_next + 15) & !15;
         self.guest_object_next = aligned + size;
         let addr = self.guest_object_base + aligned as u64;
         self.write_bytes(addr, &vec![0u8; size])?;
-        self.write_u64(addr, class_addr);
+        self.init_guest_instance_header(addr, guest.class_addr, guest.metaclass_addr);
         self.guest_object_addrs.insert(addr);
         self.refcounts.insert(addr, 1);
         Ok(addr)
@@ -3554,14 +5492,28 @@ impl BridgeCore {
             .get(class)
             .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
         let class_addr = guest.class_addr;
-        let size = (guest.instance_size.max(16) as usize + 15) & !15;
+        self.fix_swift_field_offsets(class_addr);
+        self.ensure_swift_metadata_initialized(class_addr);
+        let guest = self
+            .guest_classes
+            .get(class)
+            .ok_or_else(|| BridgeError::UnknownClass(class.to_string()))?;
+        let instance_size = guest
+            .instance_size
+            .max(self.swift_metadata_instance_size(class_addr));
+        let size = (instance_size.max(16) as usize + 15) & !15;
         let aligned = (self.guest_object_next + 15) & !15;
         self.guest_object_next = aligned + size;
         let addr = self.guest_object_base + aligned as u64;
         let _ = self.write_bytes(addr, &vec![0u8; size]);
-        self.write_u64(addr, class_addr);
+        self.init_guest_instance_header(addr, guest.class_addr, guest.metaclass_addr);
         self.guest_object_addrs.insert(addr);
         self.refcounts.insert(addr, 1);
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+            eprintln!(
+                "trace: alloc guest object {class} @{addr:#x} isa {class_addr:#x} size {size}"
+            );
+        }
         Ok(addr)
     }
 
@@ -3671,14 +5623,96 @@ impl BridgeCore {
 
     /// Retain: bump the refcount. Nil, class objects, and CF
     /// constant strings are immortal and returned unchanged.
+    /// Whether a class chain reaches an ObjC class (and
+    /// therefore uses ObjC refcounting) rather than
+    /// SwiftObject (native Swift refcounting at +8).
+    pub fn has_objc_ancestry(&mut self, class_addr: u64) -> bool {
+        let mut current = class_addr;
+        for _ in 0..64 {
+            if current == 0 {
+                return false;
+            }
+            if self
+                .name_from_class_struct(current)
+                .is_ok_and(|name| name == "_TtCs12_SwiftObject")
+            {
+                return false;
+            }
+            let Ok(data) = self.read_u64(current + 32) else {
+                return true;
+            };
+            if self.read_u32(data & !7).unwrap_or(0) & 0x80 == 0 {
+                return true;
+            }
+            let Ok(superclass) = self.read_u64(current + 8) else {
+                return false;
+            };
+            current = superclass;
+        }
+        false
+    }
+
     pub fn retain(&mut self, addr: u64) -> u64 {
         if addr == 0 || self.is_immortal(addr) {
             return addr;
         }
-        if self.objects_by_addr.contains_key(&addr) || self.guest_object_addrs.contains(&addr) {
+        if self.objects_by_addr.contains_key(&addr)
+            || self.guest_object_addrs.contains(&addr)
+            || self.cf_live_addrs.contains(&addr)
+        {
             *self.refcounts.entry(addr).or_insert(1) += 1;
         }
+        // Guest Swift objects: guest swift_release
+        // decrements the inline HeapObject count, so an
+        // ObjC retain that only bumps the host map lets a
+        // later Swift release dealloc under a live ObjC
+        // reference (SwiftUI's gesture recognizer died
+        // while the hosting view's array held it). Forward
+        // to the guest runtime so both share one count.
+        if self.guest_object_addrs.contains(&addr)
+            && self.swift_retain_addr != 0
+            && !self.swift_refcount_forwarding
+            && self.is_gesture_recognizer_addr(addr)
+        {
+            if let Ok(isa) = self.read_u64(addr) {
+                if self.is_swift_class_metadata(isa) {
+                    let retain = self.swift_retain_addr;
+                    self.swift_refcount_forwarding = true;
+                    let _ = self.call_guest_fn(retain, &[addr], &[]);
+                    self.swift_refcount_forwarding = false;
+                }
+            }
+        }
         addr
+    }
+
+    /// Pin a guest Swift object by forwarding retains into
+    /// the guest runtime, bypassing the recognizer class
+    /// walk: the caller knows the object must outlive Swift
+    /// ARC releases from the event bridge.
+    pub fn pin_guest_swift(&mut self, addr: u64, times: usize) {
+        let isa = self.read_u64(addr).unwrap_or(0);
+        if self.swift_retain_addr == 0 || !self.is_swift_class_metadata(isa) {
+            return;
+        }
+        for _ in 0..times {
+            let retain = self.swift_retain_addr;
+            self.swift_refcount_forwarding = true;
+            let _ = self.call_guest_fn(retain, &[addr], &[]);
+            self.swift_refcount_forwarding = false;
+        }
+        // The recognizer died with strong count high but
+        // unowned count zero: an unowned release from the
+        // event bridge freed it under live strong refs.
+        // Pin the unowned count too.
+        if self.swift_unowned_retain_addr != 0 {
+            for _ in 0..times {
+                let retain = self.swift_unowned_retain_addr;
+                self.swift_refcount_forwarding = true;
+                let _ = self.call_guest_fn(retain, &[addr], &[]);
+                self.swift_refcount_forwarding = false;
+            }
+        }
     }
 
     /// Release: drop the refcount; at zero, zero weak slots,
@@ -3689,9 +5723,20 @@ impl BridgeCore {
         if addr == 0 || self.is_immortal(addr) {
             return None;
         }
-        let count = self.refcounts.entry(addr).or_insert(1);
-        *count -= 1;
-        if *count > 0 {
+        // No swift_release forwarding on ObjC release:
+        // the forwarded retain above is a one-way pin.
+        // Balancing it here deallocs the recognizer while
+        // Swift ARC and the hosting view still reference
+        // it, because the two runtimes' retain/release
+        // pairing for these objects is not symmetric in
+        // the guest graph. Recognizers leak instead of
+        // dying under live references.
+        let count = {
+            let c = self.refcounts.entry(addr).or_insert(1);
+            *c -= 1;
+            *c
+        };
+        if count > 0 {
             return None;
         }
         self.refcounts.remove(&addr);
@@ -3707,6 +5752,15 @@ impl BridgeCore {
         }
         self.associated.retain(|(obj, _), _| *obj != addr);
         self.guest_object_addrs.remove(&addr);
+        if self.cf_live_addrs.remove(&addr) {
+            // CFRuntime instance: the dispatcher's dealloc
+            // runs the CF finalize/reclaim and frees the
+            // block. One shared refcount serves objc_retain,
+            // swift_retain (via objc_retain), and CFRetain,
+            // so no path can finalize under a live Swift
+            // reference.
+            return Some(("__cf__".to_string(), addr));
+        }
         if let Some((class, handle)) = self.objects_by_addr.remove(&addr) {
             self.objects_by_key.remove(&(class.clone(), handle));
             return Some((class, handle));
@@ -3719,11 +5773,66 @@ impl BridgeCore {
         addr != 0
             && (self.is_immortal(addr)
                 || self.objects_by_addr.contains_key(&addr)
-                || self.guest_object_addrs.contains(&addr))
+                || self.guest_object_addrs.contains(&addr)
+                || self.cf_live_addrs.contains(&addr))
+    }
+
+    /// Mark a CFRuntime instance address live so bulk-trap
+    /// stret zeroing never writes through it. The instance
+    /// starts with refcount 1 in the shared refcount map.
+    pub fn mark_cf_live(&mut self, addr: u64) {
+        self.cf_live_addrs.insert(addr);
+        self.refcounts.entry(addr).or_insert(1);
+    }
+
+    /// Whether `addr` is a live CFRuntime instance.
+    pub fn is_cf_live(&self, addr: u64) -> bool {
+        self.cf_live_addrs.contains(&addr)
+    }
+
+    pub fn unmark_cf_live(&mut self, addr: u64) {
+        self.cf_live_addrs.remove(&addr);
     }
 
     /// Current refcount of a tracked object (1 for immortal or
     /// untracked addresses).
+    pub fn is_guest_object_addr(&self, addr: u64) -> bool {
+        self.guest_object_addrs.contains(&addr)
+    }
+
+    /// Whether the guest object is a UIGestureRecognizer
+    /// subclass instance. Recognizers are retained by ObjC
+    /// collections (the hosting view's recognizer array)
+    /// and released by Swift ARC (the event bridge's
+    /// strong var), so their counts must be shared.
+    /// Other guest Swift objects (hosting views) keep
+    /// host-only counts: forwarding their retains into
+    /// the guest runtime walks metadata the host object
+    /// layout does not carry.
+    fn is_gesture_recognizer_addr(&self, addr: u64) -> bool {
+        let Ok(isa) = self.read_u64(addr) else {
+            return false;
+        };
+        let Some(mut name) = self.class_by_addr.get(&isa).cloned() else {
+            return false;
+        };
+        for _ in 0..32 {
+            if name == "UIGestureRecognizer" {
+                return true;
+            }
+            let next = self
+                .guest_classes
+                .get(&name)
+                .and_then(|g| g.superclass_name.clone())
+                .or_else(|| self.superclass_name(&name).map(|s| s.to_string()));
+            match next {
+                Some(parent) => name = parent,
+                None => return false,
+            }
+        }
+        false
+    }
+
     pub fn refcount(&self, addr: u64) -> i64 {
         self.refcounts.get(&addr).copied().unwrap_or(1)
     }
@@ -3991,6 +6100,10 @@ impl BridgeCore {
         // where arm64e code may have signed them. The host
         // calls the canonical address.
         let addr = guest_memory::pac::strip_pac(addr);
+        if addr == 0x7c0189374 {
+            eprintln!("CGF-BRIDGECOCOA args={int_args:x?}");
+            eprintln!("{}", std::backtrace::Backtrace::force_capture());
+        }
         let stack_top = self
             .callback_slice()
             .ok_or_else(|| BridgeError::InvalidState("callback stack exhausted".into()))?;
@@ -4008,6 +6121,65 @@ impl BridgeCore {
         let result = enter_guest(&mut state);
         self.callback_release();
         result.map_err(BridgeError::from)
+    }
+
+    /// Like `call_guest_fn`, with x8 set to an indirect
+    /// result (sret) buffer for large Swift value returns.
+    pub fn call_guest_fn_sret(
+        &mut self,
+        addr: u64,
+        int_args: &[u64],
+        sret: u64,
+    ) -> Result<u64, BridgeError> {
+        let stack_top = self
+            .callback_slice()
+            .ok_or_else(|| BridgeError::InvalidState("callback stack exhausted".into()))?;
+        let mut state = GuestState {
+            pc: addr,
+            sp: stack_top,
+            ..Default::default()
+        };
+        for (i, arg) in int_args.iter().enumerate().take(8) {
+            state.set_x(i, *arg);
+        }
+        state.set_x(8, sret);
+        let result = enter_guest(&mut state);
+        self.callback_release();
+        result.map_err(BridgeError::from)
+    }
+
+    /// Class name of a guest object from its isa word.
+    pub fn object_class_name(&self, obj: u64) -> Option<String> {
+        let isa = self.read_u64(obj).ok()? & !7;
+        self.class_by_addr.get(&isa).cloned()
+    }
+
+    /// Like `call_guest_fn`, but returns both x0 and x1 for
+    /// two-word Swift value returns (String guts, etc.).
+    pub fn call_guest_fn2(
+        &mut self,
+        addr: u64,
+        int_args: &[u64],
+        float_args: &[f64],
+    ) -> Result<(u64, u64), BridgeError> {
+        let stack_top = self
+            .callback_slice()
+            .ok_or_else(|| BridgeError::InvalidState("callback stack exhausted".into()))?;
+        let mut state = GuestState {
+            pc: addr,
+            sp: stack_top,
+            ..Default::default()
+        };
+        for (i, arg) in int_args.iter().enumerate().take(8) {
+            state.set_x(i, *arg);
+        }
+        for (i, arg) in float_args.iter().enumerate().take(8) {
+            state.set_f64(i, *arg);
+        }
+        let result = enter_guest(&mut state);
+        self.callback_release();
+        result.map_err(BridgeError::from)?;
+        Ok((state.x(0), state.x(1)))
     }
 
     /// Call a guest IMP as a method: x0 = self, x1 = _cmd,
@@ -4343,6 +6515,7 @@ impl DirectBridge {
     }
 
     fn fatal(&mut self, gate: &mut DirectGate, message: String) {
+        eprintln!("fatal: {message}");
         self.core.traps.push(message.clone());
         self.core.fatal = Some(message);
         gate.x[0] = 0xf17a1;
@@ -4385,23 +6558,132 @@ impl DirectBridge {
                     .to_string();
                 let hits = self.core.bulk_trap_hits.entry(name.clone()).or_insert(0);
                 *hits += 1;
-                if *hits == 1 && trace_enabled() {
-                    eprintln!("trace: bulk trap {name}");
+                if (*hits == 1 || std::env::var_os("IOS_RUNTIME_BULK_TRACE").is_some())
+                    && (std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+                        || std::env::var_os("IOS_RUNTIME_BULK_TRACE").is_some()
+                        || name.ends_with("Ma")
+                        || name.ends_with("Mc")
+                        || name.contains("bridgeToObjectiveC"))
+                {
+                    eprintln!(
+                        "trace: bulk trap {name} x8={:#x} lr={:#x}",
+                        gate.x[8], gate.lr
+                    );
                 }
                 let dest = gate.x[8];
                 gate.x[0] = 0;
                 gate.x[1] = 0;
                 gate.v = [0; 8];
-                if dest != 0 && self.core.is_stret_buffer(dest) {
-                    // x8 is a struct-return buffer only for
-                    // stret calls; for other calls it holds
-                    // whatever the caller left there. Zero
-                    // only a plausible buffer.
-                    let room = self.core.writable_room(dest).min(48);
-                    if room > 0 {
-                        let _ = self.core.write_bytes(dest, &vec![0u8; room]);
+                // Metadata accessors must not return null: the
+                // Swift runtime dereferences the result in
+                // metadata-state checks. Return fabricated
+                // placeholder metadata (Ma) or its descriptor
+                // (Mn).
+                if let Some(orig) = name.strip_prefix("__stub_access_") {
+                    let (metadata, _) = self.core.stub_metadata_for(orig);
+                    gate.x[0] = metadata;
+                } else if name == "__stub_vwt_copy" {
+                    // Value witness copy: memcpy VWT size
+                    // bytes from src (x1) to dest (x0),
+                    // metadata in x2; return dest.
+                    let (dest, src, metadata) = (gate.x[0], gate.x[1], gate.x[2]);
+                    let size = if metadata != 0 {
+                        let vwt = self.core.read_u64(metadata - 8).unwrap_or(0);
+                        if vwt != 0 {
+                            self.core.read_u64(vwt + 0x40).unwrap_or(0)
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
+                    if dest != 0 && src != 0 && size > 0 && size <= 65536 {
+                        if let Ok(bytes) = self.core.read_bytes(src, size as usize) {
+                            let _ = self.core.write_bytes(dest, &bytes);
+                        }
                     }
+                    gate.x[0] = dest;
+                } else if name == "__stub_vwt_noop" {
+                    gate.x[0] = 0;
+                } else if name.ends_with("vau") {
+                    // Variable addressor: return the variable's
+                    // zeroed data slot.
+                    gate.x[0] = self.core.bulk_data_addr(&name);
+                } else if name == "_$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF" {
+                    // String._bridgeToObjectiveC() -> NSString
+                    let (sx0, sx1) = (gate.x[0], gate.x[1]);
+                    let bytes = self
+                        .core
+                        .decode_swift_string(sx0, sx1)
+                        .unwrap_or_default();
+                    gate.x[0] = self.core.make_guest_nsstring(&bytes);
+                    eprintln!(
+                        "BRSTR to nsstring={:#x} x0={sx0:#x} x1={sx1:#x} bytes={:?}",
+                        gate.x[0],
+                        String::from_utf8_lossy(&bytes)
+                    );
+                } else if name
+                    == "_$sSS10FoundationE37_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ"
+                {
+                    // String._unconditionallyBridgeFromObjectiveC(
+                    // NSString?) -> String (bridged form).
+                    let source = gate.x[0];
+                    eprintln!("BRSTR from source={source:#x} lr={:#x}", gate.lr);
+                    if source == 0 {
+                        gate.x[0] = 0;
+                        gate.x[1] = 0xE000_0000_0000_0000;
+                    } else {
+                        let mut count = 0u64;
+                        if let Some(found) =
+                            self.core.guest_imp("NSString", "UTF8String", false)
+                        {
+                            let imp = found.imp;
+                            let sel = self.core.intern_selector("UTF8String");
+                            let args = MsgSendArgs {
+                                ints: [0; 6],
+                                floats: [0; 8],
+                                stack: [0; 8],
+                            };
+                            if let Ok(ret) =
+                                self.core.call_guest_method(imp, source, sel, &args, 0)
+                            {
+                                if ret.x0 != 0 {
+                                    count = self
+                                        .core
+                                        .read_cstr(ret.x0)
+                                        .map(|s| s.len() as u64)
+                                        .unwrap_or(0);
+                                }
+                            }
+                        }
+                        gate.x[0] = source;
+                        gate.x[1] = count;
+                    }
+                } else if name == "_$sSD10FoundationE19_bridgeToObjectiveCSo12NSDictionaryCyF" {
+                    let x = gate.x;
+                    gate.x[0] = self.core.bridge_dictionary_to_objc(&x);
+                } else if name == "_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF" {
+                    let x = gate.x;
+                    gate.x[0] = self.core.bridge_array_to_objc(&x);
+                } else if name.ends_with("Ma") {
+                    let (metadata, _) = self.core.stub_metadata_for(&name);
+                    gate.x[0] = metadata;
+                } else if name.ends_with("Mn") {
+                    let (_, descriptor) = self.core.stub_metadata_for(&name);
+                    gate.x[0] = descriptor;
                 }
+                // Never zero through x8 here: an unimplemented
+                // import may not be a stret call at all, and
+                // x8 then holds the caller's own sret buffer
+                // for an outer call. Zeroing 48 bytes from a
+                // small value buffer (sp+0xe for a UInt16
+                // struct) overwrites the caller's saved
+                // registers and return address, so the caller
+                // returns to address 0. SwiftUI hosting hit
+                // exactly this through bulk-trapped
+                // _UIAccessibility* Bool functions inside
+                // AccessibilityTechnologies.enabledTechnologies.
+                let _ = dest;
             }
             other => {
                 self.fatal(gate, format!("unknown stub kind {other}"));
@@ -4443,9 +6725,8 @@ impl DirectBridge {
             let start = if super_class_addr == 0 {
                 None
             } else {
-                match self.core.class_name(super_class_addr) {
+                match self.core.resolve_class_name(super_class_addr) {
                     Some(name) => {
-                        let name = name.to_string();
                         if super2 {
                             self.core.superclass_name(&name).map(|s| s.to_string())
                         } else {
@@ -4498,8 +6779,35 @@ impl DirectBridge {
             }
             ResolvedReceiver::CFString { addr } => ("NSString".to_string(), false, None, *addr),
         };
+        // Field stores in the IMP below read the class's
+        // field-offset vector; flush any deferred repair for
+        // the receiver's class chain first.
+        self.core.flush_field_repair_for_class(&class);
+        // arm64 plain objc_msgSend carries large struct
+        // returns through x8; the send kind alone does not
+        // say so. Detect it from the method signature.
+        let stret = stret
+            || self
+                .core
+                .method_returns_stret(&class, &selector, is_class_method);
         let super_start = if is_super && super_start.is_none() {
-            self.core.superclass_name(&class).map(|s| s.to_string())
+            // Registry superclass missing (registration-order
+            // gap): read the superclass pointer out of the
+            // receiver's class struct and name it from its ro.
+            self.core
+                .superclass_name(&class)
+                .map(|s| s.to_string())
+                .or_else(|| {
+                    let class_addr = self.core.class_object(&class)?;
+                    let superclass_addr = self.core.read_u64(class_addr + 8).ok()?;
+                    if superclass_addr == 0 {
+                        return None;
+                    }
+                    self.core
+                        .class_name(superclass_addr)
+                        .map(|s| s.to_string())
+                        .or_else(|| self.core.name_from_class_struct(superclass_addr).ok())
+                })
         } else {
             super_start
         };
@@ -4508,6 +6816,35 @@ impl DirectBridge {
         let mut stack = [0u64; 8];
         for (i, slot) in stack.iter_mut().enumerate() {
             *slot = self.core.read_u64(gate.sp + (i as u64) * 8).unwrap_or(0);
+        }
+        if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
+            && selector == "class"
+            && class == "UIViewController"
+        {
+            // Guest backtrace: lr, then the x29 chain (saved
+            // x29 sits at gate+320 in the stub frame).
+            let mut frames = vec![gate.lr];
+            let base = gate as *const DirectGate as *const u8;
+            let mut fp = unsafe { std::ptr::read_unaligned(base.add(320) as *const u64) };
+            for _ in 0..14 {
+                if fp == 0 {
+                    break;
+                }
+                let ret = self.core.read_u64(fp + 8).unwrap_or(0);
+                if ret == 0 {
+                    break;
+                }
+                frames.push(ret);
+                fp = self.core.read_u64(fp).unwrap_or(0);
+            }
+            eprintln!(
+                "trace: UIViewController class backtrace: {}",
+                frames
+                    .iter()
+                    .map(|f| format!("{f:#x}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
         }
         let call = MsgCall {
             class: class.clone(),
@@ -4577,7 +6914,7 @@ impl DirectBridge {
         };
         match result {
             MsgSendResult::AffineTransform(a, b, c, d, tx, ty) => {
-                if stret {
+                if stret || self.core.is_stret_buffer(dest) {
                     write_struct(&self.core, &[a, b, c, d, tx, ty]);
                     gate.x[0] = dest;
                 } else {
@@ -4600,7 +6937,12 @@ impl DirectBridge {
                     self.core.traps.push(
                         "stret send returned a scalar; destination zeroed".to_string(),
                     );
-                    let _ = self.core.write_bytes(dest, &[0u8; 48]);
+                    if self.core.is_stret_buffer(dest) {
+                        let room = self.core.writable_room(dest).min(48);
+                        if room > 0 {
+                            let _ = self.core.write_bytes(dest, &vec![0u8; room]);
+                        }
+                    }
                     gate.x[0] = dest;
                 } else {
                     gate.x[0] = v;
@@ -4614,49 +6956,35 @@ impl DirectBridge {
                 gate.x[0] = self.core.object_addr_for(&class, handle);
             }
             MsgSendResult::Double(d) => {
-                if stret {
-                    write_struct(&self.core, &[d]);
-                    gate.x[0] = dest;
-                } else {
-                    gate.v[0] = d.to_bits() as u128;
-                }
+                gate.v[0] = d.to_bits() as u128;
             }
             MsgSendResult::Float(f) => {
-                if stret {
-                    write_struct(&self.core, &[f64::from(f)]);
-                    gate.x[0] = dest;
-                } else {
-                    gate.v[0] = f.to_bits() as u128;
-                }
+                gate.v[0] = f.to_bits() as u128;
             }
             MsgSendResult::Point(x, y) => {
-                if stret {
-                    write_struct(&self.core, &[x, y]);
-                    gate.x[0] = dest;
-                } else {
-                    gate.v[0] = x.to_bits() as u128;
-                    gate.v[1] = y.to_bits() as u128;
-                }
+                gate.v[0] = x.to_bits() as u128;
+                gate.v[1] = y.to_bits() as u128;
             }
             MsgSendResult::Size(width, height) => {
-                if stret {
-                    write_struct(&self.core, &[width, height]);
-                    gate.x[0] = dest;
-                } else {
-                    gate.v[0] = width.to_bits() as u128;
-                    gate.v[1] = height.to_bits() as u128;
-                }
+                gate.v[0] = width.to_bits() as u128;
+                gate.v[1] = height.to_bits() as u128;
             }
             MsgSendResult::Rect(x, y, width, height) => {
-                if stret {
-                    write_struct(&self.core, &[x, y, width, height]);
-                    gate.x[0] = dest;
-                } else {
-                    gate.v[0] = x.to_bits() as u128;
-                    gate.v[1] = y.to_bits() as u128;
-                    gate.v[2] = width.to_bits() as u128;
-                    gate.v[3] = height.to_bits() as u128;
-                }
+                // HFA returns travel in v0-v3 on arm64; the
+                // caller never sets x8 for them, so x8 holds
+                // a leftover value (in SwiftUI Metrics it was
+                // x29-0x58, and writing the rect there
+                // overwrote the saved x26/x27 slots with the
+                // rect width/height). Never write through x8
+                // for an HFA result, whatever the stret flag
+                // derived from the type encoding says: Swift
+                // spells CGRect as {?=[4Q]}, which the
+                // encoding parser cannot tell from a stret
+                // integer-array struct.
+                gate.v[0] = x.to_bits() as u128;
+                gate.v[1] = y.to_bits() as u128;
+                gate.v[2] = width.to_bits() as u128;
+                gate.v[3] = height.to_bits() as u128;
             }
         }
     }
@@ -4695,7 +7023,12 @@ impl DirectBridge {
         if object == 0 || class_addr == 0 {
             return false;
         }
-        let Some(target) = self.core.class_name(class_addr).map(|s| s.to_string()) else {
+        let Some(target) = self
+            .core
+            .class_name(class_addr)
+            .map(|s| s.to_string())
+            .or_else(|| self.core.name_from_class_struct(class_addr).ok())
+        else {
             return false;
         };
         let start = match self.core.resolve_receiver(object) {
@@ -4806,6 +7139,10 @@ impl DirectBridge {
     fn handle_runtime_fn(&mut self, gate: &mut DirectGate) {
         use runtime_fn as rf;
         let x0 = gate.x[0];
+        if matches!(gate.index, rf::GET_CLASS | rf::LOOKUP_CLASS | rf::GET_META_CLASS) {
+            let name = self.core.read_cstr(x0).unwrap_or_default();
+            eprintln!("rtclass: rf{} {name:?}", gate.index);
+        }
         let x1 = gate.x[1];
         let x2 = gate.x[2];
         let x3 = gate.x[3];
@@ -4998,6 +7335,13 @@ impl DirectBridge {
                         .unwrap_or(16),
                     None => 0,
                 };
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: class_getInstanceSize {x0:#x} name {:?} -> {}",
+                        self.core.class_name(x0),
+                        gate.x[0]
+                    );
+                }
             }
             rf::OPT_SELF => gate.x[0] = x0,
             rf::ALLOC_WITH_ZONE => match self.alloc_class(x0) {
@@ -5119,17 +7463,35 @@ impl DirectBridge {
                 gate.x[0] = self.core.ivar_types_addr(x0);
             }
             rf::READ_CLASS_PAIR => {
-                gate.x[0] = u64::from(self.core.read_class_pair(x0, x1));
+                // objc_readClassPair(cls, imageInfo): Swift
+                // hands over a class pair it built (generic
+                // specializations) for registration. x1 is a
+                // const image-info input, never an output.
+                // Realize the pair so dispatch can resolve it,
+                // repair field offsets computed against a
+                // zero-size ObjC superclass, and return the
+                // class.
+                let realized = self.core.realize_swift_class(x0);
+                eprintln!("classpair: {x0:#x} -> {realized:?}");
+                self.core.fix_swift_field_offsets(x0);
+                gate.x[0] = x0;
             }
             rf::REALIZE_CLASS_FROM_SWIFT => {
                 // Register the Swift class pair (classes from
                 // __objc_classlist are already realized; this
                 // covers metadata-only Swift classes).
                 let _ = self.core.realize_swift_class(x0);
+                self.core.fix_swift_field_offsets(x0);
                 gate.x[0] = x0;
             }
             rf::ADD_LOAD_IMAGE_FUNC => {
                 let images = self.core.dyld_images.clone();
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "trace: objc_addLoadImageFunc callback={x0:#x} images={}",
+                        images.len()
+                    );
+                }
                 if x0 != 0 {
                     self.core.load_image_funcs.push(x0);
                     for image in &images {
@@ -5284,9 +7646,12 @@ impl DirectBridge {
                     std::ptr::read_unaligned(gate_ptr.add(slot_offset) as *const u64)
                 };
                 self.release_and_teardown(saved);
-                unsafe {
-                    std::ptr::write_unaligned(gate_ptr.add(slot_offset) as *mut u64, 0);
-                }
+                // The register itself is callee-saved and
+                // keeps its value: callers release through
+                // xN and still use the pointer afterwards
+                // (UIHostingView init returns x21 after
+                // objc_release_x21). Zeroing the saved slot
+                // turned that return into nil.
                 gate.x[0] = 0;
             }
             other => {
@@ -5307,9 +7672,45 @@ extern "C" fn hle_direct_entry(gate: *mut DirectGate) {
         return;
     }
     let bridge = unsafe { &mut *ptr };
+    // Diagnostic: the stub's saved-register area (frame bytes
+    // 240..392: x19-x28, x29, x9-x15) must survive the host
+    // handler untouched; the stub restores guest registers
+    // from it. Snapshot and compare to catch clobbers.
+    let saved_before: [u64; 19] = unsafe {
+        let base = gate as *const DirectGate as *const u8;
+        let mut words = [0u64; 19];
+        for (i, w) in words.iter_mut().enumerate() {
+            *w = std::ptr::read_unaligned(base.add(240 + i * 8) as *const u64);
+        }
+        words
+    };
+    let (kind0, index0) = (gate.kind, gate.index);
+    let (saved_lr, saved_sp) = (gate.lr, gate.sp);
+    if std::env::var_os("IOS_RUNTIME_STUB_TRACE").is_some() {
+        eprintln!("STUB kind={kind0} index={index0} lr={:#x} x0={:#x} x1={:#x} x8={:#x} sp={:#x} x26={:#x} x27={:#x}", gate.lr, gate.x[0], gate.x[1], gate.x[8], gate.sp, saved_reg(gate, 26), saved_reg(gate, 27));
+    }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bridge.handle(gate);
     }));
+    if gate.lr != saved_lr || gate.sp != saved_sp {
+        eprintln!(
+            "LRSPCLOBBER kind={kind0} index={index0} lr {saved_lr:#x}->{:#x} sp {saved_sp:#x}->{:#x}",
+            gate.lr, gate.sp
+        );
+    }
+    {
+        let base = gate as *const DirectGate as *const u8;
+        for (i, before) in saved_before.iter().enumerate() {
+            let after = unsafe { std::ptr::read_unaligned(base.add(240 + i * 8) as *const u64) };
+            if after != *before {
+                eprintln!(
+                    "SAVEDCLOBBER kind={kind0} index={index0} slot={} off={} before={before:#x} after={after:#x}",
+                    i,
+                    240 + i * 8
+                );
+            }
+        }
+    }
     if let Err(payload) = result {
         let detail = payload
             .downcast_ref::<&str>()
@@ -5517,6 +7918,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn stret_encoding_classification() {
+        // HFA returns travel in v0-v3, never through x8.
+        assert!(!encoding_returns_stret(
+            "{CGRect={CGPoint=dd}{CGSize=dd}}48@0:8{CGSize=dd}16q32@40"
+        ));
+        // Swift spells CGRect as an anonymous [4Q] array;
+        // boundingRectWithSize:options:context: in guest
+        // Foundation carries exactly this encoding, and
+        // classifying it stret wrote the rect through a
+        // leftover x8 over SwiftUI's saved registers.
+        assert!(!encoding_returns_stret("{?=[4Q]}48@0:8{?=[2d]}16q32@40"));
+        assert!(!encoding_returns_stret("{CGSize=dd}16@0:8"));
+        // Six doubles is not an HFA: x8 carries the result.
+        assert!(encoding_returns_stret("{CGAffineTransform=dddddd}16@0:8"));
+        assert!(encoding_returns_stret("{?=QQQQQ}40@0:8"));
+        assert!(!encoding_returns_stret("d16@0:8"));
+        assert!(!encoding_returns_stret("@16@0:8"));
     }
 
     #[test]

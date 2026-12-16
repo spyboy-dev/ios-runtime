@@ -59,7 +59,7 @@ use metal_compat::spirv::{compile_msl_to_spirv, push_constant_bytes, CompiledSha
 use objc_runtime::bridge::BridgeError;
 use objc_runtime::direct::{BridgeCore, DirectGate};
 
-use crate::hle_dispatch::HleState;
+use crate::hle_dispatch::{HleCell, HleState};
 
 pub const METAL_BRIDGE: u32 = 1022; // nib 1020, media 1021
 
@@ -368,7 +368,7 @@ fn read_guest_string(core: &BridgeCore, ptr: u64, len: u64) -> String {
 // --- Bridge entry -------------------------------------------
 
 pub fn call_metal_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {
@@ -1571,7 +1571,7 @@ fn validate(
 
 
 fn commit_block(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     queue: u64,
     block_ptr: u64,
@@ -1648,7 +1648,7 @@ fn commit_block(
 /// Refuses typed when the buffer is unknown or the PSB
 /// gate is red.
 fn buffer_device_address(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &BridgeCore,
     buffer_id: u64,
 ) -> Result<u64, (u64, String)> {
@@ -1676,7 +1676,7 @@ fn buffer_device_address(
 /// stay valid across command buffers.
 #[cfg(any(target_arch = "x86_64", target_os = "android"))]
 fn mirror_device_address(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     buffer_id: u64,
     bytes: &[u8],
 ) -> Result<u64, (u64, String)> {
@@ -1702,7 +1702,7 @@ fn mirror_device_address(
 
 #[cfg(not(any(target_arch = "x86_64", target_os = "android")))]
 fn mirror_device_address(
-    _cell: &Rc<RefCell<HleState>>,
+    _cell: &HleCell,
     _buffer_id: u64,
     _bytes: &[u8],
 ) -> Result<u64, (u64, String)> {
@@ -1718,7 +1718,7 @@ fn mirror_device_address(
 /// already ran for the whole block, so a failure here is
 /// a host fault, never a partial validation.
 fn execute_psb(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     job: &PsbJob,
 ) -> Result<(), (u64, String)> {
@@ -1741,7 +1741,7 @@ fn execute_psb(
 }
 
 fn execute_draw(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &BridgeCore,
     draw: &DrawJob,
 ) -> Result<(), (u64, String)> {
@@ -2013,7 +2013,7 @@ fn execute_draw(
 }
 
 fn execute_compute(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     job: &ComputeJob,
 ) -> Result<(), (u64, String)> {
@@ -2113,7 +2113,7 @@ fn execute_compute(
 }
 
 
-fn present_drawable(cell: &Rc<RefCell<HleState>>, did: u64) {
+fn present_drawable(cell: &HleCell, did: u64) {
     let mut state = cell.borrow_mut();
     let (layer_addr, w, h, rgba) = {
         let Some(drawable) = state.metal.drawables.get_mut(&did) else {

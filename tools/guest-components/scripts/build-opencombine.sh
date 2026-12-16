@@ -48,9 +48,40 @@ MM
 cp "$HELPERS/include/COpenCombineHelpers.h" "$OUT/combine/helpers/"
 
 echo "== Swift module Combine" | tee -a "$REPORT"
+# Resilient build: -enable-library-evolution makes swiftc emit
+# protocol requirement descriptors (Tq/Tj). Without them, guest
+# SwiftUI's SceneBridge:ObservableObject generic witness table
+# references out-of-bounds descriptors and the runtime raises a
+# fatalError during view-graph evaluation. Library evolution
+# rejects @inlinable on initializers/deinitializers and needs
+# Demand's internal init visible to inlinable code, so the
+# merged sources get three adjustments first.
+python3 - "$MERGED" <<'PYEOF'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+for f in root.rglob('*.swift'):
+    s = f.read_text()
+    # @inlinable is not allowed on inits/deinits in resilient mode
+    s2 = re.sub(r'@inlinable\s*
+(\s*(?:public\s+|internal\s+|private\s+|fileprivate\s+|required\s+|convenience\s+|override\s+)*(?:init|deinit))', r'\1', s)
+    s2 = re.sub(r'@inlinable\s+((?:public\s+|internal\s+|private\s+|fileprivate\s+|required\s+|convenience\s+|override\s+)*(?:init|deinit))', r'\1', s2)
+    if s2 != s:
+        f.write_text(s2)
+demand = next(root.rglob('*Subscribers.Demand.swift'), None)
+if demand is not None:
+    s = demand.read_text()
+    s = s.replace('    init(_ rawValue: UInt) {', '    @usableFromInline\n    init(_ rawValue: UInt) {')
+    demand.write_text(s)
+# OperationQueue+Scheduler does not compile resiliently against
+# the guest Foundation interface; the scheduler surface is not
+# fixture-covered.
+for f in root.rglob('*OperationQueue+Scheduler.swift'):
+    f.unlink()
+PYEOF
 # swift-version 5: OpenCombine 0.14 predates Swift 6 language-mode
 # concurrency checking; the ABI is unaffected.
 swiftc -O \
+  -enable-library-evolution \
   -swift-version 5 \
   -target "$TARGET" \
   -sdk "$SDK" \
@@ -72,6 +103,7 @@ swiftc -O \
 file "$OUT/combine/Combine" | tee -a "$REPORT"
 otool -L "$OUT/combine/Combine" | tee -a "$REPORT"
 echo "s7Combine exports: $(nm -gU "$OUT/combine/Combine" | grep -c 's7Combine' || true)" | tee -a "$REPORT"
+echo "Tq/Tj requirement descriptors: $(nm -gU "$OUT/combine/Combine" | grep -cE 'T[qj]$' || true)" | tee -a "$REPORT"
 echo "undefined symbols: $(nm -u "$OUT/combine/Combine" | wc -l | tr -d ' ')" | tee -a "$REPORT"
 mkdir -p "$OUT/combine/licenses"
 cp "$SRC/OpenCombine/LICENSE" "$OUT/combine/licenses/opencombine.txt"

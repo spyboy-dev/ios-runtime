@@ -563,15 +563,31 @@ static void gu_uninstall_constraint(NSLayoutConstraint *constraint);
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    UIResponder *next = [self nextResponder];
+    if (next && next != self) {
+        [next touchesBegan:touches withEvent:event];
+    }
 }
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    UIResponder *next = [self nextResponder];
+    if (next && next != self) {
+        [next touchesMoved:touches withEvent:event];
+    }
 }
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
+    UIResponder *next = [self nextResponder];
+    if (next && next != self) {
+        [next touchesEnded:touches withEvent:event];
+    }
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+    UIResponder *next = [self nextResponder];
+    if (next && next != self) {
+        [next touchesCancelled:touches withEvent:event];
+    }
 }
 
 - (UIView *)inputView {
@@ -636,7 +652,50 @@ static void gu_uninstall_constraint(NSLayoutConstraint *constraint);
     return _frame;
 }
 
+// Unbounded layout proposals can hand a view a non-finite
+// frame (infinite width, -inf origin). Such geometry cannot
+// composite or hit-test; clamp it to the screen and stack
+// successive clamped views vertically so each stays
+// reachable.
+static double gu_clamped_y(id view) {
+    static void *views[64];
+    static int count = 0;
+    for (int i = 0; i < count; i++) {
+        if (views[i] == (void *)view) {
+            return 120.0 + i * 24.0;
+        }
+    }
+    if (count < 64) {
+        views[count] = (void *)view;
+        return 120.0 + (count++) * 24.0;
+    }
+    return 120.0;
+}
+
+static CGRect gu_finite_frame(id view, CGRect frame) {
+    if (frame.size.width != frame.size.width ||
+        frame.size.width > 100000.0 || frame.size.width < -100000.0) {
+        frame.size.width = 390.0;
+        frame.origin.x = 0.0;
+        frame.origin.y = gu_clamped_y(view);
+    }
+    if (frame.size.height != frame.size.height ||
+        frame.size.height > 100000.0 || frame.size.height < -100000.0) {
+        frame.size.height = 844.0;
+    }
+    if (frame.origin.x != frame.origin.x ||
+        frame.origin.x > 100000.0 || frame.origin.x < -100000.0) {
+        frame.origin.x = 0.0;
+    }
+    if (frame.origin.y != frame.origin.y ||
+        frame.origin.y > 100000.0 || frame.origin.y < -100000.0) {
+        frame.origin.y = gu_clamped_y(view);
+    }
+    return frame;
+}
+
 - (void)setFrame:(CGRect)frame {
+    frame = gu_finite_frame(self, frame);
     if (gu_rect_equal(_frame, frame)) {
         _frame = frame;
         return;
@@ -664,6 +723,16 @@ static void gu_uninstall_constraint(NSLayoutConstraint *constraint);
 }
 
 - (void)setBounds:(CGRect)bounds {
+    BOOL clampedWidth = NO;
+    if (bounds.size.width != bounds.size.width ||
+        bounds.size.width > 100000.0 || bounds.size.width < -100000.0) {
+        bounds.size.width = 390.0;
+        clampedWidth = YES;
+    }
+    if (bounds.size.height != bounds.size.height ||
+        bounds.size.height > 100000.0 || bounds.size.height < -100000.0) {
+        bounds.size.height = 844.0;
+    }
     _boundsOrigin = bounds.origin;
     if (bounds.size.width != _frame.size.width ||
         bounds.size.height != _frame.size.height) {
@@ -671,6 +740,10 @@ static void gu_uninstall_constraint(NSLayoutConstraint *constraint);
         _frame.size = bounds.size;
         _frame.origin = CGPointMake(center.x - bounds.size.width / 2,
                                     center.y - bounds.size.height / 2);
+        if (clampedWidth) {
+            _frame.origin.x = 0.0;
+            _frame.origin.y = gu_clamped_y(self);
+        }
         IOSGuestViewSetFrame(self, _frame.origin.x, _frame.origin.y,
                              _frame.size.width, _frame.size.height);
     }
@@ -1026,6 +1099,7 @@ static void gu_uninstall_constraint(NSLayoutConstraint *constraint);
 }
 
 - (void)setNeedsLayout {
+    IOSGuestViewSetNeedsLayout(self);
 }
 
 - (void)layoutIfNeeded {
@@ -1042,6 +1116,7 @@ static void gu_uninstall_constraint(NSLayoutConstraint *constraint);
 - (void)setNeedsDisplay {
     _needsDisplay = YES;
     IOSGuestViewSetNeedsDisplay(self);
+    [[self layer] setNeedsDisplay];
 }
 
 - (void)setNeedsDisplayInRect:(CGRect)rect {
@@ -3699,7 +3774,9 @@ static UIImage *gu_image_copy(UIImage *source) {
 }
 
 - (id)initWithWindowScene:(UIWindowScene *)scene {
-    return [self initWithFrame:[[UIScreen mainScreen] bounds]];
+    self = [self initWithFrame:[[UIScreen mainScreen] bounds]];
+    _windowScene = scene;
+    return self;
 }
 
 - (UIViewController *)rootViewController {
@@ -3759,7 +3836,7 @@ static UIImage *gu_image_copy(UIImage *source) {
 }
 
 - (UIWindowScene *)windowScene {
-    return nil;
+    return _windowScene;
 }
 
 - (void)sendEvent:(UIEvent *)event {

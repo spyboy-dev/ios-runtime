@@ -424,6 +424,7 @@ void IOSGuestViewSetAlpha(id view, double alpha);
 void IOSGuestViewSetHidden(id view, NSInteger hidden);
 void IOSGuestViewSetTag(id view, NSInteger tag);
 void IOSGuestViewSetNeedsDisplay(id view);
+void IOSGuestViewSetNeedsLayout(id view);
 void IOSGuestViewSetTintColor(id view, double r, double g, double b,
                               double a, NSInteger has);
 void IOSGuestViewSetTransform(id view, double a, double b, double c,
@@ -2018,6 +2019,7 @@ typedef enum {
     UIWindowLevel _windowLevel;
     BOOL _isKeyWindow;
     UIScreen *_screen;
+    UIWindowScene *_windowScene;
 }
 - (id)initWithWindowScene:(UIWindowScene *)scene;
 - (UIViewController *)rootViewController;

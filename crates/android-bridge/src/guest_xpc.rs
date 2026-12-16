@@ -36,7 +36,7 @@ use std::time::Instant;
 use objc_runtime::bridge::{BridgeError, MsgSendArgs, MsgSendResult};
 use objc_runtime::direct::{BridgeCore, DirectGate, MsgCall};
 
-use crate::hle_dispatch::{dispatch_call, HleState};
+use crate::hle_dispatch::{dispatch_call, HleCell, HleState};
 
 pub const XPC_BRIDGE: u32 = 668;
 
@@ -679,7 +679,7 @@ fn read_guest_string(core: &BridgeCore, ptr: u64, len: u64) -> String {
 }
 
 fn ensure_conn(
-    cell: &std::rc::Rc<std::cell::RefCell<HleState>>,
+    cell: &HleCell,
     name: &str,
 ) -> Result<u64, BridgeError> {
     // One connection per service name per session:
@@ -709,7 +709,7 @@ fn ensure_conn(
 // ---- bridge ops ----
 
 pub fn call_xpc_fn(
-    cell: &std::rc::Rc<std::cell::RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {
@@ -842,7 +842,7 @@ fn read_frame_life_aware(stream: &mut UnixStream) -> Option<Vec<u8>> {
 /// Service loop: signal ready, then dispatch each request
 /// onto the exported guest object until EOF.
 fn serve(
-    cell: &std::rc::Rc<std::cell::RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
 ) -> Result<u64, BridgeError> {
     let mut stream = PENDING_STREAM
@@ -923,7 +923,7 @@ fn serve(
 /// Extract (integer, string) from a dispatch result. An
 /// NSString result contributes its UTF8String bytes.
 fn result_value_text(
-    cell: &std::rc::Rc<std::cell::RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     result: &MsgSendResult,
 ) -> (u64, String) {
@@ -1005,7 +1005,7 @@ fn is_local_selector(selector: &str) -> bool {
 /// True when this dispatch targets a registered XPC proxy
 /// and should cross the channel.
 pub fn is_proxy_call(
-    cell: &std::rc::Rc<std::cell::RefCell<HleState>>,
+    cell: &HleCell,
     call: &MsgCall,
 ) -> bool {
     !call.is_class_method
@@ -1018,7 +1018,7 @@ pub fn is_proxy_call(
 /// arguments cross as-is; a trailing reply block (selector
 /// ends `withReply:`) is invoked with the result.
 pub fn proxy_dispatch(
-    cell: &std::rc::Rc<std::cell::RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {

@@ -19,7 +19,7 @@ use objc_runtime::bridge::{BridgeError, MsgSendArgs, MsgSendResult};
 use objc_runtime::direct::MsgCall;
 use objc_runtime::direct::{BridgeCore, DirectGate};
 
-use crate::hle_dispatch::{dispatch_call, result_addr, HleState};
+use crate::hle_dispatch::{dispatch_call, result_addr, HleState , HleCell};
 use crate::nib::{self, Connection, NibGraph, NibValue, Scene, Segue, Storyboard};
 
 pub const NIB_BRIDGE: u32 = 1020;
@@ -70,7 +70,7 @@ enum FloatArg {
 }
 
 fn nib_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     class: &str,
@@ -111,7 +111,7 @@ fn nib_call(
 /// Strict variant: unknown selectors surface as errors so
 /// callers can fall back (outlet setter -> ivar write).
 fn nib_call_strict(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     class: &str,
@@ -147,7 +147,7 @@ fn class_of(core: &mut BridgeCore, addr: u64) -> String {
 }
 
 fn instance_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     selector: &str,
@@ -159,7 +159,7 @@ fn instance_call(
 }
 
 fn class_call(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
     selector: &str,
@@ -175,7 +175,7 @@ fn class_call(
 }
 
 fn alloc_init(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     class: &str,
 ) -> Result<u64, BridgeError> {
@@ -189,7 +189,7 @@ fn alloc_init(
 }
 
 fn guest_string(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     text: &str,
 ) -> Result<u64, BridgeError> {
@@ -199,7 +199,7 @@ fn guest_string(
     class_call(cell, core, "NSString", "stringWithUTF8String:", &[cstr], &[])
 }
 
-fn bundle_bytes(cell: &Rc<RefCell<HleState>>, path: &str) -> Option<Vec<u8>> {
+fn bundle_bytes(cell: &HleCell, path: &str) -> Option<Vec<u8>> {
     let state = cell.borrow();
     state
         .uikit
@@ -221,7 +221,7 @@ fn bundle_bytes(cell: &Rc<RefCell<HleState>>, path: &str) -> Option<Vec<u8>> {
 /// Resolve one nib object index to a guest address,
 /// creating the object (and its subgraph) on first use.
 fn resolve_object(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     graph: &NibGraph,
     index: usize,
@@ -247,7 +247,7 @@ fn resolve_object(
 }
 
 fn resolve_ref(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     graph: &NibGraph,
     value: Option<&NibValue>,
@@ -264,7 +264,7 @@ fn resolve_ref(
 }
 
 fn create_object(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     graph: &NibGraph,
     index: usize,
@@ -435,7 +435,7 @@ fn create_object(
 }
 
 fn apply_attributes(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     graph: &NibGraph,
     object: &nib::NibObject,
@@ -610,7 +610,7 @@ fn apply_attributes(
 /// Instantiate a parsed nib graph with `owner_addr` as
 /// File's Owner. Returns top-level object addresses.
 pub fn instantiate_graph(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     graph: &NibGraph,
     owner_addr: u64,
@@ -760,7 +760,7 @@ fn set_outlet_ivar(core: &mut BridgeCore, owner: u64, key: &str, value: u64) -> 
 
 /// Instantiate a nib by bundle name ("Name" or "Name.nib").
 pub fn instantiate_nib_named(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     name: &str,
     owner_addr: u64,
@@ -782,7 +782,7 @@ pub fn instantiate_nib_named(
 }
 
 pub fn instantiate_nib_data(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     bytes: &[u8],
     owner_addr: u64,
@@ -807,7 +807,7 @@ fn plist_string(dict: &foundation::plist::PlistValue, key: &str) -> Option<Strin
 
 /// Load (and cache) a storyboard's scene graph from
 /// `<name>.storyboardc/Info.plist` in the bundle.
-pub fn load_storyboard(cell: &Rc<RefCell<HleState>>, name: &str) -> Option<Storyboard> {
+pub fn load_storyboard(cell: &HleCell, name: &str) -> Option<Storyboard> {
     if let Some(sb) = cell.borrow().nib.storyboards.get(name) {
         return Some(sb.clone());
     }
@@ -861,7 +861,7 @@ pub fn load_storyboard(cell: &Rc<RefCell<HleState>>, name: &str) -> Option<Story
 
 /// Instantiate one storyboard scene's view controller.
 pub fn instantiate_scene(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     storyboard_name: &str,
     scene_id: &str,
@@ -940,7 +940,7 @@ pub fn instantiate_scene(
 }
 
 pub fn instantiate_initial(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     storyboard_name: &str,
 ) -> Result<u64, BridgeError> {
@@ -954,7 +954,7 @@ pub fn instantiate_initial(
 /// instantiate the destination, run prepareForSegue, then
 /// push (show) or present.
 pub fn perform_segue(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     source_vc: u64,
     identifier: &str,
@@ -1038,7 +1038,7 @@ pub fn perform_segue(
 /// the window around the initial view controller the way
 /// UIKit does during UIApplicationMain.
 pub fn storyboard_launch_if_needed(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
 ) -> Result<(), BridgeError> {
     let (storyboard_name, has_window) = {
@@ -1097,7 +1097,7 @@ fn guest_cstr(core: &BridgeCore, addr: u64) -> Option<String> {
 
 /// `_IOSGuestNibBridge(op, a, b, c)` multiplexed entry.
 pub fn call_nib_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {

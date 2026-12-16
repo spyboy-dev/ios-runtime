@@ -21,7 +21,7 @@ use std::rc::Rc;
 use objc_runtime::bridge::BridgeError;
 use objc_runtime::direct::{BridgeCore, DirectGate};
 
-use crate::hle_dispatch::HleState;
+use crate::hle_dispatch::{HleCell, HleState};
 
 pub const MEDIA_BRIDGE: u32 = 1021; // nib bridge holds 1020
 
@@ -268,7 +268,7 @@ impl PlayerState {
 }
 
 pub fn call_media_fn(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gate: &mut DirectGate,
 ) -> Result<(), BridgeError> {
@@ -287,7 +287,7 @@ pub fn call_media_fn(
 /// double results return in v0 with the same bits in x0
 /// (the guest bridge prototype returns long).
 fn call_web_op(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gate: &mut DirectGate,
     op: u64,
@@ -1677,7 +1677,7 @@ fn fire_observers(core: &mut BridgeCore, buf: u64, firings: &[(u64, f64)]) {
 /// Tick one player and fire its observers. Returns ended
 /// plus the audio span the tick produced, for mixing.
 fn tick_one(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     addr: u64,
     dt: f64,
@@ -1703,7 +1703,7 @@ fn tick_one(
 /// Tick every playing player by a fixed 1/60 s. Called
 /// from the session render path next to the CADisplayLink
 /// tick, so probes advance deterministically per render.
-pub(crate) fn tick_players(cell: &Rc<RefCell<HleState>>, core: &mut BridgeCore) {
+pub(crate) fn tick_players(cell: &HleCell, core: &mut BridgeCore) {
     let addrs: Vec<u64> = {
         let state = cell.borrow();
         state
@@ -1747,7 +1747,7 @@ fn load_asset(state: &mut HleState, addr: u64, path: &str) -> bool {
 }
 
 fn call_player_op(
-    cell: &Rc<RefCell<HleState>>,
+    cell: &HleCell,
     core: &mut BridgeCore,
     gate: &mut DirectGate,
     op: u64,
