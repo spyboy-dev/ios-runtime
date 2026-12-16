@@ -4,7 +4,13 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.153.0 (2026-12-16)
+
+Coverage stays 15.7% (2026-12-08 audit); this release ships the seccomp guard and arm64e ISA rewriting.
+
 Seccomp guard hotfix: the svc-trap seccomp filter now installs only in a native arm64 process. On x86_64 emulators running the arm64 build through ndk_translation, `PR_SET_SECCOMP` aborted the process ("Unsupported guest syscall number in PR_SET_SECCOMP") at guest launch; detection probes `/proc/self/maps` for translation markers, `ro.product.cpu.abilist`, and `uname` machine, and skips both prctls when any says translated/qemu. The load-time `svc` to `brk` rewrite is unchanged and covers loaded images everywhere; native arm64 keeps the filter for JIT/self-modified code.
+
+arm64e ISA rewriting (iDroid phase 3, adapted from tiann/iDroid ikernel practice, GPL-3.0): PAC and RCpc instructions are rewritten to plain equivalents for exactly the families the host cannot execute, detected independently (`host_has_pauth`, new `host_has_lrcpc`). One shared decoder (`guest_memory::isa`) now backs the section-aware load pass (`dyld-compat::nopauth`, report gains `rcpc`), the trap-time core (`pauth_rewrite`), and a new materialize-time scan of executable segments (`RealImage::isa_rewrites`) covering images that bypass the prepare pass. `ldapr`/`ldapur` load-time rewriting is new: previously only the unwired trap-time core knew RCpc, so arm64e code using `ldapr` trapped SIGILL on Snapdragon 720G-class cores (no PAuth, LRCPC absent on Cortex-A55). A PAuth host without LRCPC rewrites RCpc only and keeps signed pointers. Gate: new arm64e-subtype `gate-arm64e-app.ipa` fixture (pacia/blraa/autia/xpaci/ldapr/ldapur inline) joins the app gate, proven under qemu cortex-a53 (no PAuth, no LRCPC). `pacga`, out-of-range `ldraa`, and `stlur` still have no plain equivalent and are refused typed at load.
 
 ## v0.152.0 (2026-12-16)
 
@@ -13,6 +19,7 @@ Coverage stays 15.7% (2026-12-08 audit); this release ships kernel semantics.
 Guest-visible Mach IPC (iDroid phase 2, semantics adapted from tiann/iDroid ikernel, GPL-3.0): `mach_port_allocate/deallocate/insert_right/mod_refs/destroy/move_member/insert_member/extract_member/type/get_refs/construct/destruct`, `mach_reply_port`, `mach_host_self`, and `mach_msg`/`mach_msg_send`/`mach_msg_receive` (plus the direct svc `mach_msg_trap` route) now reach a real namespace (`darwin_kernel::mach_ipc`: rights registry + per-port FIFO queues) instead of falling through unbound. Send enforces rights (`MACH_SEND_INVALID_RIGHT`/`INVALID_DEST`), send-once rights are consumed, port-set receive serves members round-robin, receive applies the kernel header rewrite (remote = reply port, local = arrival port), oversize answers `MACH_RCV_TOO_LARGE` with the message kept queued. Single namespace: complex-message port descriptors and OOL pointers stay valid verbatim; descriptor refcounts are not transferred, there is no queue limit, and receive never blocks (empty queue is `MACH_RCV_TIMED_OUT`).
 
 Direct Darwin svc trap (iDroid phase 1, adapted from tiann/iDroid ikernel, GPL-3.0): guest code issuing `svc #0x80` directly, with no libSystem import boundary, no longer traps to the host Linux kernel as a Linux syscall. Executable segments have `svc #0x80` rewritten to a trap `brk` at materialize time (`guest_memory::svc`, count on `RealImage::svc_rewrites`); a best-effort seccomp filter traps remaining `svc` from low guest addresses (JIT/self-modified code) as SIGSYS. Both handlers record the full register file and exit through the trampoline return path; `enter_guest` dispatches through the active bridge's HLE libSystem subset keyed by XNU syscall/Mach-trap name and re-enters at pc+4 with result in x0 and the Darwin carry convention (carry set, x0 = errno; unknown numbers ENOSYS). Gate: new `gate-svc-app.ipa` fixture (direct getpid/write/unknown/thread_self) joins the app gate; `_getpid` added to the libSystem bridge stub exports.
+
 
 ## v0.151.0 (2026-12-16)
 

@@ -15953,10 +15953,14 @@ fn apply_image_fixups(
         // Classic fixups carry no authentication, but arm64e
         // code still holds PAC instructions; rewrite them on
         // a no-PAuth host the same way.
-        if !guest_memory::pac::host_has_pauth() {
-            nopauth::rewrite_image_nopauth(image, &mut patched).map_err(|e| {
-                BridgeError::Dispatch(format!("no-PAuth rewrite in {self_name}: {e}"))
-            })?;
+        let isa_options = guest_memory::isa::IsaRewriteOptions::for_host();
+        if isa_options.any() {
+            nopauth::rewrite_image_nopauth_with(image, &mut patched, isa_options)
+                .map_err(|e| {
+                    BridgeError::Dispatch(format!(
+                        "arm64e ISA rewrite in {self_name}: {e}"
+                    ))
+                })?;
         }
         Ok((patched, report.bound_symbols.len(), report.unresolved.clone()))
     }

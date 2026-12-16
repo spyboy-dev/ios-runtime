@@ -27,17 +27,22 @@ cp "$DIR/stub-libs/libobjc.tbd" "$WORK/stub-libs/libobjc.tbd"
 cp "$DIR/stub-libs/libSystem-bridge.tbd" "$WORK/stub-libs/libSystem.tbd"
 
 build_one() {
-  name="$1"; exe="$2"; bundle="$3"
-  "$NDK/clang" -target arm64-apple-ios -nostdlib -ffreestanding \
+  name="$1"; exe="$2"; bundle="$3"; arch="${4:-arm64}"
+  "$NDK/clang" -target "$arch-apple-ios" -nostdlib -ffreestanding \
     -fno-stack-protector -fno-objc-arc \
     -I "$SDK" -I "$DIR/src" \
     -c "$DIR/fixture-gate/$name/main.m" -o "$WORK/$name.o"
-  "$NDK/ld64.lld" -arch arm64 -platform_version ios 15.0 18.0 \
+  "$NDK/ld64.lld" -arch "$arch" -platform_version ios 15.0 18.0 \
     -F "$WORK/stub-libs" -L "$WORK/stub-libs" \
     "$WORK/$name.o" \
     -framework UIKit -framework QuartzCore -framework GuestFoundation \
     -framework Foundation -framework CoreFoundation -lobjc -lSystem \
     -o "$WORK/$exe"
+  if [ "$arch" = arm64e ]; then
+    # ld64.lld leaves CPU subtype 0; real arm64e binaries
+    # carry subtype 2. Patch the mach header word.
+    python3 -c "import struct,sys; b=bytearray(open(sys.argv[1],'rb').read()); b[8:12]=struct.pack('<I',2); open(sys.argv[1],'wb').write(b)" "$WORK/$exe"
+  fi
   python3 "$DIR/fixture-samples/package_ipa.py" "$WORK/$exe" \
     "$DIR/../../tests/fixtures/gate-$name-app.ipa" "$exe" "$bundle" "$name"
   echo "built gate-$name-app.ipa"
@@ -49,3 +54,4 @@ build_one form GateFormApp com.example.gate.form
 build_one scroll GateScrollApp com.example.gate.scroll
 build_one network GateNetworkApp com.example.gate.network
 build_one svc GateSvcApp com.example.gate.svc
+build_one arm64e GateArm64eApp com.example.gate.arm64e arm64e

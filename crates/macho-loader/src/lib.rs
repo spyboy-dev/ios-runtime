@@ -127,6 +127,12 @@ pub struct RealImage {
     /// Direct `svc #0x80` instructions rewritten to the trap
     /// `brk` in executable segments (guest_memory::svc).
     pub svc_rewrites: usize,
+    /// arm64e PAC/RCpc instructions rewritten to plain
+    /// forms in executable segments because this host
+    /// cannot execute them (guest_memory::isa). Safety net
+    /// for images that bypass the section-aware prepare
+    /// pass; already-rewritten images scan clean.
+    pub isa_rewrites: usize,
     mappings: Vec<RealMapping>,
 }
 
@@ -161,10 +167,14 @@ pub fn materialize(
     let mut segments = Vec::with_capacity(loaded.segments.len());
     let mut mappings = Vec::with_capacity(loaded.segments.len());
     let mut svc_rewrites = 0usize;
+    let mut isa_rewrites = 0usize;
+    let isa_options = guest_memory::isa::IsaRewriteOptions::for_host();
     for seg in &loaded.segments {
         let mut bytes = memory.read_bytes(seg.addr.0, seg.size as usize)?;
         if seg.prot & guest_memory::PROT_EXEC != 0 {
             svc_rewrites += guest_memory::svc::rewrite_svc_instructions(&mut bytes);
+            isa_rewrites +=
+                guest_memory::isa::rewrite_isa_instructions(&mut bytes, isa_options).0;
         }
         let mapping = RealMapping::new_with_prot(&bytes, seg.prot)?;
         let host_ptr = mapping.as_ptr();
@@ -196,6 +206,7 @@ pub fn materialize(
         segments,
         entry_host,
         svc_rewrites,
+        isa_rewrites,
         mappings,
     })
 }
@@ -213,10 +224,14 @@ pub fn materialize_fixed(
     let mut segments = Vec::with_capacity(loaded.segments.len());
     let mut mappings = Vec::with_capacity(loaded.segments.len());
     let mut svc_rewrites = 0usize;
+    let mut isa_rewrites = 0usize;
+    let isa_options = guest_memory::isa::IsaRewriteOptions::for_host();
     for seg in &loaded.segments {
         let mut bytes = memory.read_bytes(seg.addr.0, seg.size as usize)?;
         if seg.prot & guest_memory::PROT_EXEC != 0 {
             svc_rewrites += guest_memory::svc::rewrite_svc_instructions(&mut bytes);
+            isa_rewrites +=
+                guest_memory::isa::rewrite_isa_instructions(&mut bytes, isa_options).0;
         }
         let mapping = RealMapping::new_fixed(&bytes, seg.addr.0, seg.prot)?;
         let host_ptr = mapping.as_ptr();
@@ -248,6 +263,7 @@ pub fn materialize_fixed(
         segments,
         entry_host,
         svc_rewrites,
+        isa_rewrites,
         mappings,
     })
 }
