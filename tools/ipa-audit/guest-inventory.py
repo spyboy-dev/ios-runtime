@@ -2,7 +2,8 @@
 """Guest IMP inventory for the registry re-audit.
 
 Parses the guest dylib sources (GuestFoundation.m, GuestUIKit.m,
-GuestQuartzCore.m, GuestWebKit.m, GuestAVFoundation.m) and emits
+GuestQuartzCore.m, GuestWebKit.m, GuestAVFoundation.m,
+GuestMetal.m) and emits
 one TSV row per implemented
 (class, selector) with a verdict:
 
