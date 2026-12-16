@@ -480,16 +480,19 @@ fn app_gate() {
     }
 
     // Wide gate: all remaining fixture IPAs in the repo.
-    // Soft row: audit only. Its fatal is a msgSend whose
-    // receiver isa does not resolve to a registered class
-    // (no HLE object or class at the receiver address, isa
-    // name None) at dispatch 38, on the synthesized `label`
-    // property path in runAudit, before TestKitGreeter is
-    // ever allocated. guest-sockets was soft for a UDP
-    // loopback bind EPERM under svc seccomp translation;
-    // it passes end to end now (main 42, "SOCKETS all ok")
+    // Soft row: audit only. Its shipped binary was built
+    // with offset-0 synthesized accessors: setLabel:
+    // stored through _objc_setProperty_nonatomic at
+    // self+0, overwriting the isa, so the label getter
+    // msgSend fataled at dispatch 38 (isa name None)
+    // before TestKitGreeter was allocated. The fixture
+    // is rebuilt with offset-8 accessors and runAudit
+    // now returns the 42 sentinel main expects; promote
+    // audit to hard once a CI qemu run proves it end to
+    // end. guest-sockets was soft for a UDP loopback
+    // bind EPERM under svc seccomp translation; it
+    // passes end to end now (main 42, "SOCKETS all ok")
     // and is promoted to hard below.
-    // Promote audit when its blocker lands.
     for (app, ipa_name, hard) in [
         ("audit", "audit-app.ipa", false),
         ("test-app", "test-app.ipa", true),
