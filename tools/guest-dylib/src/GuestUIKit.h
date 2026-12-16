@@ -650,6 +650,15 @@ void IOSGuestPickerSetComponent(id view, NSInteger component, NSInteger count,
                                 double rowHeight);
 void IOSGuestPickerSetSelected(id view, NSInteger row, NSInteger component);
 void IOSGuestPickerSetShows(id view, NSInteger shows);
+void IOSGuestSearchBarSetText(id view, const char *utf8);
+void IOSGuestSearchBarSetPlaceholder(id view, const char *utf8, NSInteger has);
+void IOSGuestSearchBarSetDelegate(id view, id delegate);
+void IOSGuestSearchBarSetProps(id view, NSInteger showsCancel,
+                               NSInteger showsScopeBar, NSInteger style,
+                               NSInteger showsBookmark);
+void IOSGuestSearchBarSetScopeTitles(id view, NSInteger count,
+                                     const char *const *titles);
+void IOSGuestSearchBarSetSelectedScope(id view, NSInteger index);
 // Gestures + text depth slice. Gesture kinds: 0 tap,
 // 1 longPress, 2 pan, 3 swipe, 4 pinch, 5 rotation,
 // 6 screenEdgePan, 7 hover.
@@ -2421,6 +2430,76 @@ extern NSString *const UICollectionElementKindSectionFooter;
 - (void)scrollViewDidZoom:(UIScrollView *)scrollView;
 - (BOOL)scrollViewShouldScrollToTop:(UIScrollView *)scrollView;
 - (void)scrollViewDidScrollToTop:(UIScrollView *)scrollView;
+@end
+
+// --- UISearchBar ----------------------------------------------
+
+typedef enum {
+    UISearchBarStyleDefault = 0,
+    UISearchBarStyleProminent = 1,
+    UISearchBarStyleMinimal = 2,
+} UISearchBarStyle;
+
+@interface UISearchBar : UIView {
+@public
+    NSMutableString *_text;
+    NSString *_placeholder;
+    id _delegate;
+    NSArray *_scopeButtonTitles;
+    NSInteger _selectedScopeButtonIndex;
+    BOOL _showsCancelButton;
+    BOOL _showsScopeBar;
+    BOOL _showsBookmarkButton;
+    BOOL _showsSearchResultsButton;
+    NSInteger _searchBarStyle;
+    NSInteger _barStyle;
+    UIColor *_barTintColor;
+    NSString *_prompt;
+    BOOL _translucent;
+}
+- (NSString *)text;
+- (void)setText:(NSString *)text;
+- (NSString *)placeholder;
+- (void)setPlaceholder:(NSString *)placeholder;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)showsCancelButton;
+- (void)setShowsCancelButton:(BOOL)shows;
+- (void)setShowsCancelButton:(BOOL)shows animated:(BOOL)animated;
+- (BOOL)showsScopeBar;
+- (void)setShowsScopeBar:(BOOL)shows;
+- (BOOL)showsBookmarkButton;
+- (void)setShowsBookmarkButton:(BOOL)shows;
+- (NSArray *)scopeButtonTitles;
+- (void)setScopeButtonTitles:(NSArray *)titles;
+- (NSInteger)selectedScopeButtonIndex;
+- (void)setSelectedScopeButtonIndex:(NSInteger)index;
+- (UISearchBarStyle)searchBarStyle;
+- (void)setSearchBarStyle:(UISearchBarStyle)style;
+- (NSInteger)barStyle;
+- (void)setBarStyle:(NSInteger)style;
+- (UIColor *)barTintColor;
+- (void)setBarTintColor:(UIColor *)color;
+- (NSString *)prompt;
+- (void)setPrompt:(NSString *)prompt;
+- (BOOL)isTranslucent;
+- (void)setTranslucent:(BOOL)translucent;
+- (UITextField *)searchTextField;
+- (void)setShowsSearchResultsButton:(BOOL)shows;
+- (BOOL)showsSearchResultsButton;
+@end
+
+@protocol UISearchBarDelegate
+- (BOOL)searchBarShouldBeginEditing:(UISearchBar *)searchBar;
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar;
+- (BOOL)searchBarShouldEndEditing:(UISearchBar *)searchBar;
+- (void)searchBarTextDidEndEditing:(UISearchBar *)searchBar;
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText;
+- (BOOL)searchBar:(UISearchBar *)searchBar shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text;
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar;
+- (void)searchBarBookmarkButtonClicked:(UISearchBar *)searchBar;
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar;
+- (void)searchBar:(UISearchBar *)searchBar selectedScopeButtonIndexDidChange:(NSInteger)selectedScope;
 @end
 
 // --- UITextView -----------------------------------------------

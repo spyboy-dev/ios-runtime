@@ -478,6 +478,9 @@ static NSInteger gu_view_kind(UIView *view) {
     if ([view isKindOfClass:[UIPickerView class]]) {
         return 24;
     }
+    if ([view isKindOfClass:[UISearchBar class]]) {
+        return 26;
+    }
     if ([view isKindOfClass:[UIControl class]]) {
         return 5;
     }
@@ -11582,6 +11585,200 @@ static NSRange gu_text_range_from(UITextRange *range, NSUInteger length) {
 
 - (void)gu_syncEditing:(NSInteger)editing {
     _editing = editing != 0;
+}
+
+@end
+
+// --- UISearchBar ----------------------------------------------
+
+@implementation UISearchBar
+
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) {
+        return nil;
+    }
+    _text = [NSMutableString string];
+    _placeholder = nil;
+    _delegate = nil;
+    _scopeButtonTitles = nil;
+    _selectedScopeButtonIndex = 0;
+    _showsCancelButton = NO;
+    _showsScopeBar = NO;
+    _showsBookmarkButton = NO;
+    _showsSearchResultsButton = NO;
+    _searchBarStyle = UISearchBarStyleDefault;
+    _barStyle = 0;
+    _barTintColor = nil;
+    _prompt = nil;
+    _translucent = YES;
+    return self;
+}
+
+- (void)gu_bridgeProps {
+    IOSGuestSearchBarSetProps(self, _showsCancelButton ? 1 : 0,
+                              _showsScopeBar ? 1 : 0, _searchBarStyle,
+                              _showsBookmarkButton ? 1 : 0);
+}
+
+- (NSString *)text {
+    return _text;
+}
+
+- (void)setText:(NSString *)text {
+    _text = gu_copy_string(text);
+    IOSGuestSearchBarSetText(self, _text ? [_text UTF8String] : "");
+    [self setNeedsDisplay];
+}
+
+- (NSString *)placeholder {
+    return _placeholder;
+}
+
+- (void)setPlaceholder:(NSString *)placeholder {
+    _placeholder = placeholder;
+    IOSGuestSearchBarSetPlaceholder(
+        self, placeholder ? [placeholder UTF8String] : "",
+        placeholder ? 1 : 0);
+    [self setNeedsDisplay];
+}
+
+- (id)delegate {
+    return _delegate;
+}
+
+- (void)setDelegate:(id)delegate {
+    _delegate = delegate;
+    IOSGuestSearchBarSetDelegate(self, delegate);
+}
+
+- (BOOL)showsCancelButton {
+    return _showsCancelButton;
+}
+
+- (void)setShowsCancelButton:(BOOL)shows {
+    _showsCancelButton = shows;
+    [self gu_bridgeProps];
+    [self setNeedsDisplay];
+}
+
+- (void)setShowsCancelButton:(BOOL)shows animated:(BOOL)animated {
+    (void)animated;
+    [self setShowsCancelButton:shows];
+}
+
+- (BOOL)showsScopeBar {
+    return _showsScopeBar;
+}
+
+- (void)setShowsScopeBar:(BOOL)shows {
+    _showsScopeBar = shows;
+    [self gu_bridgeProps];
+    [self setNeedsDisplay];
+}
+
+- (BOOL)showsBookmarkButton {
+    return _showsBookmarkButton;
+}
+
+- (void)setShowsBookmarkButton:(BOOL)shows {
+    _showsBookmarkButton = shows;
+    [self gu_bridgeProps];
+}
+
+- (NSArray *)scopeButtonTitles {
+    return _scopeButtonTitles;
+}
+
+- (void)setScopeButtonTitles:(NSArray *)titles {
+    _scopeButtonTitles = titles;
+    NSInteger count = titles ? (NSInteger)[titles count] : 0;
+    if (count > 64) {
+        count = 64;
+    }
+    const char *buffer[64];
+    for (NSInteger i = 0; i < count; i++) {
+        id title = [titles objectAtIndex:(NSUInteger)i];
+        buffer[i] = title ? [title UTF8String] : "";
+    }
+    IOSGuestSearchBarSetScopeTitles(self, count, buffer);
+    [self setNeedsDisplay];
+}
+
+- (NSInteger)selectedScopeButtonIndex {
+    return _selectedScopeButtonIndex;
+}
+
+- (void)setSelectedScopeButtonIndex:(NSInteger)index {
+    _selectedScopeButtonIndex = index;
+    IOSGuestSearchBarSetSelectedScope(self, index);
+}
+
+- (UISearchBarStyle)searchBarStyle {
+    return (UISearchBarStyle)_searchBarStyle;
+}
+
+- (void)setSearchBarStyle:(UISearchBarStyle)style {
+    _searchBarStyle = style;
+    [self gu_bridgeProps];
+    [self setNeedsDisplay];
+}
+
+- (NSInteger)barStyle {
+    return _barStyle;
+}
+
+- (void)setBarStyle:(NSInteger)style {
+    _barStyle = style;
+}
+
+- (UIColor *)barTintColor {
+    return _barTintColor;
+}
+
+- (void)setBarTintColor:(UIColor *)color {
+    _barTintColor = color;
+}
+
+- (NSString *)prompt {
+    return _prompt;
+}
+
+- (void)setPrompt:(NSString *)prompt {
+    _prompt = prompt;
+    [self setNeedsDisplay];
+}
+
+- (BOOL)isTranslucent {
+    return _translucent;
+}
+
+- (void)setTranslucent:(BOOL)translucent {
+    _translucent = translucent;
+}
+
+- (UITextField *)searchTextField {
+    return nil;
+}
+
+- (void)setShowsSearchResultsButton:(BOOL)shows {
+    _showsSearchResultsButton = shows;
+}
+
+- (BOOL)showsSearchResultsButton {
+    return _showsSearchResultsButton;
+}
+
+- (void)gu_syncText:(NSString *)text rangeLocation:(NSInteger)location
+        rangeLength:(NSInteger)length editing:(NSInteger)editing {
+    (void)location;
+    (void)length;
+    (void)editing;
+    _text = gu_copy_string(text);
+}
+
+- (void)gu_syncSelectedScope:(NSInteger)index {
+    _selectedScopeButtonIndex = index;
 }
 
 @end

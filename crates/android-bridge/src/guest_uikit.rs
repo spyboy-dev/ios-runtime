@@ -152,6 +152,15 @@ pub mod guest_fn {
     pub const PICKER_SET_COMPONENT: u32 = 393;
     pub const PICKER_SET_SELECTED: u32 = 394;
     pub const PICKER_SET_SHOWS: u32 = 395;
+    // Search bar slice: ids continue past the CT table
+    // (last assigned 1239 in hle_dispatch c_fn); routed
+    // explicitly in call_c_fn ahead of the libSystem range.
+    pub const SEARCHBAR_SET_TEXT: u32 = 1240;
+    pub const SEARCHBAR_SET_PLACEHOLDER: u32 = 1241;
+    pub const SEARCHBAR_SET_DELEGATE: u32 = 1242;
+    pub const SEARCHBAR_SET_PROPS: u32 = 1243;
+    pub const SEARCHBAR_SET_SCOPE_TITLES: u32 = 1244;
+    pub const SEARCHBAR_SET_SELECTED_SCOPE: u32 = 1245;
     // Slice 4: gestures + text depth ride one multiplexed
     // index (256, the free slot in the host table; the
     // stub table caps at 1024 and 396..=1019 are taken by
@@ -284,6 +293,12 @@ pub fn guest_fn_for_symbol(symbol: &str) -> Option<u32> {
         "_IOSGuestPickerSetComponent" => guest_fn::PICKER_SET_COMPONENT,
         "_IOSGuestPickerSetSelected" => guest_fn::PICKER_SET_SELECTED,
         "_IOSGuestPickerSetShows" => guest_fn::PICKER_SET_SHOWS,
+        "_IOSGuestSearchBarSetText" => guest_fn::SEARCHBAR_SET_TEXT,
+        "_IOSGuestSearchBarSetPlaceholder" => guest_fn::SEARCHBAR_SET_PLACEHOLDER,
+        "_IOSGuestSearchBarSetDelegate" => guest_fn::SEARCHBAR_SET_DELEGATE,
+        "_IOSGuestSearchBarSetProps" => guest_fn::SEARCHBAR_SET_PROPS,
+        "_IOSGuestSearchBarSetScopeTitles" => guest_fn::SEARCHBAR_SET_SCOPE_TITLES,
+        "_IOSGuestSearchBarSetSelectedScope" => guest_fn::SEARCHBAR_SET_SELECTED_SCOPE,
         "_IOSGuestGestureBridge" => guest_fn::GESTURE_BRIDGE,
         _ => return None,
     })
@@ -319,6 +334,7 @@ fn kind_class(kind: u64) -> &'static str {
         // media bridge paints web content into its layer
         // contents (guest_media.rs render_web).
         25 => "UIView",
+        26 => "UISearchBar",
         _ => "UIView",
     }
 }
@@ -653,6 +669,7 @@ fn mirror(state: &mut HleState, core: &mut BridgeCore, addr: u64) -> Option<(u64
             Some("UIActivityIndicatorView") => "UIActivityIndicatorView",
             Some("UIStackView") => "UIStackView",
             Some("UIPickerView") => "UIPickerView",
+            Some("UISearchBar") => "UISearchBar",
             Some("UINavigationBar") => "UINavigationBar",
             Some("UITabBar") => "UITabBar",
             Some("UIToolbar") => "UIToolbar",
@@ -3340,6 +3357,101 @@ pub fn call_guest_fn(
                     "setShowsSelectionIndicator:",
                     handle,
                     &[DispatchArg::Bool(x[1] != 0)],
+                );
+            }
+        }
+        guest_fn::SEARCHBAR_SET_TEXT => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let text = cstr(core, x[1]);
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setText:",
+                    handle,
+                    &[DispatchArg::Text(text)],
+                );
+            }
+        }
+        guest_fn::SEARCHBAR_SET_PLACEHOLDER => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let text = if x[2] != 0 { cstr(core, x[1]) } else { String::new() };
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setPlaceholder:",
+                    handle,
+                    &[DispatchArg::Text(text)],
+                );
+            }
+        }
+        guest_fn::SEARCHBAR_SET_DELEGATE => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setDelegate:",
+                    handle,
+                    &[DispatchArg::Object(x[1])],
+                );
+            }
+        }
+        guest_fn::SEARCHBAR_SET_PROPS => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setShowsCancelButton:",
+                    handle,
+                    &[DispatchArg::Bool(x[1] != 0)],
+                );
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setShowsScopeBar:",
+                    handle,
+                    &[DispatchArg::Bool(x[2] != 0)],
+                );
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setSearchBarStyle:",
+                    handle,
+                    &[DispatchArg::Int(x[3] as i64)],
+                );
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setShowsBookmarkButton:",
+                    handle,
+                    &[DispatchArg::Bool(x[4] != 0)],
+                );
+            }
+        }
+        guest_fn::SEARCHBAR_SET_SCOPE_TITLES => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let count = (x[1] as usize).min(64);
+                let title_addrs = guest_addr_array(core, x[2], count as u64);
+                let titles: Vec<String> = title_addrs
+                    .iter()
+                    .map(|addr| if *addr == 0 { String::new() } else { cstr(core, *addr) })
+                    .collect();
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setScopeButtonTitles:",
+                    handle,
+                    &[DispatchArg::Texts(titles)],
+                );
+            }
+        }
+        guest_fn::SEARCHBAR_SET_SELECTED_SCOPE => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                dispatch(
+                    &mut state,
+                    "UISearchBar",
+                    "setSelectedScopeButtonIndex:",
+                    handle,
+                    &[DispatchArg::Int(x[1] as i64)],
                 );
             }
         }

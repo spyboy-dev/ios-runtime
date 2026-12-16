@@ -12015,6 +12015,12 @@ fn call_c_fn(
     if index == crate::guest_uikit::guest_fn::GESTURE_BRIDGE {
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
     }
+    if (crate::guest_uikit::guest_fn::SEARCHBAR_SET_TEXT
+        ..=crate::guest_uikit::guest_fn::SEARCHBAR_SET_SELECTED_SCOPE)
+        .contains(&index)
+    {
+        return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
+    }
     if (crate::guest_quartzcore::layer_fn::FIRST..=crate::guest_quartzcore::layer_fn::LAST)
         .contains(&index)
     {
@@ -18490,9 +18496,29 @@ fn sync_guest_view_state(cell: &HleCell, core: &mut BridgeCore, view: uikit::Vie
                 Vec::new(),
             ));
         }
+        if let Some(ext) = wave2.search_bar_ext.get(&view) {
+            calls.push((
+                "gu_syncSelectedScope:",
+                vec![ext.selected_scope as u64],
+                Vec::new(),
+            ));
+        }
         let editing = state.uikit.first_responder == Some(view);
         let text_state = if let Some(field) = wave2.text_field_ext.get(&view) {
             Some((field.text.clone(), field.selected_range))
+        } else if let Some(ext) = wave2.search_bar_ext.get(&view) {
+            let range = wave2
+                .text_field_ext
+                .get(&ext.text_field)
+                .map(|f| f.selected_range)
+                .unwrap_or((0, 0));
+            let text = state
+                .uikit
+                .search_bars
+                .get(&view)
+                .map(|b| b.text.clone())
+                .unwrap_or_default();
+            Some((text, range))
         } else {
             wave2
                 .text_view_ext

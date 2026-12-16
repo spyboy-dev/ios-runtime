@@ -480,22 +480,55 @@ fn app_gate() {
         });
     }
 
+    // Gate-search: tap the search bar (frame 20,120,350,44),
+    // type "ga"; the guest delegate filters the item list
+    // to gate-ok + grape and the label reads "Results: 2".
+    // Reset tap clears the text programmatically.
+    {
+        let path = fixture("gate-search-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-search SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-search", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                s.touch_window(TouchPhase::Down, 195.0, 142.0)
+                    .map_err(|e| format!("search tap down: {e}"))?;
+                s.touch_window(TouchPhase::Up, 195.0, 142.0)
+                    .map_err(|e| format!("search tap up: {e}"))?;
+                s.keyboard_input("ga")
+                    .map_err(|e| format!("keyboard ga: {e}"))?;
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Results: 2") {
+                    return Err(format!(
+                        "filtered label missing: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                if !tap_button(s, "Reset") {
+                    return Err("tap Reset not delivered".into());
+                }
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Results: 4") {
+                    return Err(format!(
+                        "reset label missing: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
-    // Soft row: audit only. Its shipped binary was built
-    // with offset-0 synthesized accessors: setLabel:
-    // stored through _objc_setProperty_nonatomic at
-    // self+0, overwriting the isa, so the label getter
-    // msgSend fataled at dispatch 38 (isa name None)
-    // before TestKitGreeter was allocated. The fixture
-    // is rebuilt with offset-8 accessors and runAudit
-    // now returns the 42 sentinel main expects; promote
-    // audit to hard once a CI qemu run proves it end to
-    // end. guest-sockets was soft for a UDP loopback
-    // bind EPERM under svc seccomp translation; it
-    // passes end to end now (main 42, "SOCKETS all ok")
-    // and is promoted to hard below.
+    // All rows are hard now. audit was soft for a fixture
+    // built with offset-0 synthesized accessors (isa
+    // overwritten at dispatch 38); rebuilt with offset-8
+    // accessors it passes end to end (main CI run
+    // 49879313061: audit PASS, main_return=Some(0)) and is
+    // promoted. guest-sockets was soft for a UDP loopback
+    // bind EPERM under svc seccomp translation; it passes
+    // end to end now (main 42, "SOCKETS all ok").
     for (app, ipa_name, hard) in [
-        ("audit", "audit-app.ipa", false),
+        ("audit", "audit-app.ipa", true),
         ("test-app", "test-app.ipa", true),
         ("framework", "framework-app.ipa", true),
         ("guest-containers", "guest-containers-app.ipa", true),
