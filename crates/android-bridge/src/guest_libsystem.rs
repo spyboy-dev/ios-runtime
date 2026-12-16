@@ -1377,7 +1377,7 @@ pub struct LibSysState {
     cxx_vmi_typeinfo_vtable: u64,
     cxx_length_error_vtable: u64,
     cf_runloop_addr: u64,
-    cf_runloop_observers: Vec<(u64, u64, u64, bool)>,
+    cf_runloop_observers: Vec<(u64, u64, u64, bool, u64)>,
     cf_runloop_blocks: Vec<u64>,
     cf_runloop_generation: u64,
     cf_classes: Vec<CfClass>,
@@ -7657,10 +7657,19 @@ pub fn drain_cf_runloop(cell: &HleCell, core: &mut BridgeCore) -> Result<(), Bri
         for block in blocks {
             run_block_arg(core, block, &[])?;
         }
-        for (observer, callout, info, _) in observers {
+        for (observer, callout, info, _, activities) in observers {
             if callout != 0 {
-                // kCFRunLoopBeforeWaiting = 1 << 5.
-                core.call_guest_fn(callout, &[observer, 32, info], &[])?;
+                // One host tick is one run loop turn: fire
+                // every activity the observer registered for,
+                // in run loop order. SwiftUI registers its
+                // update observer for more than beforeWaiting;
+                // firing only that activity left scheduled
+                // renders unexecuted.
+                for activity in [1u64, 2, 4, 32, 64, 128] {
+                    if activities & activity != 0 {
+                        core.call_guest_fn(callout, &[observer, activity, info], &[])?;
+                    }
+                }
             }
         }
         let now = cell.borrow().libsys.cf_runloop_generation;
@@ -7717,7 +7726,7 @@ fn call_libsys_fn_census(
             let addr = core.data_alloc(32, 8);
             let info = if x[5] != 0 { core.read_u64(x[5] + 8).unwrap_or(0) } else { 0 };
             let mut state = cell.borrow_mut();
-            state.libsys.cf_runloop_observers.push((addr, x[4], info, x[2] != 0));
+            state.libsys.cf_runloop_observers.push((addr, x[4], info, x[2] != 0, x[1]));
             ret(gate, addr);
         }
         f::CF_RUNLOOP_ADD_OBSERVER => {

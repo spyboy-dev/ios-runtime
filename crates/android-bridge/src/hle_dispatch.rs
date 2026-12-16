@@ -1257,6 +1257,23 @@ fn dispatch_call(
         };
         return Ok(result);
     }
+    // SwiftUI render turns query these every layout pass.
+    // Animations are enabled, large-content viewer is off,
+    // layer contents format is accepted and ignored, and
+    // no method object is vended for graphics renderers.
+    match call.selector.as_str() {
+        "areAnimationsEnabled" => return Ok(MsgSendResult::Value(1)),
+        "isEnabled" if call.class == "UILargeContentViewerInteraction" => {
+            return Ok(MsgSendResult::Value(0));
+        }
+        "setContentsFormat:" => return Ok(MsgSendResult::Void),
+        "performWithoutAnimation:" => {
+            run_block(core, call.args.ints.first().copied().unwrap_or(0))?;
+            return Ok(MsgSendResult::Void);
+        }
+        "instanceMethodForSelector:" => return Ok(MsgSendResult::Value(0)),
+        _ => {}
+    }
     // NSStringDrawingContext values live host-side; the
     // guest class IMPs would read zeroed ivars.
     if call.class == "NSStringDrawingContext" && !call.is_class_method {
@@ -21956,6 +21973,23 @@ impl RealAppSession {
         // Run loop turn: fire CFRunLoop observers and perform
         // blocks queued by guest code (SwiftUI defers its
         // transaction flush to a beforeWaiting observer).
+        crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
+        crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
+            .map_err(|e| e.to_string())?;
+        // SwiftUI schedules its render on the hosting view
+        // and executes it from layoutSubviews, but the
+        // schedule flag is guest-private and no
+        // setNeedsLayout reaches the host mirror. A real
+        // run loop turn lays out dirty views; mark guest
+        // views dirty each turn so scheduled renders run.
+        {
+            let mut state = self.state.borrow_mut();
+            let handles: Vec<u64> = state.guest_views.values().copied().collect();
+            for handle in handles {
+                state.uikit.set_needs_layout(uikit::ViewId(handle as u32));
+            }
+        }
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
             .map_err(|e| e.to_string())?;
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
