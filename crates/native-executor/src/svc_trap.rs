@@ -213,6 +213,15 @@ mod imp {
             &PREV_TRAP_FLAGS,
         );
         let sys_ok = install_handler(libc::SIGSYS, &PREV_SYS_HANDLER, &PREV_SYS_FLAGS);
+        if std::env::var_os("IOS_RUNTIME_SEGV_DEBUG").is_some() {
+            unsafe {
+                let mut action: libc::sigaction = core::mem::zeroed();
+                action.sa_sigaction = segv_handler as *const () as usize;
+                action.sa_flags = libc::SA_SIGINFO;
+                libc::sigemptyset(&mut action.sa_mask);
+                libc::sigaction(libc::SIGSEGV, &action, core::ptr::null_mut());
+            }
+        }
         install_seccomp_filter();
         trap_ok && sys_ok
     }
@@ -378,6 +387,17 @@ mod imp {
                 let f: extern "C" fn(libc::c_int) = core::mem::transmute(prev);
                 f(sig);
             }
+        }
+    }
+
+    extern "C" fn segv_handler(_sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
+        unsafe {
+            let uctx = &*(ctx as *const libc::ucontext_t);
+            let mc = &uctx.uc_mcontext;
+            let fault = (*info).si_addr() as u64;
+            let msg = format!("SEGV pc={:#x} sp={:#x} lr={:#x} fault={:#x} x0={:#x} x9={:#x}\n", mc.pc, mc.sp, mc.regs[30], fault, mc.regs[0], mc.regs[9]);
+            libc::write(2, msg.as_ptr() as *const libc::c_void, msg.len());
+            libc::_exit(139);
         }
     }
 

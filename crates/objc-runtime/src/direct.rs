@@ -5384,6 +5384,9 @@ impl BridgeCore {
     /// superclass those assume the SDK superclass size, so
     /// the first field lands on the refcount word.
     fn ensure_swift_metadata_initialized(&mut self, class_addr: u64) {
+        if !self.is_swift_class_metadata(class_addr) {
+            return;
+        }
         // Initialize Swift superclasses first: the runtime
         // lays a subclass out from its superclass header
         // without completing the superclass singleton init,
@@ -5437,7 +5440,7 @@ impl BridgeCore {
         let accessor = descriptor
             .wrapping_add(12)
             .wrapping_add(access_rel as u64);
-        if accessor == 0 {
+        if accessor == 0 || !self.imp_is_executable(accessor) {
             return;
         }
         if std::env::var_os("IOS_RUNTIME_TRACE").is_some() && class_addr == 0x6a08f9e70 {

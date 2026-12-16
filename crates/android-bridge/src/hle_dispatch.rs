@@ -21421,7 +21421,6 @@ pub fn launch_real_ipa_session_with_system(
     let mut initializers_run = 0usize;
     let mut executed = true;
     for &init in &initializers {
-        eprintln!("LAUNCH-INIT {init:#x} run={initializers_run}");
         match bridge
             .core
             .call_guest_fn(init, &[argc, argv_ptr, envp_ptr, apple_ptr], &[])

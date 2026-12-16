@@ -12725,7 +12725,7 @@ mod tests {
         }
 
         let mut core = BridgeCore::new().unwrap();
-        let cell = Rc::new(RefCell::new(HleState::new()));
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| {
             let mut gate = DirectGate {
                 kind: objc_runtime::direct::kind::C_FN,
@@ -12837,7 +12837,7 @@ mod tests {
         assert_eq!(libsys_fn::SWIFT_ONCE as u64, fp::SWIFT_ONCE);
 
         let mut core = BridgeCore::new().unwrap();
-        let cell = Rc::new(RefCell::new(HleState::new()));
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| {
             let mut gate = DirectGate {
                 kind: objc_runtime::direct::kind::C_FN,
