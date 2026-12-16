@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.156.0 (2026-12-17)
+
+Coverage 15.9% (2026-12-17 re-audit, +0.1pt over 15.8%). This release packages the guest components image into the APK and folds in the registry re-audit.
+
 Guest components packaging: the P2 guest-components image (SwiftUI, swift-foundation, Swift runtime, ICU, sqlite, libxml2) now ships in the APK. Gradle `packageGuestComponents` copies the staged components tree into `assets/guest-components/` with a SHA-256 stamp under a 160 MB raw-size budget (stamp `absent` when no tree is staged, so plain builds stay green); Build APK stages the latest successful guest-components CI artifact before Gradle. The launcher overlays the tree onto the installed guest-system root (`GuestComponentsImage`, stamp written last, interrupted overlays retry next launch) and the runtime resolves SwiftUI/Foundation dylibs from that installed directory on device. A failed overlay warns and continues on the system image alone. Proof: `guest_components_delivery_probe` (overlay entries resolve, UIKit fixture still launches clean from the overlaid root) in the Verify qemu matrix, plus launcher unit tests for the overlay installer. Components binaries remain CI artifacts, never committed.
 
 ## v0.155.0 (2026-12-16)
