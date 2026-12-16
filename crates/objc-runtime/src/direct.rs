@@ -4714,9 +4714,6 @@ impl BridgeCore {
         {
             *self.refcounts.entry(addr).or_insert(1) += 1;
         }
-        if std::env::var_os("TAP_TRACE").is_some() && addr == 0xf04000480 {
-            eprintln!("TAP retain host={:?} word8={:#x} isa={:#x}", self.refcounts.get(&addr), self.read_u64(addr + 8).unwrap_or(0), self.read_u64(addr).unwrap_or(0));
-        }
         // Guest Swift objects: guest swift_release
         // decrements the inline HeapObject count, so an
         // ObjC retain that only bumps the host map lets a
@@ -4747,12 +4744,6 @@ impl BridgeCore {
     /// ARC releases from the event bridge.
     pub fn pin_guest_swift(&mut self, addr: u64, times: usize) {
         let isa = self.read_u64(addr).unwrap_or(0);
-        if std::env::var_os("TAP_TRACE").is_some() {
-            eprintln!("TAP pin {addr:#x} isa={isa:#x} swift_meta={} retain_addr={:#x} guest_obj={} recog={} word8={:#x}",
-                self.is_swift_class_metadata(isa), self.swift_retain_addr,
-                self.guest_object_addrs.contains(&addr), self.is_gesture_recognizer_addr(addr),
-                self.read_u64(addr + 8).unwrap_or(0));
-        }
         if self.swift_retain_addr == 0 || !self.is_swift_class_metadata(isa) {
             return;
         }
@@ -4797,9 +4788,6 @@ impl BridgeCore {
             *c -= 1;
             *c
         };
-        if std::env::var_os("TAP_TRACE").is_some() && addr == 0xf04000480 {
-            eprintln!("TAP release host={count} word8={:#x} isa={:#x}", self.read_u64(addr + 8).unwrap_or(0), self.read_u64(addr).unwrap_or(0));
-        }
         if count > 0 {
             return None;
         }
@@ -6396,7 +6384,6 @@ impl DirectBridge {
                 }
             }
             rf::DESTRUCT_INSTANCE => {
-                if std::env::var_os("TAP_TRACE").is_some() && x0 == 0xf04000480 { eprintln!("TAP destructInstance lr={:#x}", gate.lr); }
                 gate.x[0] = x0;
             }
             rf::SET_HOOK => {
@@ -6467,7 +6454,6 @@ impl DirectBridge {
                 gate.x[0] = old;
             }
             rf::OBJECT_SET_CLASS => {
-                if std::env::var_os("TAP_TRACE").is_some() && x0 == 0xf04000480 { eprintln!("TAP object_setClass new={x1:#x} lr={:#x}", gate.lr); }
                 let old = self.core.read_u64(x0).unwrap_or(0);
                 if x0 != 0 {
                     self.core.write_u64(x0, x1);
@@ -6475,7 +6461,6 @@ impl DirectBridge {
                 gate.x[0] = old;
             }
             rf::OBJECT_DISPOSE => {
-                if std::env::var_os("TAP_TRACE").is_some() && x0 == 0xf04000480 { eprintln!("TAP object_dispose lr={:#x}", gate.lr); }
                 self.release_and_teardown(x0);
                 gate.x[0] = x0;
             }
@@ -6553,21 +6538,6 @@ extern "C" fn hle_direct_entry(gate: *mut DirectGate) {
     };
     let (kind0, index0) = (gate.kind, gate.index);
     let (saved_lr, saved_sp) = (gate.lr, gate.sp);
-    if std::env::var_os("IOS_RUNTIME_X19WATCH").is_some() {
-        let x19s = saved_before[0];
-        let x20s = saved_before[1];
-        if (0x6A029_F000..0x6A029_FC00).contains(&gate.lr)
-            || (0x6A044_3400..0x6A044_3600).contains(&gate.lr)
-            || (0x9E000_0000..0x9E001_0000).contains(&gate.lr)
-            || x19s == 0xF1010_87E0
-            || x20s == 0xF1010_87E0
-            || matches!(index0, 888 | 889 | 1035 | 699 | 717)
-            || (0xF08FF_0000..0xF0900_0000).contains(&x19s)
-            || (0xF08FF_0000..0xF0900_0000).contains(&x20s)
-        {
-            eprintln!("X19WATCH kind={kind0} index={index0} x19={x19s:#x} x20={x20s:#x} lr={:#x}", gate.lr);
-        }
-    }
     if std::env::var_os("IOS_RUNTIME_STUB_TRACE").is_some() {
         eprintln!("STUB kind={kind0} index={index0} lr={:#x} x0={:#x} x1={:#x} x8={:#x} sp={:#x} x26={:#x} x27={:#x}", gate.lr, gate.x[0], gate.x[1], gate.x[8], gate.sp, saved_reg(gate, 26), saved_reg(gate, 27));
     }

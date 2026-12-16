@@ -7485,9 +7485,6 @@ fn eval_math(core: &mut BridgeCore, kind: u32, gate: &mut DirectGate) -> Result<
         }
         _ => 0.0,
     };
-    if std::env::var_os("TAP_TRACE").is_some() && kind <= 1 {
-        eprintln!("MATH kind={kind} a={a} value={value} lr={:#x}", gate.lr);
-    }
     ret_f64(gate, value);
     Ok(())
 }

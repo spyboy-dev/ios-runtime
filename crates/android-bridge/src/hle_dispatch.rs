@@ -24,7 +24,6 @@
 
 use std::cell::{Cell, RefCell, UnsafeCell};
 
-pub static TAP_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -1135,10 +1134,6 @@ fn dispatch_call(
             .guest_object_classes
             .insert(call.object_addr, call.class.clone());
     }
-    if std::env::var_os("TAP_TRACE").is_some() && (TAP_ARMED.load(std::sync::atomic::Ordering::Relaxed) || call.class.contains("Bundle") || matches!(call.selector.as_str(), "view"|"dealloc"|"removeGestureRecognizer:"|"addGestureRecognizer:"|"phase"|"locationInView:"|"window"|"count"|"countByEnumeratingWithState:objects:count:"|"allObjects"|"anyObject"|"hash"|"isEqual:"|"localizedStringForKey:value:table:"|"localizedStringForKey:value:table:localization:"|"localizedAttributedStringForKey:value:table:"|"mainBundle"|"bundlePath"|"resourcePath")) {
-        let dbl: Vec<f64> = call.args.floats.iter().take(4).map(|f| f64::from_bits(*f as u64)).collect();
-        eprintln!("TAP dispatch {} {} recv={:#x} args={:x?} dbl={dbl:?}", call.class, call.selector, call.object_addr, call.args.ints);
-    }
     if !call.is_class_method
         && call.object_addr != 0
         && matches!(call.selector.as_str(), "addGestureRecognizer:" | "removeGestureRecognizer:")
@@ -1172,10 +1167,6 @@ fn dispatch_call(
                     core.retain(recognizer);
                 }
                 core.pin_guest_swift(recognizer, 8);
-                if std::env::var_os("TAP_TRACE").is_some() {
-                    let words: Vec<String> = (0..24).map(|i| format!("{:#x}", core.read_u64(recognizer + i * 8).unwrap_or(0))).collect();
-                    eprintln!("TAP add recog {recognizer:#x} words {}", words.join(" "));
-                }
             }
             // Mirror into host gesture state so recognizer
             // location/touch tracking follows the touch.
@@ -4023,9 +4014,6 @@ fn uikit_dispatch(
     };
     match result {
         Ok(value) => {
-            if std::env::var_os("TAP_TRACE").is_some() && matches!(call.selector.as_str(), "view" | "state" | "locationInView:" | "phase" | "window") {
-                eprintln!("TAP result {} {} recv={:#x} -> {value:?}", class, call.selector, call.object_addr);
-            }
             if call.selector == "makeKeyAndVisible" {
                 state.app_window_addr = call.object_addr;
             }
@@ -17292,7 +17280,6 @@ fn deliver_touch_responder(
     point: (f32, f32),
     touch_handle: u64,
 ) {
-    TAP_ARMED.store(true, std::sync::atomic::Ordering::Relaxed);
     let (set_addr, event_addr) = {
         let mut state = cell.borrow_mut();
         let now_ms = state.clock_ms;
@@ -17410,16 +17397,6 @@ fn deliver_touch_responder(
         }
         found
     };
-    if std::env::var_os("TAP_TRACE").is_some() {
-        eprintln!("TAP deliver {selector} set={set_addr:#x} event={event_addr:#x} recognizers={recognizers:x?} candidates={candidates:x?}");
-        for addr in recognizers.iter().chain(candidates.iter()) {
-            eprintln!("TAP obj {addr:#x} isa={:#x} class={:?}", core.read_u64(*addr).unwrap_or(0), core.object_class_name(*addr));
-            if *addr == 0xf04000480 {
-                let words: Vec<String> = (0..24).map(|i| format!("{:#x}", core.read_u64(addr + i * 8).unwrap_or(0))).collect();
-                eprintln!("TAP recog words {}", words.join(" "));
-            }
-        }
-    }
     for addr in recognizers {
         // The event recognizer deallocs during the first
         // tick (isa poisoned, unowned count zero) while the
@@ -17431,13 +17408,9 @@ fn deliver_touch_responder(
             if let Some(class_addr) = class.as_deref().and_then(|c| core.class_object(c)) {
                 core.write_u64(addr, class_addr);
                 core.write_u64(addr + 8, 0x2700_0000_11);
-                if std::env::var_os("TAP_TRACE").is_some() {
-                    eprintln!("TAP restored recognizer {addr:#x} class={class:?}");
-                }
             }
         }
         let r = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
-        if std::env::var_os("TAP_TRACE").is_some() { eprintln!("TAP recognizer {addr:#x} {selector} -> {r:?}"); }
     }
     for addr in candidates {
         let implements = match core.resolve_receiver(addr) {
@@ -17448,11 +17421,9 @@ fn deliver_touch_responder(
         };
         if implements {
             let _ = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
-            TAP_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
             return;
         }
     }
-    TAP_ARMED.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Delegate gate: true when the delegate does not implement
