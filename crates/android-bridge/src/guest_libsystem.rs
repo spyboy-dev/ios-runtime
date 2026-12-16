@@ -516,6 +516,27 @@ pub mod libsys_fn {
     // forwarding (cxx_eh); past the socket family so no
     // existing index moves.
     pub const CXA_RETHROW: u32 = 1061;
+    // Guest-visible Mach IPC (darwin_kernel::mach_ipc),
+    // adapted from iDroid ikernel semantics: ports, rights,
+    // mach_msg send/receive, port sets. Past __cxa_rethrow
+    // so no existing index moves.
+    pub const MACH_PORT_ALLOCATE: u32 = 1062;
+    pub const MACH_PORT_DEALLOCATE: u32 = 1063;
+    pub const MACH_PORT_INSERT_RIGHT: u32 = 1064;
+    pub const MACH_PORT_MOD_REFS: u32 = 1065;
+    pub const MACH_PORT_DESTROY: u32 = 1066;
+    pub const MACH_PORT_MOVE_MEMBER: u32 = 1067;
+    pub const MACH_PORT_INSERT_MEMBER: u32 = 1068;
+    pub const MACH_PORT_EXTRACT_MEMBER: u32 = 1069;
+    pub const MACH_PORT_TYPE: u32 = 1070;
+    pub const MACH_MSG: u32 = 1071;
+    pub const MACH_MSG_SEND: u32 = 1072;
+    pub const MACH_MSG_RECEIVE: u32 = 1073;
+    pub const MACH_REPLY_PORT: u32 = 1074;
+    pub const MACH_PORT_GET_REFS: u32 = 1075;
+    pub const MACH_PORT_CONSTRUCT: u32 = 1076;
+    pub const MACH_PORT_DESTRUCT: u32 = 1077;
+    pub const MACH_HOST_SELF: u32 = 1078;
     pub const SELECT: u32 = 1046;
     pub const SC_REACH_CREATE_NAME: u32 = 1047;
     pub const SC_REACH_CREATE_ADDR: u32 = 1048;
@@ -529,7 +550,7 @@ pub mod libsys_fn {
     // setters (1056-1058), cache maintenance (1059-1060),
     // and __cxa_rethrow (1061) dispatch through this range,
     // and a LAST below them leaves them unreachable.
-    pub const LAST: u32 = 1061;
+    pub const LAST: u32 = 1078;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -910,6 +931,27 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_kill" => f::KILL,
         "_mach_task_self" | "_task_self_trap" => f::MACH_TASK_SELF,
         "_mach_thread_self" | "_thread_self_trap" => f::MACH_THREAD_SELF,
+        "_mach_host_self" | "_host_self_trap" => f::MACH_HOST_SELF,
+        "_mach_port_allocate" => f::MACH_PORT_ALLOCATE,
+        "_mach_port_deallocate" => f::MACH_PORT_DEALLOCATE,
+        "_mach_port_insert_right" => f::MACH_PORT_INSERT_RIGHT,
+        "_mach_port_mod_refs" => f::MACH_PORT_MOD_REFS,
+        "_mach_port_destroy" => f::MACH_PORT_DESTROY,
+        "_mach_port_move_member" => f::MACH_PORT_MOVE_MEMBER,
+        "_mach_port_insert_member" => f::MACH_PORT_INSERT_MEMBER,
+        "_mach_port_extract_member" => f::MACH_PORT_EXTRACT_MEMBER,
+        "_mach_port_type" => f::MACH_PORT_TYPE,
+        "_mach_port_get_refs" => f::MACH_PORT_GET_REFS,
+        "_mach_port_construct" => f::MACH_PORT_CONSTRUCT,
+        "_mach_port_destruct" => f::MACH_PORT_DESTRUCT,
+        "_mach_reply_port" => f::MACH_REPLY_PORT,
+        // The svc trap route names these mach_msg_trap /
+        // mach_msg_overwrite_trap; same handler, the
+        // overwrite buffer arguments are ignored (receive
+        // lands in the send buffer, as with mach_msg).
+        "_mach_msg" | "_mach_msg_trap" | "_mach_msg_overwrite_trap" => f::MACH_MSG,
+        "_mach_msg_send" => f::MACH_MSG_SEND,
+        "_mach_msg_receive" => f::MACH_MSG_RECEIVE,
         "_vm_allocate" => f::VM_ALLOCATE,
         "_vm_deallocate" => f::VM_DEALLOCATE,
         "_vm_protect" => f::VM_PROTECT,
@@ -1474,6 +1516,9 @@ pub struct LibSysState {
     io_objects: HashMap<u64, IoState>,
     /// Session mach clock (24 MHz virtual counter).
     pub clock: MachClock,
+    /// Guest Mach namespace: ports, rights, queued
+    /// messages (darwin_kernel::mach_ipc).
+    pub mach_ipc: darwin_kernel::mach_ipc::MachIpc,
     /// Guest wall-clock offset from the host (round 83):
     /// `settimeofday`/`clock_settime`/`adjtime` move this,
     /// wall-clock reads follow host + offset, the host
@@ -1662,6 +1707,7 @@ impl LibSysState {
             queue_labels: HashMap::new(),
             io_objects: HashMap::new(),
             clock: MachClock::new(),
+            mach_ipc: darwin_kernel::mach_ipc::MachIpc::new(),
             wall_clock: GuestClockOffset::new(),
             stack_base: 0,
             stack_size: 0,
@@ -8455,8 +8501,166 @@ fn call_libsys_fn_tail(
                 fail(core, &mut state, gate, 3);
             }
         }
-        f::MACH_TASK_SELF => ret(gate, 1),
-        f::MACH_THREAD_SELF => ret(gate, 2),
+        f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
+        f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
+        f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
+        f::MACH_REPLY_PORT => {
+            let mut state = cell.borrow_mut();
+            ret(gate, state.libsys.mach_ipc.reply_port() as u64);
+        }
+        // mach_port_allocate(task, right, &name)
+        f::MACH_PORT_ALLOCATE | f::MACH_PORT_CONSTRUCT => {
+            let mut state = cell.borrow_mut();
+            // construct(task, options, context, &name):
+            // options/context are not modeled; a receive
+            // right is what construct creates.
+            let (right, out) = if index == f::MACH_PORT_CONSTRUCT {
+                (1, x[3])
+            } else {
+                (x[1] as u32, x[2])
+            };
+            match state.libsys.mach_ipc.allocate(right) {
+                Ok(name) => {
+                    put_bytes(core, out, &name.to_le_bytes());
+                    ret(gate, 0);
+                }
+                Err(kr) => ret(gate, kr as u64),
+            }
+        }
+        // mach_port_deallocate(task, name) / destroy(task, name)
+        // / destruct(task, name, srdelta, guard)
+        f::MACH_PORT_DEALLOCATE | f::MACH_PORT_DESTROY | f::MACH_PORT_DESTRUCT => {
+            let mut state = cell.borrow_mut();
+            let kr = state
+                .libsys
+                .mach_ipc
+                .deallocate(x[1] as u32)
+                .err()
+                .unwrap_or(0);
+            ret(gate, kr as u64);
+        }
+        // mach_port_insert_right(task, name, right)
+        f::MACH_PORT_INSERT_RIGHT => {
+            let mut state = cell.borrow_mut();
+            let kr = state
+                .libsys
+                .mach_ipc
+                .insert_right(x[1] as u32, x[2] as u32)
+                .err()
+                .unwrap_or(0);
+            ret(gate, kr as u64);
+        }
+        // mach_port_mod_refs(task, name, right, delta)
+        f::MACH_PORT_MOD_REFS => {
+            let mut state = cell.borrow_mut();
+            let kr = state
+                .libsys
+                .mach_ipc
+                .mod_refs(x[1] as u32, x[2] as u32, x[3] as i32)
+                .err()
+                .unwrap_or(0);
+            ret(gate, kr as u64);
+        }
+        // mach_port_{move,insert,extract}_member(task, port, set)
+        f::MACH_PORT_MOVE_MEMBER | f::MACH_PORT_INSERT_MEMBER | f::MACH_PORT_EXTRACT_MEMBER => {
+            let mut state = cell.borrow_mut();
+            let ipc = &mut state.libsys.mach_ipc;
+            let result = match index {
+                f::MACH_PORT_MOVE_MEMBER => ipc.move_member(x[1] as u32, x[2] as u32),
+                f::MACH_PORT_INSERT_MEMBER => ipc.insert_member(x[1] as u32, x[2] as u32),
+                _ => ipc.extract_member(x[1] as u32, x[2] as u32),
+            };
+            ret(gate, result.err().unwrap_or(0) as u64);
+        }
+        // mach_port_type(task, name, &type)
+        f::MACH_PORT_TYPE => {
+            let state = cell.borrow();
+            match state.libsys.mach_ipc.port_type(x[1] as u32) {
+                Ok(ty) => {
+                    put_bytes(core, x[2], &ty.to_le_bytes());
+                    ret(gate, 0);
+                }
+                Err(kr) => ret(gate, kr as u64),
+            }
+        }
+        // mach_port_get_refs(task, name, right, &refs)
+        f::MACH_PORT_GET_REFS => {
+            let state = cell.borrow();
+            match state.libsys.mach_ipc.get_refs(x[1] as u32, x[2] as u32) {
+                Ok(refs) => {
+                    put_bytes(core, x[3], &refs.to_le_bytes());
+                    ret(gate, 0);
+                }
+                Err(kr) => ret(gate, kr as u64),
+            }
+        }
+        // mach_msg(msg, option, send_size, rcv_size, rcv_name,
+        // timeout, notify). Send and receive halves run in
+        // order, as the kernel does; a failed send skips the
+        // receive. Receive never blocks (see mach_ipc).
+        f::MACH_MSG | f::MACH_MSG_SEND | f::MACH_MSG_RECEIVE => {
+            use darwin_kernel::mach_ipc as ipc;
+            let (option, send_size, rcv_size, rcv_name) = match index {
+                f::MACH_MSG_SEND => {
+                    let header = guest_bytes(core, x[0], ipc::MACH_MSG_HEADER_SIZE);
+                    let size = if header.len() == ipc::MACH_MSG_HEADER_SIZE {
+                        u32::from_le_bytes(header[4..8].try_into().unwrap())
+                    } else {
+                        0
+                    };
+                    (ipc::MACH_SEND_MSG, size, 0, 0)
+                }
+                f::MACH_MSG_RECEIVE => {
+                    let header = guest_bytes(core, x[0], ipc::MACH_MSG_HEADER_SIZE);
+                    let (size, local) = if header.len() == ipc::MACH_MSG_HEADER_SIZE {
+                        (
+                            u32::from_le_bytes(header[4..8].try_into().unwrap()),
+                            u32::from_le_bytes(header[12..16].try_into().unwrap()),
+                        )
+                    } else {
+                        (0, 0)
+                    };
+                    (ipc::MACH_RCV_MSG, 0, size, local)
+                }
+                _ => (x[1] as u32, x[2] as u32, x[3] as u32, x[4] as u32),
+            };
+            let mut result = ipc::MACH_MSG_SUCCESS;
+            if option & ipc::MACH_SEND_MSG != 0 {
+                let bytes = guest_bytes(core, x[0], send_size as usize);
+                let mut state = cell.borrow_mut();
+                if let Err(code) = state.libsys.mach_ipc.send(&bytes) {
+                    result = code;
+                }
+            }
+            if result == ipc::MACH_MSG_SUCCESS && option & ipc::MACH_RCV_MSG != 0 {
+                let large = option & ipc::MACH_RCV_LARGE != 0;
+                let received = {
+                    let mut state = cell.borrow_mut();
+                    state
+                        .libsys
+                        .mach_ipc
+                        .receive(rcv_name, rcv_size as usize, large)
+                };
+                match received {
+                    Ok(msg) => {
+                        let fits = msg.len().min(rcv_size as usize);
+                        put_bytes(core, x[0], &msg[..fits]);
+                        if msg.len() > rcv_size as usize {
+                            // MACH_RCV_LARGE: header reports
+                            // the true size, body truncated.
+                            put_bytes(
+                                core,
+                                x[0] + 4,
+                                &(msg.len() as u32).to_le_bytes(),
+                            );
+                            result = ipc::MACH_RCV_TOO_LARGE;
+                        }
+                    }
+                    Err(code) => result = code,
+                }
+            }
+            ret(gate, result as u64);
+        }
         f::VM_ALLOCATE => {
             let mut state = cell.borrow_mut();
             let addr = state.libsys.heap_alloc(core, x[2], 16384);
@@ -11275,6 +11479,22 @@ mod tests {
         assert!(
             (libsys_fn::FIRST..=libsys_fn::LAST).contains(&libsys_fn::CXA_RETHROW),
             "rethrow index inside the libSystem range"
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("_mach_msg"),
+            Some(libsys_fn::MACH_MSG)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("_mach_msg_trap"),
+            Some(libsys_fn::MACH_MSG)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("_mach_port_allocate"),
+            Some(libsys_fn::MACH_PORT_ALLOCATE)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST).contains(&libsys_fn::MACH_HOST_SELF),
+            "mach ipc indices inside the libSystem range"
         );
     }
 }
