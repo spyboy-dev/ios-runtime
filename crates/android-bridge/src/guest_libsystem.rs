@@ -515,7 +515,8 @@ pub mod libsys_fn {
     pub const CF_RUNLOOP_REMOVE_OBSERVER: u32 = 1140;
     pub const CF_RUNLOOP_OBSERVER_INVALIDATE: u32 = 1141;
     pub const FIRST: u32 = 396;
-    pub const LAST: u32 = 1141;
+    pub const SWIFT_IS_ESCAPING_CLOSURE: u32 = 1142;
+    pub const LAST: u32 = 1142;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1127,6 +1128,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___udivti3" => f::UDIVTI3,
         "___umodti3" => f::UMODTI3,
         "_swift_once" => f::SWIFT_ONCE,
+        "_swift_isEscapingClosureAtFileLocation" => f::SWIFT_IS_ESCAPING_CLOSURE,
         "_$s2os0A4_log_3dso0B0__ySo0a1_B7_type_ta_SVSo03OS_a1_B0Cs12StaticStringVs7CVarArg_pdtF"
         | "_$s2os0A9_signpost_3dso3log4name0B2ID__ySo0a1_B7_type_ta_SVSo03OS_a1_D0Cs12StaticStringVAA010OSSignpostF0VALs7CVarArg_pdtF"
         | "_$s2os0A9_signpost_3dso3log4name0B2IDySo0a1_B7_type_ta_SVSo03OS_a1_D0Cs12StaticStringVAA010OSSignpostF0VtF" => {
@@ -9524,6 +9526,11 @@ fn call_libsys_fn_census(
                 ret(gate, buf);
                 gate.x[1] = ptr;
             }
+        }
+        f::SWIFT_IS_ESCAPING_CLOSURE => {
+            // Debug-only escaping check; closures here are
+            // called in place, never stored past the call.
+            ret(gate, 0);
         }
         f::SWIFT_ONCE => {
             // swift_once(token, initFunction, context): token

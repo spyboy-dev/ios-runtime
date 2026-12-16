@@ -1272,6 +1272,18 @@ fn dispatch_call(
             return Ok(MsgSendResult::Void);
         }
         "instanceMethodForSelector:" => return Ok(MsgSendResult::Value(0)),
+        "_registerForGeometryChanges" => return Ok(MsgSendResult::Void),
+        "setState:" if call.class.contains("GestureRecognizer") => {
+            return Ok(MsgSendResult::Void);
+        }
+        "convertRect:toCoordinateSpace:" | "convertRect:fromCoordinateSpace:" => {
+            return Ok(MsgSendResult::Rect(
+                call.args.double(0),
+                call.args.double(1),
+                call.args.double(2),
+                call.args.double(3),
+            ));
+        }
         _ => {}
     }
     // NSStringDrawingContext values live host-side; the
@@ -17010,6 +17022,33 @@ fn patch_guest_swiftui_find_partial(install_name: &str, bytes: &mut [u8]) -> boo
     true
 }
 
+/// Guest SwiftUI `withMainThreadRender` escaping-closure
+/// assertion repair for the same shipped image. The debug
+/// check calls `swift_isEscapingClosureAtFileLocation` on
+/// the render closure and traps (`brk #1` at 0x151250)
+/// when it reports escaping; under this runtime the
+/// closure context is heap allocated by the host bridge,
+/// so the check fires on ordinary synchronous renders.
+/// The render itself is correct, so the conditional
+/// branch to the trap at 0x151204 becomes a nop and
+/// execution falls through to the normal cleanup.
+/// Guarded on the exact instruction words.
+fn patch_guest_swiftui_render_assert(install_name: &str, bytes: &mut [u8]) -> bool {
+    const OFF: usize = 0x151204;
+    const EXPECT: [u32; 3] = [0x3700_0276, 0xf000_56a8, 0xf940_cd15];
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < OFF + 12 {
+        return false;
+    }
+    for (i, want) in EXPECT.iter().enumerate() {
+        let got = u32::from_le_bytes(bytes[OFF + i * 4..OFF + i * 4 + 4].try_into().unwrap());
+        if got != *want {
+            return false;
+        }
+    }
+    bytes[OFF..OFF + 4].copy_from_slice(&0xd503_201fu32.to_le_bytes());
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -19630,6 +19669,7 @@ pub fn launch_real_ipa_session_with_system(
             )?
         };
         patch_guest_swiftui_find_partial(&shipped.install_name, &mut patched);
+        patch_guest_swiftui_render_assert(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -21980,11 +22020,21 @@ impl RealAppSession {
         // and executes it from layoutSubviews, but the
         // schedule flag is guest-private and no
         // setNeedsLayout reaches the host mirror. A real
-        // run loop turn lays out dirty views; mark guest
+        // run loop turn lays out dirty views; mark hosting
         // views dirty each turn so scheduled renders run.
         {
             let mut state = self.state.borrow_mut();
-            let handles: Vec<u64> = state.guest_views.values().copied().collect();
+            let handles: Vec<u64> = state
+                .guest_views
+                .iter()
+                .filter(|(addr, _)| {
+                    state
+                        .guest_object_classes
+                        .get(addr)
+                        .is_some_and(|class| class.contains("Hosting"))
+                })
+                .map(|(_, handle)| *handle)
+                .collect();
             for handle in handles {
                 state.uikit.set_needs_layout(uikit::ViewId(handle as u32));
             }
@@ -22554,6 +22604,24 @@ mod tests {
             "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
             &mut bytes
         ));
+    }
+
+    #[test]
+    fn guest_swiftui_render_assert_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x151204 + 12];
+        for (i, w) in [0x3700_0276u32, 0xf000_56a8, 0xf940_cd15].iter().enumerate() {
+            bytes[0x151204 + i * 4..0x151204 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        assert!(!patch_guest_swiftui_render_assert(
+            "/System/Library/Frameworks/UIKit.framework/UIKit",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftui_render_assert(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        let word = u32::from_le_bytes(bytes[0x151204..0x151208].try_into().unwrap());
+        assert_eq!(word, 0xd503_201f);
     }
 
     #[test]

@@ -1909,7 +1909,8 @@ fn swiftui_fixture_runs_on_guest_components() {
         );
         assert!(
             session.unknown_dispatches().is_empty(),
-            "0 unknown dispatches after tap"
+            "0 unknown dispatches after tap: {:?}",
+            session.unknown_dispatches()
         );
         eprintln!(
             "SwiftUI execution proof: {} dispatches, {} guest IMP calls",
