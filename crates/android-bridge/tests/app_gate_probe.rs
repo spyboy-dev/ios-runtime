@@ -480,11 +480,16 @@ fn app_gate() {
     }
 
     // Wide gate: all remaining fixture IPAs in the repo.
-    // Soft rows: audit (fatal msgSend to unregistered guest
-    // class from embedded TestKit) and guest-sockets (UDP
-    // loopback bind EPERM under svc seccomp translation on
-    // the pre-guard base; its own probe passes in CI).
-    // Promote each when its blocker lands.
+    // Soft row: audit only. Its fatal is a msgSend whose
+    // receiver isa does not resolve to a registered class
+    // (no HLE object or class at the receiver address, isa
+    // name None) at dispatch 38, on the synthesized `label`
+    // property path in runAudit, before TestKitGreeter is
+    // ever allocated. guest-sockets was soft for a UDP
+    // loopback bind EPERM under svc seccomp translation;
+    // it passes end to end now (main 42, "SOCKETS all ok")
+    // and is promoted to hard below.
+    // Promote audit when its blocker lands.
     for (app, ipa_name, hard) in [
         ("audit", "audit-app.ipa", false),
         ("test-app", "test-app.ipa", true),
@@ -499,7 +504,7 @@ fn app_gate() {
         ("guest-nib", "guest-nib-app.ipa", true),
         ("guest-pipe2", "guest-pipe2-app.ipa", true),
         ("guest-player", "guest-player-app.ipa", true),
-        ("guest-sockets", "guest-sockets-app.ipa", false),
+        ("guest-sockets", "guest-sockets-app.ipa", true),
         ("guest-storyboard", "guest-storyboard-app.ipa", true),
         ("guest-stub", "guest-stub-app.ipa", true),
         ("guest-uikit", "guest-uikit-app.ipa", true),
