@@ -604,19 +604,20 @@ public class MainActivity extends AppCompatActivity {
         // dylibs execute on device. A failure stops here with
         // the reason shown; there is no silent host-only mode.
         setStage("Installing guest system", "");
+        GuestSystemImage.AssetSource assets = new GuestSystemImage.AssetSource() {
+            @Override
+            public String[] list(String path) throws IOException {
+                return getAssets().list(path);
+            }
+
+            @Override
+            public InputStream open(String path) throws IOException {
+                return getAssets().open(path);
+            }
+        };
         GuestSystemImage.Result image = GuestSystemImage.install(
                 getFilesDir(),
-                new GuestSystemImage.AssetSource() {
-                    @Override
-                    public String[] list(String path) throws IOException {
-                        return getAssets().list(path);
-                    }
-
-                    @Override
-                    public InputStream open(String path) throws IOException {
-                        return getAssets().open(path);
-                    }
-                },
+                assets,
                 (done, total) -> setStage("Installing guest system",
                         done + " of " + total + " files"));
         if (!image.ok) {
@@ -634,6 +635,26 @@ public class MainActivity extends AppCompatActivity {
                 GuestSystemImage.installedDir(getFilesDir()).getAbsolutePath());
         setStage("Guest system ready",
                 String.format("%,d bytes on device", image.bytes));
+
+        // Stage 1b: overlay the packaged guest components
+        // (SwiftUI, swift-foundation, Swift runtime, ICU)
+        // onto the installed system root, so the runtime
+        // resolves them from the same directory. Builds
+        // without a staged components image report absent
+        // and skip. A failed overlay leaves the system
+        // image usable, so it warns here and continues.
+        setStage("Installing guest components", "");
+        GuestComponentsImage.Result components = GuestComponentsImage.install(
+                GuestSystemImage.installedDir(getFilesDir()),
+                assets,
+                (done, total) -> setStage("Installing guest components",
+                        done + " of " + total + " files"));
+        if (!components.ok) {
+            setStage("Guest components skipped", components.error);
+        } else if (components.extracted) {
+            setStage("Guest components ready",
+                    String.format("%,d bytes on device", components.bytes));
+        }
 
         // Stage 2: the runtime itself.
         setStage("Preparing runtime", "");

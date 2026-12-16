@@ -95,16 +95,77 @@ tasks.register('packageGuestSystem') {
     }
 }
 
+// Guest components image (P2: SwiftUI, swift-foundation,
+// Swift runtime, ICU, sqlite, libxml2, ...): built by the
+// macOS Build guest components workflow and shipped as a CI
+// artifact, never committed. The APK build stages the
+// artifact's unpacked guest-image tree and points
+// GUEST_COMPONENTS_DIR at it; local builds may set the same
+// variable. The tree is packaged into the APK assets like
+// the guest system image, under a raw-size budget, with a
+// content stamp. When no tree is staged the stamp reads
+// "absent" and the launcher skips the overlay, so plain
+// builds and tests stay green.
+def guestComponentsSource = System.getenv('GUEST_COMPONENTS_DIR') ?
+        file(System.getenv('GUEST_COMPONENTS_DIR')) :
+        file("$rootDir/../tools/guest-components/out/guest-image")
+def guestComponentsAssets = layout.buildDirectory.dir('generated/guestComponentsAssets')
+def guestComponentsBudgetBytes = 160L * 1024 * 1024
+
+tasks.register('packageGuestComponents') {
+    if (guestComponentsSource.isDirectory()) {
+        inputs.dir(guestComponentsSource)
+    }
+    outputs.dir(guestComponentsAssets)
+    doLast {
+        def outRoot = guestComponentsAssets.get().asFile
+        if (outRoot.exists()) {
+            outRoot.deleteDir()
+        }
+        outRoot.mkdirs()
+        if (!guestComponentsSource.isDirectory()) {
+            new File(outRoot, 'guest-components-stamp.txt').text = 'absent\n'
+            logger.lifecycle('Guest components image: not staged, packaging absent stamp')
+            return
+        }
+        def tree = new File(outRoot, 'guest-components')
+        tree.mkdirs()
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        def files = []
+        guestComponentsSource.eachFileRecurse(groovy.io.FileType.FILES) { files << it }
+        files.sort { guestComponentsSource.toPath().relativize(it.toPath()).toString() }
+        long totalBytes = files.sum { it.length() } ?: 0
+        if (totalBytes > guestComponentsBudgetBytes) {
+            throw new GradleException(
+                    "Guest components image is ${totalBytes} bytes, over the " +
+                    "${guestComponentsBudgetBytes}-byte budget; refusing to package")
+        }
+        files.each { source ->
+            def relative = guestComponentsSource.toPath().relativize(source.toPath()).toString()
+            def target = new File(tree, relative)
+            target.parentFile.mkdirs()
+            target.bytes = source.bytes
+            digest.update(relative.getBytes('UTF-8'))
+            digest.update(source.bytes)
+        }
+        def stamp = digest.digest().encodeHex().toString()
+        new File(outRoot, 'guest-components-stamp.txt').text = stamp + '\n'
+        logger.lifecycle("Guest components image: ${files.size()} files, ${totalBytes} bytes, stamp ${stamp.take(12)}")
+    }
+}
+
 android {
     sourceSets {
         main {
             assets.srcDirs += guestSystemAssets
+            assets.srcDirs += guestComponentsAssets
         }
     }
 }
 
 tasks.named('preBuild') {
     dependsOn('packageGuestSystem')
+    dependsOn('packageGuestComponents')
 }
 
 dependencies {
