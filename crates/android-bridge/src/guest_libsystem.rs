@@ -1853,20 +1853,7 @@ impl LibSysState {
         driver: metal_compat::EffectiveDriver,
         ca_override: Option<&str>,
     ) -> Self {
-        let env = build_guest_env(driver, ca_override);
-        let mut env = HashMap::new();
-        env.insert("ICU_DATA".to_string(), "/usr/share/icu".to_string());
-        env.insert(
-            "HOME".to_string(),
-            "/var/mobile/Containers/Data/Application/GuestApp".to_string(),
-        );
-        env.insert("TMPDIR".to_string(), "/tmp/".to_string());
-        env.insert("PATH".to_string(), "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
-        env.insert("LANG".to_string(), "en_US.UTF-8".to_string());
-        env.insert("TZ".to_string(), "UTC".to_string());
-        env.insert("USER".to_string(), "mobile".to_string());
-        env.insert("LOGNAME".to_string(), "mobile".to_string());
-        env.insert("SHELL".to_string(), "/bin/sh".to_string());
+        let mut env = build_guest_env(driver, ca_override);
         for key in ["OpenSWIFTUI_EVENT_DEBUG", "OPENSWIFTUI_GESTURE_CONTAINER"] {
             if let Ok(value) = std::env::var(key) {
                 env.insert(key.to_string(), value);

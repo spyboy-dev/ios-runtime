@@ -4768,6 +4768,9 @@ fn convert_arg(
             if enc == "@?" {
                 return FoundationValue::GuestAddr(addr);
             }
+            if let Some(id) = state.foundation_id_of(core, addr) {
+                return FoundationValue::Object(id);
+            }
             // Guest string objects (__SwiftString and
             // friends) materialize into host strings; an
             // external wrapper would fail every host
