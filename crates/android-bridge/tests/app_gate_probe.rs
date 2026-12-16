@@ -41,6 +41,10 @@ struct Row {
     app: String,
     ok: bool,
     detail: String,
+    /// Hard rows fail the gate. Wide rows (every remaining
+    /// fixture IPA) print their exact blocker without
+    /// failing until promoted once they pass.
+    hard: bool,
 }
 
 fn frame_rendered(session: &mut Session) -> bool {
@@ -101,6 +105,7 @@ fn gate_session_app(
                 app: app.into(),
                 ok: false,
                 detail: format!("launch error: {e:?}"),
+                hard: true,
             });
             return;
         }
@@ -144,6 +149,7 @@ fn gate_session_app(
         app: app.into(),
         ok: problems.is_empty(),
         detail,
+        hard: true,
     });
 }
 
@@ -304,12 +310,88 @@ fn gate_report_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, 
                 app: app.into(),
                 ok: problems.is_empty(),
                 detail,
+                hard: true,
             });
         }
         Err(e) => rows.push(Row {
             app: app.into(),
             ok: false,
             detail: format!("launch error: {e:?}"),
+            hard: true,
+        }),
+    }
+}
+
+/// Wide gate: every remaining fixture IPA through the real
+/// launch path. `hard` rows fail the gate; soft rows print
+/// PASS/FAIL with the exact first blocker so a regression
+/// or a fix is visible in every run. The guest-xpc
+/// app/service pair is excluded: neither half runs alone,
+/// guest_xpc_probe covers them together.
+fn gate_wide_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, hard: bool) {
+    eprintln!("GATE {app} launching");
+    clean_sandbox();
+    let path = fixture(ipa_name);
+    if !path.is_file() {
+        println!("GATE {app} SKIP (fixture not built)");
+        return;
+    }
+    let ipa = std::fs::read(&path).expect("fixture ipa present");
+    match android_bridge::hle_dispatch::launch_real_ipa_with_system(&ipa, root) {
+        Ok(report) => {
+            let mut problems: Vec<String> = Vec::new();
+            if report.fatal.is_some() {
+                problems.push(format!("fatal {:?}", report.fatal));
+            }
+            if !report.unresolved_symbols.is_empty() {
+                problems.push(format!("unresolved {:?}", report.unresolved_symbols));
+            }
+            if !report.unknown_dispatches.is_empty() {
+                problems.push(format!("unknown {:?}", report.unknown_dispatches));
+            }
+            if cfg!(target_arch = "aarch64") {
+                if !report.executed {
+                    problems.push("not executed".into());
+                }
+                // Fixture mains return 0 (checks pass) or 42
+                // (UIApplicationMain sentinel). Anything else
+                // is a failed check encoded in the return
+                // value (guest-sockets: 455 = check 445).
+                if !matches!(report.main_return, Some(0) | Some(42)) {
+                    problems.push(format!("main_return {:?}", report.main_return));
+                }
+            }
+            let tail: Vec<String> = report
+                .log_lines
+                .iter()
+                .rev()
+                .take(2)
+                .map(|l| l.chars().take(90).collect())
+                .collect();
+            let detail = format!(
+                "main_return={:?} dispatches={} guest_imp={} unknown={} log_tail={tail:?}{}",
+                report.main_return,
+                report.dispatch_count,
+                report.guest_imp_calls,
+                report.unknown_dispatches.len(),
+                if problems.is_empty() {
+                    String::new()
+                } else {
+                    format!(" PROBLEMS: {}", problems.join("; "))
+                }
+            );
+            rows.push(Row {
+                app: app.into(),
+                ok: problems.is_empty(),
+                detail,
+                hard,
+            });
+        }
+        Err(e) => rows.push(Row {
+            app: app.into(),
+            ok: false,
+            detail: format!("launch error: {e:?}"),
+            hard,
         }),
     }
 }
@@ -398,6 +480,43 @@ fn app_gate() {
         });
     }
 
+    // Wide gate: all remaining fixture IPAs in the repo.
+    // Soft row: audit only. Its shipped binary was built
+    // with offset-0 synthesized accessors: setLabel:
+    // stored through _objc_setProperty_nonatomic at
+    // self+0, overwriting the isa, so the label getter
+    // msgSend fataled at dispatch 38 (isa name None)
+    // before TestKitGreeter was allocated. The fixture
+    // is rebuilt with offset-8 accessors and runAudit
+    // now returns the 42 sentinel main expects; promote
+    // audit to hard once a CI qemu run proves it end to
+    // end. guest-sockets was soft for a UDP loopback
+    // bind EPERM under svc seccomp translation; it
+    // passes end to end now (main 42, "SOCKETS all ok")
+    // and is promoted to hard below.
+    for (app, ipa_name, hard) in [
+        ("audit", "audit-app.ipa", false),
+        ("test-app", "test-app.ipa", true),
+        ("framework", "framework-app.ipa", true),
+        ("guest-containers", "guest-containers-app.ipa", true),
+        ("guest-controls", "guest-controls-app.ipa", true),
+        ("guest-dotdot", "guest-dotdot-app.ipa", true),
+        ("guest-foundation", "guest-foundation-app.ipa", true),
+        ("guest-gestures", "guest-gestures-app.ipa", true),
+        ("guest-layers", "guest-layers-app.ipa", true),
+        ("guest-metal", "guest-metal-app.ipa", true),
+        ("guest-nib", "guest-nib-app.ipa", true),
+        ("guest-pipe2", "guest-pipe2-app.ipa", true),
+        ("guest-player", "guest-player-app.ipa", true),
+        ("guest-sockets", "guest-sockets-app.ipa", true),
+        ("guest-storyboard", "guest-storyboard-app.ipa", true),
+        ("guest-stub", "guest-stub-app.ipa", true),
+        ("guest-uikit", "guest-uikit-app.ipa", true),
+        ("guest-webview", "guest-webview-app.ipa", true),
+    ] {
+        gate_wide_app(&mut rows, app, ipa_name, &system, hard);
+    }
+
     // Swift + Combine fixtures on guest components.
     match merged_root() {
         Some(root) => {
@@ -421,21 +540,28 @@ fn app_gate() {
 
     println!("=== APP GATE ===");
     let mut failed = Vec::new();
+    let (mut hard_total, mut hard_pass, mut wide_total, mut wide_pass) = (0, 0, 0, 0);
     for row in &rows {
         println!(
-            "GATE {} {} {}",
+            "GATE {} {} {} {}",
             row.app,
             if row.ok { "PASS" } else { "FAIL" },
+            if row.hard { "hard" } else { "wide" },
             row.detail
         );
-        if !row.ok {
-            failed.push(row.app.clone());
+        if row.hard {
+            hard_total += 1;
+            hard_pass += row.ok as usize;
+            if !row.ok {
+                failed.push(row.app.clone());
+            }
+        } else {
+            wide_total += 1;
+            wide_pass += row.ok as usize;
         }
     }
     println!(
-        "=== APP GATE {}/{} pass ===",
-        rows.len() - failed.len(),
-        rows.len()
+        "=== APP GATE hard {hard_pass}/{hard_total} pass, wide {wide_pass}/{wide_total} pass ==="
     );
     assert!(failed.is_empty(), "app gate failures: {failed:?}");
 }
