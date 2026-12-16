@@ -39,6 +39,7 @@ SOURCES = [
     "GuestQuartzCore.m",
     "GuestWebKit.m",
     "GuestAVFoundation.m",
+    "GuestMetal.m",
 ]
 
 IMPL_RE = re.compile(r"@implementation\s+(\w+)(?:\s*\((\w+)\))?")
