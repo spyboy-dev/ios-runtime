@@ -1355,7 +1355,7 @@ const OBJECT_REGION_BYTES: usize = 8 * 1024 * 1024;
 const OBJECT_SLOT_BYTES: usize = 1024;
 const GUEST_OBJECT_REGION_BYTES: usize = 32 * 1024 * 1024;
 const CALLBACK_STACK_BYTES: usize = 16 * 1024 * 1024;
-const CALLBACK_SLICE: u64 = 1024 * 1024;
+const CALLBACK_SLICE: u64 = 256 * 1024;
 /// Guest heap backing the libSystem malloc bridge. Swift
 /// runtime and Foundation allocate heavily here.
 const HEAP_REGION_BYTES: usize = 256 * 1024 * 1024;
@@ -6078,6 +6078,10 @@ impl BridgeCore {
     /// Reserve a callback-stack slice for one nested guest call.
     fn callback_slice(&mut self) -> Option<u64> {
         if self.callback_sp < self.callback_top - CALLBACK_STACK_BYTES as u64 + CALLBACK_SLICE {
+            if std::env::var_os("IOS_RUNTIME_SEGV_DEBUG").is_some() {
+                eprintln!("CBEXHAUST sp={:#x}", self.callback_sp);
+                eprintln!("{}", std::backtrace::Backtrace::force_capture());
+            }
             return None;
         }
         self.callback_sp -= CALLBACK_SLICE;
@@ -6107,9 +6111,18 @@ impl BridgeCore {
             eprintln!("CGF-BRIDGECOCOA args={int_args:x?}");
             eprintln!("{}", std::backtrace::Backtrace::force_capture());
         }
-        let stack_top = self
-            .callback_slice()
-            .ok_or_else(|| BridgeError::InvalidState("callback stack exhausted".into()))?;
+        let stack_top = match self.callback_slice() {
+            Some(top) => top,
+            None => {
+                if std::env::var_os("IOS_RUNTIME_SEGV_DEBUG").is_some() {
+                    eprintln!("CBEXHAUST addr={addr:#x} args={int_args:x?}");
+                    eprintln!("{}", std::backtrace::Backtrace::force_capture());
+                }
+                return Err(BridgeError::InvalidState(
+                    "callback stack exhausted".into(),
+                ));
+            }
+        };
         let mut state = GuestState {
             pc: addr,
             sp: stack_top,
