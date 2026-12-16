@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build:
@@ -60,6 +61,20 @@ jobs:
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Stage guest components image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID=$(gh run list --workflow=build-guest-components.yml --status=success --limit=1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
+          if [ -n "$RUN_ID" ] && gh run download "$RUN_ID" -n guest-components -D "$RUNNER_TEMP/guest-components" 2>/dev/null; then
+            mkdir -p tools/guest-components/out
+            tar xzf "$RUNNER_TEMP/guest-components/guest-image.tar.gz" -C tools/guest-components/out
+            echo "GUEST_COMPONENTS_DIR=$PWD/tools/guest-components/out/guest-image" >> "$GITHUB_ENV"
+            du -sh tools/guest-components/out/guest-image
+          else
+            echo "::warning::no guest-components artifact staged; APK packages the absent stamp"
+          fi
 
       - name: Build debug APK
         env:

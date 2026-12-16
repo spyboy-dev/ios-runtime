@@ -100,6 +100,14 @@ to the explicit P1/P3 external surface.
 - CI artifact `guest-components`: `guest-image.tar.gz` (image + manifest),
   `SwiftFixture.ipa`, bind proof, OpenSwiftUI report.
 
+The APK build stages this image from the CI artifact
+(`GUEST_COMPONENTS_DIR`) and packages it into
+`assets/guest-components/` (Gradle `packageGuestComponents`,
+160 MB raw budget, SHA-256 stamp); the launcher overlays it
+onto the installed guest-system root on device. Without a
+staged tree the stamp reads `absent` and the overlay is
+skipped.
+
 Guest image paths mirror the real system: `/usr/lib/swift/*.dylib`,
 `/usr/lib/*.dylib`, `/usr/share/icu/icudt76l.dat`,
 `/System/Library/Frameworks/SwiftUI.framework/SwiftUI` (when OpenSwiftUI
