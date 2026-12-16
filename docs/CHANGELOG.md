@@ -4,6 +4,12 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.154.0 (2026-12-16)
+
+Coverage 15.8% (2026-12-16 re-audit, +0.1pt over the 2026-12-08 audit); this release widens the app gate and folds in the registry re-audit.
+
+App gate: every remaining fixture IPA now carries wide gate rows, the guest-sockets row is promoted to a hard requirement, and the audit fixture is rebuilt with its offset-0 accessors fixed, so the gate covers more of each fixture's surface and pins the audit blocker instead of passing silently. Registry re-audit (2026-12-16) recounts the full API inventory at 15.8% overall and inventories GuestMetal.m. CI now triggers Verify on `tools/ipa-audit` changes, so audit tooling changes run the same gate as runtime changes.
+
 ## v0.153.0 (2026-12-16)
 
 Coverage stays 15.7% (2026-12-08 audit); this release ships the seccomp guard and arm64e ISA rewriting.
