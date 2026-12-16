@@ -66,6 +66,11 @@ public class GuestComponentsImageTest {
                 .with("guest-components/usr/share/icu/icudt76l.dat", "icu-bytes");
     }
 
+
+    private static String readText(File file) throws IOException {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+    }
+
     private static File newRoot() throws IOException {
         File root = Files.createTempDirectory("guest-components-test").toFile();
         // A pre-existing guest system file the overlay must keep.
@@ -106,16 +111,11 @@ public class GuestComponentsImageTest {
         assertFalse(result.absent);
         assertTrue(result.extracted);
         assertEquals(3, result.files);
-        assertEquals("swiftui-bytes", Files.readString(
-                new File(root, "System/Library/Frameworks/SwiftUI.framework/SwiftUI").toPath()));
-        assertEquals("core-bytes", Files.readString(
-                new File(root, "usr/lib/swift/libswiftCore.dylib").toPath()));
-        assertEquals("icu-bytes", Files.readString(
-                new File(root, "usr/share/icu/icudt76l.dat").toPath()));
-        assertEquals("uikit-bytes", Files.readString(
-                new File(root, "System/Library/Frameworks/UIKit.framework/UIKit").toPath()));
-        assertEquals("stamp-1", Files.readString(
-                new File(root, GuestComponentsImage.STAMP_FILE).toPath()));
+        assertEquals("swiftui-bytes", readText(new File(root, "System/Library/Frameworks/SwiftUI.framework/SwiftUI")));
+        assertEquals("core-bytes", readText(new File(root, "usr/lib/swift/libswiftCore.dylib")));
+        assertEquals("icu-bytes", readText(new File(root, "usr/share/icu/icudt76l.dat")));
+        assertEquals("uikit-bytes", readText(new File(root, "System/Library/Frameworks/UIKit.framework/UIKit")));
+        assertEquals("stamp-1", readText(new File(root, GuestComponentsImage.STAMP_FILE)));
     }
 
     @Test
@@ -134,9 +134,7 @@ public class GuestComponentsImageTest {
                 root, updated, null);
         assertTrue(refreshed.ok);
         assertTrue(refreshed.extracted);
-        assertEquals("core-v2", Files.readString(
-                new File(root, "usr/lib/swift/libswiftCore.dylib").toPath()));
-        assertEquals("stamp-2", Files.readString(
-                new File(root, GuestComponentsImage.STAMP_FILE).toPath()));
+        assertEquals("core-v2", readText(new File(root, "usr/lib/swift/libswiftCore.dylib")));
+        assertEquals("stamp-2", readText(new File(root, GuestComponentsImage.STAMP_FILE)));
     }
 }
