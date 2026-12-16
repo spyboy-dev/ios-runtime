@@ -325,9 +325,9 @@ fn gate_report_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, 
 /// Wide gate: every remaining fixture IPA through the real
 /// launch path. `hard` rows fail the gate; soft rows print
 /// PASS/FAIL with the exact first blocker so a regression
-/// or a fix is visible in every run. guest-xpc-service is
-/// excluded: it is the service half of the guest_xpc_probe
-/// pair, not a standalone app.
+/// or a fix is visible in every run. The guest-xpc
+/// app/service pair is excluded: neither half runs alone,
+/// guest_xpc_probe covers them together.
 fn gate_wide_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, hard: bool) {
     eprintln!("GATE {app} launching");
     clean_sandbox();
@@ -353,8 +353,12 @@ fn gate_wide_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, ha
                 if !report.executed {
                     problems.push("not executed".into());
                 }
-                if report.main_return.is_none() {
-                    problems.push("main_return None".into());
+                // Fixture mains return 0 (checks pass) or 42
+                // (UIApplicationMain sentinel). Anything else
+                // is a failed check encoded in the return
+                // value (guest-sockets: 455 = check 445).
+                if !matches!(report.main_return, Some(0) | Some(42)) {
+                    problems.push(format!("main_return {:?}", report.main_return));
                 }
             }
             let tail: Vec<String> = report
@@ -476,26 +480,30 @@ fn app_gate() {
     }
 
     // Wide gate: all remaining fixture IPAs in the repo.
+    // Soft rows: audit (fatal msgSend to unregistered guest
+    // class from embedded TestKit) and guest-sockets (UDP
+    // loopback bind EPERM under svc seccomp translation on
+    // the pre-guard base; its own probe passes in CI).
+    // Promote each when its blocker lands.
     for (app, ipa_name, hard) in [
         ("audit", "audit-app.ipa", false),
-        ("test-app", "test-app.ipa", false),
-        ("framework", "framework-app.ipa", false),
-        ("guest-containers", "guest-containers-app.ipa", false),
-        ("guest-controls", "guest-controls-app.ipa", false),
-        ("guest-dotdot", "guest-dotdot-app.ipa", false),
-        ("guest-foundation", "guest-foundation-app.ipa", false),
-        ("guest-gestures", "guest-gestures-app.ipa", false),
-        ("guest-layers", "guest-layers-app.ipa", false),
-        ("guest-metal", "guest-metal-app.ipa", false),
-        ("guest-nib", "guest-nib-app.ipa", false),
-        ("guest-pipe2", "guest-pipe2-app.ipa", false),
-        ("guest-player", "guest-player-app.ipa", false),
+        ("test-app", "test-app.ipa", true),
+        ("framework", "framework-app.ipa", true),
+        ("guest-containers", "guest-containers-app.ipa", true),
+        ("guest-controls", "guest-controls-app.ipa", true),
+        ("guest-dotdot", "guest-dotdot-app.ipa", true),
+        ("guest-foundation", "guest-foundation-app.ipa", true),
+        ("guest-gestures", "guest-gestures-app.ipa", true),
+        ("guest-layers", "guest-layers-app.ipa", true),
+        ("guest-metal", "guest-metal-app.ipa", true),
+        ("guest-nib", "guest-nib-app.ipa", true),
+        ("guest-pipe2", "guest-pipe2-app.ipa", true),
+        ("guest-player", "guest-player-app.ipa", true),
         ("guest-sockets", "guest-sockets-app.ipa", false),
-        ("guest-storyboard", "guest-storyboard-app.ipa", false),
-        ("guest-stub", "guest-stub-app.ipa", false),
-        ("guest-uikit", "guest-uikit-app.ipa", false),
-        ("guest-webview", "guest-webview-app.ipa", false),
-        ("guest-xpc", "guest-xpc-app.ipa", false),
+        ("guest-storyboard", "guest-storyboard-app.ipa", true),
+        ("guest-stub", "guest-stub-app.ipa", true),
+        ("guest-uikit", "guest-uikit-app.ipa", true),
+        ("guest-webview", "guest-webview-app.ipa", true),
     ] {
         gate_wide_app(&mut rows, app, ipa_name, &system, hard);
     }
