@@ -144,8 +144,8 @@ fn install_segv_reporter() {
                             }
                         }
                     }
-                    if pc == 0x6a0304814 || pc == 0x6a0304a44 {
-                        let meta = if pc == 0x6a0304814 { xreg(0) } else { xreg(1) };
+                    if pc == 0x6a0304814 || pc == 0x6a0304a44 || pc == 0x6a0304ec4 || pc == 0x6a03045b8 {
+                        let meta = if pc == 0x6a0304a44 || pc == 0x6a03045b8 { xreg(1) } else { xreg(0) };
                         if meta > 0x100000000 {
                             for (tag, ptr) in [(b" metawords".as_slice(), meta), (b" descwords".as_slice(), *((meta + 8) as *const u64))] {
                                 if (0x600000000..0xf20000000).contains(&ptr) {
