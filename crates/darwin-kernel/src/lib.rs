@@ -27,6 +27,7 @@ pub mod jetsam;
 pub mod itimer;
 pub mod launchd;
 pub mod loopback;
+pub mod mach_ipc;
 pub mod mach_ports;
 pub mod mach_vm;
 pub mod necp;

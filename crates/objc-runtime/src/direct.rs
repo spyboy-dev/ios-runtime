@@ -4245,6 +4245,41 @@ pub trait CFnHandler {
         index: u32,
         gate: &mut DirectGate,
     ) -> Result<(), BridgeError>;
+
+    /// Answer one direct Darwin `svc` (positive BSD number,
+    /// negative Mach trap) trapped by native-executor's
+    /// svc_trap. Returns (value, is_error); on error value is
+    /// a Darwin errno and the guest resumes with carry set.
+    /// Default ENOSYS.
+    fn call_svc(
+        &mut self,
+        _core: &mut BridgeCore,
+        _number: i64,
+        _args: &[u64; 6],
+    ) -> (u64, bool) {
+        (78, true)
+    }
+}
+
+/// Svc dispatch registered with native-executor while a
+/// bridge is active on this thread: routes to the active
+/// bridge's C-function handler, same aliasing pattern as
+/// `hle_direct_entry` stub calls.
+fn svc_dispatch_entry(number: i64, args: &[u64; 6]) -> (u64, bool) {
+    let ptr = ACTIVE.with(|cell| cell.get());
+    if ptr.is_null() {
+        return (78, true);
+    }
+    let bridge = unsafe { &mut *ptr };
+    bridge.core.calls += 1;
+    let DirectBridge { core, c_fns, .. } = bridge;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        c_fns.call_svc(core, number, args)
+    }));
+    match result {
+        Ok(pair) => pair,
+        Err(_) => (78, true),
+    }
 }
 
 thread_local! {
@@ -4263,11 +4298,13 @@ pub struct DirectBridge {
 /// to this bridge.
 pub struct ActiveGuard {
     previous: *mut DirectBridge,
+    previous_svc: Option<native_executor::svc_trap::SvcDispatch>,
 }
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
         ACTIVE.with(|cell| cell.set(self.previous));
+        native_executor::svc_trap::set_svc_dispatch(self.previous_svc);
     }
 }
 
@@ -4287,7 +4324,12 @@ impl DirectBridge {
     pub fn activate(&mut self) -> ActiveGuard {
         let ptr = self as *mut DirectBridge;
         let previous = ACTIVE.with(|cell| cell.replace(ptr));
-        ActiveGuard { previous }
+        let previous_svc =
+            native_executor::svc_trap::set_svc_dispatch(Some(svc_dispatch_entry));
+        ActiveGuard {
+            previous,
+            previous_svc,
+        }
     }
 
     /// Enter guest code at `addr` (see `BridgeCore::call_guest_fn`).

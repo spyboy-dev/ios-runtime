@@ -124,6 +124,9 @@ pub struct RealSegment {
 pub struct RealImage {
     pub segments: Vec<RealSegment>,
     pub entry_host: *mut u8,
+    /// Direct `svc #0x80` instructions rewritten to the trap
+    /// `brk` in executable segments (guest_memory::svc).
+    pub svc_rewrites: usize,
     mappings: Vec<RealMapping>,
 }
 
@@ -157,8 +160,12 @@ pub fn materialize(
 ) -> Result<RealImage, LoaderError> {
     let mut segments = Vec::with_capacity(loaded.segments.len());
     let mut mappings = Vec::with_capacity(loaded.segments.len());
+    let mut svc_rewrites = 0usize;
     for seg in &loaded.segments {
-        let bytes = memory.read_bytes(seg.addr.0, seg.size as usize)?;
+        let mut bytes = memory.read_bytes(seg.addr.0, seg.size as usize)?;
+        if seg.prot & guest_memory::PROT_EXEC != 0 {
+            svc_rewrites += guest_memory::svc::rewrite_svc_instructions(&mut bytes);
+        }
         let mapping = RealMapping::new_with_prot(&bytes, seg.prot)?;
         let host_ptr = mapping.as_ptr();
         segments.push(RealSegment {
@@ -188,6 +195,7 @@ pub fn materialize(
     Ok(RealImage {
         segments,
         entry_host,
+        svc_rewrites,
         mappings,
     })
 }
@@ -204,8 +212,12 @@ pub fn materialize_fixed(
 ) -> Result<RealImage, LoaderError> {
     let mut segments = Vec::with_capacity(loaded.segments.len());
     let mut mappings = Vec::with_capacity(loaded.segments.len());
+    let mut svc_rewrites = 0usize;
     for seg in &loaded.segments {
-        let bytes = memory.read_bytes(seg.addr.0, seg.size as usize)?;
+        let mut bytes = memory.read_bytes(seg.addr.0, seg.size as usize)?;
+        if seg.prot & guest_memory::PROT_EXEC != 0 {
+            svc_rewrites += guest_memory::svc::rewrite_svc_instructions(&mut bytes);
+        }
         let mapping = RealMapping::new_fixed(&bytes, seg.addr.0, seg.prot)?;
         let host_ptr = mapping.as_ptr();
         segments.push(RealSegment {
@@ -235,6 +247,7 @@ pub fn materialize_fixed(
     Ok(RealImage {
         segments,
         entry_host,
+        svc_rewrites,
         mappings,
     })
 }

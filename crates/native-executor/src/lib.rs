@@ -20,6 +20,7 @@ pub mod exceptions;
 pub mod round2;
 pub mod setjmp;
 pub mod signals;
+pub mod svc_trap;
 pub mod symbols;
 pub mod tls;
 
@@ -560,6 +561,14 @@ guest_trampoline:
     stp x27, x28, [sp, #64]
     stp x29, x30, [sp, #80]
     str x18, [sp, #96]
+    // Guest NZCV (Darwin svc carry convention), set by
+    // enter_guest before a trap re-entry; zero otherwise.
+    // Loads below do not set flags, so setting it here,
+    // before the guest registers load, is exact.
+    adrp x19, __ios_runtime_guest_nzcv
+    add x19, x19, #:lo12:__ios_runtime_guest_nzcv
+    ldr x19, [x19]
+    msr nzcv, x19
     // Save the host SP in a global: after the guest SP replaces it,
     // the return path needs it back and no guest register holds it.
     // adrp+add, not adr: the globals sit in .bss, which the linker
@@ -625,7 +634,9 @@ guest_trampoline:
     // Enter the guest. blr sets x30 to the return label, which is
     // what the guest `ret` jumps back to.
     blr x18
-1:
+    .global guest_trap_return
+    .type guest_trap_return, %function
+guest_trap_return:
     // Guest returned. x0 holds the guest return value, SP is the
     // guest SP. Save x0 to a global before touching anything else.
     adrp x19, __ios_runtime_guest_ret
@@ -664,10 +675,13 @@ guest_trampoline:
     .bss
     .global __ios_runtime_host_sp
     .global __ios_runtime_guest_ret
+    .global __ios_runtime_guest_nzcv
     .balign 8
 __ios_runtime_host_sp:
     .quad 0
 __ios_runtime_guest_ret:
+    .quad 0
+__ios_runtime_guest_nzcv:
     .quad 0
 "#
 );
@@ -747,6 +761,7 @@ extern "C" {
     /// Host stack pointer saved by the trampoline at entry; see
     /// the trampoline comment above.
     static __ios_runtime_host_sp: u64;
+    static __ios_runtime_guest_nzcv: u64;
 }
 
 /// Enter guest code at `state.pc` with the registers, stack pointer,
@@ -755,6 +770,55 @@ extern "C" {
 /// (a double return is `state.f64(0)`). AArch64 only; other hosts
 /// return `UnsupportedHost`.
 pub fn enter_guest(state: &mut GuestState) -> Result<u64, ExecutorError> {
+    // Direct Darwin svc trap loop (svc_trap): a trapped
+    // syscall exits through the trampoline return path with
+    // SVC_SENTINEL in x0; dispatch it through the registered
+    // handler and re-enter at pc+4 with the full register
+    // file restored, result in x0, carry for errno.
+    let mut traps = 0u64;
+    loop {
+        let ret = enter_guest_once(state)?;
+        set_guest_nzcv(0);
+        if ret != svc_trap::SVC_SENTINEL {
+            return Ok(ret);
+        }
+        let Some(rec) = svc_trap::take_svc_record() else {
+            return Ok(ret);
+        };
+        traps += 1;
+        if traps > 1_000_000 {
+            return Err(ExecutorError::InvalidState(
+                "too many direct guest syscalls in one entry".into(),
+            ));
+        }
+        let (value, is_error) = match svc_trap::svc_dispatch() {
+            Some(dispatch) => dispatch(rec.number, &rec.args),
+            // No session handler registered: ENOSYS, carry set.
+            None => (78, true),
+        };
+        state.regs = rec.regs;
+        state.sp = rec.sp;
+        state.pc = rec.pc + 4;
+        state.vregs = rec.vregs;
+        state.set_x(0, value);
+        set_guest_nzcv(if is_error { 1 << 29 } else { 0 });
+        // Loop re-enters; nzcv is consumed by the trampoline
+        // at entry and cleared on the next trap or return.
+        continue;
+    }
+}
+
+fn set_guest_nzcv(value: u64) {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let slot = std::ptr::addr_of!(__ios_runtime_guest_nzcv) as *mut u64;
+        std::ptr::write_volatile(slot, value);
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    let _ = value;
+}
+
+fn enter_guest_once(state: &mut GuestState) -> Result<u64, ExecutorError> {
     // Guest code pointers (block invokes, IMPs, handlers)
     // arrive here from guest memory and registers, where
     // arm64e code may have signed them. Strip before entry:
@@ -770,6 +834,7 @@ pub fn enter_guest(state: &mut GuestState) -> Result<u64, ExecutorError> {
         // the SIGILL handler answers them with CNTVCT_EL0.
         // Installed once, before the first trampoline entry.
         counter_emulation::install_counter_emulation();
+        svc_trap::install_svc_trap();
         let _guard = EnterGuard::acquire()?;
         // Preserve the outer entry's saved host SP across this
         // entry: the trampoline overwrites the global at entry

@@ -10955,6 +10955,57 @@ impl CFnHandler for HleCFns {
     ) -> Result<(), BridgeError> {
         call_c_fn(&self.state, core, index, gate)
     }
+
+    /// Direct Darwin svc, trapped by native-executor and
+    /// adapted from iDroid's ikernel trap: answer from the
+    /// same HLE libSystem subset import-boundary calls use,
+    /// keyed by the XNU syscall/trap name. Unknown numbers
+    /// are ENOSYS with carry, never a guessed call.
+    fn call_svc(
+        &mut self,
+        core: &mut BridgeCore,
+        number: i64,
+        args: &[u64; 6],
+    ) -> (u64, bool) {
+        let name = if number >= 0 {
+            darwin_kernel::syscalls::syscall_name(number as u32)
+        } else {
+            darwin_kernel::syscalls::mach_trap_name(number as i32)
+        };
+        let Some(name) = name else {
+            return (78, true);
+        };
+        // Mach trap names differ from libSystem symbol names
+        // for the self-port traps.
+        let symbol = match name {
+            "thread_self" => "_mach_thread_self".to_string(),
+            "task_self" => "_mach_task_self".to_string(),
+            "host_self" => "_mach_host_self".to_string(),
+            other => format!("_{other}"),
+        };
+        let Some(index) = c_fn_for_symbol(&symbol) else {
+            return (78, true);
+        };
+        let mut gate = DirectGate {
+            kind: kind::C_FN,
+            index: index as u64,
+            x: [args[0], args[1], args[2], args[3], args[4], args[5], 0, 0, 0],
+            _pad: 0,
+            v: [0; 8],
+            sp: 0,
+            lr: 0,
+        };
+        self.state.borrow_mut().libsys.clear_errno(core);
+        if call_c_fn(&self.state, core, index, &mut gate).is_err() {
+            return (78, true);
+        }
+        let errno = self.state.borrow_mut().libsys.errno_value(core);
+        if gate.x[0] == u64::MAX && errno != 0 {
+            (errno as u64, true)
+        } else {
+            (gate.x[0], false)
+        }
+    }
 }
 
 fn run_block(core: &mut BridgeCore, block: u64) -> Result<(), BridgeError> {
