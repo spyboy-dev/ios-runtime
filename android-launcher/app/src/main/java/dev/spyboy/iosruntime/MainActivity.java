@@ -72,9 +72,12 @@ public class MainActivity extends AppCompatActivity {
     /** The runtime window is 200x200 points; render at 3x. */
     private static final int FRAME_SIZE = 600;
     private static final float WINDOW_POINTS = 200f;
-    /** Guest render canvas: a 390x844 phone window at 2x. */
-    private static final int GUEST_CANVAS_W = 780;
-    private static final int GUEST_CANVAS_H = 1688;
+    /** Guest render canvas: a 390x844 phone window at 3x.
+     * At 2x the canvas upscales to panel width and shape
+     * edges (the fixture star) stair-step; 3x downscales
+     * slightly on a 1080-wide panel, which smooths them. */
+    private static final int GUEST_CANVAS_W = 1170;
+    private static final int GUEST_CANVAS_H = 2532;
     /** True while the runner shows a guest app's own window. */
     private boolean guestFrameMode;
     /** Guest content bounds in canvas pixels, or null. */
@@ -956,11 +959,13 @@ public class MainActivity extends AppCompatActivity {
             dialog.getWindow().setBackgroundDrawable(
                     new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         }
+        homeView.setGpuCardSuppressed(true);
+        dialog.setOnDismissListener(d -> homeView.setGpuCardSuppressed(false));
         dialog.show();
         if (dialog.getWindow() != null) {
             android.view.Window window = dialog.getWindow();
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.setDimAmount(0.5f);
+            window.setDimAmount(0.65f);
             int width = Math.min(dp(340),
                     (int) (getResources().getDisplayMetrics().widthPixels * 0.88f));
             int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.78f);
@@ -1013,8 +1018,9 @@ public class MainActivity extends AppCompatActivity {
             pane.addView(subtitle, subtitleParams);
 
             pane.addView(aboutRow("Version", appVersion(), true));
-            pane.addView(aboutRow("Status", shortStatus(runtimeStatus), false));
-            if (runtimeStatus.length() > 48) {
+            String shortStatus = shortStatus(runtimeStatus);
+            pane.addView(aboutRow("Status", shortStatus, false));
+            if (!shortStatus.equals(runtimeStatus)) {
                 TextView detail = new TextView(this);
                 detail.setText(runtimeStatus);
                 Design.text(detail, 12, Design.TEXT_ON_LIGHT_SECONDARY, false);
@@ -1054,6 +1060,12 @@ public class MainActivity extends AppCompatActivity {
     private static String shortStatus(String status) {
         if (status.contains("failed")) {
             return "Launch failed";
+        }
+        if (status.contains("is running")) {
+            return "Running";
+        }
+        if (status.contains("placeholder")) {
+            return "Placeholder";
         }
         if (status.contains("loaded")) {
             return "Loaded";
@@ -1147,14 +1159,12 @@ public class MainActivity extends AppCompatActivity {
         frameView = new ImageView(this) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int maxW = MeasureSpec.getSize(widthMeasureSpec);
-                int maxH = MeasureSpec.getSize(heightMeasureSpec);
-                // Both modes fill the width at the guest canvas
-                // aspect, capped by height: no square placeholder
-                // floating in black bands.
-                float[] rect = GuestFrameTransform.fitRect(
-                        maxW, maxH, GUEST_CANVAS_W, GUEST_CANVAS_H);
-                setMeasuredDimension(Math.round(rect[2]), Math.round(rect[3]));
+                // Full bleed: the guest frame owns the whole
+                // screen. Aspect is preserved in onDraw by
+                // covering (cropping the long axis), so no
+                // black letterbox bands show around it.
+                setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec),
+                        MeasureSpec.getSize(heightMeasureSpec));
             }
 
             private final android.graphics.Paint framePaint =
@@ -1167,8 +1177,19 @@ public class MainActivity extends AppCompatActivity {
                     Bitmap bitmap = ((android.graphics.drawable.BitmapDrawable)
                             getDrawable()).getBitmap();
                     if (bitmap != null) {
+                        // Live guest covers full bleed; the square
+                        // placeholder fits whole so its label is
+                        // never cropped.
+                        float[] rect = guestFrameMode
+                                ? GuestFrameTransform.coverRect(
+                                        getWidth(), getHeight(),
+                                        bitmap.getWidth(), bitmap.getHeight())
+                                : GuestFrameTransform.fitRect(
+                                        getWidth(), getHeight(),
+                                        bitmap.getWidth(), bitmap.getHeight());
                         canvas.drawBitmap(bitmap, null,
-                                new android.graphics.RectF(0, 0, getWidth(), getHeight()),
+                                new android.graphics.RectF(rect[0], rect[1],
+                                        rect[0] + rect[2], rect[1] + rect[3]),
                                 framePaint);
                         return;
                     }
@@ -1181,13 +1202,8 @@ public class MainActivity extends AppCompatActivity {
         // filtering keeps shapes smooth instead of pixelated.
         frameView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         frameView.setOnTouchListener(this::onFrameTouch);
-        frameView.setClipToOutline(true);
-        frameView.setOutlineProvider(new android.view.ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, android.graphics.Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(24));
-            }
-        });
+        // No rounded clip: a live guest window is the screen,
+        // not a card floating on black.
         FrameLayout.LayoutParams frameParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         frameParams.gravity = Gravity.CENTER;
@@ -1870,7 +1886,7 @@ public class MainActivity extends AppCompatActivity {
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         buffer.rewind();
         bitmap.copyPixelsFromBuffer(buffer);
-        if (guestFrameMode) {
+        if (guestFrameMode && guestBounds == null) {
             // The guest rect inside the canvas drives touch
             // mapping. A degenerate scan (all-black frame)
             // keeps the last good rect.
@@ -1960,7 +1976,7 @@ public class MainActivity extends AppCompatActivity {
         float y;
         int[] bounds = guestBounds;
         if (guestFrameMode && bounds != null) {
-            float[] rect = GuestFrameTransform.fitRect(
+            float[] rect = GuestFrameTransform.coverRect(
                     width, height, GUEST_CANVAS_W, GUEST_CANVAS_H);
             float[] square = GuestFrameTransform.screenToSquare(
                     event.getX(), event.getY(), rect,

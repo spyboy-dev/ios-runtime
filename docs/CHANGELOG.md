@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+Launcher UI round 3 (v0.156.0 tester audit): the guest frame is full bleed. It covers the whole screen preserving aspect (overflow cropped, touch mapping through the same cover rect) with no rounded clip, so the black letterbox bands and black corners around a live guest window are gone. The guest render canvas moves from 780x1688 (390x844 at 2x) to 1170x2532 (at 3x); at 2x the upscale to panel width stair-stepped shape edges (the fixture star), at 3x the frame downscales slightly on a 1080-wide panel and edges smooth out. The content-bounds scan that drives touch mapping now runs only until the guest rect is known, not on every frame. The GPU card hides while a settings or alert sheet is up, so its last line no longer peeks out below the sheet, and the sheet dim rises to 0.65. The About Status row shows a short label (Running, Placeholder, Loaded, Ready, Launch failed) with the full status sentence as detail below it instead of wrapping the sentence in the row. Empty space below a guest app's content is the app's own background filling its window, not launcher letterbox. Proof: `GuestFrameTransformTest` pins cover geometry and touch round-trip; tester screenshot audit after publish.
+
 ## v0.156.0 (2026-12-17)
 
 Coverage 15.9% (2026-12-17 re-audit, +0.1pt over 15.8%). This release packages the guest components image into the APK and folds in the registry re-audit.
