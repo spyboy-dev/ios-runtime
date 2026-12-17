@@ -1887,10 +1887,14 @@ mod tests {
     fn load_ipa_bytes_rejects_bad_input() {
         let _guard = TEST_LOCK.lock().unwrap();
         assert_eq!(ios_runtime_shutdown(), 0);
+        // Lazy init: a load that beats the launcher init call
+        // initializes on first use instead of failing with
+        // ERR_NOT_INITIALIZED.
         assert_eq!(
             ios_runtime_load_ipa_bytes(TEST_IPA.as_ptr(), TEST_IPA.len()),
-            ERR_NOT_INITIALIZED
+            0
         );
+        assert_eq!(ios_runtime_shutdown(), 0);
         assert_eq!(ios_runtime_init(), 0);
         assert_eq!(
             ios_runtime_load_ipa_bytes(std::ptr::null(), 0),
