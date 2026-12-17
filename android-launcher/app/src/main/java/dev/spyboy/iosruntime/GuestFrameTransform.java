@@ -150,6 +150,56 @@ final class GuestFrameTransform {
                 rect[1] + canvasY / canvasH * rect[3]};
     }
 
+    /**
+     * Display rect {left, top, width, height} fitting the
+     * guest content rect (guest bounds in canvas pixels)
+     * wholly inside a view of viewW x viewH, aspect
+     * preserved, centered. Unlike coverRect this never
+     * crops: a guest window whose aspect differs from the
+     * panel (wide windows, edge-to-edge buttons at the
+     * window margin) keeps every pixel on screen, at the
+     * price of a letterbox band on the short axis when the
+     * aspects mismatch. On a matching-aspect panel the
+     * rect is identical to coverRect.
+     */
+    static float[] contentFitRect(float viewW, float viewH, int[] guest) {
+        float guestW = guest[2] - guest[0];
+        float guestH = guest[3] - guest[1];
+        return fitRect(viewW, viewH, guestW, guestH);
+    }
+
+    /**
+     * Screen point to 200-square touch coordinates when
+     * the guest content rect was drawn into dst (the rect
+     * from contentFitRect). fx/fy are the point's fraction
+     * across the drawn content, mapped into the square
+     * guest rect for the content aspect. Points outside
+     * the drawn rect map outside the square guest rect
+     * (the runtime hit-tests them away); results clamp.
+     */
+    static float[] screenToSquareInRect(float px, float py, float[] dst,
+                                        int[] guest) {
+        float guestW = guest[2] - guest[0];
+        float guestH = guest[3] - guest[1];
+        float fx = (px - dst[0]) / dst[2];
+        float fy = (py - dst[1]) / dst[3];
+        float[] square = squareGuestRect(guestW / guestH);
+        return new float[]{
+                clamp(square[0] + fx * square[2]),
+                clamp(square[1] + fy * square[3])};
+    }
+
+    /** Inverse of screenToSquareInRect, for round-trip checks. */
+    static float[] squareToScreenInRect(float sx, float sy, float[] dst,
+                                        int[] guest) {
+        float guestW = guest[2] - guest[0];
+        float guestH = guest[3] - guest[1];
+        float[] square = squareGuestRect(guestW / guestH);
+        float fx = (sx - square[0]) / square[2];
+        float fy = (sy - square[1]) / square[3];
+        return new float[]{dst[0] + fx * dst[2], dst[1] + fy * dst[3]};
+    }
+
     private static float clamp(float value) {
         return Math.max(0f, Math.min(SQUARE_POINTS, value));
     }

@@ -1169,8 +1169,8 @@ public class MainActivity extends AppCompatActivity {
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 // Full bleed: the guest frame owns the whole
                 // screen. Aspect is preserved in onDraw by
-                // covering (cropping the long axis), so no
-                // black letterbox bands show around it.
+                // fitting the guest content rect whole, so
+                // no guest pixel is cropped at the edges.
                 setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec),
                         MeasureSpec.getSize(heightMeasureSpec));
             }
@@ -1185,17 +1185,31 @@ public class MainActivity extends AppCompatActivity {
                     Bitmap bitmap = ((android.graphics.drawable.BitmapDrawable)
                             getDrawable()).getBitmap();
                     if (bitmap != null) {
-                        // Live guest covers full bleed; the square
-                        // placeholder fits whole so its label is
-                        // never cropped.
-                        float[] rect = guestFrameMode
-                                ? GuestFrameTransform.coverRect(
-                                        getWidth(), getHeight(),
-                                        bitmap.getWidth(), bitmap.getHeight())
+                        // Live guest: draw only the guest
+                        // content rect, fitted whole into the
+                        // view. Cover-cropping the canvas cut
+                        // edge buttons off wide guest windows
+                        // whenever the panel aspect differed
+                        // from the canvas; fitting keeps every
+                        // pixel and only letterboxes the short
+                        // axis. The placeholder fits whole too.
+                        int[] bounds = guestFrameMode ? guestBounds : null;
+                        boolean boundsFit = bounds != null
+                                && bounds[2] <= bitmap.getWidth()
+                                && bounds[3] <= bitmap.getHeight()
+                                && bounds[2] > bounds[0]
+                                && bounds[3] > bounds[1];
+                        float[] rect = boundsFit
+                                ? GuestFrameTransform.contentFitRect(
+                                        getWidth(), getHeight(), bounds)
                                 : GuestFrameTransform.fitRect(
                                         getWidth(), getHeight(),
                                         bitmap.getWidth(), bitmap.getHeight());
-                        canvas.drawBitmap(bitmap, null,
+                        android.graphics.Rect src = boundsFit
+                                ? new android.graphics.Rect(
+                                        bounds[0], bounds[1], bounds[2], bounds[3])
+                                : null;
+                        canvas.drawBitmap(bitmap, src,
                                 new android.graphics.RectF(rect[0], rect[1],
                                         rect[0] + rect[2], rect[1] + rect[3]),
                                 framePaint);
@@ -1983,12 +1997,15 @@ public class MainActivity extends AppCompatActivity {
         float x;
         float y;
         int[] bounds = guestBounds;
-        if (guestFrameMode && bounds != null) {
-            float[] rect = GuestFrameTransform.coverRect(
-                    width, height, GUEST_CANVAS_W, GUEST_CANVAS_H);
-            float[] square = GuestFrameTransform.screenToSquare(
-                    event.getX(), event.getY(), rect,
-                    GUEST_CANVAS_W, GUEST_CANVAS_H, bounds);
+        if (guestFrameMode && bounds != null
+                && bounds[2] <= GUEST_CANVAS_W && bounds[3] <= GUEST_CANVAS_H
+                && bounds[2] > bounds[0] && bounds[3] > bounds[1]) {
+            // Same content-fit rect onDraw drew into, so the
+            // touch lands on the pixel under the finger.
+            float[] rect = GuestFrameTransform.contentFitRect(
+                    width, height, bounds);
+            float[] square = GuestFrameTransform.screenToSquareInRect(
+                    event.getX(), event.getY(), rect, bounds);
             x = square[0];
             y = square[1];
         } else {
