@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tagged-box dereference sweep: the per-helper repairs (x8, x4/x23, x21 choke masks) kept moving the emulator fault to the next unpatched dereference of a tagged box register (v0.168.0 tester: `ldr x26,[x21,#0x10]` at SwiftUI+0x5da1c4, DisplayList features helper kind-8 arm, x21 still tagged). This sweep patches every load/store in the shipped SwiftUI image whose base register is the source of a tag extract (`lsr`/`ubfx` #60..#63 or `and`/`tst` against the top tag bits) earlier in the same function, before that register is redefined: 336 sites. Each site branches to a three-word brk-sled cave that copies the base into a scratch register with the tag bits cleared (`ubfx t,base,#0,#62`), replays the original load/store with the scratch as base, and branches back; the original base keeps its tag bits for later extracts, and masking is the identity under top-byte-ignore. Guarded on the exact instruction word at every site and all three cave words at every cave, with a unit test. Emulator proof pending tester rerun.
+
 ## v0.168.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI x21 tagged-box dereference fix (`verify/swiftui-dea44`, CI 50133040454 green). The guest-pack slice was skipped: its Verify run 50139907670 succeeded but Build guest components 50139874019 was still in progress at fold time.
