@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+SwiftUI emulator relaunch crash (tester v0.158.0): importing SwiftUIFixture succeeded but tapping its tile died with SIGSEGV pc=0 on the launcher worker thread during the second load in the same process. Verified the shipped APK guest binaries are byte-identical to this tree (UIKit md5 match, full guest-components tree diff clean), and the exact import-then-tap sequence now passes under qemu on the main thread and on 256 KB / 1 MB stack threads, so the remaining device-only variable is ARM-translation frame cost on the Java pool thread's default ~1 MB stack. The launcher worker thread now runs with a 16 MB stack. Regression: `swiftui_device_root_probe` covers the drop-and-relaunch sequence, with `SWIFTUI_PROBE_STACK_KB` to reproduce the small-stack shape. Emulator proof pending tester rerun.
+
 ## v0.160.0 (2026-12-17)
 
 Coverage 15.9% (unchanged, no re-audit). This release folds in the calculator heap class copy launch fix.

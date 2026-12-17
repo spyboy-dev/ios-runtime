@@ -11,6 +11,19 @@
 //! the bridge callback stack exhausted. The qemu fixture
 //! probe merges the stub closure and stayed green because
 //! its guest UIKit build predates the gesture slice.
+//!
+//! The sequence below also covers the v0.158.0 tester
+//! crash: import load of the SwiftUI fixture succeeded
+//! (tile appeared) but the tile-tap relaunch of the same
+//! IPA died SIGSEGV pc=0 on the launcher worker thread.
+//! The shipped APK binaries were verified byte-identical
+//! to this tree (UIKit md5, full guest-components diff),
+//! and the relaunch passes under qemu on the main thread
+//! and on 1 MB / 256 KB stack threads, so the remaining
+//! device-only variable is ARM translation frame cost on
+//! the Java pool thread's default stack. The launcher
+//! worker now runs with a 16 MB stack; SWIFTUI_PROBE_STACK_KB
+//! reproduces the small-stack shape locally.
 
 use std::path::{Path, PathBuf};
 
@@ -69,8 +82,7 @@ fn device_root() -> Option<PathBuf> {
     Some(root)
 }
 
-#[test]
-fn swiftui_fixture_runs_on_device_root() {
+fn run_device_sequence() {
     let Some(root) = device_root() else {
         return;
     };
@@ -133,5 +145,52 @@ fn swiftui_fixture_runs_on_device_root() {
             unexpected.is_empty(),
             "only NSAdaptiveImageGlyph dispatches unknown: {unknown:?}"
         );
+    }
+    // Tester tile-tap sequence (v0.158.0 emulator crash):
+    // the import load above already ran this fixture in
+    // this process. The launcher then drops that session
+    // and loads the same IPA again for the tile tap. That
+    // second load died on device with SIGSEGV pc=0 on the
+    // load thread while this probe passed with one load.
+    drop(session);
+    let mut session =
+        android_bridge::hle_dispatch::launch_real_ipa_session_with_system(&ipa, Some(root.as_path()))
+            .expect("swift fixture session relaunch on device root");
+    let report = session.report().clone();
+    eprintln!("relaunch fatal: {:?}", report.fatal);
+    assert!(report.fatal.is_none(), "no fatal on relaunch: {:?}", report.fatal);
+    #[cfg(target_arch = "aarch64")]
+    {
+        assert!(report.executed, "guest code executed on relaunch");
+        assert!(session.window_is_guest(), "guest window on relaunch");
+        for _ in 0..4 {
+            session.tick(100).expect("relaunch tick");
+        }
+        let (_w, _h, _frame) = session.render_frame(780, 1688).expect("relaunch frame");
+        eprintln!(
+            "relaunch post-tick dispatches={} guest_imp={}",
+            session.dispatch_count(),
+            session.guest_imp_calls()
+        );
+    }
+}
+
+#[test]
+fn swiftui_fixture_runs_on_device_root() {
+    // Device-path fidelity: the launcher loads and ticks
+    // guest sessions on a Java pool thread with a ~1 MB
+    // native stack, not the test main thread. Run the
+    // whole sequence there when SWIFTUI_PROBE_STACK_KB is
+    // set; host dispatch nesting depth must fit it.
+    match std::env::var("SWIFTUI_PROBE_STACK_KB") {
+        Ok(kb) => {
+            let bytes = kb.parse::<usize>().unwrap_or(1024) * 1024;
+            let handle = std::thread::Builder::new()
+                .stack_size(bytes)
+                .spawn(run_device_sequence)
+                .expect("spawn probe thread");
+            handle.join().expect("probe thread panicked");
+        }
+        Err(_) => run_device_sequence(),
     }
 }
