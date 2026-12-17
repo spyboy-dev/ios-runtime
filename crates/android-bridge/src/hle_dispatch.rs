@@ -17589,6 +17589,80 @@ fn patch_guest_swiftui_box_deref(install_name: &str, bytes: &mut [u8]) -> bool {
     true
 }
 
+/// Successor repair for the sibling IAG enum-projection
+/// helper at 0x64b860, which keeps the box in x4 instead
+/// of loading it into x8: it extracts the tag with
+/// `lsr x8,x4,#0x3e`, then dereferences the still-tagged
+/// x4 in the tag 1 path (`ldp x0,x24,[x4,#0x10]` at
+/// 0x64b8a0) and the tag 2+ path (`ldp x0,x25,[x4,#0x10]`
+/// at 0x64b910). The v0.166.0 tester faults exactly there
+/// (SIGSEGV, pc SwiftUI+0x64b910, x8 = 2,
+/// x4 = 0x8000000f10230c40) even with the x8 helper
+/// patched, because this helper was never covered. The
+/// x8 helper's second box, saved from its x4 argument
+/// into x23, is dereferenced the same way at 0x64bb20
+/// and 0x64bb70 (`ldp ..., [x23,#0x10]`); those paths
+/// sit behind the already-patched x8 loads, so they
+/// only execute once the x8 sites stop faulting.
+/// Each site branches to a brk-sled cave (same placement
+/// class as the x8 repair) that clears the tag bits in
+/// the base register in place, replays the load, and
+/// branches back to the following load, which then sees
+/// the masked base. In-place masking is safe at all
+/// four sites: after the first load of each path the
+/// base register is overwritten before any other use
+/// (x4 by `mov x4,x25` / `ldp x5,x4,[sp]` in the x4
+/// helper, x23 never read again in the x23 paths), and
+/// masking is the identity under top-byte-ignore.
+/// Guarded on the exact instruction words at all four
+/// sites and all four caves.
+fn patch_guest_swiftui_box_deref_x4x23(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave, lsl word, lsr word)
+    const SITES: [(usize, u32, usize, u32, u32); 4] = [
+        (0x64b8a0, 0xa941_6080, 0x1fde8, 0xd37e_f484, 0xd342_fc84),
+        (0x64b910, 0xa941_6480, 0x2078c, 0xd37e_f484, 0xd342_fc84),
+        (0x64bb20, 0xa941_26e8, 0x55d90, 0xd37e_f6f7, 0xd342_fef7),
+        (0x64bb70, 0xa941_22e7, 0x6adc4, 0xd37e_f6f7, 0xd342_fef7),
+    ];
+    const BRK: u32 = 0xd420_0020;
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave, _, _) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..4 {
+            if word(bytes, cave + i * 4) != Some(BRK) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave, lsl_word, lsr_word) in SITES {
+        let cave_words = [
+            lsl_word,
+            lsr_word,
+            site_word,
+            branch(cave + 12, site + 4),
+        ];
+        for (i, w) in cave_words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -20956,6 +21030,7 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftui_find_partial(&shipped.install_name, &mut patched);
         patch_guest_swiftui_render_assert(&shipped.install_name, &mut patched);
         patch_guest_swiftui_box_deref(&shipped.install_name, &mut patched);
+        patch_guest_swiftui_box_deref_x4x23(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -24629,6 +24704,62 @@ mod tests {
         // Second application refuses: sites no longer hold the
         // original load words.
         assert!(!patch_guest_swiftui_box_deref(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+    }
+
+    #[test]
+    fn guest_swiftui_box_deref_x4x23_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x64bb70 + 12];
+        let sites = [
+            (0x64b8a0u32, 0xa941_6080u32, 0x1fde8u32),
+            (0x64b910, 0xa941_6480, 0x2078c),
+            (0x64bb20, 0xa941_26e8, 0x55d90),
+            (0x64bb70, 0xa941_22e7, 0x6adc4),
+        ];
+        for (site, word, cave) in sites {
+            bytes[site as usize..site as usize + 4].copy_from_slice(&word.to_le_bytes());
+            for i in 0..4 {
+                bytes[(cave + i as u32 * 4) as usize..(cave + i as u32 * 4) as usize + 4]
+                    .copy_from_slice(&0xd420_0020u32.to_le_bytes());
+            }
+        }
+        assert!(!patch_guest_swiftui_box_deref_x4x23(
+            "/System/Library/Frameworks/UIKit.framework/UIKit",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftui_box_deref_x4x23(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        // Sites now branch to their caves; caves mask the
+        // base register (x4 for the first pair, x23 for the
+        // second), replay the original load, and branch back.
+        let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        assert_eq!(at(0x64b8a0), 0x17e7_5152);
+        assert_eq!(at(0x64b910), 0x17e7_539f);
+        assert_eq!(at(0x64bb20), 0x17e8_289c);
+        assert_eq!(at(0x64bb70), 0x17e8_7c95);
+        assert_eq!(at(0x1fde8), 0xd37e_f484);
+        assert_eq!(at(0x1fdec), 0xd342_fc84);
+        assert_eq!(at(0x1fdf0), 0xa941_6080);
+        assert_eq!(at(0x1fdf4), 0x1418_aeac);
+        assert_eq!(at(0x2078c), 0xd37e_f484);
+        assert_eq!(at(0x20790), 0xd342_fc84);
+        assert_eq!(at(0x20794), 0xa941_6480);
+        assert_eq!(at(0x20798), 0x1418_ac5f);
+        assert_eq!(at(0x55d90), 0xd37e_f6f7);
+        assert_eq!(at(0x55d94), 0xd342_fef7);
+        assert_eq!(at(0x55d98), 0xa941_26e8);
+        assert_eq!(at(0x55d9c), 0x1417_d762);
+        assert_eq!(at(0x6adc4), 0xd37e_f6f7);
+        assert_eq!(at(0x6adc8), 0xd342_fef7);
+        assert_eq!(at(0x6adcc), 0xa941_22e7);
+        assert_eq!(at(0x6add0), 0x1417_8369);
+        // Second application refuses: sites no longer hold the
+        // original load words.
+        assert!(!patch_guest_swiftui_box_deref_x4x23(
             "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
             &mut bytes
         ));
