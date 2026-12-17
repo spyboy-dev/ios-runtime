@@ -1,0 +1,137 @@
+//! Device-root regression: launch the SwiftUI fixture
+//! against the exact image the APK ships (guest-system
+//! tree with the guest-components tree overlaid), with no
+//! survey stub closure, mirroring the tester sequence
+//! that crashed on v0.156.0 (UIKit fixture first, SwiftUI
+//! fixture second in one process, SIGSEGV on the load
+//! thread). Root cause was guest UIKit
+//! `UIGestureRecognizer.initWithTarget:action:` calling
+//! `[self init]`: a SwiftUI-framework subclass init that
+//! calls `super initWithTarget:action:` recursed until
+//! the bridge callback stack exhausted. The qemu fixture
+//! probe merges the stub closure and stayed green because
+//! its guest UIKit build predates the gesture slice.
+
+use std::path::{Path, PathBuf};
+
+fn fixture_path() -> PathBuf {
+    std::env::var_os("SWIFT_FIXTURE_IPA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/SwiftUIFixture.ipa")
+        })
+}
+
+fn components_dir() -> PathBuf {
+    std::env::var_os("GUEST_COMPONENTS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../guest-components-image/guest-image")
+        })
+}
+
+fn link_tree_force(from: &Path, into: &Path) {
+    let _ = std::fs::create_dir_all(into);
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        let dst = into.join(entry.file_name());
+        if src.is_dir() {
+            link_tree_force(&src, &dst);
+        } else {
+            let _ = std::fs::remove_file(&dst);
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(&src, &dst);
+            #[cfg(not(unix))]
+            let _ = std::fs::copy(&src, &dst);
+        }
+    }
+}
+
+fn device_root() -> Option<PathBuf> {
+    let components = components_dir();
+    let guest_system = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/guest-dylib/guest-system");
+    if !components.join("usr/lib/swift/libswiftCore.dylib").is_file()
+        || !guest_system.join("System/Library/Frameworks/UIKit.framework/UIKit").is_file()
+    {
+        eprintln!("device root inputs missing; probe skipped");
+        return None;
+    }
+    let root = std::env::temp_dir().join(format!("swift-device-image-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).ok()?;
+    link_tree_force(&guest_system, &root);
+    link_tree_force(&components, &root);
+    Some(root)
+}
+
+#[test]
+fn swiftui_fixture_runs_on_device_root() {
+    let Some(root) = device_root() else {
+        return;
+    };
+    // Tester sequence: guest UIKit fixture first in this
+    // process, session dropped, then the SwiftUI fixture.
+    let uikit_ipa = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/guest-uikit-app.ipa"),
+    )
+    .expect("guest-uikit-app.ipa fixture present");
+    {
+        let first = android_bridge::hle_dispatch::launch_real_ipa_session_with_system(
+            &uikit_ipa,
+            Some(root.as_path()),
+        )
+        .expect("uikit fixture session launch on device root");
+        let report = first.report().clone();
+        eprintln!("first launch fatal={:?}", report.fatal);
+        assert!(report.fatal.is_none(), "first launch fatal: {:?}", report.fatal);
+    }
+    let ipa = std::fs::read(fixture_path()).expect("SwiftUIFixture.ipa fixture present");
+    let mut session =
+        android_bridge::hle_dispatch::launch_real_ipa_session_with_system(&ipa, Some(root.as_path()))
+            .expect("swift fixture session launch on device root");
+    let report = session.report().clone();
+    eprintln!("system images: {}", report.system_images.len());
+    eprintln!("unresolved: {:?}", report.unresolved_symbols);
+    eprintln!("initializers: {}/{}", report.initializers_run, report.initializers_found);
+    eprintln!("dispatches: {}", report.dispatch_count);
+    eprintln!("unknown: {:?}", report.unknown_dispatches);
+    eprintln!("fatal: {:?}", report.fatal);
+    assert!(report.fatal.is_none(), "no fatal on device root: {:?}", report.fatal);
+    assert!(
+        report.unresolved_symbols.is_empty(),
+        "every import binds on device root: {:?}",
+        report.unresolved_symbols
+    );
+    #[cfg(target_arch = "aarch64")]
+    {
+        assert!(report.executed, "guest code executed");
+        assert!(session.window_is_guest(), "guest window is key and visible");
+        for _ in 0..4 {
+            session.tick(100).expect("tick");
+        }
+        eprintln!(
+            "post-tick dispatches={} guest_imp={} unknown={:?}",
+            session.dispatch_count(),
+            session.guest_imp_calls(),
+            session.unknown_dispatches()
+        );
+        let (_w, _h, _frame) = session.render_frame(780, 1688).expect("initial frame");
+        // CoreText is not in the shipped image, so Foundation's
+        // adaptive-glyph bridging dispatches unknown; every
+        // other dispatch must resolve.
+        let unknown = session.unknown_dispatches();
+        let unexpected: Vec<_> = unknown
+            .iter()
+            .filter(|(class, _)| class != "NSAdaptiveImageGlyph")
+            .collect();
+        assert!(
+            unexpected.is_empty(),
+            "only NSAdaptiveImageGlyph dispatches unknown: {unknown:?}"
+        );
+    }
+}

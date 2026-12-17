@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+SwiftUI device crash fix: importing SwiftUIFixture died with SIGSEGV pc=0 on the native load thread (tester v0.156.0; fault address 0xf1811). Root cause was in the guest UIKit dylib: `UIGestureRecognizer.initWithTarget:action:` delegated to `[self init]`, and the SwiftUI framework's recognizer subclass init calls `super initWithTarget:action:`, so the two recursed until the bridge callback stack exhausted and register state corrupted into a pc=0 fault. The gesture slice landed after the qemu SwiftUI gate passed, which is why CI stayed green. `initWithTarget:action:` now calls `[super init]` plus a shared `gu_gestureCommonInit` setup; the same `[self init]` delegation pattern is fixed in `UIViewController.initWithNibName:bundle:` and `UINavigationController` initializers. Guest UIKit binary rebuilt from source. Regression: `swiftui_device_root_probe` launches the UIKit fixture then the SwiftUI fixture on the exact APK image (guest-system plus components overlay, no stub closure). Device proof pending tester rerun.
+
 ## v0.156.0 (2026-12-17)
 
 Coverage 15.9% (2026-12-17 re-audit, +0.1pt over 15.8%). This release packages the guest components image into the APK and folds in the registry re-audit.

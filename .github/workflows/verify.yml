@@ -65,6 +65,7 @@ jobs:
           # both images in CI is still owed; until then run
           # them locally before publishing loader changes.
           - swift_fixture_probe
+          - swiftui_device_root_probe
           - uikit_fixture_probe
           - shipped_framework_probe
           - sample_suite_probe

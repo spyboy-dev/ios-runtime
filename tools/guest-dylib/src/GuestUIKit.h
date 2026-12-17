@@ -1373,6 +1373,7 @@ typedef enum {
     NSInteger _numberOfTouches;
     NSInteger _kind;
     BOOL _bridgeCreated;
+    NSArray *_allowedPressTypes;
 }
 - (id)initWithTarget:(id)target action:(SEL)action;
 - (void)addTarget:(id)target action:(SEL)action;
@@ -1391,6 +1392,8 @@ typedef enum {
 - (void)setDelaysTouchesEnded:(BOOL)delays;
 - (BOOL)requiresExclusiveTouchType;
 - (void)setRequiresExclusiveTouchType:(BOOL)requires;
+- (NSArray *)allowedPressTypes;
+- (void)setAllowedPressTypes:(NSArray *)pressTypes;
 - (NSString *)name;
 - (void)setName:(NSString *)name;
 - (void)requireGestureRecognizerToFail:(UIGestureRecognizer *)other;
