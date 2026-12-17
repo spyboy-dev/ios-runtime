@@ -141,16 +141,31 @@ for f in src.iterdir():
         text = f.read_text()
         # Drop Combine imports outright.
         text, n_imp = re.subn(r"(?m)^(?:@_exported\s+)?import\s+Combine\b[^\n]*\n", "", text)
-        # Drop Combine conformances from extension declarations
-        # (": Combine.Scheduler" / ", Combine.Scheduler") while
-        # keeping the extension body: the SchedulerTimeType and
-        # SchedulerOptions nested types live inside it.
-        text, n_conf = re.subn(r"(?::|,)\s*Combine\.\w+", "", text)
-        remaining = [ln for ln in text.splitlines() if re.search(r"\bCombine\b", ln)]
-        for ln in remaining:
-            print(f"shadow Dispatch {f.name}: remaining Combine line: {ln.strip()[:160]}")
-        (dst / f.name).write_text(text)
-        print(f"shadow Dispatch {f.name}: removed {n_imp} imports, {n_conf} conformances, {len(remaining)} lines left")
+        # Drop Combine conformances from inheritance lists while
+        # keeping the bodies: the SchedulerTimeType and
+        # SchedulerOptions nested types live inside them. A
+        # Combine entry can be first (": Combine.X, Swift.Y"),
+        # later (", Combine.X"), or sole (": Combine.X {");
+        # each shape must leave valid punctuation behind. The
+        # dotted path can be deep (Combine.SchedulerTimeType.Stride
+        # on the Stride struct).
+        conf = r"Combine(?:\.\w+)+"
+        text, n_first = re.subn(r":\s*" + conf + r"\s*,\s*", ": ", text)
+        text, n_later = re.subn(r",\s*" + conf, "", text)
+        text, n_sole = re.subn(r":\s*" + conf + r"(?=\s*\{)", "", text)
+        n_conf = n_first + n_later + n_sole
+        # Any line still naming Combine is a declaration whose
+        # signature returns a Combine type (the interval
+        # schedule returning any Combine.Cancellable). Interface
+        # declarations are single lines with no body, so dropping
+        # the line drops only that declaration.
+        kept, dropped = [], []
+        for ln in text.splitlines(keepends=True):
+            (dropped if re.search(r"\bCombine\b", ln) else kept).append(ln)
+        for ln in dropped:
+            print(f"shadow Dispatch {f.name}: dropped Combine decl: {ln.strip()[:160]}")
+        (dst / f.name).write_text("".join(kept))
+        print(f"shadow Dispatch {f.name}: removed {n_imp} imports, {n_conf} conformances, {len(dropped)} decls")
     else:
         print(f"shadow Dispatch: skipped non-interface {f.name}")
 PYEOF
