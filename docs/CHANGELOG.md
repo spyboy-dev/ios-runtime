@@ -2,7 +2,9 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.169.0 (2026-12-18)
+
+Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI x21 tagged-box dereference fix at 0x5da1c4 (`verify/swiftui-da1c4`, CI 50152961741 green) and launcher UI round 4 (`verify/launcher-ui4`, CI 50156962845 green). The tagsweep slice was skipped: its Verify run 50162645263 was still in progress at fold time and overlaps the da1c4 sibling sites. The guest-pack slice was skipped: its Verify run 50165470324 was queued and Build guest components 50165384904 was still in progress at fold time.
 
 SwiftUI tagged-box dereference successor (tester v0.168.0): the SwiftUIFixture tile tap still died SIGSEGV at SwiftUI+0x5da1c4 (`ldr x26,[x21,#16]`, x21 = 0x8000000f10237640) on the emulator's ndk_translation, which has no top-byte-ignore. The sibling IAG dispatch helper pair at SwiftUI+0x5d9c50 / 0x5d9edc dereferences the still-tagged x21 on every dispatch subtree and was never covered by the 0x5de664 fix. All six subtree entries now branch to alignment-padding caves that replay the entry instruction, clear the tag bits in x21 in place, and branch back, so every later dereference and callee argument sees a masked base; masking is the identity under TBI. Guarded on exact instruction words at all six sites and caves, with a unit test. Emulator proof pending tester rerun.
 
