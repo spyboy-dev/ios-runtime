@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.166.0 (2026-12-17)
+
+Coverage 15.9% (unchanged). This release folds in the SwiftUI tagged-box dereference fix (`verify/swiftui-pc6803`, CI 50094044379 green). The guest-pack slice was skipped: its Build run 50091287486 failed.
+
+SwiftUI tagged-box dereference (tester v0.164.0, run 50083744702): the SwiftUIFixture tile tap still died SIGSEGV on the launcher worker thread. The fault0 recorder named the last guest entry as libswiftCore `+[SwiftObject class]` (pc 0x680336c00), and the crash record registers place the fault inside the guest SwiftUI IAG enum-projection helper at SwiftUI+0x64bae4: it extracts a Swift enum box tag from bits 63:62 and loads through the box pointer still carrying the tag bits, relying on top-byte-ignore. Qemu and genuine arm64 hardware honour TBI; the emulator's ndk_translation faults that load (x8 = 0x8000000f10230bd0). Both load sites (tag 1 at 0x64ba6c, tag 2 at 0x64bae4) now branch to alignment-padding caves that clear the tag bits, replay the load, and branch back; masking is the identity under TBI. Guarded on exact instruction words at both sites and caves, with a unit test. Regression: `swiftui_device_root_probe` exact tester sequence under qemu cortex-a57. Emulator proof pending tester rerun.
+
 ## v0.165.0 (2026-12-17)
 
 Coverage 15.9% (unchanged, registry re-audit 6 folded in). This release folds in registry re-audit 6 (`verify/registry-reaudit6`, CI 50073362029 green): overall coverage holds at 15.9%, and the metal-compat test shard now runs serially in its own Verify step to avoid concurrent Vulkan instance churn.
