@@ -3,7 +3,7 @@ name: Build guest components
 on:
   workflow_dispatch:
   push:
-    branches: [guest-components-p2, guest-swiftui, combine-slice]
+    branches: [guest-components-p2, guest-swiftui, combine-slice, main, verify/guest-pack]
     paths:
       - 'tools/guest-components/**'
       - '.github/workflows/build-guest-components.yml'
