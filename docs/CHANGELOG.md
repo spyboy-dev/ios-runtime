@@ -2,7 +2,9 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.163.0 (2026-12-17)
+
+Coverage 15.9% (unchanged, no re-audit). This release folds in the guest frame content-fit fix.
 
 Guest frame clipping: the live guest frame cover-cropped the 1170x2532 canvas into the panel, so on any panel whose aspect differs from the canvas the overflow axis lost pixels at both edges. On the v0.162.0 tester (1080x2400) the calculator right column (+ and = buttons, ending at guest x=385pt of 390) rendered past the right screen edge. The frame now draws only the guest content rect (bounds scanned from the rendered canvas) fitted whole into the view, and touch maps through that same rect, so no guest pixel is cropped for wide or edge-to-edge windows; on a matching-aspect panel the rect is unchanged. Regression: GuestFrameTransformTest content-fit cases for the calculator edge button, a wide letterboxed guest, and touch round-trips. Emulator proof pending tester rerun.
 
