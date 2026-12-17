@@ -138,16 +138,19 @@ if dst.exists():
 dst.mkdir(parents=True)
 for f in src.iterdir():
     if f.suffix == ".swiftinterface":
-        lines = f.read_text().splitlines(keepends=True)
-        kept = []
-        removed = 0
-        for line in lines:
-            if re.search(r"\bCombine\b", line):
-                removed += 1
-                continue
-            kept.append(line)
-        (dst / f.name).write_text("".join(kept))
-        print(f"shadow Dispatch {f.name}: removed {removed} Combine lines")
+        text = f.read_text()
+        # Drop Combine imports outright.
+        text, n_imp = re.subn(r"(?m)^(?:@_exported\s+)?import\s+Combine\b[^\n]*\n", "", text)
+        # Drop Combine conformances from extension declarations
+        # (": Combine.Scheduler" / ", Combine.Scheduler") while
+        # keeping the extension body: the SchedulerTimeType and
+        # SchedulerOptions nested types live inside it.
+        text, n_conf = re.subn(r"(?::|,)\s*Combine\.\w+", "", text)
+        remaining = [ln for ln in text.splitlines() if re.search(r"\bCombine\b", ln)]
+        for ln in remaining:
+            print(f"shadow Dispatch {f.name}: remaining Combine line: {ln.strip()[:160]}")
+        (dst / f.name).write_text(text)
+        print(f"shadow Dispatch {f.name}: removed {n_imp} imports, {n_conf} conformances, {len(remaining)} lines left")
     else:
         print(f"shadow Dispatch: skipped non-interface {f.name}")
 PYEOF
