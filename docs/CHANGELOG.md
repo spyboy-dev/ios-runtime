@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tagged-box dereference (tester v0.164.0, run 50083744702): the SwiftUIFixture tile tap still died SIGSEGV on the launcher worker thread. The fault0 recorder named the last guest entry as libswiftCore `+[SwiftObject class]` (pc 0x680336c00), and the crash record registers place the fault inside the guest SwiftUI IAG enum-projection helper at SwiftUI+0x64bae4: it extracts a Swift enum box tag from bits 63:62 and loads through the box pointer still carrying the tag bits, relying on top-byte-ignore. Qemu and genuine arm64 hardware honour TBI; the emulator's ndk_translation faults that load (x8 = 0x8000000f10230bd0). Both load sites (tag 1 at 0x64ba6c, tag 2 at 0x64bae4) now branch to alignment-padding caves that clear the tag bits, replay the load, and branch back; masking is the identity under TBI. Guarded on exact instruction words at both sites and caves, with a unit test. Regression: `swiftui_device_root_probe` exact tester sequence under qemu cortex-a57. Emulator proof pending tester rerun.
+
 ## v0.164.0 (2026-12-17)
 
 Coverage 15.9% (unchanged). This release folds in the SwiftUI fault0 guest-pc recorder slice (`verify/swiftui-fault0`, CI 50069338464 green): guest entries stamp pc/sp/fp/lr into a fixed recorder ring so crash records name the guest function at the fault, and the svc trap handler validates the ucontext pc before dereferencing. Registry re-audit 6 was skipped: its CI run 50055669500 failed.
