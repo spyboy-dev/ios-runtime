@@ -553,6 +553,12 @@ public class HomeView extends FrameLayout {
                 : result.verdictLine() + ". " + detail);
     }
 
+    /** Hides the GPU card while a settings/alert sheet is up,
+     * so its last line cannot peek out below the sheet. */
+    public void setGpuCardSuppressed(boolean suppressed) {
+        gpuCard.setVisibility(suppressed ? INVISIBLE : VISIBLE);
+    }
+
     public void showNotice(String text) {
         noticeText.setText(text);
         handler.removeCallbacksAndMessages(noticeText);

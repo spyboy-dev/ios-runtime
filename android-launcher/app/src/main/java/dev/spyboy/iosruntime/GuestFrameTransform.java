@@ -77,6 +77,22 @@ final class GuestFrameTransform {
     }
 
     /**
+     * The display rect {left, top, width, height} covering a
+     * view of viewW x viewH with a canvas of canvasW x
+     * canvasH: scale until both axes fill, center, crop the
+     * overflow. Left/top go negative on the cropped axis.
+     * The guest frame uses this so no letterbox band shows;
+     * touch mapping through screenToSquare stays exact
+     * because the rect describes where canvas pixels land.
+     */
+    static float[] coverRect(float viewW, float viewH, float canvasW, float canvasH) {
+        float scale = Math.max(viewW / canvasW, viewH / canvasH);
+        float w = canvasW * scale;
+        float h = canvasH * scale;
+        return new float[]{(viewW - w) / 2f, (viewH - h) / 2f, w, h};
+    }
+
+    /**
      * Guest content rect inside the 200-point square for a
      * guest aspect (width/height): {left, top, width, height}
      * in square points, matching the runtime's letterbox.
