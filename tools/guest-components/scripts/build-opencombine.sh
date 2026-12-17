@@ -76,6 +76,11 @@ if demand is not None:
 # fixture-covered.
 for f in root.rglob('*OperationQueue+Scheduler.swift'):
     f.unlink()
+# DispatchQueue+Scheduler imports Dispatch, which the SDK module
+# graph makes circular with the merged Combine module; same
+# not-fixture-covered scheduler surface.
+for f in root.rglob('*DispatchQueue+Scheduler.swift'):
+    f.unlink()
 PYEOF
 # swift-version 5: OpenCombine 0.14 predates Swift 6 language-mode
 # concurrency checking; the ABI is unaffected.
