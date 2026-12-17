@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.165.0 (2026-12-17)
+
+Coverage 15.9% (unchanged, registry re-audit 6 folded in). This release folds in registry re-audit 6 (`verify/registry-reaudit6`, CI 50073362029 green): overall coverage holds at 15.9%, and the metal-compat test shard now runs serially in its own Verify step to avoid concurrent Vulkan instance churn.
+
 ## v0.164.0 (2026-12-17)
 
 Coverage 15.9% (unchanged). This release folds in the SwiftUI fault0 guest-pc recorder slice (`verify/swiftui-fault0`, CI 50069338464 green): guest entries stamp pc/sp/fp/lr into a fixed recorder ring so crash records name the guest function at the fault, and the svc trap handler validates the ucontext pc before dereferencing. Registry re-audit 6 was skipped: its CI run 50055669500 failed.
