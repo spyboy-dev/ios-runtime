@@ -17739,7 +17739,11 @@ fn patch_guest_swiftui_box_deref_x21(install_name: &str, bytes: &mut [u8]) -> bo
 /// register is the source of a tag extract
 /// (`lsr`/`ubfx` #60..#63 or an `and`/`tst` against the
 /// top tag bits) earlier in the same function, before
-/// that register is redefined: 336 sites. Each site
+/// that register is redefined: 336 sites, plus the six
+/// x22 dereferences in the v0.169.0 tester fault
+/// function (0x606b7c `ldrb w20,[x22,#32]`, x22 still
+/// tagged; its tag extract sits in a caller, so the
+/// same-function sweep missed it): 342 sites. Each site
 /// branches to a brk-sled cave that copies the base
 /// into a scratch register with the tag bits cleared
 /// (`ubfx t,base,#0,#62`), replays the original
@@ -17758,7 +17762,7 @@ fn patch_guest_swiftui_box_deref_x21(install_name: &str, bytes: &mut [u8]) -> bo
 /// any mismatch refuses the whole sweep.
 fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave, scratch register)
-    const SITES: [(usize, u32, usize, u32); 336] = [
+    const SITES: [(usize, u32, usize, u32); 342] = [
         (0x160a8, 0xf9401308, 0x1cd44, 8),
         (0x19108, 0xf9401288, 0x740c8, 8),
         (0x19b68, 0xf9401028, 0x773f8, 8),
@@ -18094,6 +18098,12 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
         (0x693fdc, 0x39406ad4, 0x877594, 20),
         (0x715128, 0xf9401274, 0x8775b4, 20),
         (0x715b1c, 0xf9401295, 0x8775d4, 21),
+        (0x606ab8, 0x38686ac8, 0x877614, 16),
+        (0x606abc, 0xb8696ac9, 0x877634, 16),
+        (0x606ac0, 0x386a6aca, 0x877654, 16),
+        (0x606ac4, 0xb86b6acb, 0x877674, 16),
+        (0x606ac8, 0x386c6acc, 0x877694, 16),
+        (0x606b7c, 0x394082d4, 0x8776b4, 20),
         (0x71fbb8, 0xf9401295, 0x8775f4, 21),
     ];
     const BRK: u32 = 0xd420_0020;
@@ -25282,7 +25292,7 @@ mod tests {
     #[test]
     fn guest_swiftui_tagged_deref_sweep_patch_is_guarded() {
         let mut bytes = vec![0u8; 8877572];
-        let sites: [(usize, u32, usize, u32); 336] = [
+        let sites: [(usize, u32, usize, u32); 342] = [
             (0x160a8, 0xf9401308, 0x1cd44, 8),
             (0x19108, 0xf9401288, 0x740c8, 8),
             (0x19b68, 0xf9401028, 0x773f8, 8),
@@ -25618,6 +25628,12 @@ mod tests {
             (0x693fdc, 0x39406ad4, 0x877594, 20),
             (0x715128, 0xf9401274, 0x8775b4, 20),
             (0x715b1c, 0xf9401295, 0x8775d4, 21),
+            (0x606ab8, 0x38686ac8, 0x877614, 16),
+            (0x606abc, 0xb8696ac9, 0x877634, 16),
+            (0x606ac0, 0x386a6aca, 0x877654, 16),
+            (0x606ac4, 0xb86b6acb, 0x877674, 16),
+            (0x606ac8, 0x386c6acc, 0x877694, 16),
+            (0x606b7c, 0x394082d4, 0x8776b4, 20),
             (0x71fbb8, 0xf9401295, 0x8775f4, 21),
         ];
         for (site, word, cave, _) in sites {
@@ -25644,6 +25660,9 @@ mod tests {
         assert_eq!(at(0x408a48), 0xd340f6ba);
         assert_eq!(at(0x408a4c), 0xf9400b5a);
         assert_eq!(at(0x408a50), 0x140745de);
+        assert_eq!(at(0x606b7c), 0x1409c2ce);
+        assert_eq!(at(0x8776b4), 0xd340f6d4);
+        assert_eq!(at(0x8776b8), 0x39408294);
         assert_eq!(at(0x71fbb8), 0x14055e8f);
         assert_eq!(at(0x8775f4), 0xd340f695);
         assert_eq!(at(0x8775f8), 0xf94012b5);
