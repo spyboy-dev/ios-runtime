@@ -62,8 +62,8 @@ root = pathlib.Path(sys.argv[1])
 for f in root.rglob('*.swift'):
     s = f.read_text()
     # @inlinable is not allowed on inits/deinits in resilient mode
-    s2 = re.sub(r'@inlinable\s*(\s*(?:public\s+|internal\s+|private\s+|fileprivate\s+|required\s+|convenience\s+|override\s+)*(?:init|deinit))', r'\1', s)
-    s2 = re.sub(r'@inlinable\s+((?:public\s+|internal\s+|private\s+|fileprivate\s+|required\s+|convenience\s+|override\s+)*(?:init|deinit))', r'\1', s2)
+    s2 = re.sub(r'@inlinable\s*(\s*(?:public\s+|internal\s+|private\s+|fileprivate\s+|required\s+|convenience\s+|override\s+)*(?:init|deinit)\b)', r'\1', s)
+    s2 = re.sub(r'@inlinable\s+((?:public\s+|internal\s+|private\s+|fileprivate\s+|required\s+|convenience\s+|override\s+)*(?:init|deinit)\b)', r'\1', s2)
     if s2 != s:
         f.write_text(s2)
 demand = next(root.rglob('*Subscribers.Demand.swift'), None)
