@@ -44,9 +44,18 @@ jobs:
           - name: frameworks-a
             packages: >-
               -p foundation -p uikit -p coregraphics
-              -p coreanimation -p metal-compat -p avfoundation
+              -p coreanimation -p avfoundation
               -p app-environment -p networking -p persistence
               -p webkit -p javascriptcore
+          # metal-compat runs alone and serially: its lavapipe
+          # device tests create and destroy Vulkan instances in
+          # parallel, which intermittently SIGSEGVs the test
+          # binary on CI runners (run 50055669500). Serial
+          # execution keeps the same coverage without the
+          # concurrent instance churn.
+          - name: metal
+            packages: >-
+              -p metal-compat
           - name: frameworks-b
             packages: >-
               -p system-services -p combine -p swiftui -p photos
@@ -70,7 +79,7 @@ jobs:
       - name: Install lavapipe and mold
         run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers spirv-tools mold
       - name: Host tests (${{ matrix.shard.name }})
-        run: cargo test --release ${{ matrix.shard.packages }} 2>&1 | tee host-tests.log; test ${PIPESTATUS[0]} -eq 0
+        run: cargo test --release ${{ matrix.shard.packages }} ${{ matrix.shard.name == 'metal' && '-- --test-threads=1' || '' }} 2>&1 | tee host-tests.log; test ${PIPESTATUS[0]} -eq 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
