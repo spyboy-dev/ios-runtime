@@ -131,6 +131,11 @@ const COVERED: &[(&str, &str)] = &[
     ("CAMetalLayer", "nextDrawable"),
     ("CAMetalDrawable", "texture"),
     ("MTLRenderPassDescriptor", "renderPassDescriptor"),
+    ("MTLRenderPassDescriptor", "stencilAttachment"),
+    ("MTLRenderCommandEncoder", "setStencilReferenceValue:"),
+    ("MTLCommandBuffer", "blitCommandEncoder"),
+    ("MTLBlitCommandEncoder", "generateMipmapsForTexture:"),
+    ("MTLBlitCommandEncoder", "endEncoding"),
 ];
 
 fn assert_split(
@@ -354,6 +359,47 @@ fn metal_fixture_on_guest_metal() {
             "depth lower green (far visible), got {dgreen:?}"
         );
         assert!(has_label(&session, "Status: 4"), "depth commit completed");
+
+        // Stencil: pass 1 writes mask 7 in the red
+        // triangle, pass 2 full-screen green gated by
+        // Equal(7): center green, corner stays blue.
+        tap_button(&mut session, "Stencil");
+        let scenter = frame_pixel(&mut session, 390, 560);
+        let scorner = frame_pixel(&mut session, 100, 280);
+        eprintln!("stencil center pixel: {scenter:?} corner pixel: {scorner:?}");
+        session
+            .render_png(780, 1688, "/home/hatch/workspace/guest-metal-stencil.png")
+            .expect("stencil PNG");
+        assert!(
+            scenter[1] > 200 && scenter[0] < 60 && scenter[2] < 60,
+            "stencil center green (mask passed), got {scenter:?}"
+        );
+        assert!(
+            scorner[2] > 200 && scorner[0] < 60 && scorner[1] < 60,
+            "stencil corner blue (mask blocked), got {scorner:?}"
+        );
+        assert!(has_label(&session, "Status: 4"), "stencil commit completed");
+
+        // Mipmap: 64x64 checkerboard, blit generate,
+        // level(6.0) samples the generated 1x1 average.
+        tap_button(&mut session, "Mipmap");
+        let mcenter = frame_pixel(&mut session, 390, 560);
+        let mcorner = frame_pixel(&mut session, 100, 280);
+        eprintln!("mipmap center pixel: {mcenter:?} corner pixel: {mcorner:?}");
+        session
+            .render_png(780, 1688, "/home/hatch/workspace/guest-metal-mipmap.png")
+            .expect("mipmap PNG");
+        assert!(
+            (100..=155).contains(&mcenter[0])
+                && (mcenter[0] as i32 - mcenter[1] as i32).abs() <= 2
+                && (mcenter[1] as i32 - mcenter[2] as i32).abs() <= 2,
+            "mipmap center mid gray (generated level), got {mcenter:?}"
+        );
+        assert!(
+            mcorner[2] > 200 && mcorner[0] < 60 && mcorner[1] < 60,
+            "mipmap corner blue (clear), got {mcorner:?}"
+        );
+        assert!(has_label(&session, "Status: 4"), "mipmap commit completed");
 
         eprintln!("guest-run dispatches: {}", session.dispatch_count());
         eprintln!("guest IMP calls: {}", session.guest_imp_calls());

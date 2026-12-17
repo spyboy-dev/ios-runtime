@@ -28,7 +28,8 @@
 //! Scope: RGBA8 CPU textures built on `round4::Texture2D`,
 //! full-level uploads only (no sub-region level writes), box
 //! filter downsampling via the existing `Texture2D::mip_level`
-//! path. GPU/Vulkan image upload does not consume this yet.
+//! path. The Vulkan scene renderer consumes the level chain
+//! (uploaded levels, or GPU blit generation from level 0).
 
 use crate::round4::Texture2D;
 use std::collections::BTreeMap;
@@ -221,6 +222,11 @@ impl MipTrackedTexture {
     /// One texel of one level.
     pub fn level_pixel(&self, level: u32, x: u32, y: u32) -> Option<[u8; 4]> {
         self.levels.get(level as usize)?.pixel(x, y)
+    }
+
+    /// Tightly packed RGBA8 pixels of one level.
+    pub fn level_pixels(&self, level: u32) -> Option<&[u8]> {
+        self.levels.get(level as usize).map(|t| t.pixels())
     }
 
     /// Upload one full mip level of tightly packed RGBA8.

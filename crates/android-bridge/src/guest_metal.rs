@@ -54,7 +54,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use metal_compat::msl::{MslKernel, MslLibrary, MslProgram, SampledTexture, Uniforms};
-use metal_compat::rasterizer::{BlendState, DepthState, Framebuffer, Triangle, Vertex};
+use metal_compat::rasterizer::{
+    BlendState, DepthState, Framebuffer, SamplerFilter, StencilFaceState, StencilState,
+    Triangle, Vertex,
+};
 use metal_compat::spirv::{compile_msl_to_spirv, push_constant_bytes, CompiledShaders};
 use objc_runtime::bridge::BridgeError;
 use objc_runtime::direct::{BridgeCore, DirectGate};
@@ -110,6 +113,10 @@ const OP_SET_DEPTH_STATE: u32 = 17;
 const OP_SET_FRAGMENT_SAMPLER: u32 = 18;
 const OP_ENCODE_PSB_SLOT: u32 = 19;
 const OP_USE_RESOURCE: u32 = 20;
+const OP_SET_STENCIL_REFERENCE: u32 = 21;
+const OP_BEGIN_BLIT: u32 = 22;
+const OP_GENERATE_MIPMAPS: u32 = 23;
+const OP_END_BLIT: u32 = 24;
 
 /// PSB slot index cap per argument buffer (the tier 2
 /// texture limit, applied to pointer slots).
@@ -185,9 +192,81 @@ pub struct MetalTexture {
     /// Stored depths when used as a depth attachment;
     /// persists across passes. Cleared to 1.0.
     pub depth: Vec<f32>,
+    /// Stored stencil values when used as a stencil
+    /// attachment; persists across passes.
+    pub stencil: Vec<u8>,
+    /// Total mip levels including level 0 (1 = not
+    /// mipmapped).
+    pub mip_level_count: u32,
+    /// Uploaded/generated levels above 0: `mip_levels[i]`
+    /// is level i+1, tightly packed RGBA8. Empty entries
+    /// are unwritten levels.
+    pub mip_levels: Vec<Vec<u8>>,
+    /// A blit generate ran for this texture: the Vulkan
+    /// path regenerates levels 1+ on the GPU from level
+    /// 0 per draw, the CPU path reads `mip_levels`.
+    pub generate_mips: bool,
     /// Guest CAMetalLayer address when this texture backs
     /// a drawable; 0 for standalone textures.
     pub layer_addr: u64,
+}
+
+impl MetalTexture {
+    fn new(width: u32, height: u32, mip_level_count: u32, layer_addr: u64) -> Self {
+        let full = metal_compat::mip_fill::full_mip_count(width, height);
+        let count = mip_level_count.clamp(1, full.max(1));
+        Self {
+            width,
+            height,
+            rgba: vec![0; (width as usize) * (height as usize) * 4],
+            depth: vec![1.0; (width as usize) * (height as usize)],
+            stencil: vec![0; (width as usize) * (height as usize)],
+            mip_level_count: count,
+            mip_levels: vec![Vec::new(); (count - 1) as usize],
+            generate_mips: false,
+            layer_addr,
+        }
+    }
+
+    /// Box-filter levels 1+ from level 0 into any level
+    /// that is still unwritten (the mip-fill rule: a
+    /// level-0 upload fills never-written levels so
+    /// minified sampling does not read zeros).
+    fn fill_unwritten_mips(&mut self) {
+        if self.mip_level_count <= 1 {
+            return;
+        }
+        let base = match metal_compat::round4::Texture2D::new(
+            self.width,
+            self.height,
+            self.rgba.clone(),
+        ) {
+            Ok(t) => t,
+            Err(_) => return,
+        };
+        for level in 1..self.mip_level_count {
+            let slot = &mut self.mip_levels[(level - 1) as usize];
+            if slot.is_empty() {
+                if let Ok(down) = base.mip_level(level) {
+                    *slot = down.pixels().to_vec();
+                }
+            }
+        }
+    }
+
+    /// Explicit generate: overwrite every level 1+ from
+    /// level 0 (box filter host-side; the Vulkan path
+    /// also generates on the GPU per draw).
+    fn generate_mipmaps(&mut self) {
+        if self.mip_level_count <= 1 {
+            return;
+        }
+        for slot in self.mip_levels.iter_mut() {
+            slot.clear();
+        }
+        self.fill_unwritten_mips();
+        self.generate_mips = true;
+    }
 }
 
 pub struct MetalDrawable {
@@ -518,7 +597,8 @@ pub fn call_metal_fn(
             gate.x[0] = id;
         }
         // 7 texture create: x1 device, x2 width,
-        // x3 height -> texture id, 0 on error.
+        // x3 height, x4 mip level count (0/1 = not
+        // mipmapped) -> texture id, 0 on error.
         B_TEXTURE_CREATE => {
             let (w, h) = (x[2] as u32, x[3] as u32);
             let mut state = cell.borrow_mut();
@@ -533,13 +613,7 @@ pub fn call_metal_fn(
             let id = state.metal.alloc_id();
             state.metal.textures.insert(
                 id,
-                MetalTexture {
-                    width: w,
-                    height: h,
-                    rgba: vec![0; (w as usize) * (h as usize) * 4],
-                    depth: vec![1.0; (w as usize) * (h as usize)],
-                    layer_addr: 0,
-                },
+                MetalTexture::new(w, h, x[4] as u32, 0),
             );
             gate.x[0] = id;
         }
@@ -584,13 +658,7 @@ pub fn call_metal_fn(
             let tex_id = state.metal.alloc_id();
             state.metal.textures.insert(
                 tex_id,
-                MetalTexture {
-                    width: w,
-                    height: h,
-                    rgba: vec![0; (w as usize) * (h as usize) * 4],
-                    depth: vec![1.0; (w as usize) * (h as usize)],
-                    layer_addr,
-                },
+                MetalTexture::new(w, h, 1, layer_addr),
             );
             let did = state.metal.alloc_id();
             state.metal.drawables.insert(
@@ -640,10 +708,12 @@ pub fn call_metal_fn(
         // 14 texture upload (replaceRegion): x1 texture,
         // x2 guest ptr, x3 bytesPerRow,
         // x4 = originX | originY<<32,
-        // x5 = width | height<<32 -> error code.
+        // x5 = width | height<<32, x6 mipmap level
+        // -> error code.
         B_TEXTURE_UPLOAD => {
             let (ox, oy) = ((x[4] & 0xFFFF_FFFF) as u32, (x[4] >> 32) as u32);
             let (w, h) = ((x[5] & 0xFFFF_FFFF) as u32, (x[5] >> 32) as u32);
+            let level = x[6] as u32;
             let row_bytes = x[3] as usize;
             let mut state = cell.borrow_mut();
             let tex = match state.metal.textures.get_mut(&x[1]) {
@@ -653,10 +723,16 @@ pub fn call_metal_fn(
                     return Ok(());
                 }
             };
+            if level >= tex.mip_level_count {
+                state.metal.fail(ERR_OUT_OF_BOUNDS, "upload mip level out of range");
+                return Ok(());
+            }
+            let (level_w, level_h) =
+                metal_compat::mip_fill::level_dimensions(tex.width, tex.height, level);
             if w == 0
                 || h == 0
-                || ox + w > tex.width
-                || oy + h > tex.height
+                || ox + w > level_w
+                || oy + h > level_h
                 || row_bytes < (w as usize) * 4
             {
                 state.metal.fail(ERR_OUT_OF_BOUNDS, "upload region out of range");
@@ -669,11 +745,25 @@ pub fn call_metal_fn(
             }
             match core.read_bytes(x[2], total) {
                 Ok(bytes) => {
-                    let tw = tex.width as usize;
+                    let tw = level_w as usize;
+                    let dst: &mut Vec<u8> = if level == 0 {
+                        &mut tex.rgba
+                    } else {
+                        let slot = &mut tex.mip_levels[(level - 1) as usize];
+                        if slot.len() != (level_w as usize) * (level_h as usize) * 4 {
+                            *slot = vec![0; (level_w as usize) * (level_h as usize) * 4];
+                        }
+                        slot
+                    };
                     for row in 0..h as usize {
                         let src = &bytes[row * row_bytes..row * row_bytes + (w as usize) * 4];
                         let dst_off = ((oy as usize + row) * tw + ox as usize) * 4;
-                        tex.rgba[dst_off..dst_off + src.len()].copy_from_slice(src);
+                        dst[dst_off..dst_off + src.len()].copy_from_slice(src);
+                    }
+                    if level == 0 {
+                        // Mip-fill: never-written levels
+                        // track the new level 0.
+                        tex.fill_unwritten_mips();
                     }
                     state.metal.last_error = ERR_OK;
                     gate.x[0] = ERR_OK;
@@ -926,6 +1016,10 @@ struct DrawJob {
     depth_texture: Option<u64>,
     depth_clear: Option<f32>,
     depth_state: Option<DepthState>,
+    stencil_texture: Option<u64>,
+    stencil_clear: Option<u8>,
+    stencil_state: Option<StencilState>,
+    sampler_filter: SamplerFilter,
 }
 
 struct ComputeJob {
@@ -956,6 +1050,7 @@ enum Job {
     Compute(ComputeJob),
     Present(u64),
     EncodePsb(PsbJob),
+    GenerateMipmaps(u64),
 }
 
 /// Vertex stride in bytes for a pipeline's program:
@@ -989,6 +1084,8 @@ fn validate(
     let mut pass_clear: Option<[f32; 4]> = None;
     let mut pass_depth_texture: Option<u64> = None;
     let mut pass_depth_clear: Option<f32> = None;
+    let mut pass_stencil_texture: Option<u64> = None;
+    let mut pass_stencil_clear: Option<u8> = None;
     let mut pipeline: Option<u64> = None;
     let mut vbuf: Option<(u64, u64)> = None;
     let mut vbytes: Option<Vec<u8>> = None;
@@ -998,7 +1095,11 @@ fn validate(
     let mut fbytes: Option<Vec<u8>> = None;
     let mut ftex: Option<u64> = None;
     let mut depth_state: Option<DepthState> = None;
+    let mut stencil_state: Option<StencilState> = None;
+    let mut stencil_reference: u8 = 0;
+    let mut sampler_filter = SamplerFilter::NEAREST;
     let mut pass_has_draw = false;
+    let mut in_blit = false;
     // Compute encoder state.
     let mut in_compute = false;
     let mut compute_pipeline: Option<u64> = None;
@@ -1084,9 +1185,32 @@ fn validate(
                         pass_depth_texture = Some(dtex);
                     }
                 }
+                // Stencil attachment (payload 60 bytes;
+                // shorter payloads have none).
+                pass_stencil_texture = None;
+                pass_stencil_clear = None;
+                if e.payload.len() >= 60 {
+                    let stex = payload_u64(&e.payload, 44).unwrap_or(0);
+                    if stex != 0 {
+                        if !metal.textures.contains_key(&stex) {
+                            return Err(unknown("stencil attachment not registered"));
+                        }
+                        let sload = payload_u32(&e.payload, 52).unwrap_or(0);
+                        pass_stencil_clear = match sload {
+                            2 => Some(payload_u32(&e.payload, 56).unwrap_or(0) as u8),
+                            1 => None,
+                            0 => Some(0),
+                            _ => return Err(bad("unknown stencil load action")),
+                        };
+                        pass_stencil_texture = Some(stex);
+                    }
+                }
                 pass_texture = Some(tex);
                 pass_has_draw = false;
                 depth_state = None;
+                stencil_state = None;
+                stencil_reference = 0;
+                sampler_filter = SamplerFilter::NEAREST;
                 ftex = None;
             }
             OP_SET_PIPELINE => {
@@ -1108,6 +1232,46 @@ fn validate(
                     compare,
                     write: write != 0,
                 });
+                // Stencil faces ride the same entry when
+                // the payload carries them (56 bytes:
+                // front then back, each compare, read
+                // mask, write mask, fail, depth-fail,
+                // pass). Legacy 8-byte payloads leave the
+                // stencil test at its default.
+                if e.payload.len() >= 56 {
+                    let face = |off: usize| -> Result<StencilFaceState, (u64, String)> {
+                        let f = |i: usize| payload_u32(&e.payload, off + i * 4).unwrap_or(0);
+                        let face = StencilFaceState {
+                            compare: f(0),
+                            read_mask: f(1),
+                            write_mask: f(2),
+                            fail_op: f(3),
+                            depth_fail_op: f(4),
+                            pass_op: f(5),
+                        };
+                        if face.compare > 7
+                            || face.fail_op > 7
+                            || face.depth_fail_op > 7
+                            || face.pass_op > 7
+                        {
+                            return Err(unsupported("stencil state out of range"));
+                        }
+                        Ok(face)
+                    };
+                    stencil_state = Some(StencilState {
+                        front: face(8)?,
+                        back: face(32)?,
+                        reference: stencil_reference,
+                    });
+                }
+            }
+            OP_SET_STENCIL_REFERENCE => {
+                let reference =
+                    payload_u32(&e.payload, 0).ok_or_else(|| bad("stencil reference payload"))?;
+                stencil_reference = reference as u8;
+                if let Some(st) = &mut stencil_state {
+                    st.reference = stencil_reference;
+                }
             }
             OP_SET_VERTEX_BUFFER => {
                 let id = payload_u64(&e.payload, 0).ok_or_else(|| bad("vertex buffer payload"))?;
@@ -1204,8 +1368,26 @@ fn validate(
                 if index != 0 {
                     return Err(unsupported("fragment sampler index > 0"));
                 }
-                // Sampler state is fixed (nearest,
-                // clamp-to-edge) in this subset.
+                // Filter state rides the entry when the
+                // payload carries it (16 bytes: index,
+                // mag, min, mip; MTLSamplerMinMagFilter
+                // 0 nearest 1 linear, MTLSamplerMipFilter
+                // 0 not mipmapped 1 nearest 2 linear).
+                // Legacy 4-byte payloads stay nearest.
+                if e.payload.len() >= 16 {
+                    let mag = payload_u32(&e.payload, 4).unwrap_or(0);
+                    let min = payload_u32(&e.payload, 8).unwrap_or(0);
+                    let mip = payload_u32(&e.payload, 12).unwrap_or(0);
+                    if mag > 1 || min > 1 || mip > 2 {
+                        return Err(unsupported("sampler filter out of range"));
+                    }
+                    sampler_filter = SamplerFilter {
+                        mag_linear: mag == 1,
+                        min_linear: min == 1,
+                        mip_enabled: mip != 0,
+                        mip_linear: mip == 2,
+                    };
+                }
             }
             OP_DRAW | OP_DRAW_INDEXED => {
                 let prim = payload_u32(&e.payload, 0).ok_or_else(|| bad("draw payload"))?;
@@ -1316,6 +1498,13 @@ fn validate(
                     depth_texture: pass_depth_texture,
                     depth_clear: if pass_has_draw { None } else { pass_depth_clear },
                     depth_state,
+                    stencil_texture: pass_stencil_texture,
+                    stencil_clear: if pass_has_draw { None } else { pass_stencil_clear },
+                    stencil_state: stencil_state.map(|mut st| {
+                        st.reference = stencil_reference;
+                        st
+                    }),
+                    sampler_filter,
                 }));
                 pass_has_draw = true;
             }
@@ -1332,11 +1521,15 @@ fn validate(
                 }
                 // A pass with a clear but no draw still
                 // applies its clear.
-                if !pass_has_draw {
-                    if let (Some(tex), Some(clear)) = (pass_texture, pass_clear) {
+                if !pass_has_draw
+                    && (pass_clear.is_some()
+                        || pass_depth_clear.is_some()
+                        || pass_stencil_clear.is_some())
+                {
+                    if let Some(tex) = pass_texture {
                         jobs.push(Job::Draw(DrawJob {
                             texture: tex,
-                            clear: Some(clear),
+                            clear: pass_clear,
                             pipeline: 0,
                             vertex_buffer: None,
                             vertex_bytes: None,
@@ -1351,6 +1544,10 @@ fn validate(
                             depth_texture: pass_depth_texture,
                             depth_clear: pass_depth_clear,
                             depth_state: None,
+                            stencil_texture: pass_stencil_texture,
+                            stencil_clear: pass_stencil_clear,
+                            stencil_state: None,
+                            sampler_filter: SamplerFilter::NEAREST,
                         }));
                     }
                 }
@@ -1358,6 +1555,31 @@ fn validate(
                 pass_clear = None;
                 pass_depth_texture = None;
                 pass_depth_clear = None;
+                pass_stencil_texture = None;
+                pass_stencil_clear = None;
+            }
+            OP_BEGIN_BLIT => {
+                if in_blit || in_compute || pass_texture.is_some() {
+                    return Err(bad("nested blit encoder"));
+                }
+                in_blit = true;
+            }
+            OP_GENERATE_MIPMAPS => {
+                if !in_blit {
+                    return Err(bad("generate mipmaps outside blit encoder"));
+                }
+                let id =
+                    payload_u64(&e.payload, 0).ok_or_else(|| bad("generate mipmaps payload"))?;
+                if !metal.textures.contains_key(&id) {
+                    return Err(unknown("generate mipmaps texture not registered"));
+                }
+                jobs.push(Job::GenerateMipmaps(id));
+            }
+            OP_END_BLIT => {
+                if !in_blit {
+                    return Err(bad("end blit with no encoder"));
+                }
+                in_blit = false;
             }
             OP_BEGIN_COMPUTE => {
                 if in_compute || pass_texture.is_some() {
@@ -1566,6 +1788,9 @@ fn validate(
     if in_compute {
         return Err(bad("unterminated compute encoder"));
     }
+    if in_blit {
+        return Err(bad("unterminated blit encoder"));
+    }
     Ok(jobs)
 }
 
@@ -1631,6 +1856,12 @@ fn commit_block(
                 if let Err((code, msg)) = execute_psb(cell, core, &psb) {
                     let mut state = cell.borrow_mut();
                     return state.metal.fail(code, &msg);
+                }
+            }
+            Job::GenerateMipmaps(id) => {
+                let mut state = cell.borrow_mut();
+                if let Some(tex) = state.metal.textures.get_mut(&id) {
+                    tex.generate_mipmaps();
                 }
             }
             Job::Present(did) => present_drawable(cell, did),
@@ -1844,10 +2075,37 @@ fn execute_draw(
             }
         }
         let tex_data = draw.fragment_texture.and_then(|id| {
-            metal
-                .textures
-                .get(&id)
-                .map(|t| (t.width, t.height, t.rgba.clone()))
+            metal.textures.get(&id).map(|t| {
+                // Preserve level indices: an unwritten level
+                // between explicit uploads is a zero level,
+                // not a missing slot that shifts later levels.
+                let mip_levels: Vec<Vec<u8>> = t
+                    .mip_levels
+                    .iter()
+                    .enumerate()
+                    .map(|(index, level)| {
+                        if level.is_empty() {
+                            let (level_w, level_h) =
+                                metal_compat::mip_fill::level_dimensions(
+                                    t.width,
+                                    t.height,
+                                    index as u32 + 1,
+                                );
+                            vec![0; (level_w as usize) * (level_h as usize) * 4]
+                        } else {
+                            level.clone()
+                        }
+                    })
+                    .collect();
+                (
+                    t.width,
+                    t.height,
+                    t.rgba.clone(),
+                    mip_levels,
+                    t.mip_level_count,
+                    t.generate_mips,
+                )
+            })
         });
         let program_shaders = program.map(|p| (p, shaders));
         (vertices, uniforms, program_shaders, blend, tex_data, pos_comp, has_attr)
@@ -1867,7 +2125,7 @@ fn execute_draw(
     };
 
     let mut state = cell.borrow_mut();
-    let (w, h, rgba, depth) = {
+    let (w, h, rgba, depth, stencil) = {
         let tex = state
             .metal
             .textures
@@ -1882,7 +2140,16 @@ fn execute_draw(
                 .unwrap_or_else(|| vec![1.0; (tex.width * tex.height) as usize]),
             None => vec![f32::INFINITY; (tex.width * tex.height) as usize],
         };
-        (tex.width, tex.height, tex.rgba.clone(), depth)
+        let stencil = match draw.stencil_texture {
+            Some(sid) => state
+                .metal
+                .textures
+                .get(&sid)
+                .map(|t| t.stencil.clone())
+                .unwrap_or_else(|| vec![0; (tex.width * tex.height) as usize]),
+            None => vec![0; (tex.width * tex.height) as usize],
+        };
+        (tex.width, tex.height, tex.rgba.clone(), depth, stencil)
     };
     // Vulkan path: every draw shape runs on the device when
     // one is available (real GPU on Android, lavapipe on
@@ -1913,6 +2180,14 @@ fn execute_draw(
                             }
                         }
                     }
+                    let tex_levels: Vec<&[u8]> = tex_data
+                        .as_ref()
+                        .map(|(_, _, rgba, mips, _, _)| {
+                            let mut levels: Vec<&[u8]> = vec![rgba.as_slice()];
+                            levels.extend(mips.iter().map(|mip| mip.as_slice()));
+                            levels
+                        })
+                        .unwrap_or_default();
                     let scene = metal_compat::vulkan::VulkanScene {
                         width: w,
                         height: h,
@@ -1921,6 +2196,9 @@ fn execute_draw(
                         initial_depth: &depth,
                         depth_clear: draw.depth_clear,
                         depth_state,
+                        initial_stencil: &stencil,
+                        stencil_clear: draw.stencil_clear,
+                        stencil_state: draw.stencil_state,
                         blend,
                         vertex_bytes: &vertex_bytes,
                         vertex_count: vertices.len() as u32,
@@ -1929,13 +2207,24 @@ fn execute_draw(
                         vert_spv: &shaders.vertex,
                         frag_spv: &shaders.fragment,
                         push_constants: &push_constant_bytes(&uniforms),
-                        texture: tex_data
-                            .as_ref()
-                            .map(|(tw, th, rgba)| (*tw, *th, rgba.as_slice())),
+                        texture: tex_data.as_ref().map(
+                            |(tw, th, _, _, mip_count, generate)| {
+                                metal_compat::vulkan::SceneTexture {
+                                    width: *tw,
+                                    height: *th,
+                                    levels: &tex_levels,
+                                    mip_level_count: *mip_count,
+                                    generate_mips: *generate,
+                                    filter: draw.sampler_filter,
+                                }
+                            },
+                        ),
                     };
                     if let Ok(out) = device.render_scene(&scene) {
-                        vulkan_fb =
-                            Framebuffer::from_rgba_depth(w, h, out.rgba, out.depth).ok();
+                        vulkan_fb = Framebuffer::from_rgba_depth_stencil(
+                            w, h, out.rgba, out.depth, out.stencil,
+                        )
+                        .ok();
                     }
                 }
             }
@@ -1944,21 +2233,31 @@ fn execute_draw(
     let mut fb = match vulkan_fb {
         Some(fb) => fb,
         None => {
-            let mut fb = Framebuffer::from_rgba_depth(w, h, rgba, depth)
+            let mut fb = Framebuffer::from_rgba_depth_stencil(w, h, rgba, depth, stencil)
                 .map_err(|e| (ERR_BAD_BLOCK, format!("framebuffer: {e:?}")))?;
             if let Some(clear) = draw.clear {
         // clear() also resets depth; restore attachment
-        // depth semantics below via depth_clear.
+        // depth/stencil semantics below via the clears.
         let saved_depth = fb.depth().to_vec();
+        let saved_stencil = fb.stencil().to_vec();
         fb.clear(clear);
-        if draw.depth_texture.is_some() {
-            let mut restored = Framebuffer::from_rgba_depth(w, h, fb.pixels().to_vec(), saved_depth)
-                .map_err(|e| (ERR_BAD_BLOCK, format!("framebuffer: {e:?}")))?;
+        if draw.depth_texture.is_some() || draw.stencil_texture.is_some() {
+            let mut restored = Framebuffer::from_rgba_depth_stencil(
+                w,
+                h,
+                fb.pixels().to_vec(),
+                saved_depth,
+                saved_stencil,
+            )
+            .map_err(|e| (ERR_BAD_BLOCK, format!("framebuffer: {e:?}")))?;
             std::mem::swap(&mut fb, &mut restored);
         }
     }
     if let Some(dc) = draw.depth_clear {
         fb.clear_depth(dc);
+    }
+    if let Some(sc) = draw.stencil_clear {
+        fb.clear_stencil(sc);
     }
     if draw.vertex_count > 0 {
         let (program, _shaders) = program_shaders
@@ -1966,10 +2265,19 @@ fn execute_draw(
         {
             // CPU path: vertex shader per vertex, then
             // rasterize with the fragment interpreter.
-            let sampled = tex_data.as_ref().map(|(tw, th, rgba)| SampledTexture {
-                width: *tw,
-                height: *th,
-                rgba,
+            let sampled_levels: Vec<&[u8]> = tex_data
+                .as_ref()
+                .map(|(_, _, rgba, mips, _, _)| {
+                    let mut levels: Vec<&[u8]> = vec![rgba.as_slice()];
+                    levels.extend(mips.iter().map(|mip| mip.as_slice()));
+                    levels
+                })
+                .unwrap_or_default();
+            let sampled = tex_data.as_ref().map(|(tw, th, rgba, _, _, _)| {
+                let mut sampled = SampledTexture::new(*tw, *th, rgba);
+                sampled.levels = &sampled_levels;
+                sampled.filter = draw.sampler_filter;
+                sampled
             });
             program
                 .run_fragment_tex([0.0; 4], &uniforms, sampled.as_ref())
@@ -1983,7 +2291,7 @@ fn execute_draw(
                     let wgt = if clip[3] == 0.0 { 1.0 } else { clip[3] };
                     verts[i] = Vertex::new(clip[0] / wgt, clip[1] / wgt, clip[2] / wgt, varying);
                 }
-                fb.draw_triangle_with_state(
+                fb.draw_triangle_with_stencil_state(
                     &Triangle(verts),
                     &|varying| {
                         program
@@ -1992,6 +2300,7 @@ fn execute_draw(
                     },
                     blend,
                     depth_state,
+                    draw.stencil_state,
                 );
             }
         }
@@ -2001,12 +2310,18 @@ fn execute_draw(
     };
     let pixels = fb.pixels().to_vec();
     let depths = fb.depth().to_vec();
+    let stencils = fb.stencil().to_vec();
     if let Some(tex) = state.metal.textures.get_mut(&draw.texture) {
         tex.rgba = pixels;
     }
     if let Some(did) = draw.depth_texture {
         if let Some(dtex) = state.metal.textures.get_mut(&did) {
             dtex.depth = depths;
+        }
+    }
+    if let Some(sid) = draw.stencil_texture {
+        if let Some(stex) = state.metal.textures.get_mut(&sid) {
+            stex.stencil = stencils;
         }
     }
     Ok(())

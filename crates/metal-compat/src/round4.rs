@@ -159,6 +159,11 @@ impl Texture2D {
         ])
     }
 
+    /// Tightly packed RGBA8 pixels.
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
     /// How many mip levels this texture can have, base level
     /// included: floor(log2(max(width, height))) + 1.
     pub fn mip_count(&self) -> u32 {

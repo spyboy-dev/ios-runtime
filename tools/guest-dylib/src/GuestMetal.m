@@ -75,6 +75,10 @@ enum {
     GMEntrySetFragmentSampler = 18,
     GMEntryEncodePsbSlot = 19,
     GMEntryUseResource = 20,
+    GMEntrySetStencilReference = 21,
+    GMEntryBeginBlit = 22,
+    GMEntryGenerateMipmaps = 23,
+    GMEntryEndBlit = 24,
 };
 
 // --- Arena --------------------------------------------------------
@@ -369,6 +373,7 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 - (NSUInteger)width { return _width; }
 - (NSUInteger)height { return _height; }
 - (MTLPixelFormat)pixelFormat { return _pixelFormat; }
+- (NSUInteger)mipmapLevelCount { return _mipmapLevelCount ? _mipmapLevelCount : 1; }
 - (MTLTextureType)textureType { return MTLTextureType2D; }
 - (MTLDevice *)device { return _device; }
 
@@ -376,7 +381,6 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
           mipmapLevel:(NSUInteger)level
             withBytes:(const void *)bytes
           bytesPerRow:(NSUInteger)bytesPerRow {
-    (void)level;
     if (!bytes || _hostId == 0) {
         return;
     }
@@ -385,12 +389,18 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
     unsigned long long size = (unsigned long long)region.size.width
         | ((unsigned long long)region.size.height << 32);
     IOSGuestMetalBridge(GMOpTextureUpload, (long)_hostId, (long)bytes,
-                        (long)bytesPerRow, (long)origin, (long)size, 0);
+                        (long)bytesPerRow, (long)origin, (long)size, (long)level);
 }
 
 @end
 
 @implementation MTLSamplerDescriptor
+- (MTLSamplerMinMagFilter)minFilter { return _minFilter; }
+- (void)setMinFilter:(MTLSamplerMinMagFilter)filter { _minFilter = filter; }
+- (MTLSamplerMinMagFilter)magFilter { return _magFilter; }
+- (void)setMagFilter:(MTLSamplerMinMagFilter)filter { _magFilter = filter; }
+- (MTLSamplerMipFilter)mipFilter { return _mipFilter; }
+- (void)setMipFilter:(MTLSamplerMipFilter)filter { _mipFilter = filter; }
 @end
 
 @implementation MTLSamplerState
@@ -402,13 +412,22 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
                                                       width:(NSUInteger)width
                                                      height:(NSUInteger)height
                                                   mipmapped:(BOOL)mipmapped {
-    (void)mipmapped;
     MTLTextureDescriptor *desc = [[MTLTextureDescriptor alloc] init];
     desc->_width = width;
     desc->_height = height;
     desc->_pixelFormat = format;
     desc->_usage = MTLTextureUsageRenderTarget;
     desc->_storageMode = MTLStorageModePrivate;
+    desc->_mipmapLevelCount = 1;
+    if (mipmapped) {
+        NSUInteger maxDim = width > height ? width : height;
+        NSUInteger count = 0;
+        while (maxDim > 0) {
+            count += 1;
+            maxDim >>= 1;
+        }
+        desc->_mipmapLevelCount = count ? count : 1;
+    }
     return desc;
 }
 
@@ -422,6 +441,8 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 - (void)setUsage:(MTLTextureUsage)usage { _usage = usage; }
 - (MTLStorageMode)storageMode { return _storageMode; }
 - (void)setStorageMode:(MTLStorageMode)mode { _storageMode = mode; }
+- (NSUInteger)mipmapLevelCount { return _mipmapLevelCount ? _mipmapLevelCount : 1; }
+- (void)setMipmapLevelCount:(NSUInteger)count { _mipmapLevelCount = count; }
 
 @end
 
@@ -545,14 +566,59 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 
 @end
 
-// --- Depth/stencil (storage-level) ------------------------------------
+// --- Depth/stencil ----------------------------------------------------
+
+@implementation MTLStencilDescriptor
+
+- (id)init {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    _stencilCompareFunction = MTLCompareFunctionAlways;
+    _stencilFailureOperation = MTLStencilOperationKeep;
+    _depthFailureOperation = MTLStencilOperationKeep;
+    _depthStencilPassOperation = MTLStencilOperationKeep;
+    _readMask = 0xff;
+    _writeMask = 0xff;
+    return self;
+}
+
+- (MTLCompareFunction)stencilCompareFunction { return _stencilCompareFunction; }
+- (void)setStencilCompareFunction:(MTLCompareFunction)function { _stencilCompareFunction = function; }
+- (MTLStencilOperation)stencilFailureOperation { return _stencilFailureOperation; }
+- (void)setStencilFailureOperation:(MTLStencilOperation)operation { _stencilFailureOperation = operation; }
+- (MTLStencilOperation)depthFailureOperation { return _depthFailureOperation; }
+- (void)setDepthFailureOperation:(MTLStencilOperation)operation { _depthFailureOperation = operation; }
+- (MTLStencilOperation)depthStencilPassOperation { return _depthStencilPassOperation; }
+- (void)setDepthStencilPassOperation:(MTLStencilOperation)operation { _depthStencilPassOperation = operation; }
+- (unsigned int)readMask { return _readMask; }
+- (void)setReadMask:(unsigned int)mask { _readMask = mask; }
+- (unsigned int)writeMask { return _writeMask; }
+- (void)setWriteMask:(unsigned int)mask { _writeMask = mask; }
+
+@end
 
 @implementation MTLDepthStencilDescriptor
+
+- (id)init {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    _frontFaceStencil = [[MTLStencilDescriptor alloc] init];
+    _backFaceStencil = [[MTLStencilDescriptor alloc] init];
+    return self;
+}
 
 - (MTLCompareFunction)depthCompareFunction { return _depthCompareFunction; }
 - (void)setDepthCompareFunction:(MTLCompareFunction)function { _depthCompareFunction = function; }
 - (BOOL)depthWriteEnabled { return _depthWriteEnabled; }
 - (void)setDepthWriteEnabled:(BOOL)enabled { _depthWriteEnabled = enabled; }
+- (MTLStencilDescriptor *)frontFaceStencil { return _frontFaceStencil; }
+- (void)setFrontFaceStencil:(MTLStencilDescriptor *)descriptor { _frontFaceStencil = descriptor; }
+- (MTLStencilDescriptor *)backFaceStencil { return _backFaceStencil; }
+- (void)setBackFaceStencil:(MTLStencilDescriptor *)descriptor { _backFaceStencil = descriptor; }
 
 @end
 
@@ -617,6 +683,19 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 
 @end
 
+@implementation MTLRenderPassStencilAttachmentDescriptor
+
+- (MTLTexture *)texture { return _texture; }
+- (void)setTexture:(MTLTexture *)texture { _texture = texture; }
+- (MTLLoadAction)loadAction { return _loadAction; }
+- (void)setLoadAction:(MTLLoadAction)action { _loadAction = action; }
+- (MTLStoreAction)storeAction { return _storeAction; }
+- (void)setStoreAction:(MTLStoreAction)action { _storeAction = action; }
+- (unsigned int)clearStencil { return _clearStencil; }
+- (void)setClearStencil:(unsigned int)stencil { _clearStencil = stencil; }
+
+@end
+
 @implementation MTLRenderPassDescriptor
 
 + (MTLRenderPassDescriptor *)renderPassDescriptor {
@@ -630,11 +709,13 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
     }
     _colorAttachments = [[MTLRenderPassColorAttachmentDescriptorArray alloc] init];
     _depthAttachment = [[MTLRenderPassDepthAttachmentDescriptor alloc] init];
+    _stencilAttachment = [[MTLRenderPassStencilAttachmentDescriptor alloc] init];
     return self;
 }
 
 - (MTLRenderPassColorAttachmentDescriptorArray *)colorAttachments { return _colorAttachments; }
 - (MTLRenderPassDepthAttachmentDescriptor *)depthAttachment { return _depthAttachment; }
+- (MTLRenderPassStencilAttachmentDescriptor *)stencilAttachment { return _stencilAttachment; }
 
 @end
 
@@ -739,19 +820,41 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 }
 
 - (void)setFragmentSamplerState:(MTLSamplerState *)sampler atIndex:(NSUInteger)index {
-    (void)sampler;
-    unsigned int idx = (unsigned int)index;
-    gm_block_entry(_commandBuffer, GMEntrySetFragmentSampler, &idx, 4);
+    unsigned int payload[4];
+    payload[0] = (unsigned int)index;
+    payload[1] = sampler ? (unsigned int)sampler->_magFilter : 0;
+    payload[2] = sampler ? (unsigned int)sampler->_minFilter : 0;
+    payload[3] = sampler ? (unsigned int)sampler->_mipFilter : 0;
+    gm_block_entry(_commandBuffer, GMEntrySetFragmentSampler, payload, 16);
 }
 
 - (void)setDepthStencilState:(MTLDepthStencilState *)state {
-    unsigned char payload[8];
-    unsigned int compare = state ? (unsigned int)state->_depthCompareFunction
-                                 : (unsigned int)MTLCompareFunctionAlways;
-    unsigned int write = state && state->_depthWriteEnabled ? 1 : 0;
-    gm_memcpy(payload, &compare, 4);
-    gm_memcpy(payload + 4, &write, 4);
-    gm_block_entry(_commandBuffer, GMEntrySetDepthState, payload, 8);
+    // 56 bytes: depth compare/write, then front and
+    // back stencil faces (compare, read mask, write
+    // mask, fail, depth-fail, pass).
+    unsigned int payload[14];
+    payload[0] = state ? (unsigned int)state->_depthCompareFunction
+                       : (unsigned int)MTLCompareFunctionAlways;
+    payload[1] = state && state->_depthWriteEnabled ? 1 : 0;
+    MTLStencilDescriptor *faces[2];
+    faces[0] = state ? state->_frontFaceStencil : (MTLStencilDescriptor *)0;
+    faces[1] = state ? state->_backFaceStencil : (MTLStencilDescriptor *)0;
+    for (int i = 0; i < 2; i++) {
+        MTLStencilDescriptor *face = faces[i];
+        unsigned int *out = payload + 2 + i * 6;
+        out[0] = face ? (unsigned int)face->_stencilCompareFunction
+                      : (unsigned int)MTLCompareFunctionAlways;
+        out[1] = face ? face->_readMask : 0xff;
+        out[2] = face ? face->_writeMask : 0xff;
+        out[3] = face ? (unsigned int)face->_stencilFailureOperation : 0;
+        out[4] = face ? (unsigned int)face->_depthFailureOperation : 0;
+        out[5] = face ? (unsigned int)face->_depthStencilPassOperation : 0;
+    }
+    gm_block_entry(_commandBuffer, GMEntrySetDepthState, payload, 56);
+}
+
+- (void)setStencilReferenceValue:(unsigned int)referenceValue {
+    gm_block_entry(_commandBuffer, GMEntrySetStencilReference, &referenceValue, 4);
 }
 
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
@@ -854,6 +957,25 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 
 @end
 
+// --- Blit encoder -------------------------------------------------------
+
+@implementation MTLBlitCommandEncoder
+
+- (void)generateMipmapsForTexture:(MTLTexture *)texture {
+    gm_block_u64(_commandBuffer, GMEntryGenerateMipmaps,
+                 texture ? texture->_hostId : 0);
+}
+
+- (void)endEncoding {
+    if (_ended) {
+        return;
+    }
+    _ended = YES;
+    gm_block_entry(_commandBuffer, GMEntryEndBlit, (void *)0, 0);
+}
+
+@end
+
 // --- Command buffer -----------------------------------------------------
 
 @protocol GMDrawable
@@ -879,7 +1001,8 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
     MTLRenderPassColorAttachmentDescriptor *att =
         [[descriptor colorAttachments] objectAtIndexedSubscript:0];
     MTLRenderPassDepthAttachmentDescriptor *datt = [descriptor depthAttachment];
-    unsigned char payload[44];
+    MTLRenderPassStencilAttachmentDescriptor *satt = [descriptor stencilAttachment];
+    unsigned char payload[60];
     unsigned long long tex = att->_texture ? att->_texture->_hostId : 0;
     unsigned int load = (unsigned int)att->_loadAction;
     float clear[4];
@@ -896,7 +1019,13 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
     gm_memcpy(payload + 28, &dtex, 8);
     gm_memcpy(payload + 36, &dload, 4);
     gm_memcpy(payload + 40, &clearDepth, 4);
-    gm_block_entry(self, GMEntryBeginPass, payload, 44);
+    unsigned long long stex = satt && satt->_texture ? satt->_texture->_hostId : 0;
+    unsigned int sload = satt ? (unsigned int)satt->_loadAction : 0;
+    unsigned int clearStencil = satt ? satt->_clearStencil : 0;
+    gm_memcpy(payload + 44, &stex, 8);
+    gm_memcpy(payload + 52, &sload, 4);
+    gm_memcpy(payload + 56, &clearStencil, 4);
+    gm_block_entry(self, GMEntryBeginPass, payload, 60);
     return encoder;
 }
 
@@ -906,6 +1035,15 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
     _computeEncoder = encoder;
     [self gm_ensureBlock];
     gm_block_entry(self, GMEntryBeginCompute, (void *)0, 0);
+    return encoder;
+}
+
+- (MTLBlitCommandEncoder *)blitCommandEncoder {
+    MTLBlitCommandEncoder *encoder = [[MTLBlitCommandEncoder alloc] init];
+    encoder->_commandBuffer = self;
+    _blitEncoder = encoder;
+    [self gm_ensureBlock];
+    gm_block_entry(self, GMEntryBeginBlit, (void *)0, 0);
     return encoder;
 }
 
@@ -920,7 +1058,7 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 }
 
 - (void)commit {
-    if (!_encoder && !_computeEncoder) {
+    if (!_encoder && !_computeEncoder && !_blitEncoder) {
         _status = MTLCommandBufferStatusError;
         return;
     }
@@ -929,6 +1067,9 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
     }
     if (_computeEncoder) {
         [_computeEncoder endEncoding];
+    }
+    if (_blitEncoder) {
+        [_blitEncoder endEncoding];
     }
     if (_presentDrawableId != 0) {
         gm_block_u64(self, GMEntryPresent, _presentDrawableId);
@@ -1066,8 +1207,13 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 }
 
 - (MTLSamplerState *)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor {
-    (void)descriptor;
-    return [[MTLSamplerState alloc] init];
+    MTLSamplerState *state = [[MTLSamplerState alloc] init];
+    if (descriptor) {
+        state->_minFilter = descriptor->_minFilter;
+        state->_magFilter = descriptor->_magFilter;
+        state->_mipFilter = descriptor->_mipFilter;
+    }
+    return state;
 }
 
 - (MTLComputePipelineState *)newComputePipelineStateWithFunction:(MTLFunction *)function
@@ -1125,7 +1271,7 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
 - (MTLTexture *)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor {
     long hostId = IOSGuestMetalBridge(GMOpTextureCreate, (long)_hostId,
                                   (long)[descriptor width], (long)[descriptor height],
-                                  0, 0, 0);
+                                  (long)[descriptor mipmapLevelCount], 0, 0);
     if (hostId == 0) {
         return nil;
     }
@@ -1134,6 +1280,7 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
     texture->_width = [descriptor width];
     texture->_height = [descriptor height];
     texture->_pixelFormat = [descriptor pixelFormat];
+    texture->_mipmapLevelCount = [descriptor mipmapLevelCount];
     texture->_device = self;
     return texture;
 }
@@ -1143,6 +1290,8 @@ static void gm_write_handle(MTLArgumentEncoder *enc, unsigned long long handle,
     if (descriptor) {
         state->_depthCompareFunction = descriptor->_depthCompareFunction;
         state->_depthWriteEnabled = descriptor->_depthWriteEnabled;
+        state->_frontFaceStencil = descriptor->_frontFaceStencil;
+        state->_backFaceStencil = descriptor->_backFaceStencil;
     }
     return state;
 }

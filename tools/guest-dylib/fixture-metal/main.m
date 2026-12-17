@@ -63,6 +63,16 @@ static NSString *kDepthSource =
     @"    return color[0];\n"
     @"}\n";
 
+static NSString *kMipSource =
+    @"vertex float4 vertex_main(float2 position [[position]], "
+    @"float4 uv [[attribute(1)]]) {\n"
+    @"    return float4(position, 0.0, 1.0);\n"
+    @"}\n"
+    @"fragment float4 fragment_main(float4 in [[stage_in]], "
+    @"texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {\n"
+    @"    return tex.sample(s, in.xy, level(6.0));\n"
+    @"}\n";
+
 static NSString *kComputeSource =
     @"kernel void add_kernel(device const float *a [[buffer(0)]], "
     @"device const float *b [[buffer(1)]], "
@@ -475,6 +485,148 @@ static NSString *kComputeSource =
     [self finishBuffer:cb drawable:drawable];
 }
 
+- (void)stencilTapped:(id)sender {
+    if (!_device) {
+        return;
+    }
+    MTLRenderPipelineState *pipeline = [self pipelineWithSource:kShaderSource blend:NO];
+    if (!pipeline) {
+        _statusLabel.text = @"Status: stencil-pipeline";
+        return;
+    }
+    MTLTextureDescriptor *sdesc = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8
+                                     width:640 height:640 mipmapped:NO];
+    sdesc.usage = MTLTextureUsageRenderTarget;
+    MTLTexture *stencilTexture = [_device newTextureWithDescriptor:sdesc];
+    // Pass 1 state: Always compare, Replace pass op.
+    MTLDepthStencilDescriptor *writeDesc = [[MTLDepthStencilDescriptor alloc] init];
+    writeDesc.depthCompareFunction = MTLCompareFunctionAlways;
+    writeDesc.depthWriteEnabled = NO;
+    writeDesc.frontFaceStencil.stencilCompareFunction = MTLCompareFunctionAlways;
+    writeDesc.frontFaceStencil.depthStencilPassOperation = MTLStencilOperationReplace;
+    writeDesc.backFaceStencil.stencilCompareFunction = MTLCompareFunctionAlways;
+    writeDesc.backFaceStencil.depthStencilPassOperation = MTLStencilOperationReplace;
+    MTLDepthStencilState *writeState = [_device newDepthStencilStateWithDescriptor:writeDesc];
+    // Pass 2 state: Equal compare, Keep ops.
+    MTLDepthStencilDescriptor *testDesc = [[MTLDepthStencilDescriptor alloc] init];
+    testDesc.depthCompareFunction = MTLCompareFunctionAlways;
+    testDesc.depthWriteEnabled = NO;
+    testDesc.frontFaceStencil.stencilCompareFunction = MTLCompareFunctionEqual;
+    testDesc.backFaceStencil.stencilCompareFunction = MTLCompareFunctionEqual;
+    MTLDepthStencilState *testState = [_device newDepthStencilStateWithDescriptor:testDesc];
+    float triVerts[6] = {0.0f, 0.6f, -0.6f, -0.6f, 0.6f, -0.6f};
+    float quadVerts[18] = {
+        -1.0f, -1.0f, 1.0f, -1.0f, 1.0f, 1.0f,
+        -1.0f, -1.0f, 1.0f, 1.0f, -1.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+    };
+    MTLBuffer *triBuf = [_device newBufferWithBytes:triVerts length:sizeof(triVerts) options:MTLStorageModeShared];
+    MTLBuffer *quadBuf = [_device newBufferWithBytes:quadVerts length:12 * sizeof(float) options:MTLStorageModeShared];
+    CAMetalDrawable *drawable = [_metalLayer nextDrawable];
+    MTLCommandBuffer *cb = [_queue commandBuffer];
+    // Pass 1: blue clear, stencil clear 0, red triangle
+    // writes mask 7.
+    MTLRenderPassDescriptor *pass1 = [self passForDrawable:drawable
+                                                     clear:MTLClearColorMake(0.0, 0.0, 1.0, 1.0)];
+    MTLRenderPassStencilAttachmentDescriptor *satt1 = [pass1 stencilAttachment];
+    satt1.texture = stencilTexture;
+    satt1.loadAction = MTLLoadActionClear;
+    satt1.storeAction = MTLStoreActionStore;
+    satt1.clearStencil = 0;
+    MTLRenderCommandEncoder *enc1 = [cb renderCommandEncoderWithDescriptor:pass1];
+    [enc1 setRenderPipelineState:pipeline];
+    [enc1 setDepthStencilState:writeState];
+    [enc1 setStencilReferenceValue:7];
+    [enc1 setVertexBuffer:triBuf offset:0 atIndex:0];
+    float red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    [enc1 setFragmentBytes:red length:sizeof(red) atIndex:0];
+    [enc1 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc1 endEncoding];
+    // Pass 2: full-screen green gated by Equal(7); only
+    // the triangle area turns green, corners stay blue.
+    MTLRenderPassDescriptor *pass2 = [MTLRenderPassDescriptor renderPassDescriptor];
+    MTLRenderPassColorAttachmentDescriptor *att2 =
+        [[pass2 colorAttachments] objectAtIndexedSubscript:0];
+    att2.texture = [drawable texture];
+    att2.loadAction = MTLLoadActionLoad;
+    att2.storeAction = MTLStoreActionStore;
+    MTLRenderPassStencilAttachmentDescriptor *satt2 = [pass2 stencilAttachment];
+    satt2.texture = stencilTexture;
+    satt2.loadAction = MTLLoadActionLoad;
+    satt2.storeAction = MTLStoreActionStore;
+    MTLRenderCommandEncoder *enc2 = [cb renderCommandEncoderWithDescriptor:pass2];
+    [enc2 setRenderPipelineState:pipeline];
+    [enc2 setDepthStencilState:testState];
+    [enc2 setStencilReferenceValue:7];
+    [enc2 setVertexBuffer:quadBuf offset:0 atIndex:0];
+    float green[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    [enc2 setFragmentBytes:green length:sizeof(green) atIndex:0];
+    [enc2 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+    [enc2 endEncoding];
+    [self finishBuffer:cb drawable:drawable];
+}
+
+- (void)mipmapTapped:(id)sender {
+    if (!_device) {
+        return;
+    }
+    MTLRenderPipelineState *pipeline = [self pipelineWithSource:kMipSource blend:NO];
+    if (!pipeline) {
+        _statusLabel.text = @"Status: mipmap-pipeline";
+        return;
+    }
+    MTLTextureDescriptor *tdesc = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                     width:64 height:64 mipmapped:YES];
+    tdesc.usage = MTLTextureUsageShaderRead;
+    MTLTexture *texture = [_device newTextureWithDescriptor:tdesc];
+    // 64x64 1px checkerboard: generated levels average
+    // to mid gray; level(6.0) reads the 1x1 level.
+    static unsigned char pixels[64 * 64 * 4];
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) {
+            unsigned char v = ((x + y) % 2 == 0) ? 255 : 0;
+            unsigned char *px = pixels + (y * 64 + x) * 4;
+            px[0] = v; px[1] = v; px[2] = v; px[3] = 255;
+        }
+    }
+    [texture replaceRegion:MTLRegionMake2D(0, 0, 64, 64) mipmapLevel:0
+                 withBytes:pixels bytesPerRow:64 * 4];
+    MTLCommandBuffer *blitCb = [_queue commandBuffer];
+    MTLBlitCommandEncoder *blit = [blitCb blitCommandEncoder];
+    [blit generateMipmapsForTexture:texture];
+    [blit endEncoding];
+    [blitCb commit];
+    [blitCb waitUntilCompleted];
+    MTLSamplerDescriptor *sdesc = [[MTLSamplerDescriptor alloc] init];
+    sdesc.minFilter = MTLSamplerMinMagFilterLinear;
+    sdesc.magFilter = MTLSamplerMinMagFilterLinear;
+    sdesc.mipFilter = MTLSamplerMipFilterLinear;
+    MTLSamplerState *sampler = [_device newSamplerStateWithDescriptor:sdesc];
+    float verts[24] = {
+        -0.8f, 0.8f, 0.0f, 0.0f, 0.0f, 0.0f,
+        0.8f, 0.8f, 1.0f, 0.0f, 0.0f, 0.0f,
+        -0.8f, -0.8f, 0.0f, 1.0f, 0.0f, 0.0f,
+        0.8f, -0.8f, 1.0f, 1.0f, 0.0f, 0.0f,
+    };
+    unsigned int indices[6] = {0, 1, 2, 2, 1, 3};
+    MTLBuffer *vbuf = [_device newBufferWithBytes:verts length:sizeof(verts) options:MTLStorageModeShared];
+    MTLBuffer *ibuf = [_device newBufferWithBytes:indices length:sizeof(indices) options:MTLStorageModeShared];
+    CAMetalDrawable *drawable = [_metalLayer nextDrawable];
+    MTLCommandBuffer *cb = [_queue commandBuffer];
+    MTLRenderCommandEncoder *enc = [cb renderCommandEncoderWithDescriptor:
+        [self passForDrawable:drawable clear:MTLClearColorMake(0.0, 0.0, 1.0, 1.0)]];
+    [enc setRenderPipelineState:pipeline];
+    [enc setVertexBuffer:vbuf offset:0 atIndex:0];
+    [enc setFragmentTexture:texture atIndex:0];
+    [enc setFragmentSamplerState:sampler atIndex:0];
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:6
+                     indexType:MTLIndexTypeUInt32 indexBuffer:ibuf indexBufferOffset:0];
+    [enc endEncoding];
+    [self finishBuffer:cb drawable:drawable];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor whiteColor];
@@ -492,17 +644,19 @@ static NSString *kComputeSource =
     [move addTarget:self action:@selector(moveTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:move];
 
-    struct { NSString *title; SEL action; CGFloat y; } stages[] = {
-        {@"Indexed", @selector(indexedTapped:), 590},
-        {@"Texture", @selector(textureTapped:), 630},
-        {@"Compute", @selector(computeTapped:), 670},
-        {@"Blend", @selector(blendTapped:), 710},
-        {@"Depth", @selector(depthTapped:), 750},
-        {@"PSB", @selector(psbTapped:), 790},
+    struct { NSString *title; SEL action; CGFloat x; CGFloat y; } stages[] = {
+        {@"Indexed", @selector(indexedTapped:), 20, 590},
+        {@"Texture", @selector(textureTapped:), 20, 630},
+        {@"Compute", @selector(computeTapped:), 20, 670},
+        {@"Blend", @selector(blendTapped:), 20, 710},
+        {@"Depth", @selector(depthTapped:), 20, 750},
+        {@"PSB", @selector(psbTapped:), 20, 790},
+        {@"Stencil", @selector(stencilTapped:), 180, 590},
+        {@"Mipmap", @selector(mipmapTapped:), 180, 630},
     };
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 8; i++) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-        button.frame = CGRectMake(20, stages[i].y, 140, 36);
+        button.frame = CGRectMake(stages[i].x, stages[i].y, 140, 36);
         [button setTitle:stages[i].title forState:UIControlStateNormal];
         [button addTarget:self action:stages[i].action forControlEvents:UIControlEventTouchUpInside];
         [self.view addSubview:button];
