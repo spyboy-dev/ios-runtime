@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.167.0 (2026-12-17)
+
+Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference successor (`verify/swiftui-pc6803b`, CI 50114969327 green) and the Verify CI fix (`verify/main-trigger-fix`, CI 50095856781 SUCCESS). The guest-pack slice was skipped: its Build guest components run 50107843128 was still in progress and owned by a live agent.
+
+SwiftUI tagged-box dereference successor: v0.166.0 patched only the x8 load site; the sibling x4 helper at SwiftUI+0x64b910 faulted with tagged x4=0x8000000f10230c40 on the emulator's ndk_translation. The x4/x23 bases now clear tag bits before load, identity under TBI. Emulator proof pending tester rerun.
+
 ## v0.166.0 (2026-12-17)
 
 Coverage 15.9% (unchanged). This release folds in the SwiftUI tagged-box dereference fix (`verify/swiftui-pc6803`, CI 50094044379 green). The guest-pack slice was skipped: its Build run 50091287486 failed.
