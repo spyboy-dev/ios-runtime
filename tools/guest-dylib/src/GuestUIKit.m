@@ -4223,6 +4223,11 @@ static void gu_sync_bar_button_item(UIViewController *owner, NSInteger side,
     if (!self) {
         return nil;
     }
+    [self gu_viewControllerCommonInit];
+    return self;
+}
+
+- (void)gu_viewControllerCommonInit {
     _view = nil;
     _title = nil;
     _viewLoaded = NO;
@@ -4247,14 +4252,14 @@ static void gu_sync_bar_button_item(UIViewController *owner, NSInteger side,
     _restorationIdentifier = nil;
     _nibName = nil;
     _storyboard = nil;
-    return self;
 }
 
 - (id)initWithNibName:(NSString *)nibName bundle:(NSBundle *)bundle {
-    self = [self init];
+    self = [super init];
     if (!self) {
         return nil;
     }
+    [self gu_viewControllerCommonInit];
     _nibName = nibName;
     return self;
 }
@@ -6120,16 +6125,21 @@ static void gu_sync_view_frame(UIView *view) {
     if (!self) {
         return nil;
     }
-    _viewControllers = [NSMutableArray array];
-    _guSuppressAppearanceForward = YES;
+    [self gu_navigationCommonInit];
     return self;
 }
 
+- (void)gu_navigationCommonInit {
+    _viewControllers = [NSMutableArray array];
+    _guSuppressAppearanceForward = YES;
+}
+
 - (id)initWithRootViewController:(UIViewController *)rootViewController {
-    self = [self init];
+    self = [super init];
     if (!self) {
         return nil;
     }
+    [self gu_navigationCommonInit];
     if (rootViewController) {
         [self setViewControllers:[NSArray arrayWithObject:rootViewController]
                         animated:NO];
@@ -6139,7 +6149,12 @@ static void gu_sync_view_frame(UIView *view) {
 
 - (id)initWithNavigationBarClass:(Class)navigationBarClass
                     toolbarClass:(Class)toolbarClass {
-    return [self init];
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    [self gu_navigationCommonInit];
+    return self;
 }
 
 - (void)loadView {
@@ -10190,6 +10205,11 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
     if (!self) {
         return nil;
     }
+    [self gu_gestureCommonInit];
+    return self;
+}
+
+- (void)gu_gestureCommonInit {
     _state = UIGestureRecognizerStatePossible;
     _enabled = YES;
     _cancelsTouchesInView = YES;
@@ -10198,20 +10218,21 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
     _requiresExclusiveTouchType = NO;
     _targets = [NSMutableArray array];
     _failRequirements = [NSMutableArray array];
+    _allowedPressTypes = nil;
     _location = CGPointMake(0, 0);
     _numberOfTouches = 0;
     _kind = [self gu_kind];
     IOSGuestGestureCreated(self, _kind);
     _bridgeCreated = YES;
     [self gu_bridgeProps];
-    return self;
 }
 
 - (id)initWithTarget:(id)target action:(SEL)action {
-    self = [self init];
+    self = [super init];
     if (!self) {
         return nil;
     }
+    [self gu_gestureCommonInit];
     [self addTarget:target action:action];
     return self;
 }
@@ -10320,6 +10341,14 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 - (void)setRequiresExclusiveTouchType:(BOOL)requires {
     _requiresExclusiveTouchType = requires;
     [self gu_bridgeProps];
+}
+
+- (NSArray *)allowedPressTypes {
+    return _allowedPressTypes;
+}
+
+- (void)setAllowedPressTypes:(NSArray *)pressTypes {
+    _allowedPressTypes = [pressTypes copy];
 }
 
 - (NSString *)name {
