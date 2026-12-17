@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Launcher UI round 4 (tester v0.168.0 audit): the guest frame fit band now paints with the guest content's own edge color instead of showing the dark runner background as black bars top and bottom on aspect-mismatched panels; fitting whole with no crop is unchanged. Path fills antialias by coverage (scanline span coverage in `CGContext::fill_path`, 4x4 supersampled edge pixels in `coregraphics::fill_path`), and system symbol images rasterize at 9x with a matching registered scale, so a 17pt `star.fill` shown in a 60pt image view no longer stair-steps. The About GPU row uses a short verdict beside the device name and About values stay on one middle-ellipsized line. Content occupying the upper half of the guest window is the fixture's own fixed-frame layout (title at y=80pt of an 844pt window), not launcher cropping; the edge fill makes the window background reach the panel edges. Regression: GuestFrameTransformTest edge-fill cases, GpuCheckTest short verdict, coregraphics diagonal-edge AA test. Emulator proof pending tester rerun.
+
 ## v0.168.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI x21 tagged-box dereference fix (`verify/swiftui-dea44`, CI 50133040454 green). The guest-pack slice was skipped: its Verify run 50139907670 succeeded but Build guest components 50139874019 was still in progress at fold time.

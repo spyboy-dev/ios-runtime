@@ -1043,8 +1043,8 @@ public class MainActivity extends AppCompatActivity {
             pane.addView(aboutRow("Apps installed",
                     String.valueOf(library.list().size()), false));
             pane.addView(aboutRow("GPU", gpuResult.deviceName.isEmpty()
-                    ? gpuResult.verdictLine()
-                    : gpuResult.deviceName + " · " + gpuResult.verdictLine(), false));
+                    ? gpuResult.shortVerdict()
+                    : gpuResult.deviceName + " · " + gpuResult.shortVerdict(), false));
 
             TextView hint = new TextView(this);
             hint.setText("Tap Install to add an .ipa file. Long-press an icon to "
@@ -1125,6 +1125,11 @@ public class MainActivity extends AppCompatActivity {
         Design.text(valueText, 14, Design.TEXT_ON_LIGHT, true);
         Design.tabular(valueText);
         valueText.setGravity(Gravity.RIGHT);
+        // One line, middle-ellipsized: a long GPU device
+        // name wrapped the bold value onto a second line
+        // and broke the row rhythm.
+        valueText.setSingleLine(true);
+        valueText.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         valueParams.leftMargin = dp(16);
@@ -1208,7 +1213,18 @@ public class MainActivity extends AppCompatActivity {
                         android.graphics.Rect src = boundsFit
                                 ? new android.graphics.Rect(
                                         bounds[0], bounds[1], bounds[2], bounds[3])
-                                : null;
+                                : new android.graphics.Rect(0, 0,
+                                        bitmap.getWidth(), bitmap.getHeight());
+                        // Paint the fit band with the guest
+                        // content's own edge color. Fitting
+                        // whole leaves a band on the short
+                        // axis whenever panel and guest
+                        // aspects differ (390x844 on
+                        // 1080x2400: ~31px top and bottom);
+                        // left unpainted it showed the dark
+                        // runner background as black bars
+                        // around a white guest window.
+                        paintEdgeBands(canvas, bitmap, src, rect);
                         canvas.drawBitmap(bitmap, src,
                                 new android.graphics.RectF(rect[0], rect[1],
                                         rect[0] + rect[2], rect[1] + rect[3]),
@@ -1217,6 +1233,65 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
                 super.onDraw(canvas);
+            }
+
+            private final android.graphics.Paint bandPaint =
+                    new android.graphics.Paint();
+
+            /** Fill each fit band with its guest edge color. */
+            private void paintEdgeBands(android.graphics.Canvas canvas,
+                                        Bitmap bitmap,
+                                        android.graphics.Rect src,
+                                        float[] rect) {
+                float viewW = getWidth();
+                float viewH = getHeight();
+                if (rect[1] > 0.5f) {
+                    bandPaint.setColor(edgeColor(bitmap, src, true, true));
+                    canvas.drawRect(0, 0, viewW, rect[1] + 1, bandPaint);
+                }
+                if (rect[1] + rect[3] < viewH - 0.5f) {
+                    bandPaint.setColor(edgeColor(bitmap, src, true, false));
+                    canvas.drawRect(0, rect[1] + rect[3] - 1,
+                            viewW, viewH, bandPaint);
+                }
+                if (rect[0] > 0.5f) {
+                    bandPaint.setColor(edgeColor(bitmap, src, false, true));
+                    canvas.drawRect(0, 0, rect[0] + 1, viewH, bandPaint);
+                }
+                if (rect[0] + rect[2] < viewW - 0.5f) {
+                    bandPaint.setColor(edgeColor(bitmap, src, false, false));
+                    canvas.drawRect(rect[0] + rect[2] - 1, 0,
+                            viewW, viewH, bandPaint);
+                }
+            }
+
+            /**
+             * Dominant color along one edge of the guest
+             * content rect, sampled at five points a couple
+             * of pixels inside the edge so a border stroke
+             * does not win the vote.
+             */
+            private int edgeColor(Bitmap bitmap, android.graphics.Rect src,
+                                  boolean horizontal, boolean first) {
+                int[] samples = new int[5];
+                for (int i = 0; i < samples.length; i++) {
+                    float f = 0.1f + 0.2f * i;
+                    int x;
+                    int y;
+                    if (horizontal) {
+                        x = src.left + Math.round(f * (src.width() - 1));
+                        y = first ? Math.min(src.top + 2, src.bottom - 1)
+                                : Math.max(src.bottom - 3, src.top);
+                    } else {
+                        x = first ? Math.min(src.left + 2, src.right - 1)
+                                : Math.max(src.right - 3, src.left);
+                        y = src.top + Math.round(f * (src.height() - 1));
+                    }
+                    samples[i] = bitmap.getPixel(
+                            Math.max(0, Math.min(bitmap.getWidth() - 1, x)),
+                            Math.max(0, Math.min(bitmap.getHeight() - 1, y)));
+                }
+                return GuestFrameTransform.dominantColor(samples);
             }
         };
         frameView.setScaleType(ImageView.ScaleType.FIT_XY);
