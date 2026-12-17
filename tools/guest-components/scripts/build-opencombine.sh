@@ -69,7 +69,8 @@ for f in root.rglob('*.swift'):
 demand = next(root.rglob('*Subscribers.Demand.swift'), None)
 if demand is not None:
     s = demand.read_text()
-    s = s.replace('    init(_ rawValue: UInt) {', '    @usableFromInline\n    init(_ rawValue: UInt) {')
+    s = s.replace('        internal init(rawValue: UInt) {',
+                  '        @usableFromInline\n        internal init(rawValue: UInt) {')
     demand.write_text(s)
 # OperationQueue+Scheduler does not compile resiliently against
 # the guest Foundation interface; the scheduler surface is not
@@ -81,6 +82,12 @@ for f in root.rglob('*OperationQueue+Scheduler.swift'):
 # the merged module is a circular dependency. Same
 # not-fixture-covered scheduler surface as OperationQueue.
 for f in root.rglob('*DispatchQueue+Scheduler.swift'):
+    f.unlink()
+# RunLoop+Scheduler: the shadow Foundation interface keeps
+# RunLoop.SchedulerTimeType/SchedulerOptions nested types, so
+# the merged module's own scheduler types are ambiguous inside
+# the extension. Same not-fixture-covered scheduler surface.
+for f in root.rglob('*RunLoop+Scheduler.swift'):
     f.unlink()
 PYEOF
 # swift-version 5: OpenCombine 0.14 predates Swift 6 language-mode
