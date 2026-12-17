@@ -482,7 +482,7 @@ fn app_gate() {
 
     // Gate-search: tap the search bar (frame 20,120,350,44),
     // type "ga"; the guest delegate filters the item list
-    // to gate-ok + grape and the label reads "Results: 2".
+    // to gate-ok + gala and the label reads "Results: 2".
     // Reset tap clears the text programmatically.
     {
         let path = fixture("gate-search-app.ipa");

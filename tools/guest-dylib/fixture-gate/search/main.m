@@ -1,6 +1,6 @@
 // App-gate fixture: Search. Search bar filters a fixed
 // item list through its delegate; typing "ga" matches
-// gate-ok and grape. Reset clears the text
+// gate-ok and gala. Reset clears the text
 // programmatically and restores the full list.
 #import "GuestUIKit.h"
 
@@ -31,7 +31,7 @@ static void check(BOOL condition) { if (!condition) g_failures++; }
     [title setTextAlignment:NSTextAlignmentCenter];
     [view addSubview:title];
 
-    _items = [NSArray arrayWithObjects:@"gate-ok", @"apple", @"grape",
+    _items = [NSArray arrayWithObjects:@"gate-ok", @"apple", @"gala",
                                         @"melon", nil];
 
     _searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(20, 120, 350, 44)];

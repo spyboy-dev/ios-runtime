@@ -20119,8 +20119,7 @@ fn bridge_keyboard_insert(
     let addr = view_addr(cell, core, view);
     let text_addr = {
         let mut state = cell.borrow_mut();
-        let id = state.foundation.nsstring(text);
-        state.addr_of(core, id)
+        guest_text_addr(&mut state, core, text)
     };
     let selector = if is_field {
         "textField:shouldChangeCharactersInRange:replacementString:"
@@ -22889,6 +22888,21 @@ fn collection_delegate_call(
     let _ = guest_call_full(cell, core, delegate, selector, &ints, &[]);
 }
 
+/// A real guest NSString holding `text`, for delegate
+/// arguments guest code reads through its ivars (length,
+/// units). A host Foundation string's guest address is a
+/// 16-byte header with no string storage, so guest reads
+/// see an empty string. Falls back to the header address
+/// when the guest Foundation is unavailable.
+fn guest_text_addr(state: &mut HleState, core: &mut BridgeCore, text: &str) -> u64 {
+    let addr = core.make_guest_nsstring(text.as_bytes());
+    if addr != 0 {
+        return addr;
+    }
+    let id = state.foundation.nsstring(text);
+    state.addr_of(core, id)
+}
+
 fn search_delegate_call(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -22926,8 +22940,7 @@ fn search_delegate_call(
                 .get(&bar)
                 .map(|b| b.text.clone())
                 .unwrap_or_default();
-            let id = state.foundation.nsstring(&text);
-            state.addr_of(core, id)
+            guest_text_addr(&mut state, core, &text)
         } else if selector == "searchBar:selectedScopeButtonIndexDidChange:" {
             state
                 .uikit
