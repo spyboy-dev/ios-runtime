@@ -76,14 +76,14 @@ if demand is not None:
 # fixture-covered.
 for f in root.rglob('*OperationQueue+Scheduler.swift'):
     f.unlink()
-# DispatchQueue+Scheduler imports Dispatch, which the SDK module
-# graph makes circular with the merged Combine module; same
-# not-fixture-covered scheduler surface.
-for f in root.rglob('*DispatchQueue+Scheduler.swift'):
-    f.unlink()
 PYEOF
 # swift-version 5: OpenCombine 0.14 predates Swift 6 language-mode
 # concurrency checking; the ABI is unaffected.
+# No -I for the guest Foundation module: its interface imports
+# Dispatch, and the SDK Dispatch interface imports Combine, which
+# makes the merged module graph circular. Compile against the SDK
+# Foundation interface and link the guest dylib by path (binds
+# record guest install names either way).
 swiftc -O \
   -enable-library-evolution \
   -swift-version 5 \
@@ -95,7 +95,6 @@ swiftc -O \
   -emit-module-interface-path "$OUT/combine/modules/Combine.swiftinterface" \
   -Xcc -fmodule-map-file="$OUT/combine/helpers/module.modulemap" \
   -Xcc -I"$OUT/combine/helpers" \
-  -I "$OUT/foundation" \
   -L "$OUT/swift-runtime" \
   "$OUT/foundation/libswiftFoundation.dylib" \
   "$OUT/combine/helpers/COpenCombineHelpers.o" \
