@@ -35,6 +35,59 @@ public class GuestFrameTransformTest {
     }
 
     @Test
+    public void contentFitKeepsEdgeButtonOnScreen() {
+        // Calculator on a 1080x2400 panel: guest window fills
+        // the 1170x2532 canvas, right button column ends at
+        // canvas x=1155 (385pt at 3x). Cover-cropping put that
+        // edge at screen x=1095, off the right edge; the
+        // content-fit rect must keep it inside the view.
+        int[] guest = {0, 0, 1170, 2532};
+        float[] rect = GuestFrameTransform.contentFitRect(1080, 2400, guest);
+        assertTrue(rect[0] >= 0f);
+        assertTrue(rect[1] >= 0f);
+        assertTrue(rect[0] + rect[2] <= 1080f);
+        assertTrue(rect[1] + rect[3] <= 2400f);
+        float edgeScreenX = rect[0] + 1155f / 1170f * rect[2];
+        assertTrue(edgeScreenX < 1080f);
+        // Aspect preserved.
+        assertEquals(1170f / 2532f, rect[2] / rect[3], 0.001f);
+    }
+
+    @Test
+    public void contentFitWideGuestNotCropped() {
+        // Wide guest window letterboxed in the canvas: the
+        // content band spans the full canvas width. Fitting
+        // the band keeps its left and right edges on screen.
+        int[] guest = {0, 995, 1170, 1536};
+        float[] rect = GuestFrameTransform.contentFitRect(1080, 2400, guest);
+        assertEquals(0f, rect[0], 0.001f);
+        assertEquals(1080f, rect[2], 0.001f);
+        assertTrue(rect[1] > 0f);
+        assertTrue(rect[1] + rect[3] < 2400f);
+    }
+
+    @Test
+    public void touchRoundTripsThroughContentFitRect() {
+        int[] guest = {0, 0, 1170, 2532};
+        float[] rect = GuestFrameTransform.contentFitRect(1080, 2400, guest);
+        float[] square = GuestFrameTransform.screenToSquareInRect(
+                540f, 764f, rect, guest);
+        float[] back = GuestFrameTransform.squareToScreenInRect(
+                square[0], square[1], rect, guest);
+        assertEquals(540f, back[0], 1.5f);
+        assertEquals(764f, back[1], 1.5f);
+        // Wide guest round-trip too.
+        int[] wide = {0, 995, 1170, 1536};
+        float[] wideRect = GuestFrameTransform.contentFitRect(1080, 2400, wide);
+        float[] wideSquare = GuestFrameTransform.screenToSquareInRect(
+                900f, 1200f, wideRect, wide);
+        float[] wideBack = GuestFrameTransform.squareToScreenInRect(
+                wideSquare[0], wideSquare[1], wideRect, wide);
+        assertEquals(900f, wideBack[0], 1.5f);
+        assertEquals(1200f, wideBack[1], 1.5f);
+    }
+
+    @Test
     public void touchRoundTripsThroughCoverRect() {
         float[] rect = GuestFrameTransform.coverRect(1080, 2400, 1170, 2532);
         int[] guest = {0, 0, 1170, 2532};
