@@ -2,9 +2,11 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.168.0 (2026-12-18)
 
-SwiftUI tagged-box dereference successor (tester v0.167.0): the SwiftUIFixture tile tap still died SIGSEGV at SwiftUI+0x5dea44 (`ldr x8,[x21,#16]`, x21 = 0x8000000f10237710) on the emulator's ndk_translation, which has no top-byte-ignore. The IAG dispatch helper at SwiftUI+0x5de664 extracts the kind from x21 at 0x5de73c and 0x5de834 and dereferences the still-tagged x21 downstream. Both extract sites now branch to alignment-padding caves that replay the extract, clear the tag bits in x21 in place, and branch back, so the kind-8 path dereferences a masked base; masking is the identity under TBI. Guarded on exact instruction words at both sites and caves, with a unit test. Emulator proof pending tester rerun.
+Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI x21 tagged-box dereference fix (`verify/swiftui-dea44`, CI 50133040454 green). The guest-pack slice was skipped: its Verify run 50139907670 succeeded but Build guest components 50139874019 was still in progress at fold time.
+
+SwiftUI x21 tagged-box dereference fix: the v0.167.0 tester tap still died SIGSEGV at SwiftUI+0x5dea44 (`ldr x8,[x21,#16]`, x21 = 0x8000000f10237710) on the emulator's ndk_translation, which has no top-byte-ignore. The IAG dispatch helper at SwiftUI+0x5de664 extracts the kind from x21 at 0x5de73c and 0x5de834 and dereferences the still-tagged x21 downstream. Both extract sites now branch to alignment-padding caves that replay the extract, clear the tag bits in x21 in place, and branch back, so the kind-8 path dereferences a masked base; masking is the identity under TBI. Guarded on exact instruction words at both sites and caves, with a unit test. Emulator proof pending tester rerun.
 
 ## v0.167.0 (2026-12-17)
 
