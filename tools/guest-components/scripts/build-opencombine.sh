@@ -92,6 +92,9 @@ SWIFTC=swiftc
 for xc in /Applications/Xcode_16.4.app /Applications/Xcode_16.3.app /Applications/Xcode_16.2.app /Applications/Xcode_16.1.app /Applications/Xcode_16.0.app; do
   if [ -x "$xc/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" ]; then
     SWIFTC="$xc/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    # The compiler must match its SDK: pair it with its own
+    # iPhoneOS SDK instead of the selected Xcode's.
+    SDK="$xc/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"
     break
   fi
 done
