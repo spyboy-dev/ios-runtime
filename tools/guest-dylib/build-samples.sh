@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build the P4 sample-suite fixture IPAs (counter,
-# stopwatch, palette, notes, photogrid). Each app links
+# stopwatch, palette, notes, photogrid) and the utility
+# fixtures (calculator, converter, todo). Each app links
 # UIKit/QuartzCore by install name; the guest system image
 # supplies the guest dylibs. Outputs:
 # ../../tests/fixtures/sample-<name>-app.ipa
@@ -48,3 +49,6 @@ build_one stopwatch StopwatchApp com.example.sample.stopwatch
 build_one palette PaletteApp com.example.sample.palette
 build_one notes NotesApp com.example.sample.notes
 build_one photogrid PhotoGridApp com.example.sample.photogrid
+build_one calculator CalculatorApp com.example.sample.calculator
+build_one converter ConverterApp com.example.sample.converter
+build_one todo TodoApp com.example.sample.todo
