@@ -4,6 +4,12 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.160.0 (2026-12-17)
+
+Coverage 15.9% (unchanged, no re-audit). This release folds in the calculator heap class copy launch fix.
+
+Calculator launch: guest launch produced no window when the calculator was the first app launched after import, because a heap class copy receiver carried only its metaclass word in isa and the direct lookup missed, so setRootViewController: never ran and didFinishLaunching aborted before the root controller install. Receiver resolution now resolves heap class copies via the metaclass word. Proof: Verify CI green on the calculator-ui-launch branch; device proof pending tester rerun on this build.
+
 ## v0.159.0 (2026-12-17)
 
 Coverage 15.9% (unchanged, no re-audit). This release folds in the calculator device-launch fix.
