@@ -19495,6 +19495,12 @@ fn bridge_touch(
                     .get(&control_view)
                     .map(|c| c.tracking)
                     .unwrap_or(false);
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "DIAG touch_up control_view={control_view:?} hit_view={:?} tracking={tracking} inside={inside} is_tap={is_tap} gesture_cancelled={gesture_cancelled} scroll_started={}",
+                        touch.hit_view, touch.scroll_started
+                    );
+                }
 
                 if tracking && !gesture_cancelled && !touch.scroll_started {
                     {
@@ -19741,6 +19747,12 @@ fn bridge_touch(
                                     .map(|sb| (sb.text_field, sb.cancel_button, sb.delegate))
                                     .unwrap_or((control_view, control_view, 0));
                                 drop(state);
+                                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                                    eprintln!(
+                                        "DIAG search tap hit_view={:?} control_view={control_view:?} field={field:?} cancel={cancel:?} delegate_raw={delegate}",
+                                        touch.hit_view
+                                    );
+                                }
                                 if touch.hit_view == cancel {
                                     resign_text_input(cell, core, field);
                                     cell.borrow_mut().uikit.wave2.pending_events.push(
@@ -19757,7 +19769,15 @@ fn bridge_touch(
                                         "searchBarShouldBeginEditing:",
                                         &[bar_addr],
                                     ) {
-                                        focus_text_input(cell, core, field);
+                                        let focused = focus_text_input(cell, core, field);
+                                        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                                            eprintln!(
+                                                "DIAG search focus field={field:?} focused={focused} first_responder={:?}",
+                                                cell.borrow().uikit.first_responder
+                                            );
+                                        }
+                                    } else if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                                        eprintln!("DIAG searchBarShouldBeginEditing gate refused");
                                     }
                                 }
                             }
@@ -20074,6 +20094,12 @@ fn bridge_keyboard_insert(
     core: &mut BridgeCore,
     text: &str,
 ) -> Result<(), BridgeError> {
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!(
+            "DIAG keyboard_insert text={text:?} first_responder={:?}",
+            cell.borrow().uikit.first_responder
+        );
+    }
     let Some(view) = cell.borrow().uikit.first_responder else {
         return Ok(());
     };
@@ -22870,6 +22896,19 @@ fn search_delegate_call(
     selector: &str,
     with_value: bool,
 ) {
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        let st = cell.borrow();
+        eprintln!(
+            "DIAG search_delegate_call sel={selector} bar={bar:?} delegate_raw={} bar_text={:?}",
+            st.uikit
+                .wave2
+                .search_bar_ext
+                .get(&bar)
+                .map(|e| e.delegate)
+                .unwrap_or(0),
+            st.uikit.search_bars.get(&bar).map(|b| b.text.clone())
+        );
+    }
     let (delegate, bar_addr, value_addr) = {
         let mut state = cell.borrow_mut();
         let delegate = state

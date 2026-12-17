@@ -121,6 +121,7 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
           CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER: qemu-aarch64-static
           IOS_RUNTIME_TIMING: "1"
+          IOS_RUNTIME_TRACE: "1"
           REAL_IPA_PATH: ${{ github.workspace }}/tools/real-app/iPhoneCalculator.ipa
         run: |
           NDK=$(ls -d /usr/local/lib/android/sdk/ndk/27.* 2>/dev/null | sort -V | tail -1)
