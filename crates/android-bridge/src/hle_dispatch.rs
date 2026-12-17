@@ -25291,7 +25291,7 @@ mod tests {
 
     #[test]
     fn guest_swiftui_tagged_deref_sweep_patch_is_guarded() {
-        let mut bytes = vec![0u8; 8877572];
+        let mut bytes = vec![0u8; 8877824];
         let sites: [(usize, u32, usize, u32); 342] = [
             (0x160a8, 0xf9401308, 0x1cd44, 8),
             (0x19108, 0xf9401288, 0x740c8, 8),
