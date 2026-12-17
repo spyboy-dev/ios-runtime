@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+App gate utility widening: calculator, converter, and todo fixtures built from in-repo source (`tools/guest-dylib/fixture-samples/`, `build-samples.sh`) join `app_gate_probe` as hard rows with tap sequences and exact result labels (7+8=15, Convert to 6.2 mi, Add task to Tasks: 3). CI provisions them from the checkout, so a calculator row now always runs; the third-party calculator IPA row is renamed `real-calculator` and still runs only when `REAL_IPA_PATH` is readable locally.
+
 ## v0.156.0 (2026-12-17)
 
 Coverage 15.9% (2026-12-17 re-audit, +0.1pt over 15.8%). This release packages the guest components image into the APK and folds in the registry re-audit.

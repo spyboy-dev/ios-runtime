@@ -407,12 +407,15 @@ fn app_gate() {
     let mut rows: Vec<Row> = Vec::new();
     let system = guest_system();
 
-    // Calculator: the real third-party-shaped IPA.
+    // Real third-party calculator IPA when provisioned
+    // locally. It is not in the repo, so CI skips this
+    // row; the utility calculator fixture below is ours
+    // and always runs as a hard row.
     match std::env::var("REAL_IPA_PATH")
         .ok()
         .and_then(|p| std::fs::read(p).ok())
     {
-        Some(ipa) => gate_session_app(&mut rows, "calculator", &ipa, None, &|s| {
+        Some(ipa) => gate_session_app(&mut rows, "real-calculator", &ipa, None, &|s| {
             for title in ["7", "+", "8", "="] {
                 if !tap_button(s, title) {
                     return Err(format!("tap {title} not delivered"));
@@ -423,7 +426,7 @@ fn app_gate() {
             }
             Ok(())
         }),
-        None => println!("GATE calculator SKIP (REAL_IPA_PATH unset/unreadable)"),
+        None => println!("GATE real-calculator SKIP (REAL_IPA_PATH unset/unreadable)"),
     }
 
     // P4 samples.
@@ -441,6 +444,33 @@ fn app_gate() {
                 if !tap_button(s, title) {
                     return Err(format!("tap {title} not delivered"));
                 }
+            }
+            Ok(())
+        });
+    }
+
+    // Utility fixtures: real-shaped apps built from
+    // in-repo source (fixture-samples), so CI provisions
+    // them from the checkout with no third-party IPA.
+    // Hard rows: tap sequence plus exact result label.
+    for (name, taps, expect_label) in [
+        ("calculator", &["7", "+", "8", "="][..], "15"),
+        ("converter", &["Convert"][..], "6.2 mi"),
+        ("todo", &["Add task"][..], "Tasks: 3"),
+    ] {
+        let ipa = std::fs::read(fixture(&format!("sample-{name}-app.ipa")))
+            .expect("utility fixture present");
+        gate_session_app(&mut rows, name, &ipa, Some(&system), &|s| {
+            for title in taps {
+                if !tap_button(s, title) {
+                    return Err(format!("tap {title} not delivered"));
+                }
+            }
+            if cfg!(target_arch = "aarch64") && !has_label(s, expect_label) {
+                return Err(format!(
+                    "label {expect_label:?} missing: {:?}",
+                    s.ui_stats().label_texts
+                ));
             }
             Ok(())
         });
