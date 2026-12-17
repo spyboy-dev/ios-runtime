@@ -4,6 +4,12 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.159.0 (2026-12-17)
+
+Coverage 15.9% (unchanged, no re-audit). This release folds in the calculator device-launch fix.
+
+Calculator device launch: on device the calculator fixture stayed at placeholder ("App UI not running yet") while converter, todo, and UIKit fixtures ran. Guest app launch now lazy-inits instead of eagerly initializing on load, load failures are logged with the failing step, and receiver resolution falls back when the direct lookup misses. Proof: Verify CI green on the calculator branch; device proof pending tester rerun on this build.
+
 ## v0.158.0 (2026-12-17)
 
 Coverage 15.9% (2026-12-17 re-audit round 4, unchanged). This release folds in the SwiftUI device crash fix and CI speedups.
