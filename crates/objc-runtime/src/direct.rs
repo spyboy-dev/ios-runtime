@@ -6167,10 +6167,6 @@ impl BridgeCore {
         // where arm64e code may have signed them. The host
         // calls the canonical address.
         let addr = guest_memory::pac::strip_pac(addr);
-        if addr == 0x7c0189374 {
-            eprintln!("CGF-BRIDGECOCOA args={int_args:x?}");
-            eprintln!("{}", std::backtrace::Backtrace::force_capture());
-        }
         let stack_top = match self.callback_slice() {
             Some(top) => top,
             None => {

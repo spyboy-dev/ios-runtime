@@ -16,6 +16,7 @@
 
 pub mod context;
 pub mod counter_emulation;
+pub mod guest_pc_recorder;
 pub mod exceptions;
 pub mod round2;
 pub mod setjmp;
@@ -785,6 +786,17 @@ pub fn enter_guest(state: &mut GuestState) -> Result<u64, ExecutorError> {
         let Some(rec) = svc_trap::take_svc_record() else {
             return Ok(ret);
         };
+        // A zero record pc means the trap context carried
+        // no guest pc (binary translator presenting an
+        // all-zero context). Re-entering at pc+4 would
+        // branch the trampoline at address 4; refuse typed
+        // instead, with the recorder naming the entry that
+        // trapped.
+        if rec.pc == 0 {
+            return Err(ExecutorError::InvalidState(
+                "svc trap record carries no guest pc".into(),
+            ));
+        }
         traps += 1;
         if traps > 1_000_000 {
             return Err(ExecutorError::InvalidState(
@@ -836,6 +848,19 @@ fn enter_guest_once(state: &mut GuestState) -> Result<u64, ExecutorError> {
         counter_emulation::install_counter_emulation();
         svc_trap::install_svc_trap();
         let _guard = EnterGuard::acquire()?;
+        // Name the guest function about to run, for the
+        // crash record: if guest code branches to null
+        // inside this entry, the translator hands the host
+        // handler an all-zero ucontext, and this stamp is
+        // the only record of which guest pc was running.
+        guest_pc_recorder::record_entry(
+            state.pc,
+            state.sp,
+            state.regs[29],
+            state.regs[30],
+            state.regs[0],
+            state.regs[1],
+        );
         // Preserve the outer entry's saved host SP across this
         // entry: the trampoline overwrites the global at entry
         // and its return path reads it back, so the outer value
@@ -845,6 +870,7 @@ fn enter_guest_once(state: &mut GuestState) -> Result<u64, ExecutorError> {
         let host_sp_slot = std::ptr::addr_of!(__ios_runtime_host_sp) as *mut u64;
         let outer_host_sp = unsafe { std::ptr::read_volatile(host_sp_slot) };
         let ret = unsafe { guest_trampoline(state as *mut GuestState) };
+        guest_pc_recorder::record_exit();
         unsafe { std::ptr::write_volatile(host_sp_slot, outer_host_sp) };
         state.set_x(0, ret);
         Ok(ret)

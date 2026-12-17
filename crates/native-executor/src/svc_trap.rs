@@ -413,6 +413,19 @@ mod imp {
             let uctx = &mut *(ctx as *mut libc::ucontext_t);
             let mc = &mut uctx.uc_mcontext;
             let pc = mc.pc;
+            // Validate pc before dereferencing it. Under a
+            // binary translator the delivered context may
+            // not carry a guest pc at all (all-zero, or a
+            // host pc in translated code); reading the
+            // instruction word at 0 faults inside this
+            // handler with fault address 0, masking the
+            // guest trap that brought us here. Only a
+            // plausible guest pc (non-null, aligned, below
+            // the guest ip limit) is ours to inspect.
+            if pc == 0 || pc % 4 != 0 || pc >= GUEST_IP_LIMIT {
+                chain(sig, info, ctx);
+                return;
+            }
             if sig == libc::SIGTRAP {
                 // Ours only when the faulting word is the trap brk.
                 let insn = core::ptr::read_volatile(pc as *const u32);

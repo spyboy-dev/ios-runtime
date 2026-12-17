@@ -88,9 +88,9 @@ fn write_signal_line(sig: i32) {
     if fd < 0 {
         return;
     }
-    let mut line = [0u8; 96];
+    let mut line = [0u8; 192];
     let mut n = 0usize;
-    let push = |bytes: &[u8], line: &mut [u8; 96], n: &mut usize| {
+    let push = |bytes: &[u8], line: &mut [u8; 192], n: &mut usize| {
         for &b in bytes {
             if *n < line.len() {
                 line[*n] = b;
@@ -129,6 +129,43 @@ fn write_signal_line(sig: i32) {
         // SAFETY: see StageBuf.
         let stage = unsafe { &*STAGE_BUF.0.get() };
         push(&stage[..len], &mut line, &mut n);
+    }
+    // Last guest pc from the trampoline recorder: under a
+    // binary translator the ucontext is all-zero, so this
+    // names the guest function running at the fault.
+    if let Some(rec) = native_executor::guest_pc_recorder::last_entry() {
+        push(b" guest-pc ", &mut line, &mut n);
+        push(b"0x", &mut line, &mut n);
+        let mut started = false;
+        for shift in (0..16).rev() {
+            let nibble = ((rec.pc >> (shift * 4)) & 0xf) as u8;
+            if nibble != 0 || started || shift == 0 {
+                started = true;
+                let c = if nibble < 10 {
+                    b'0' + nibble
+                } else {
+                    b'a' + nibble - 10
+                };
+                push(&[c], &mut line, &mut n);
+            }
+        }
+        push(b" depth ", &mut line, &mut n);
+        let mut rev = [0u8; 10];
+        let mut r = 0usize;
+        let mut v = rec.depth;
+        if v == 0 {
+            push(b"0", &mut line, &mut n);
+        } else {
+            while v > 0 && r < rev.len() {
+                rev[r] = b'0' + (v % 10) as u8;
+                v /= 10;
+                r += 1;
+            }
+            while r > 0 {
+                r -= 1;
+                push(&rev[r..r + 1], &mut line, &mut n);
+            }
+        }
     }
     push(b"\n", &mut line, &mut n);
     write_all(fd, &line[..n]);
