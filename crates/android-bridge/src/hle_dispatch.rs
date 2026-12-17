@@ -12015,6 +12015,12 @@ fn call_c_fn(
     if index == crate::guest_uikit::guest_fn::GESTURE_BRIDGE {
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
     }
+    if (crate::guest_uikit::guest_fn::SEARCHBAR_SET_TEXT
+        ..=crate::guest_uikit::guest_fn::SEARCHBAR_SET_SELECTED_SCOPE)
+        .contains(&index)
+    {
+        return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
+    }
     if (crate::guest_quartzcore::layer_fn::FIRST..=crate::guest_quartzcore::layer_fn::LAST)
         .contains(&index)
     {
@@ -18490,9 +18496,29 @@ fn sync_guest_view_state(cell: &HleCell, core: &mut BridgeCore, view: uikit::Vie
                 Vec::new(),
             ));
         }
+        if let Some(ext) = wave2.search_bar_ext.get(&view) {
+            calls.push((
+                "gu_syncSelectedScope:",
+                vec![ext.selected_scope as u64],
+                Vec::new(),
+            ));
+        }
         let editing = state.uikit.first_responder == Some(view);
         let text_state = if let Some(field) = wave2.text_field_ext.get(&view) {
             Some((field.text.clone(), field.selected_range))
+        } else if let Some(ext) = wave2.search_bar_ext.get(&view) {
+            let range = wave2
+                .text_field_ext
+                .get(&ext.text_field)
+                .map(|f| f.selected_range)
+                .unwrap_or((0, 0));
+            let text = state
+                .uikit
+                .search_bars
+                .get(&view)
+                .map(|b| b.text.clone())
+                .unwrap_or_default();
+            Some((text, range))
         } else {
             wave2
                 .text_view_ext
@@ -19469,6 +19495,12 @@ fn bridge_touch(
                     .get(&control_view)
                     .map(|c| c.tracking)
                     .unwrap_or(false);
+                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                    eprintln!(
+                        "DIAG touch_up control_view={control_view:?} hit_view={:?} tracking={tracking} inside={inside} is_tap={is_tap} gesture_cancelled={gesture_cancelled} scroll_started={}",
+                        touch.hit_view, touch.scroll_started
+                    );
+                }
 
                 if tracking && !gesture_cancelled && !touch.scroll_started {
                     {
@@ -19715,6 +19747,12 @@ fn bridge_touch(
                                     .map(|sb| (sb.text_field, sb.cancel_button, sb.delegate))
                                     .unwrap_or((control_view, control_view, 0));
                                 drop(state);
+                                if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                                    eprintln!(
+                                        "DIAG search tap hit_view={:?} control_view={control_view:?} field={field:?} cancel={cancel:?} delegate_raw={delegate}",
+                                        touch.hit_view
+                                    );
+                                }
                                 if touch.hit_view == cancel {
                                     resign_text_input(cell, core, field);
                                     cell.borrow_mut().uikit.wave2.pending_events.push(
@@ -19731,7 +19769,15 @@ fn bridge_touch(
                                         "searchBarShouldBeginEditing:",
                                         &[bar_addr],
                                     ) {
-                                        focus_text_input(cell, core, field);
+                                        let focused = focus_text_input(cell, core, field);
+                                        if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                                            eprintln!(
+                                                "DIAG search focus field={field:?} focused={focused} first_responder={:?}",
+                                                cell.borrow().uikit.first_responder
+                                            );
+                                        }
+                                    } else if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+                                        eprintln!("DIAG searchBarShouldBeginEditing gate refused");
                                     }
                                 }
                             }
@@ -20048,6 +20094,12 @@ fn bridge_keyboard_insert(
     core: &mut BridgeCore,
     text: &str,
 ) -> Result<(), BridgeError> {
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!(
+            "DIAG keyboard_insert text={text:?} first_responder={:?}",
+            cell.borrow().uikit.first_responder
+        );
+    }
     let Some(view) = cell.borrow().uikit.first_responder else {
         return Ok(());
     };
@@ -20067,8 +20119,7 @@ fn bridge_keyboard_insert(
     let addr = view_addr(cell, core, view);
     let text_addr = {
         let mut state = cell.borrow_mut();
-        let id = state.foundation.nsstring(text);
-        state.addr_of(core, id)
+        guest_text_addr(&mut state, core, text)
     };
     let selector = if is_field {
         "textField:shouldChangeCharactersInRange:replacementString:"
@@ -22837,6 +22888,21 @@ fn collection_delegate_call(
     let _ = guest_call_full(cell, core, delegate, selector, &ints, &[]);
 }
 
+/// A real guest NSString holding `text`, for delegate
+/// arguments guest code reads through its ivars (length,
+/// units). A host Foundation string's guest address is a
+/// 16-byte header with no string storage, so guest reads
+/// see an empty string. Falls back to the header address
+/// when the guest Foundation is unavailable.
+fn guest_text_addr(state: &mut HleState, core: &mut BridgeCore, text: &str) -> u64 {
+    let addr = core.make_guest_nsstring(text.as_bytes());
+    if addr != 0 {
+        return addr;
+    }
+    let id = state.foundation.nsstring(text);
+    state.addr_of(core, id)
+}
+
 fn search_delegate_call(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -22844,6 +22910,19 @@ fn search_delegate_call(
     selector: &str,
     with_value: bool,
 ) {
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        let st = cell.borrow();
+        eprintln!(
+            "DIAG search_delegate_call sel={selector} bar={bar:?} delegate_raw={} bar_text={:?}",
+            st.uikit
+                .wave2
+                .search_bar_ext
+                .get(&bar)
+                .map(|e| e.delegate)
+                .unwrap_or(0),
+            st.uikit.search_bars.get(&bar).map(|b| b.text.clone())
+        );
+    }
     let (delegate, bar_addr, value_addr) = {
         let mut state = cell.borrow_mut();
         let delegate = state
@@ -22861,8 +22940,7 @@ fn search_delegate_call(
                 .get(&bar)
                 .map(|b| b.text.clone())
                 .unwrap_or_default();
-            let id = state.foundation.nsstring(&text);
-            state.addr_of(core, id)
+            guest_text_addr(&mut state, core, &text)
         } else if selector == "searchBar:selectedScopeButtonIndexDidChange:" {
             state
                 .uikit
