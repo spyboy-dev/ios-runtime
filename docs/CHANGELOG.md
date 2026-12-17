@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+CI speed: Verify host tests are sharded by crate group across four parallel runners (every workspace package except ipa-audit in exactly one shard, same coverage as the single workspace job), CI test builds override the shipping release profile (no thin LTO, 16 codegen units, opt-level 2; Build APK keeps the shipping profile), host linking uses mold, and all qemu probes share one rust cache instead of fifty per-probe copies. Baseline host-tests job was 64.5 and 75.2 minutes on the two runs before this change, with the next longest job at 7.8 minutes.
+
 ## v0.156.0 (2026-12-17)
 
 Coverage 15.9% (2026-12-17 re-audit, +0.1pt over 15.8%). This release packages the guest components image into the APK and folds in the registry re-audit.

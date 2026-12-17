@@ -19,22 +19,62 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Host tests sharded by crate group across parallel runners.
+  # Every workspace package except ipa-audit appears in exactly
+  # one shard (same coverage as the old single workspace job).
+  # CI test builds override the shipping release profile: thin
+  # LTO + codegen-units=1 in Cargo.toml is for the APK, and it
+  # dominated test compile time. Tests run the same code paths
+  # at opt-level 2; Build APK keeps the shipping profile.
   host-tests:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: bridge
+            packages: >-
+              -p android-bridge -p test-fixtures
+          - name: core
+            packages: >-
+              -p api-registry -p runtime-core -p macho-parser
+              -p macho-loader -p dyld-compat -p guest-memory
+              -p native-executor -p darwin-kernel -p diagnostics
+              -p objc-runtime -p swift-runtime
+          - name: frameworks-a
+            packages: >-
+              -p foundation -p uikit -p coregraphics
+              -p coreanimation -p metal-compat -p avfoundation
+              -p app-environment -p networking -p persistence
+              -p webkit -p javascriptcore
+          - name: frameworks-b
+            packages: >-
+              -p system-services -p combine -p swiftui -p photos
+              -p ipa-loader -p storekit -p more-frameworks
+              -p health-ml -p small-frameworks -p media-player
+              -p core-motion -p dyld-cache -p media-frameworks
+              -p app-extensions -p spotlight-icloud
+              -p more-services -p erofs-reader -p macho-inspector
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+      CARGO_PROFILE_RELEASE_STRIP: "false"
+      RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: host
-      - name: Install lavapipe
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers spirv-tools
-      - name: Host tests (workspace)
-        run: cargo test --release --workspace --exclude ipa-audit 2>&1 | tee host-tests.log; test ${PIPESTATUS[0]} -eq 0
+          shared-key: host-${{ matrix.shard.name }}
+      - name: Install lavapipe and mold
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers spirv-tools mold
+      - name: Host tests (${{ matrix.shard.name }})
+        run: cargo test --release ${{ matrix.shard.packages }} 2>&1 | tee host-tests.log; test ${PIPESTATUS[0]} -eq 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: host-tests-log
+          name: host-tests-${{ matrix.shard.name }}-log
           path: host-tests.log
 
   qemu-probes:
@@ -108,9 +148,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      # One shared cache for all probes: every probe builds the
+      # same android-bridge dependency graph, so per-probe keys
+      # only fragmented the cache into 50 cold copies.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: qemu-${{ matrix.probe }}
+          shared-key: qemu
       - name: Install qemu
         run: |
           curl -fsSL -o /tmp/qemu-aarch64.tar.gz https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-aarch64-static.tar.gz
@@ -119,6 +162,10 @@ jobs:
           qemu-aarch64-static --version
       - name: Run probe under qemu
         env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+          CARGO_PROFILE_RELEASE_STRIP: "false"
           RUSTFLAGS: -C target-feature=+crt-static
           CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER: qemu-aarch64-static
           IOS_RUNTIME_TIMING: "1"
