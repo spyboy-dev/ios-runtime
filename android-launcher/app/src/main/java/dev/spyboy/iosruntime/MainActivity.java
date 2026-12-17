@@ -112,7 +112,15 @@ public class MainActivity extends AppCompatActivity {
     private boolean exclShowing;
     private static final String PREFS = "home-order";
 
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    // The worker runs every guest load, tick, and touch on
+    // this one thread. Guest dispatch nesting is deep, and
+    // under ARM translation each guest call costs several
+    // host frames, so the default ~1 MB thread stack
+    // overflows during SwiftUI session load on emulator
+    // (SIGSEGV pc=0 on the load thread, v0.158.0 tester).
+    // 16 MB of stack keeps load/tick nesting inside bounds.
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(
+            runnable -> new Thread(null, runnable, "ios-runtime-worker", 16L * 1024 * 1024));
     private final RuntimeBridge bridge = new RuntimeBridge();
     private final AudioOutput audio = new AudioOutput(bridge, this);
     private HapticPlayer haptics;
