@@ -89,23 +89,33 @@ PYEOF
 # Dispatch interface imports Combine, which makes any Combine
 # module importing Foundation (hence Dispatch) a module cycle.
 SWIFTC=swiftc
+DEVELOPER_DIR=""
 for xc in /Applications/Xcode_16.4.app /Applications/Xcode_16.3.app /Applications/Xcode_16.2.app /Applications/Xcode_16.1.app /Applications/Xcode_16.0.app; do
   if [ -x "$xc/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" ]; then
     SWIFTC="$xc/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
-    # The compiler must match its SDK: pair it with its own
-    # iPhoneOS SDK instead of the selected Xcode's.
+    DEVELOPER_DIR="$xc/Contents/Developer"
+    # The compiler must match its SDK and toolchain: pair it with
+    # its own iPhoneOS SDK and developer dir instead of the
+    # selected Xcode's, so driver/frontend/module resolution all
+    # stay inside Xcode 16.
     SDK="$xc/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"
     break
   fi
 done
 echo "swiftc: $SWIFTC" | tee -a "$REPORT"
-"$SWIFTC" --version | tee -a "$REPORT"
+DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" --version | tee -a "$REPORT"
 # No -I for the guest Foundation module: its interface imports
 # Dispatch, and the SDK Dispatch interface imports Combine, which
 # makes the merged module graph circular. Compile against the SDK
 # Foundation interface and link the guest dylib by path (binds
-# record guest install names either way).
-"$SWIFTC" -O \
+# record guest install names either way). Stage the dylib alone
+# in a clean dir: $OUT/foundation also holds Foundation.swiftmodule
+# (build-foundation.sh line 83), and swiftc resolves the adjacent
+# module for the linked dylib, reintroducing the cycle.
+LINKFOUND="$OUT/combine/linkfoundation"
+mkdir -p "$LINKFOUND"
+cp "$OUT/foundation/libswiftFoundation.dylib" "$LINKFOUND/"
+DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" -O \
   -enable-library-evolution \
   -swift-version 5 \
   -target "$TARGET" \
@@ -117,7 +127,7 @@ echo "swiftc: $SWIFTC" | tee -a "$REPORT"
   -Xcc -fmodule-map-file="$OUT/combine/helpers/module.modulemap" \
   -Xcc -I"$OUT/combine/helpers" \
   -L "$OUT/swift-runtime" \
-  "$OUT/foundation/libswiftFoundation.dylib" \
+  "$LINKFOUND/libswiftFoundation.dylib" \
   "$OUT/combine/helpers/COpenCombineHelpers.o" \
   -Xlinker -install_name -Xlinker /System/Library/Frameworks/Combine.framework/Combine \
   -Xlinker -rpath -Xlinker /usr/lib/swift \
