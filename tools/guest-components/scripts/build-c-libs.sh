@@ -31,7 +31,8 @@ $CC -dynamiclib -O2 -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 \
   -o "$OUT/c-libs/libsqlite3.dylib" sqlite-amalgamation-3470200/sqlite3.c
 
 echo "== libiconv 1.17"
-curl -fsSL https://ftp.gnu.org/gnu/libiconv/libiconv-1.17.tar.gz -o iconv.tgz
+curl -fsSL --retry 3 --connect-timeout 30 https://ftp.gnu.org/gnu/libiconv/libiconv-1.17.tar.gz -o iconv.tgz \
+  || curl -fsSL --retry 3 https://mirrors.kernel.org/gnu/libiconv/libiconv-1.17.tar.gz -o iconv.tgz
 tar xzf iconv.tgz
 (cd libiconv-1.17 && ./configure --host=arm-apple-darwin --prefix="$OUT/c-libs-prefix" \
   --disable-static --enable-shared && make -j"$(sysctl -n hw.ncpu)" && make install)
