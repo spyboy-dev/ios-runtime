@@ -347,7 +347,7 @@ impl KernelCompiler<'_> {
                     build_err(self.b.load(self.float, None, ptr, None, vec![]))?;
                 Ok((value, ()))
             }
-            Expr::Member(_, _) | Expr::Constructor(_, _) | Expr::Sample(_, _) => {
+            Expr::Member(_, _) | Expr::Constructor(_, _) | Expr::Sample(_, _, _) => {
                 Err(SpirvError::Type(
                     "kernel expressions are scalar floats and buffer elements".to_string(),
                 ))

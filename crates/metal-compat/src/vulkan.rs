@@ -70,7 +70,7 @@ use crate::framebuffer_fetch::{
     plan_fetch, precision_notes, FetchError, FetchPlan, FetchRequest, FetchTargetFormat,
     PrecisionNote, TileImageCaps, FETCH_BINDING,
 };
-use crate::rasterizer::{BlendState, DepthState};
+use crate::rasterizer::{BlendState, DepthState, SamplerFilter, StencilFaceState, StencilState};
 use crate::shader_stage_cache::{
     AcquireStageError, ShaderStageCache, ShaderStageCacheStats, ShaderStageError, StageLease,
 };
@@ -282,6 +282,12 @@ impl DepthFormat {
         }
     }
 
+    /// True when the format carries an 8-bit stencil
+    /// aspect the stencil test can execute against.
+    pub fn has_stencil(self) -> bool {
+        matches!(self, Self::D32SfloatS8Uint | Self::D24UnormS8Uint)
+    }
+
     /// True when depth precision matches the f32 depth the
     /// CPU rasterizer carries between passes.
     fn full_precision(self) -> bool {
@@ -313,6 +319,19 @@ pub fn select_depth_format(support: DepthFormatSupport) -> Option<DepthFormat> {
         Some(DepthFormat::D24UnormS8Uint)
     } else if support.d16_unorm {
         Some(DepthFormat::D16Unorm)
+    } else {
+        None
+    }
+}
+
+/// Pick the best stencil-capable depth format:
+/// D32_SFLOAT_S8_UINT, then D24_UNORM_S8_UINT. `None`
+/// means stencil passes fall back to the CPU rasterizer.
+pub fn select_stencil_depth_format(support: DepthFormatSupport) -> Option<DepthFormat> {
+    if support.d32_sfloat_s8_uint {
+        Some(DepthFormat::D32SfloatS8Uint)
+    } else if support.d24_unorm_s8_uint {
+        Some(DepthFormat::D24UnormS8Uint)
     } else {
         None
     }
@@ -3266,6 +3285,26 @@ impl VulkanSoftwareDevice {
 /// SPIR-V, and reads back color and depth in Metal
 /// orientation (row 0 at the top, matching the CPU
 /// rasterizer).
+/// Fragment texture for a scene: level 0 plus any
+/// explicitly uploaded levels, the texture's total mip
+/// level count, whether levels 1+ are generated on the
+/// GPU by blit downsampling from level 0 (Metal's
+/// `generateMipmapsForTexture`), and sampler filtering.
+pub struct SceneTexture<'a> {
+    pub width: u32,
+    pub height: u32,
+    /// Uploaded levels, tightly packed RGBA8, level 0
+    /// first. At least one level.
+    pub levels: &'a [&'a [u8]],
+    /// Total mip levels the image is created with
+    /// (clamped to the full chain for the size).
+    pub mip_level_count: u32,
+    /// Generate levels 1+ on the GPU from level 0,
+    /// overwriting any uploaded levels above 0.
+    pub generate_mips: bool,
+    pub filter: SamplerFilter,
+}
+
 pub struct VulkanScene<'a> {
     pub width: u32,
     pub height: u32,
@@ -3274,6 +3313,13 @@ pub struct VulkanScene<'a> {
     pub initial_depth: &'a [f32],
     pub depth_clear: Option<f32>,
     pub depth_state: DepthState,
+    /// Stored stencil values (load action), one byte per
+    /// pixel. Empty means all zero.
+    pub initial_stencil: &'a [u8],
+    pub stencil_clear: Option<u8>,
+    /// Stencil test state; `None` or an inactive state
+    /// leaves stencil untouched.
+    pub stencil_state: Option<StencilState>,
     pub blend: Option<BlendState>,
     /// Packed vertices: `pos_components` floats of position,
     /// then a float4 attribute when `has_attr`.
@@ -3284,15 +3330,39 @@ pub struct VulkanScene<'a> {
     pub vert_spv: &'a [u32],
     pub frag_spv: &'a [u32],
     pub push_constants: &'a [u8],
-    /// Fragment texture (width, height, RGBA8), sampled with
-    /// nearest filtering and clamp-to-edge.
-    pub texture: Option<(u32, u32, &'a [u8])>,
+    pub texture: Option<SceneTexture<'a>>,
 }
 
 /// Readback of a rendered scene.
 pub struct VulkanSceneOutput {
     pub rgba: Vec<u8>,
     pub depth: Vec<f32>,
+    pub stencil: Vec<u8>,
+}
+
+fn vk_stencil_op(code: u32) -> vk::StencilOp {
+    // MTLStencilOperation numbering.
+    match code {
+        1 => vk::StencilOp::ZERO,
+        2 => vk::StencilOp::REPLACE,
+        3 => vk::StencilOp::INCREMENT_AND_CLAMP,
+        4 => vk::StencilOp::DECREMENT_AND_CLAMP,
+        5 => vk::StencilOp::INVERT,
+        6 => vk::StencilOp::INCREMENT_AND_WRAP,
+        7 => vk::StencilOp::DECREMENT_AND_WRAP,
+        _ => vk::StencilOp::KEEP,
+    }
+}
+
+fn vk_stencil_face(face: StencilFaceState, reference: u8) -> vk::StencilOpState {
+    vk::StencilOpState::default()
+        .fail_op(vk_stencil_op(face.fail_op))
+        .pass_op(vk_stencil_op(face.pass_op))
+        .depth_fail_op(vk_stencil_op(face.depth_fail_op))
+        .compare_op(vk_compare_op(face.compare))
+        .compare_mask(face.read_mask)
+        .write_mask(face.write_mask)
+        .reference(reference as u32)
 }
 
 fn vk_blend_factor(code: u32) -> vk::BlendFactor {
@@ -3467,6 +3537,17 @@ impl VulkanSoftwareDevice {
         format: vk::Format,
         usage: vk::ImageUsageFlags,
     ) -> Result<(vk::Image, vk::DeviceMemory), VulkanError> {
+        self.device_image_mips(width, height, format, usage, 1)
+    }
+
+    fn device_image_mips(
+        &self,
+        width: u32,
+        height: u32,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        mip_levels: u32,
+    ) -> Result<(vk::Image, vk::DeviceMemory), VulkanError> {
         let device = &self.device;
         let mem_props = unsafe {
             self.instance
@@ -3480,7 +3561,7 @@ impl VulkanSoftwareDevice {
                 height,
                 depth: 1,
             })
-            .mip_levels(1)
+            .mip_levels(mip_levels.max(1))
             .array_layers(1)
             .samples(vk::SampleCountFlags::TYPE_1)
             .tiling(vk::ImageTiling::OPTIMAL)
@@ -3509,6 +3590,16 @@ impl VulkanSoftwareDevice {
         format: vk::Format,
         aspect: vk::ImageAspectFlags,
     ) -> Result<vk::ImageView, VulkanError> {
+        self.image_view_levels(image, format, aspect, 1)
+    }
+
+    fn image_view_levels(
+        &self,
+        image: vk::Image,
+        format: vk::Format,
+        aspect: vk::ImageAspectFlags,
+        level_count: u32,
+    ) -> Result<vk::ImageView, VulkanError> {
         let info = vk::ImageViewCreateInfo::default()
             .image(image)
             .view_type(vk::ImageViewType::TYPE_2D)
@@ -3516,7 +3607,7 @@ impl VulkanSoftwareDevice {
             .subresource_range(
                 vk::ImageSubresourceRange::default()
                     .aspect_mask(aspect)
-                    .level_count(1)
+                    .level_count(level_count.max(1))
                     .layer_count(1),
             );
         Ok(unsafe { self.device.create_image_view(&info, None) }?)
@@ -3568,11 +3659,29 @@ impl VulkanSoftwareDevice {
             1,
             &blend_factor_codes,
         )?;
-        let depth_format = self.capability.depth_format.ok_or_else(|| {
-            VulkanError::LoadFailed(
-                "no Vulkan depth attachment format supported".to_string(),
-            )
-        })?;
+        // Stencil execution needs a stencil aspect: pick
+        // a stencil-capable format when the scene tests or
+        // clears stencil, else the plain depth chain. No
+        // stencil format refuses typed, so the caller
+        // falls back to the CPU rasterizer for this draw.
+        let stencil_active = scene
+            .stencil_state
+            .map(|st| st.is_active())
+            .unwrap_or(false)
+            || scene.stencil_clear.is_some();
+        let depth_format = if stencil_active {
+            select_stencil_depth_format(self.capability.depth_support).ok_or_else(|| {
+                VulkanError::LoadFailed(
+                    "no Vulkan stencil attachment format supported".to_string(),
+                )
+            })?
+        } else {
+            self.capability.depth_format.ok_or_else(|| {
+                VulkanError::LoadFailed(
+                    "no Vulkan depth attachment format supported".to_string(),
+                )
+            })?
+        };
         let vk_depth_format = depth_format.vk_format();
         let _guard = self.submit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let device = &self.device;
@@ -3596,8 +3705,12 @@ impl VulkanSoftwareDevice {
                 | vk::ImageUsageFlags::TRANSFER_SRC
                 | vk::ImageUsageFlags::TRANSFER_DST,
         )?;
-        let depth_view =
-            self.image_view(depth_image, vk_depth_format, vk::ImageAspectFlags::DEPTH)?;
+        let depth_aspect = if depth_format.has_stencil() {
+            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
+        } else {
+            vk::ImageAspectFlags::DEPTH
+        };
+        let depth_view = self.image_view(depth_image, vk_depth_format, depth_aspect)?;
 
         // Sampled texture, when bound.
         let mut tex_resources: Option<(
@@ -3609,17 +3722,56 @@ impl VulkanSoftwareDevice {
             vk::DescriptorPool,
             vk::DescriptorSet,
         )> = None;
-        if let Some((tw, th, _)) = scene.texture {
-            let (img, mem) = self.device_image(
+        // Mip levels the sampled image is created with:
+        // the requested count clamped to the full chain,
+        // at least the uploaded level count.
+        let tex_mip_levels = scene.texture.as_ref().map(|tex| {
+            let full = crate::mip_fill::full_mip_count(tex.width.max(1), tex.height.max(1));
+            tex.mip_level_count
+                .max(tex.levels.len() as u32)
+                .clamp(1, full.max(1))
+        });
+        if let Some(tex) = &scene.texture {
+            let (tw, th) = (tex.width, tex.height);
+            let mip_levels = tex_mip_levels.unwrap_or(1);
+            let (img, mem) = self.device_image_mips(
                 tw.max(1),
                 th.max(1),
                 color_format,
-                vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+                vk::ImageUsageFlags::SAMPLED
+                    | vk::ImageUsageFlags::TRANSFER_DST
+                    | vk::ImageUsageFlags::TRANSFER_SRC,
+                mip_levels,
             )?;
-            let view = self.image_view(img, color_format, vk::ImageAspectFlags::COLOR)?;
+            let view = self.image_view_levels(
+                img,
+                color_format,
+                vk::ImageAspectFlags::COLOR,
+                mip_levels,
+            )?;
+            let filter = tex.filter;
             let sampler_info = vk::SamplerCreateInfo::default()
-                .mag_filter(vk::Filter::NEAREST)
-                .min_filter(vk::Filter::NEAREST)
+                .mag_filter(if filter.mag_linear {
+                    vk::Filter::LINEAR
+                } else {
+                    vk::Filter::NEAREST
+                })
+                .min_filter(if filter.min_linear {
+                    vk::Filter::LINEAR
+                } else {
+                    vk::Filter::NEAREST
+                })
+                .mipmap_mode(if filter.mip_linear {
+                    vk::SamplerMipmapMode::LINEAR
+                } else {
+                    vk::SamplerMipmapMode::NEAREST
+                })
+                .min_lod(0.0)
+                .max_lod(if filter.mip_enabled {
+                    (mip_levels - 1) as f32
+                } else {
+                    0.0
+                })
                 .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
                 .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
                 .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE);
@@ -3690,8 +3842,20 @@ impl VulkanSoftwareDevice {
             .samples(vk::SampleCountFlags::TYPE_1)
             .load_op(depth_load)
             .store_op(vk::AttachmentStoreOp::STORE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .stencil_load_op(if depth_format.has_stencil() {
+                if scene.stencil_clear.is_some() {
+                    vk::AttachmentLoadOp::CLEAR
+                } else {
+                    vk::AttachmentLoadOp::LOAD
+                }
+            } else {
+                vk::AttachmentLoadOp::DONT_CARE
+            })
+            .stencil_store_op(if depth_format.has_stencil() {
+                vk::AttachmentStoreOp::STORE
+            } else {
+                vk::AttachmentStoreOp::DONT_CARE
+            })
             .initial_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
             .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
         let attachments = [color_attachment, depth_attachment];
@@ -3822,17 +3986,26 @@ impl VulkanSoftwareDevice {
         let viewport_state = vk::PipelineViewportStateCreateInfo::default()
             .viewports(std::slice::from_ref(&viewport))
             .scissors(std::slice::from_ref(&scissor));
+        // Front face: Metal's front is counter-clockwise
+        // in y-up NDC; the Vulkan framebuffer y-flip (the
+        // readback flip compensates) turns that into
+        // clockwise in framebuffer coordinates, so the
+        // stencil front/back faces line up with Metal's.
         let raster = vk::PipelineRasterizationStateCreateInfo::default()
             .polygon_mode(vk::PolygonMode::FILL)
             .cull_mode(vk::CullModeFlags::NONE)
-            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+            .front_face(vk::FrontFace::CLOCKWISE)
             .line_width(1.0);
         let multisample = vk::PipelineMultisampleStateCreateInfo::default()
             .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+        let stencil_state = scene.stencil_state.unwrap_or(StencilState::DEFAULT);
         let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
             .depth_test_enable(true)
             .depth_write_enable(scene.depth_state.write)
-            .depth_compare_op(vk_compare_op(scene.depth_state.compare));
+            .depth_compare_op(vk_compare_op(scene.depth_state.compare))
+            .stencil_test_enable(stencil_active)
+            .front(vk_stencil_face(stencil_state.front, stencil_state.reference))
+            .back(vk_stencil_face(stencil_state.back, stencil_state.reference));
         let blend_attachment = match scene.blend {
             Some(b) => vk::PipelineColorBlendAttachmentState::default()
                 .blend_enable(true)
@@ -3939,13 +4112,53 @@ impl VulkanSoftwareDevice {
             }
             self.write_host_buffer(&depth_staging, &encode_depth(depth_format, &flipped))?;
         }
-        let tex_staging = match scene.texture {
-            Some((_, _, rgba)) => {
+        // Stencil staging: one byte per pixel, flipped
+        // into Vulkan row order like depth. Uploaded when
+        // the pass loads stencil, read back after.
+        let stencil_staging = if depth_format.has_stencil() {
+            let hb = self.host_buffer(
+                pixel_count as u64,
+                vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST,
+            )?;
+            if scene.stencil_clear.is_none() {
+                let mut flipped = vec![0u8; pixel_count];
+                for y in 0..height as usize {
+                    for x in 0..width as usize {
+                        let src = y * width as usize + x;
+                        let dst = (height as usize - 1 - y) * width as usize + x;
+                        flipped[dst] = scene.initial_stencil.get(src).copied().unwrap_or(0);
+                    }
+                }
+                self.write_host_buffer(&hb, &flipped)?;
+            }
+            Some(hb)
+        } else {
+            None
+        };
+        // Texture staging: uploaded levels concatenated,
+        // each level's offset recorded for its copy region.
+        // With GPU mip generation only level 0 uploads;
+        // the blit chain fills the rest.
+        let mut tex_level_offsets: Vec<u64> = Vec::new();
+        let tex_staging = match &scene.texture {
+            Some(tex) => {
+                let upload_levels = if tex.generate_mips {
+                    1
+                } else {
+                    tex.levels.len().max(1)
+                };
+                let mut bytes: Vec<u8> = Vec::new();
+                for level in 0..upload_levels {
+                    tex_level_offsets.push(bytes.len() as u64);
+                    if let Some(pixels) = tex.levels.get(level) {
+                        bytes.extend_from_slice(pixels);
+                    }
+                }
                 let hb = self.host_buffer(
-                    rgba.len() as u64,
+                    bytes.len() as u64,
                     vk::BufferUsageFlags::TRANSFER_SRC,
                 )?;
-                self.write_host_buffer(&hb, rgba)?;
+                self.write_host_buffer(&hb, &bytes)?;
                 Some(hb)
             }
             None => None,
@@ -3978,9 +4191,15 @@ impl VulkanSoftwareDevice {
             .level_count(1)
             .layer_count(1);
         let depth_range = vk::ImageSubresourceRange::default()
-            .aspect_mask(vk::ImageAspectFlags::DEPTH)
+            .aspect_mask(depth_aspect)
             .level_count(1)
             .layer_count(1);
+        let tex_range = vk::ImageSubresourceRange::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .level_count(tex_mip_levels.unwrap_or(1))
+            .layer_count(1);
+        let depth_upload = scene.depth_clear.is_none();
+        let stencil_upload = depth_format.has_stencil() && scene.stencil_clear.is_none();
         let barrier = |image: vk::Image,
                        range: vk::ImageSubresourceRange,
                        old: vk::ImageLayout,
@@ -4020,7 +4239,7 @@ impl VulkanSoftwareDevice {
                     vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
                 ));
             }
-            if scene.depth_clear.is_none() {
+            if depth_upload || stencil_upload {
                 pre_barriers.push(barrier(
                     depth_image,
                     depth_range,
@@ -4042,7 +4261,7 @@ impl VulkanSoftwareDevice {
             if let Some((img, _, _, _, _, _, _)) = &tex_resources {
                 pre_barriers.push(barrier(
                     *img,
-                    color_range,
+                    tex_range,
                     vk::ImageLayout::UNDEFINED,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     vk::AccessFlags::empty(),
@@ -4076,7 +4295,7 @@ impl VulkanSoftwareDevice {
                     std::slice::from_ref(&region),
                 );
             }
-            if scene.depth_clear.is_none() {
+            if depth_upload {
                 let region = vk::BufferImageCopy::default()
                     .buffer_row_length(width)
                     .image_subresource(
@@ -4093,27 +4312,140 @@ impl VulkanSoftwareDevice {
                     std::slice::from_ref(&region),
                 );
             }
-            if let (Some((img, _, _, _, _, _, _)), Some(staging), Some((tw, th, _))) =
-                (&tex_resources, &tex_staging, scene.texture)
+            if stencil_upload {
+                if let Some(staging) = &stencil_staging {
+                    let region = vk::BufferImageCopy::default()
+                        .buffer_row_length(width)
+                        .image_subresource(
+                            vk::ImageSubresourceLayers::default()
+                                .aspect_mask(vk::ImageAspectFlags::STENCIL)
+                                .layer_count(1),
+                        )
+                        .image_extent(extent);
+                    device.cmd_copy_buffer_to_image(
+                        cmd,
+                        staging.buffer,
+                        depth_image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        std::slice::from_ref(&region),
+                    );
+                }
+            }
+            if let (Some((img, _, _, _, _, _, _)), Some(staging), Some(tex)) =
+                (&tex_resources, &tex_staging, &scene.texture)
             {
-                let region = vk::BufferImageCopy::default()
-                    .image_subresource(
-                        vk::ImageSubresourceLayers::default()
+                let (tw, th) = (tex.width.max(1), tex.height.max(1));
+                for (level, offset) in tex_level_offsets.iter().enumerate() {
+                    let (lw, lh) =
+                        crate::mip_fill::level_dimensions(tw, th, level as u32);
+                    let region = vk::BufferImageCopy::default()
+                        .buffer_offset(*offset)
+                        .image_subresource(
+                            vk::ImageSubresourceLayers::default()
+                                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                .mip_level(level as u32)
+                                .layer_count(1),
+                        )
+                        .image_extent(vk::Extent3D {
+                            width: lw,
+                            height: lh,
+                            depth: 1,
+                        });
+                    device.cmd_copy_buffer_to_image(
+                        cmd,
+                        staging.buffer,
+                        *img,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        std::slice::from_ref(&region),
+                    );
+                }
+                // GPU mip generation: blit each level from
+                // the previous with linear filtering, the
+                // standard generateMipmaps chain.
+                if tex.generate_mips {
+                    let mip_levels = tex_mip_levels.unwrap_or(1);
+                    for level in 1..mip_levels {
+                        let src_range = vk::ImageSubresourceRange::default()
                             .aspect_mask(vk::ImageAspectFlags::COLOR)
-                            .layer_count(1),
-                    )
-                    .image_extent(vk::Extent3D {
-                        width: tw.max(1),
-                        height: th.max(1),
-                        depth: 1,
-                    });
-                device.cmd_copy_buffer_to_image(
-                    cmd,
-                    staging.buffer,
-                    *img,
-                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                    std::slice::from_ref(&region),
-                );
+                            .base_mip_level(level - 1)
+                            .level_count(1)
+                            .layer_count(1);
+                        device.cmd_pipeline_barrier(
+                            cmd,
+                            vk::PipelineStageFlags::TRANSFER,
+                            vk::PipelineStageFlags::TRANSFER,
+                            vk::DependencyFlags::empty(),
+                            &[],
+                            &[],
+                            &[barrier(
+                                *img,
+                                src_range,
+                                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                                vk::AccessFlags::TRANSFER_WRITE,
+                                vk::AccessFlags::TRANSFER_READ,
+                            )],
+                        );
+                        let (sw, sh) =
+                            crate::mip_fill::level_dimensions(tw, th, level - 1);
+                        let (dw, dh) =
+                            crate::mip_fill::level_dimensions(tw, th, level);
+                        let blit = vk::ImageBlit::default()
+                            .src_subresource(
+                                vk::ImageSubresourceLayers::default()
+                                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                    .mip_level(level - 1)
+                                    .layer_count(1),
+                            )
+                            .src_offsets([
+                                vk::Offset3D::default(),
+                                vk::Offset3D {
+                                    x: sw as i32,
+                                    y: sh as i32,
+                                    z: 1,
+                                },
+                            ])
+                            .dst_subresource(
+                                vk::ImageSubresourceLayers::default()
+                                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                    .mip_level(level)
+                                    .layer_count(1),
+                            )
+                            .dst_offsets([
+                                vk::Offset3D::default(),
+                                vk::Offset3D {
+                                    x: dw as i32,
+                                    y: dh as i32,
+                                    z: 1,
+                                },
+                            ]);
+                        device.cmd_blit_image(
+                            cmd,
+                            *img,
+                            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                            *img,
+                            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                            std::slice::from_ref(&blit),
+                            vk::Filter::LINEAR,
+                        );
+                        device.cmd_pipeline_barrier(
+                            cmd,
+                            vk::PipelineStageFlags::TRANSFER,
+                            vk::PipelineStageFlags::FRAGMENT_SHADER,
+                            vk::DependencyFlags::empty(),
+                            &[],
+                            &[],
+                            &[barrier(
+                                *img,
+                                src_range,
+                                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                                vk::AccessFlags::TRANSFER_READ,
+                                vk::AccessFlags::SHADER_READ,
+                            )],
+                        );
+                    }
+                }
             }
             let mut post_barriers = Vec::new();
             if scene.clear.is_none() {
@@ -4126,7 +4458,7 @@ impl VulkanSoftwareDevice {
                     vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
                 ));
             }
-            if scene.depth_clear.is_none() {
+            if depth_upload || stencil_upload {
                 post_barriers.push(barrier(
                     depth_image,
                     depth_range,
@@ -4137,9 +4469,27 @@ impl VulkanSoftwareDevice {
                 ));
             }
             if let Some((img, _, _, _, _, _, _)) = &tex_resources {
+                // Without generation every level moves from
+                // upload to shader-read; with generation all
+                // but the last level already moved in the
+                // blit chain, so only the last level remains.
+                let generating = scene
+                    .texture
+                    .as_ref()
+                    .map(|t| t.generate_mips && tex_mip_levels.unwrap_or(1) > 1)
+                    .unwrap_or(false);
+                let range = if generating {
+                    vk::ImageSubresourceRange::default()
+                        .aspect_mask(vk::ImageAspectFlags::COLOR)
+                        .base_mip_level(tex_mip_levels.unwrap_or(1) - 1)
+                        .level_count(1)
+                        .layer_count(1)
+                } else {
+                    tex_range
+                };
                 post_barriers.push(barrier(
                     *img,
-                    color_range,
+                    range,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
                     vk::AccessFlags::TRANSFER_WRITE,
@@ -4168,7 +4518,7 @@ impl VulkanSoftwareDevice {
                 vk::ClearValue {
                     depth_stencil: vk::ClearDepthStencilValue {
                         depth: scene.depth_clear.unwrap_or(1.0),
-                        stencil: 0,
+                        stencil: scene.stencil_clear.unwrap_or(0) as u32,
                     },
                 },
             ];
@@ -4236,6 +4586,23 @@ impl VulkanSoftwareDevice {
                 depth_staging.buffer,
                 std::slice::from_ref(&depth_region),
             );
+            if let Some(staging) = &stencil_staging {
+                let stencil_region = vk::BufferImageCopy::default()
+                    .buffer_row_length(width)
+                    .image_subresource(
+                        vk::ImageSubresourceLayers::default()
+                            .aspect_mask(vk::ImageAspectFlags::STENCIL)
+                            .layer_count(1),
+                    )
+                    .image_extent(extent);
+                device.cmd_copy_image_to_buffer(
+                    cmd,
+                    depth_image,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    staging.buffer,
+                    std::slice::from_ref(&stencil_region),
+                );
+            }
             device.end_command_buffer(cmd)?;
         }
         let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }?;
@@ -4252,6 +4619,10 @@ impl VulkanSoftwareDevice {
         let raw_rgba = self.read_host_buffer(&color_staging, pixel_count * 4)?;
         let raw_depth =
             self.read_host_buffer(&depth_staging, pixel_count * depth_format.bytes_per_texel())?;
+        let raw_stencil = match &stencil_staging {
+            Some(staging) => self.read_host_buffer(staging, pixel_count)?,
+            None => vec![0u8; pixel_count],
+        };
 
         unsafe {
             device.destroy_fence(fence, None);
@@ -4281,6 +4652,10 @@ impl VulkanSoftwareDevice {
                 device.destroy_buffer(hb.buffer, None);
                 device.free_memory(hb.memory, None);
             }
+            if let Some(hb) = &stencil_staging {
+                device.destroy_buffer(hb.buffer, None);
+                device.free_memory(hb.memory, None);
+            }
             if let Some((img, mem, view, sampler, set_layout, pool, _)) = tex_resources {
                 device.destroy_descriptor_pool(pool, None);
                 device.destroy_descriptor_set_layout(set_layout, None);
@@ -4307,7 +4682,18 @@ impl VulkanSoftwareDevice {
                     decoded[y * width as usize + x];
             }
         }
-        Ok(VulkanSceneOutput { rgba, depth })
+        let mut stencil = vec![0u8; pixel_count];
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                stencil[(height as usize - 1 - y) * width as usize + x] =
+                    raw_stencil.get(y * width as usize + x).copied().unwrap_or(0);
+            }
+        }
+        Ok(VulkanSceneOutput {
+            rgba,
+            depth,
+            stencil,
+        })
     }
 }
 
@@ -5793,11 +6179,7 @@ mod tests {
         if let Some(dc) = depth_clear {
             fb.clear_depth(dc);
         }
-        let sampled = texture.map(|(tw, th, rgba)| SampledTexture {
-            width: tw,
-            height: th,
-            rgba,
-        });
+        let sampled = texture.map(|(tw, th, rgba)| SampledTexture::new(tw, th, rgba));
         for tri in verts.chunks_exact(3) {
             let mut out = [Vertex::new(0.0, 0.0, 0.0, [1.0; 4]); 3];
             for (i, (pos, attr)) in tri.iter().enumerate() {
@@ -5846,6 +6228,15 @@ mod tests {
                 }
             }
         }
+        let tex_levels: Vec<&[u8]> = texture.map(|(_, _, rgba)| vec![rgba]).unwrap_or_default();
+        let scene_texture = texture.map(|(tw, th, _)| SceneTexture {
+            width: tw,
+            height: th,
+            levels: &tex_levels,
+            mip_level_count: 1,
+            generate_mips: false,
+            filter: SamplerFilter::NEAREST,
+        });
         dev.render_scene(&VulkanScene {
             width: SCENE_W,
             height: SCENE_H,
@@ -5854,6 +6245,9 @@ mod tests {
             initial_depth,
             depth_clear,
             depth_state,
+            initial_stencil: &[],
+            stencil_clear: None,
+            stencil_state: None,
             blend,
             vertex_bytes: &vertex_bytes,
             vertex_count: verts.len() as u32,
@@ -5862,7 +6256,7 @@ mod tests {
             vert_spv: &shaders.vertex,
             frag_spv: &shaders.fragment,
             push_constants: &push_constant_bytes(uniforms),
-            texture,
+            texture: scene_texture,
         })
         .expect("vulkan scene renders")
     }
@@ -6085,6 +6479,288 @@ mod tests {
             depth_state, None, None,
         );
         assert_scene_agrees(&vk_near, &cpu_near, &[(32, 32), (0, 0), (32, 20)]);
+    }
+
+    /// Render a scene with explicit stencil/texture
+    /// state (the generalized helper above covers the
+    /// legacy shapes).
+    #[allow(clippy::too_many_arguments)]
+    fn direct_scene(
+        dev: &VulkanSoftwareDevice,
+        program: &MslProgram,
+        uniforms: &Uniforms,
+        verts: &[([f32; 4], [f32; 4])],
+        initial_rgba: &[u8],
+        clear: Option<[f32; 4]>,
+        initial_depth: &[f32],
+        depth_clear: Option<f32>,
+        initial_stencil: &[u8],
+        stencil_clear: Option<u8>,
+        stencil_state: Option<StencilState>,
+        texture: Option<SceneTexture>,
+    ) -> VulkanSceneOutput {
+        let shaders = compile_msl_to_spirv(program).unwrap();
+        let (pos_comp, has_attr) = program.vertex_layout();
+        let mut vertex_bytes = Vec::new();
+        for (pos, attr) in verts {
+            for i in 0..pos_comp {
+                vertex_bytes.extend_from_slice(&pos[i].to_le_bytes());
+            }
+            if has_attr {
+                for v in attr {
+                    vertex_bytes.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        dev.render_scene(&VulkanScene {
+            width: SCENE_W,
+            height: SCENE_H,
+            initial_rgba,
+            clear,
+            initial_depth,
+            depth_clear,
+            depth_state: DepthState {
+                compare: 7,
+                write: false,
+            },
+            initial_stencil,
+            stencil_clear,
+            stencil_state,
+            blend: None,
+            vertex_bytes: &vertex_bytes,
+            vertex_count: verts.len() as u32,
+            pos_components: pos_comp as u32,
+            has_attr,
+            vert_spv: &shaders.vertex,
+            frag_spv: &shaders.fragment,
+            push_constants: &push_constant_bytes(uniforms),
+            texture,
+        })
+        .expect("vulkan scene renders")
+    }
+
+    #[test]
+    fn scene_stencil_mask_equal_and_fail_op_match_cpu() {
+        let dev = VulkanSoftwareDevice::new().expect("lavapipe device enumerates");
+        let program = MslProgram::parse(
+            "vertex float4 vmain(float2 position [[position]]) { \
+             return float4(position.x, position.y, 0.0, 1.0); } \
+             fragment float4 fmain(float4 in [[stage_in]], constant float4 *color [[buffer(0)]]) { return color; }",
+        )
+        .unwrap();
+        let tri = [
+            ([-0.5, -0.5, 0.0, 1.0], [1.0; 4]),
+            ([0.5, -0.5, 0.0, 1.0], [1.0; 4]),
+            ([0.0, 0.5, 0.0, 1.0], [1.0; 4]),
+        ];
+        let quad = [
+            ([-1.0, -1.0, 0.0, 1.0], [1.0; 4]),
+            ([1.0, -1.0, 0.0, 1.0], [1.0; 4]),
+            ([1.0, 1.0, 0.0, 1.0], [1.0; 4]),
+            ([-1.0, -1.0, 0.0, 1.0], [1.0; 4]),
+            ([1.0, 1.0, 0.0, 1.0], [1.0; 4]),
+            ([-1.0, 1.0, 0.0, 1.0], [1.0; 4]),
+        ];
+        let face = |compare, fail_op, pass_op| StencilFaceState {
+            compare,
+            fail_op,
+            pass_op,
+            ..StencilFaceState::DEFAULT
+        };
+        let (rgba, depth) = blank([0.0, 0.0, 0.0, 0.0]);
+        let red = Uniforms {
+            color: [1.0, 0.0, 0.0, 1.0],
+            ..Uniforms::default()
+        };
+        // Pass 1: Always + Replace writes mask 7 in the
+        // triangle over a blue clear, stencil cleared 0.
+        let write_mask = StencilState {
+            front: face(7, 0, 2),
+            back: face(7, 0, 2),
+            reference: 7,
+        };
+        let vk1 = direct_scene(
+            &dev, &program, &red, &tri, &rgba, Some([0.0, 0.0, 1.0, 1.0]), &depth,
+            Some(1.0), &[], Some(0), Some(write_mask), None,
+        );
+        assert_eq!(pixel(&vk1.rgba, SCENE_W, 32, 32), [255, 0, 0, 255]);
+        assert_eq!(vk1.stencil[32 * 64 + 32], 7);
+        assert_eq!(vk1.stencil[0], 0);
+        // Pass 2: full-screen green gated by Equal(7).
+        let green = Uniforms {
+            color: [0.0, 1.0, 0.0, 1.0],
+            ..Uniforms::default()
+        };
+        let equal7 = StencilState {
+            front: face(2, 0, 0),
+            back: face(2, 0, 0),
+            reference: 7,
+        };
+        let vk2 = direct_scene(
+            &dev, &program, &green, &quad, &vk1.rgba, None, &vk1.depth, None,
+            &vk1.stencil, None, Some(equal7), None,
+        );
+        assert_eq!(pixel(&vk2.rgba, SCENE_W, 32, 32), [0, 255, 0, 255]);
+        assert_eq!(pixel(&vk2.rgba, SCENE_W, 0, 0), [0, 0, 255, 255]);
+        assert_eq!(vk2.stencil[32 * 64 + 32], 7);
+        // Pass 3: reference 3 fails Equal; fail op Zero
+        // erases the mask, pixels stay green/blue.
+        let yellow = Uniforms {
+            color: [1.0, 1.0, 0.0, 1.0],
+            ..Uniforms::default()
+        };
+        let equal3_zero = StencilState {
+            front: face(2, 1, 0),
+            back: face(2, 1, 0),
+            reference: 3,
+        };
+        let vk3 = direct_scene(
+            &dev, &program, &yellow, &quad, &vk2.rgba, None, &vk2.depth, None,
+            &vk2.stencil, None, Some(equal3_zero), None,
+        );
+        assert_eq!(pixel(&vk3.rgba, SCENE_W, 32, 32), [0, 255, 0, 255]);
+        assert_eq!(vk3.stencil[32 * 64 + 32], 0);
+        // CPU rasterizer parity for pass 1 + 2.
+        let mut fb = Framebuffer::new(SCENE_W, SCENE_H).unwrap();
+        fb.clear([0.0, 0.0, 1.0, 1.0]);
+        fb.clear_depth(1.0);
+        fb.clear_stencil(0);
+        let always = DepthState {
+            compare: 7,
+            write: false,
+        };
+        let cpu_tri = Triangle([
+            Vertex::new(-0.5, -0.5, 0.0, [1.0; 4]),
+            Vertex::new(0.5, -0.5, 0.0, [1.0; 4]),
+            Vertex::new(0.0, 0.5, 0.0, [1.0; 4]),
+        ]);
+        fb.draw_triangle_with_stencil_state(
+            &cpu_tri,
+            &|_| [1.0, 0.0, 0.0, 1.0],
+            None,
+            always,
+            Some(write_mask),
+        );
+        assert_eq!(fb.stencil(), vk1.stencil.as_slice());
+        assert_scene_agrees(&vk1, &fb, &[(32, 32), (0, 0)]);
+    }
+
+    #[test]
+    fn scene_mip_generation_and_sampling() {
+        let dev = VulkanSoftwareDevice::new().expect("lavapipe device enumerates");
+        // 64x64 1px checkerboard: every generated level
+        // averages to mid gray.
+        let mut level0 = Vec::new();
+        for y in 0..64 {
+            for x in 0..64 {
+                let v = if (x + y) % 2 == 0 { 255 } else { 0 };
+                level0.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let levels: [&[u8]; 1] = [&level0];
+        let filter = SamplerFilter {
+            mag_linear: true,
+            min_linear: true,
+            mip_enabled: true,
+            mip_linear: true,
+        };
+        let (rgba, depth) = blank([0.0, 0.0, 0.0, 0.0]);
+        let quad = [
+            ([-1.0, -1.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]),
+            ([1.0, -1.0, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0]),
+            ([1.0, 1.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]),
+            ([-1.0, -1.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]),
+            ([1.0, 1.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]),
+            ([-1.0, 1.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]),
+        ];
+        // Explicit level(6.0): the generated 1x1 level.
+        let program = MslProgram::parse(
+            "vertex float4 vmain(float2 position [[position]], float4 uv [[attribute(0)]]) { \
+             return float4(position.x, position.y, 0.0, 1.0); } \
+             fragment float4 fmain(float4 in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) { \
+             return tex.sample(s, in.xy, level(6.0)); }",
+        )
+        .unwrap();
+        let tex = SceneTexture {
+            width: 64,
+            height: 64,
+            levels: &levels,
+            mip_level_count: 7,
+            generate_mips: true,
+            filter,
+        };
+        let vk = direct_scene(
+            &dev, &program, &Uniforms::default(), &quad, &rgba,
+            Some([0.0, 0.0, 0.0, 1.0]), &depth, Some(1.0), &[], None, None, Some(tex),
+        );
+        let center = pixel(&vk.rgba, SCENE_W, 32, 32);
+        assert!(
+            (100..=155).contains(&center[0]) && center[0] == center[1] && center[1] == center[2],
+            "generated 1x1 mip is mid gray, got {center:?}"
+        );
+        // Implicit LOD under minification: the same
+        // texture squeezed into the center 8x8 pixels
+        // must sample a generated level (gray), not
+        // level-0 black/white texels.
+        let program = MslProgram::parse(
+            "vertex float4 vmain(float2 position [[position]], float4 uv [[attribute(0)]]) { \
+             return float4(position.x, position.y, 0.0, 1.0); } \
+             fragment float4 fmain(float4 in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) { \
+             return tex.sample(s, in.xy); }",
+        )
+        .unwrap();
+        let small = [
+            ([-0.125, -0.125, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]),
+            ([0.125, -0.125, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0]),
+            ([0.125, 0.125, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]),
+            ([-0.125, -0.125, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]),
+            ([0.125, 0.125, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]),
+            ([-0.125, 0.125, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]),
+        ];
+        let tex = SceneTexture {
+            width: 64,
+            height: 64,
+            levels: &levels,
+            mip_level_count: 7,
+            generate_mips: true,
+            filter,
+        };
+        let vk = direct_scene(
+            &dev, &program, &Uniforms::default(), &small, &rgba,
+            Some([0.0, 0.0, 1.0, 1.0]), &depth, Some(1.0), &[], None, None, Some(tex),
+        );
+        let center = pixel(&vk.rgba, SCENE_W, 32, 32);
+        assert!(
+            (90..=165).contains(&center[0]),
+            "minified implicit sample reads a mip level, got {center:?}"
+        );
+        assert_eq!(pixel(&vk.rgba, SCENE_W, 0, 0), [0, 0, 255, 255]);
+        // Uploaded levels without generation: level(1.0)
+        // reads the green 2x2 level exactly.
+        let red4 = [255u8, 0, 0, 255].repeat(16);
+        let green2 = [0u8, 255, 0, 255].repeat(4);
+        let blue1 = [0u8, 0, 255, 255];
+        let uploaded: [&[u8]; 3] = [&red4, &green2, &blue1];
+        let program = MslProgram::parse(
+            "vertex float4 vmain(float2 position [[position]], float4 uv [[attribute(0)]]) { \
+             return float4(position.x, position.y, 0.0, 1.0); } \
+             fragment float4 fmain(float4 in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) { \
+             return tex.sample(s, in.xy, level(1.0)); }",
+        )
+        .unwrap();
+        let tex = SceneTexture {
+            width: 4,
+            height: 4,
+            levels: &uploaded,
+            mip_level_count: 3,
+            generate_mips: false,
+            filter,
+        };
+        let vk = direct_scene(
+            &dev, &program, &Uniforms::default(), &quad, &rgba,
+            Some([0.0, 0.0, 0.0, 1.0]), &depth, Some(1.0), &[], None, None, Some(tex),
+        );
+        assert_eq!(pixel(&vk.rgba, SCENE_W, 32, 32), [0, 255, 0, 255]);
     }
 
     #[test]

@@ -101,7 +101,7 @@ fn structure_name(expr: &Expr) -> &'static str {
         Expr::Constructor(_, _) => "constructor",
         Expr::Binary(_, _, _) => "binary expression",
         Expr::Index(_, _) => "index expression",
-        Expr::Sample(_, _) => "texture sample",
+        Expr::Sample(_, _, _) => "texture sample",
     }
 }
 
@@ -180,9 +180,12 @@ pub(crate) fn check_expr_bounds(expr: &Expr) -> Result<(), MslError> {
                 stack.push((inner, depth + 1, wrap));
                 stack.push((index, depth + 1, wrap));
             }
-            Expr::Sample(base, uv) => {
+            Expr::Sample(base, uv, lod) => {
                 stack.push((base, depth + 1, wrap));
                 stack.push((uv, depth + 1, wrap));
+                if let Some(lod) = lod {
+                    stack.push((lod, depth + 1, wrap));
+                }
             }
         }
     }
@@ -255,10 +258,12 @@ pub enum Expr {
     Binary(char, Box<Expr>, Box<Expr>),
     /// Buffer element access: `a[gid]`.
     Index(Box<Expr>, Box<Expr>),
-    /// Texture sample: `tex.sample(sampler, uv)`; the
-    /// sampler argument is parsed and ignored (nearest
-    /// filtering, clamp-to-edge).
-    Sample(Box<Expr>, Box<Expr>),
+    /// Texture sample: `tex.sample(sampler, uv)` or
+    /// `tex.sample(sampler, uv, level(lod))`. The sampler
+    /// argument is parsed and ignored here; filtering
+    /// comes from the bound sampler state. The optional
+    /// third box is the explicit LOD expression.
+    Sample(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
 }
 
 /// One function parameter: an optional `constant`, a type, an
@@ -538,32 +543,134 @@ impl MslProgram {
     }
 }
 
-/// A texture bound for fragment sampling: RGBA8 pixels,
-/// nearest filtering, clamp-to-edge addressing.
+/// A texture bound for fragment sampling: RGBA8 pixels
+/// with an optional mip chain (`levels[0]` is the base
+/// level, matching `rgba`), clamp-to-edge addressing,
+/// and the bound sampler's filtering.
 #[derive(Debug, Clone, Copy)]
 pub struct SampledTexture<'a> {
     pub width: u32,
     pub height: u32,
     pub rgba: &'a [u8],
+    /// Mip levels including level 0; empty means only
+    /// `rgba` exists.
+    pub levels: &'a [&'a [u8]],
+    pub filter: crate::rasterizer::SamplerFilter,
 }
 
-impl SampledTexture<'_> {
-    pub fn sample(&self, u: f32, v: f32) -> [f32; 4] {
-        if self.width == 0 || self.height == 0 || self.rgba.len() < 4 {
-            return [0.0, 0.0, 0.0, 1.0];
+impl<'a> SampledTexture<'a> {
+    pub fn new(width: u32, height: u32, rgba: &'a [u8]) -> Self {
+        Self {
+            width,
+            height,
+            rgba,
+            levels: &[],
+            filter: crate::rasterizer::SamplerFilter::NEAREST,
         }
-        let x = ((u.clamp(0.0, 1.0) * self.width as f32) as u32).min(self.width - 1);
-        let y = ((v.clamp(0.0, 1.0) * self.height as f32) as u32).min(self.height - 1);
-        let off = ((y * self.width + x) * 4) as usize;
-        if off + 4 > self.rgba.len() {
+    }
+
+    fn level_count(&self) -> usize {
+        self.levels.len().max(1)
+    }
+
+    fn level_pixels(&self, level: usize) -> (u32, u32, &'a [u8]) {
+        let (w, h) = crate::mip_fill::level_dimensions(
+            self.width,
+            self.height,
+            level as u32,
+        );
+        let pixels = if level == 0 {
+            self.rgba
+        } else {
+            self.levels.get(level).copied().unwrap_or(self.rgba)
+        };
+        (w, h, pixels)
+    }
+
+    fn texel(pixels: &[u8], width: u32, x: u32, y: u32) -> [f32; 4] {
+        let off = ((y * width + x) * 4) as usize;
+        if off + 4 > pixels.len() {
             return [0.0, 0.0, 0.0, 1.0];
         }
         [
-            self.rgba[off] as f32 / 255.0,
-            self.rgba[off + 1] as f32 / 255.0,
-            self.rgba[off + 2] as f32 / 255.0,
-            self.rgba[off + 3] as f32 / 255.0,
+            pixels[off] as f32 / 255.0,
+            pixels[off + 1] as f32 / 255.0,
+            pixels[off + 2] as f32 / 255.0,
+            pixels[off + 3] as f32 / 255.0,
         ]
+    }
+
+    fn sample_level(&self, level: usize, u: f32, v: f32, linear: bool) -> [f32; 4] {
+        let (w, h, pixels) = self.level_pixels(level);
+        if w == 0 || h == 0 || pixels.len() < 4 {
+            return [0.0, 0.0, 0.0, 1.0];
+        }
+        if !linear {
+            let x = ((u.clamp(0.0, 1.0) * w as f32) as u32).min(w - 1);
+            let y = ((v.clamp(0.0, 1.0) * h as f32) as u32).min(h - 1);
+            return Self::texel(pixels, w, x, y);
+        }
+        let fx = (u.clamp(0.0, 1.0) * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+        let fy = (v.clamp(0.0, 1.0) * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+        let x0 = fx.floor() as u32;
+        let y0 = fy.floor() as u32;
+        let x1 = (x0 + 1).min(w - 1);
+        let y1 = (y0 + 1).min(h - 1);
+        let tx = fx - x0 as f32;
+        let ty = fy - y0 as f32;
+        let c00 = Self::texel(pixels, w, x0, y0);
+        let c10 = Self::texel(pixels, w, x1, y0);
+        let c01 = Self::texel(pixels, w, x0, y1);
+        let c11 = Self::texel(pixels, w, x1, y1);
+        let mut out = [0.0f32; 4];
+        for i in 0..4 {
+            let top = c00[i] + (c10[i] - c00[i]) * tx;
+            let bottom = c01[i] + (c11[i] - c01[i]) * tx;
+            out[i] = top + (bottom - top) * ty;
+        }
+        out
+    }
+
+    /// Implicit-LOD sample. The CPU interpreter has no
+    /// screen-space derivatives, so this reads level 0
+    /// with the mag filter; minified implicit sampling
+    /// resolves through real derivatives on the Vulkan
+    /// path, and `level(lod)` is exact on both.
+    pub fn sample(&self, u: f32, v: f32) -> [f32; 4] {
+        self.sample_level(0, u, v, self.filter.mag_linear)
+    }
+
+    /// Explicit-LOD sample: nearest or linear within a
+    /// level by the min filter, nearest or linear across
+    /// levels by the mip filter. Without mip filtering
+    /// enabled the LOD clamps to level 0, as in Metal.
+    pub fn sample_lod(&self, u: f32, v: f32, lod: f32) -> [f32; 4] {
+        if !self.filter.mip_enabled {
+            return self.sample_level(0, u, v, self.filter.min_linear);
+        }
+        let max_lod = (self.level_count() - 1) as f32;
+        let lod = if lod.is_finite() {
+            lod.clamp(0.0, max_lod)
+        } else {
+            0.0
+        };
+        if !self.filter.mip_linear {
+            let level = (lod + 0.5).floor() as usize;
+            return self.sample_level(level, u, v, self.filter.min_linear);
+        }
+        let lo = lod.floor() as usize;
+        let hi = (lo + 1).min(self.level_count() - 1);
+        let frac = lod - lo as f32;
+        let a = self.sample_level(lo, u, v, self.filter.min_linear);
+        if hi == lo || frac == 0.0 {
+            return a;
+        }
+        let b = self.sample_level(hi, u, v, self.filter.min_linear);
+        let mut out = [0.0f32; 4];
+        for i in 0..4 {
+            out[i] = a[i] + (b[i] - a[i]) * frac;
+        }
+        out
     }
 }
 
@@ -1286,13 +1393,34 @@ impl Parser {
                             });
                             self.leave();
                             let (uv, uv_depth) = sampled?;
+                            // Optional explicit LOD:
+                            // `, level(lod)`.
+                            let mut lod = None;
+                            let mut lod_depth = 0;
+                            if self.peek_sym(',') {
+                                self.next();
+                                let kw = self.expect_ident("level(lod)")?;
+                                if kw != "level" {
+                                    return Err(MslError::Parse(format!(
+                                        "unsupported sample option {kw}"
+                                    )));
+                                }
+                                self.expect_sym('(')?;
+                                self.enter("sample level argument")?;
+                                let parsed = self.parse_expr();
+                                self.leave();
+                                let (expr_lod, d) = parsed?;
+                                self.expect_sym(')')?;
+                                lod = Some(Box::new(expr_lod));
+                                lod_depth = d;
+                            }
                             self.expect_sym(')')?;
                             depth = check_tree_depth(
                                 "texture sample",
-                                depth.max(uv_depth) + 1,
+                                depth.max(uv_depth).max(lod_depth) + 1,
                             )?;
                             self.count_node("texture sample")?;
-                            expr = Expr::Sample(Box::new(expr), Box::new(uv));
+                            expr = Expr::Sample(Box::new(expr), Box::new(uv), lod);
                             continue;
                         }
                         if member.is_empty()
@@ -1423,7 +1551,7 @@ fn eval_budgeted(
             }
             Ok(out)
         }
-        Expr::Sample(base, uv) => {
+        Expr::Sample(base, uv, lod) => {
             let (name, tex) = texture.ok_or_else(|| {
                 MslError::Type("texture sample with no bound texture".to_string())
             })?;
@@ -1441,7 +1569,14 @@ fn eval_budgeted(
                     "texture sample needs a float2 uv".to_string(),
                 ));
             }
-            Ok(tex.sample(uv[0], uv[1]).to_vec())
+            match lod {
+                Some(lod) => {
+                    let lod = eval_budgeted(lod, env, buffers, texture, depth + 1, steps)?;
+                    let lod = lod.first().copied().unwrap_or(0.0);
+                    Ok(tex.sample_lod(uv[0], uv[1], lod).to_vec())
+                }
+                None => Ok(tex.sample(uv[0], uv[1]).to_vec()),
+            }
         }
         Expr::Index(inner, index) => {
             let values = eval_budgeted(inner, env, buffers, texture, depth + 1, steps)?;
@@ -1584,11 +1719,7 @@ mod tests {
         assert!(program.fragment_samples_texture());
         // 2x1 texture: red, green.
         let rgba = [255u8, 0, 0, 255, 0, 255, 0, 255];
-        let tex = SampledTexture {
-            width: 2,
-            height: 1,
-            rgba: &rgba,
-        };
+        let tex = SampledTexture::new(2, 1, &rgba);
         assert_eq!(
             program
                 .run_fragment_tex([0.25, 0.5, 0.0, 0.0], &Uniforms::default(), Some(&tex))
@@ -1605,6 +1736,46 @@ mod tests {
         assert!(program
             .run_fragment_tex([0.25, 0.5, 0.0, 0.0], &Uniforms::default(), None)
             .is_err());
+    }
+
+    #[test]
+    fn fragment_samples_explicit_mip_level() {
+        // 4x4 checkerboard level 0, 2x2 gray level 1,
+        // 1x1 dark gray level 2. level(2.0) must read the
+        // 1x1 level on the CPU interpreter; without mip
+        // filtering the same shader clamps to level 0.
+        let source = "vertex float4 vmain(float2 position [[position]], float4 uv [[attribute(1)]]) { \
+            return float4(position, 0.0, 1.0); } \
+            fragment float4 fmain(float4 in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) { \
+            return tex.sample(s, in.xy, level(2.0)); }";
+        let program = MslProgram::parse(source).unwrap();
+        let mut level0 = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                let v = if (x + y) % 2 == 0 { 255 } else { 0 };
+                level0.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let level1 = [128u8, 128, 128, 255].repeat(4);
+        let level2 = [64u8, 64, 64, 255];
+        let levels: [&[u8]; 3] = [&level0, &level1, &level2];
+        let mut tex = SampledTexture::new(4, 4, &level0);
+        tex.levels = &levels;
+        tex.filter = crate::rasterizer::SamplerFilter {
+            mag_linear: true,
+            min_linear: true,
+            mip_enabled: true,
+            mip_linear: true,
+        };
+        let out = program
+            .run_fragment_tex([0.5, 0.5, 0.0, 0.0], &Uniforms::default(), Some(&tex))
+            .unwrap();
+        assert!((out[0] - 64.0 / 255.0).abs() < 0.01, "{out:?}");
+        tex.filter.mip_enabled = false;
+        let out = program
+            .run_fragment_tex([0.125, 0.125, 0.0, 0.0], &Uniforms::default(), Some(&tex))
+            .unwrap();
+        assert!(out[0] > 0.9, "level 0 white texel, got {out:?}");
     }
 
     #[test]

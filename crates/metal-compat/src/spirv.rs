@@ -668,7 +668,7 @@ impl ModuleBuilder {
                 let out = build_err(self.b.composite_construct(ty_id, None, parts))?;
                 Ok((out, out_ty))
             }
-            Expr::Sample(base, uv) => {
+            Expr::Sample(base, uv, lod) => {
                 // `tex.sample(sampler, uv)`: the base names the
                 // texture parameter, bound as the combined
                 // image sampler at set 0, binding 0.
@@ -712,14 +712,37 @@ impl ModuleBuilder {
                     None,
                     vec![],
                 ))?;
-                let out = build_err(self.b.image_sample_implicit_lod(
-                    self.vec4,
-                    None,
-                    sampled,
-                    uv2,
-                    None,
-                    std::iter::empty(),
-                ))?;
+                let out = match lod {
+                    Some(lod) => {
+                        let (lod_id, lod_ty) = self.expr(lod, env)?;
+                        let lod1 = if components(lod_ty) == 1 {
+                            lod_id
+                        } else {
+                            build_err(self.b.composite_extract(
+                                self.float,
+                                None,
+                                lod_id,
+                                vec![0],
+                            ))?
+                        };
+                        build_err(self.b.image_sample_explicit_lod(
+                            self.vec4,
+                            None,
+                            sampled,
+                            uv2,
+                            spirv::ImageOperands::LOD,
+                            [Operand::IdRef(lod1)],
+                        ))?
+                    }
+                    None => build_err(self.b.image_sample_implicit_lod(
+                        self.vec4,
+                        None,
+                        sampled,
+                        uv2,
+                        None,
+                        std::iter::empty(),
+                    ))?,
+                };
                 Ok((out, MslType::Float4))
             }
             Expr::Constructor(ty, args) => {
