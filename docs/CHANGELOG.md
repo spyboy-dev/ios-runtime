@@ -6,9 +6,11 @@ Per-version history for ios-runtime. Newest first.
 
 ## v0.162.0 (2026-12-17)
 
-Coverage 15.9% (unchanged, no re-audit). This release folds in the calculator first-launch fix.
+Coverage 15.9% (unchanged, no re-audit). This release folds in the calculator first-launch fix and the SwiftUI emulator second-load fix.
 
 Calculator first launch: when the calculator was the first app launched after import, its root view controller never installed and the launcher stayed at placeholder. The Swift field-offset repair pass ran on Objective-C classes too, rewriting their method offsets and breaking the first direct dispatch. The repair now skips Objective-C classes and runs only on Swift classes. Proof: Verify CI green on the calculator-first-launch branch; device proof pending tester rerun on this build.
+
+SwiftUI emulator second-load crash (tester v0.161.0, run 50021912473): importing SwiftUIFixture succeeded but tapping its tile still died with SIGSEGV (SI_KERNEL, fault addr 0, all-zero registers) on the launcher worker thread, so the v0.161.0 stack-size theory was wrong and is superseded here. Root cause: the SwiftUI images (fixture executable, guest SwiftUI framework, libswiftCore) carry chained authenticated fixups. On the emulator, ndk_translation presents a synthetic HWCAP claiming FEAT_PAuth, so the loader signed authenticated binds with host PAC and left guest `autia`/`blraa` in place; the translator does not execute PAC faithfully, guest authentication failed, and the translator killed the process with a kernel-style fault at pc 0. Guest UIKit uses classic dyld-info binds and never authenticates, which is why it passed on the same APK, and qemu executes PAC faithfully, which is why the same sequence passes there. Fix: `guest_memory::pac::host_hwcaps` now masks the PAC and LRCPC bits off when `/proc/self/maps` shows a binary translator (ndk_translation, Houdini), so every consumer takes the plain-pointer path (unsigned fixups, load-time PAC rewrites, classic bind path instead of prebind). Native arm64 and qemu are unaffected. Regression: `pac::translator_maps_gate_pauth` unit test, plus `swiftui_device_root_probe` under `qemu-aarch64-static -cpu cortex-a57` exercising the same no-PAC path. Emulator proof pending tester rerun.
 
 ## v0.161.0 (2026-12-17)
 

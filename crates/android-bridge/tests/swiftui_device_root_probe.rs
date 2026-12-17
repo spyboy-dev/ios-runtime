@@ -12,18 +12,29 @@
 //! probe merges the stub closure and stayed green because
 //! its guest UIKit build predates the gesture slice.
 //!
-//! The sequence below also covers the v0.158.0 tester
-//! crash: import load of the SwiftUI fixture succeeded
-//! (tile appeared) but the tile-tap relaunch of the same
-//! IPA died SIGSEGV pc=0 on the launcher worker thread.
-//! The shipped APK binaries were verified byte-identical
-//! to this tree (UIKit md5, full guest-components diff),
-//! and the relaunch passes under qemu on the main thread
-//! and on 1 MB / 256 KB stack threads, so the remaining
-//! device-only variable is ARM translation frame cost on
-//! the Java pool thread's default stack. The launcher
-//! worker now runs with a 16 MB stack; SWIFTUI_PROBE_STACK_KB
-//! reproduces the small-stack shape locally.
+//! The sequence below also covers the v0.158.0/v0.161.0
+//! tester crash: import load of the SwiftUI fixture
+//! succeeded (tile appeared) but the tile-tap relaunch of
+//! the same IPA died SIGSEGV (SI_KERNEL, fault addr 0,
+//! all-zero context) on the launcher worker thread. The
+//! 16 MB worker-stack fix shipped in v0.161.0 did not cure
+//! it, ruling stack size out. Root cause: the SwiftUI
+//! images (fixture executable, guest SwiftUI framework,
+//! libswiftCore) use chained authenticated fixups, and
+//! under the emulator's ndk_translation the synthetic
+//! HWCAP claims FEAT_PAuth while PAC execution is not
+//! faithful, so host-signed fixups fail guest
+//! authentication (`autia`/`blraa`) and the translator
+//! kills the process. Guest UIKit uses classic binds and
+//! never authenticates, which is why it passes on the same
+//! APK. `guest_memory::pac::host_hwcaps` now masks the
+//! PAC/LRCPC bits off under binary translators, so images
+//! load unsigned with PAC instructions rewritten plain.
+//! Qemu executes PAC faithfully and is unaffected; run
+//! this probe under `qemu-aarch64-static -cpu cortex-a57`
+//! (no PAC) to exercise the same plain path the emulator
+//! now takes. SWIFTUI_PROBE_STACK_KB still reproduces the
+//! small-stack shape locally.
 
 use std::path::{Path, PathBuf};
 
