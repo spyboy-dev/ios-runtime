@@ -85,12 +85,24 @@ for f in root.rglob('*DispatchQueue+Scheduler.swift'):
 PYEOF
 # swift-version 5: OpenCombine 0.14 predates Swift 6 language-mode
 # concurrency checking; the ABI is unaffected.
+# Prefer an Xcode 16 swiftc when present: the Xcode 26 SDK
+# Dispatch interface imports Combine, which makes any Combine
+# module importing Foundation (hence Dispatch) a module cycle.
+SWIFTC=swiftc
+for xc in /Applications/Xcode_16.4.app /Applications/Xcode_16.3.app /Applications/Xcode_16.2.app /Applications/Xcode_16.1.app /Applications/Xcode_16.0.app; do
+  if [ -x "$xc/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" ]; then
+    SWIFTC="$xc/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    break
+  fi
+done
+echo "swiftc: $SWIFTC" | tee -a "$REPORT"
+"$SWIFTC" --version | tee -a "$REPORT"
 # No -I for the guest Foundation module: its interface imports
 # Dispatch, and the SDK Dispatch interface imports Combine, which
 # makes the merged module graph circular. Compile against the SDK
 # Foundation interface and link the guest dylib by path (binds
 # record guest install names either way).
-swiftc -O \
+"$SWIFTC" -O \
   -enable-library-evolution \
   -swift-version 5 \
   -target "$TARGET" \
