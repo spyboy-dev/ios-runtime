@@ -181,6 +181,25 @@ fn field(text: &str, key: &str) -> Option<String> {
     Some(after[..end].to_string())
 }
 
+/// Initialize on first use when an entry point runs before
+/// the launcher's init call lands (the single-thread worker
+/// can reach an IPA load while startup is still running).
+/// Without this the load fails with `ERR_NOT_INITIALIZED`
+/// even though init would have succeeded a moment later.
+fn ensure_initialized() {
+    if STATE.lock().unwrap().config.is_none() {
+        ios_runtime_init();
+    }
+}
+
+/// Log a bridge load outcome. `eprintln` reaches logcat on
+/// Android (stderr is redirected there under the process
+/// tag), which is where launch failures are triaged; the
+/// same string also lands in `load_failure` for Settings.
+fn log_load(message: &str) {
+    eprintln!("IosRuntime: {message}");
+}
+
 /// Initialize the runtime with the default config. Returns 0.
 #[no_mangle]
 pub extern "C" fn ios_runtime_init() -> c_int {
@@ -291,14 +310,12 @@ pub extern "C" fn ios_runtime_setup_demo_window() -> c_int {
 /// session so the frame calls render the app's own window.
 /// When the real launch fails or produces no guest window,
 /// fall back to the placeholder launcher window and record
-/// the reason in `load_failure`. Returns 0, or
-/// `ERR_NOT_INITIALIZED` when init has not run,
+/// the reason in `load_failure`. Returns 0, initializing
+/// on first use when init has not run yet,
 /// `ERR_INVALID_ARG` for a null or empty buffer, or
 /// `ERR_IPA_FAILED` when the .ipa does not parse or launch.
 fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
-    if STATE.lock().unwrap().config.is_none() {
-        return ERR_NOT_INITIALIZED;
-    }
+    ensure_initialized();
     // Classify parse failures up front so the launcher can
     // name the actual reason (not an IPA, damaged zip,
     // FairPlay-encrypted executable) instead of a bare
@@ -308,6 +325,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
         let mut state = STATE.lock().unwrap();
         state.load_error = e.user_facing();
         state.load_failure = format!("ipa parse failed: {e}");
+        log_load(&format!("load failed: {}", state.load_failure));
         return ERR_IPA_FAILED;
     }
     crate::audio_out::reset();
@@ -373,6 +391,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
             staging.display()
         );
         state.load_failure = format!("{failure}; staging dir failed: {e}");
+        log_load(&format!("load failed: {}", state.load_failure));
         return ERR_IPA_FAILED;
     }
     let launched = match launch_ipa(bytes, &staging, 3) {
@@ -381,6 +400,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
             let mut state = STATE.lock().unwrap();
             state.load_error = e.user_facing();
             state.load_failure = format!("{failure}; placeholder launch failed: {e}");
+            log_load(&format!("load failed: {}", state.load_failure));
             return ERR_IPA_FAILED;
         }
     };
@@ -400,6 +420,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
     state.ui = Some(ui);
     state.real_session = None;
     state.window_is_guest = false;
+    log_load(&format!("placeholder fallback: {failure}"));
     state.load_failure = failure;
     state.load_error.clear();
     0
@@ -429,6 +450,7 @@ pub extern "C" fn ios_runtime_load_ipa_file(path: *const c_char) -> c_int {
             let mut state = STATE.lock().unwrap();
             state.load_error = format!("The IPA file could not be read ({path}): {e}");
             state.load_failure = format!("ipa file read failed: {e}");
+            log_load(&format!("load failed: {}", state.load_failure));
             return ERR_IPA_FAILED;
         }
     };

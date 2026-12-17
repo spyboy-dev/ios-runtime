@@ -5595,18 +5595,44 @@ impl BridgeCore {
                 addr,
             });
         }
-        let class = self
-            .class_by_addr
-            .get(&isa)
-            .ok_or(BridgeError::UnknownReceiver(addr))?
-            .clone();
-        if let Some(&(_, handle)) = self.objects_by_addr.get(&addr) {
+        // A bridge object resolves by its table entry even
+        // when its fabricated class header was never entered
+        // in the address map.
+        if let Some((class, handle)) = self.objects_by_addr.get(&addr).cloned() {
             return Ok(ResolvedReceiver::Object {
                 class,
                 handle,
                 addr,
             });
         }
+        let class = match self.class_by_addr.get(&isa) {
+            Some(class) => class.clone(),
+            None => {
+                // Lazy registration by struct name: a guest
+                // object whose isa names a registered class
+                // but whose class struct address missed the
+                // address map (the image was already mapped
+                // from an earlier launch in this process, so
+                // its classlist registration was skipped)
+                // resolves by the ro name, as superclass
+                // resolution already does. Only a name the
+                // registry knows is accepted, so a corrupt
+                // isa cannot invent a class.
+                let name = self
+                    .name_from_class_struct(isa)
+                    .ok()
+                    .filter(|name| {
+                        !name.is_empty()
+                            && name.len() <= 512
+                            && name.bytes().all(|b| (0x20..0x7f).contains(&b))
+                            && (self.guest_classes.contains_key(name)
+                                || self.classes.contains_key(name))
+                    })
+                    .ok_or(BridgeError::UnknownReceiver(addr))?;
+                self.class_by_addr.insert(isa, name.clone());
+                name
+            }
+        };
         Ok(ResolvedReceiver::GuestObject { class, addr })
     }
 
@@ -6778,9 +6804,34 @@ impl DirectBridge {
             Err(e) => {
                 let isa = self.core.read_ptr(receiver).unwrap_or(0);
                 let isa_name = self.core.class_name(isa).map(|s| s.to_string());
+                // Dump the receiver and isa headers so a
+                // device-only UnknownReceiver names what the
+                // isa actually points at (unregistered guest
+                // class struct vs fabricated header vs heap
+                // garbage) without a trace build.
+                let words = |base: u64| -> String {
+                    (0..6)
+                        .map(|i| format!("{:#x}", self.core.read_u64(base + i * 8).unwrap_or(0)))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                };
+                let struct_name = self.core.name_from_class_struct(isa).ok();
+                let known = struct_name
+                    .as_deref()
+                    .map(|n| {
+                        self.core.guest_classes.contains_key(n)
+                            || self.core.classes.contains_key(n)
+                    })
+                    .unwrap_or(false);
                 self.fatal(
                     gate,
-                    format!("msgSend {selector}: {e} (isa {isa:#x} name {isa_name:?})"),
+                    format!(
+                        "msgSend {selector}: {e} (isa {isa:#x} name {isa_name:?} \
+                         struct_name {struct_name:?} known {known} \
+                         receiver [{rw}] isa_words [{iw}])",
+                        rw = words(receiver),
+                        iw = words(isa),
+                    ),
                 );
                 return;
             }
