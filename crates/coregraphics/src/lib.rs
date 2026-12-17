@@ -1243,24 +1243,63 @@ impl CGContext {
         }
     }
 
-    /// Draw an image into `rect`, nearest-neighbor scaled.
+    /// Draw an image into `rect`, bilinear scaled (the
+    /// CGContext default interpolation). Nearest-neighbor
+    /// stair-stepped every scaled image: the fixture star
+    /// is a 53px symbol drawn into a 180px frame and its
+    /// edges were visibly pixelated on device. Sampling is
+    /// premultiplied so transparent edges do not fringe.
     pub fn draw_image(&mut self, image: &CGImage, rect: CGRect) {
         if image.width == 0 || image.height == 0 {
             return;
         }
         let rect = self.transform_rect(rect);
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
         let x0 = rect.x().floor().max(0.0) as usize;
         let y0 = rect.y().floor().max(0.0) as usize;
         let x1 = (rect.max_x().ceil() as usize).min(self.width);
         let y1 = (rect.max_y().ceil() as usize).min(self.height);
         for y in y0..y1 {
+            // Pixel-center mapping into source space.
+            let fy = ((y as f32 + 0.5 - rect.y()) / rect.height() * image.height as f32 - 0.5)
+                .clamp(0.0, (image.height - 1) as f32);
+            let sy0 = fy.floor() as usize;
+            let sy1 = (sy0 + 1).min(image.height - 1);
+            let ty = fy - sy0 as f32;
             for x in x0..x1 {
-                let sx = ((x as f32 - rect.x()) / rect.width() * image.width as f32) as usize;
-                let sy = ((y as f32 - rect.y()) / rect.height() * image.height as f32) as usize;
-                if let Some(px) = image.pixel(sx.min(image.width - 1), sy.min(image.height - 1))
-                {
-                    self.set_pixel(x, y, CGColor::from_rgba_u8(px[0], px[1], px[2], px[3]));
+                let fx = ((x as f32 + 0.5 - rect.x()) / rect.width() * image.width as f32
+                    - 0.5)
+                    .clamp(0.0, (image.width - 1) as f32);
+                let sx0 = fx.floor() as usize;
+                let sx1 = (sx0 + 1).min(image.width - 1);
+                let tx = fx - sx0 as f32;
+                let mut acc = [0f32; 4];
+                for (sx, sy, w) in [
+                    (sx0, sy0, (1.0 - tx) * (1.0 - ty)),
+                    (sx1, sy0, tx * (1.0 - ty)),
+                    (sx0, sy1, (1.0 - tx) * ty),
+                    (sx1, sy1, tx * ty),
+                ] {
+                    if let Some(px) = image.pixel(sx, sy) {
+                        let a = px[3] as f32 / 255.0;
+                        acc[0] += px[0] as f32 * a * w;
+                        acc[1] += px[1] as f32 * a * w;
+                        acc[2] += px[2] as f32 * a * w;
+                        acc[3] += px[3] as f32 * w;
+                    }
                 }
+                let alpha = acc[3].round().clamp(0.0, 255.0) as u8;
+                if alpha == 0 {
+                    continue;
+                }
+                let un = |v: f32| (v * 255.0 / acc[3]).round().clamp(0.0, 255.0) as u8;
+                self.set_pixel(
+                    x,
+                    y,
+                    CGColor::from_rgba_u8(un(acc[0]), un(acc[1]), un(acc[2]), alpha),
+                );
             }
         }
     }
@@ -2032,7 +2071,7 @@ mod tests {
     }
 
     #[test]
-    fn draw_image_scales_nearest_neighbor() {
+    fn draw_image_scales_bilinear() {
         let mut ctx = CGContext::new(4, 4).unwrap();
         ctx.clear(CGColor::white());
         let img = CGImage::new(2, 2, vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255]).unwrap();
@@ -2040,6 +2079,11 @@ mod tests {
         assert_eq!(ctx.pixel(0, 0), Some([255, 0, 0, 255]));
         assert_eq!(ctx.pixel(3, 0), Some([0, 255, 0, 255]));
         assert_eq!(ctx.pixel(0, 3), Some([0, 0, 255, 255]));
+        // Interior pixels blend instead of stair-stepping:
+        // (1,1) sits between all four source colors.
+        let mid = ctx.pixel(1, 1).unwrap();
+        assert!(mid[0] > 40 && mid[0] < 215, "mid red {mid:?}");
+        assert!(mid[1] > 40 && mid[1] < 215, "mid green {mid:?}");
     }
 
     #[test]
