@@ -89,6 +89,19 @@ for f in root.rglob('*DispatchQueue+Scheduler.swift'):
 # the extension. Same not-fixture-covered scheduler surface.
 for f in root.rglob('*RunLoop+Scheduler.swift'):
     f.unlink()
+# Timer+Publisher spelled the scheduler options through the
+# RunLoop.OCombine typealias that lived in the deleted file;
+# the OCombine namespace itself is still merged in.
+for f in root.rglob('*Timer+Publisher.swift'):
+    s = f.read_text()
+    f.write_text(s.replace('RunLoop.OCombine.', 'OCombine.'))
+# The shadow Foundation interface keeps its own
+# URLSession.DataTaskPublisher struct, so the merged module's
+# typealias of the same name is ambiguous at use sites.
+# Qualify the returns with the OCombine namespace.
+for f in root.rglob('*URLSession.swift'):
+    s = f.read_text()
+    f.write_text(s.replace('-> DataTaskPublisher', '-> OCombine.DataTaskPublisher'))
 PYEOF
 # swift-version 5: OpenCombine 0.14 predates Swift 6 language-mode
 # concurrency checking; the ABI is unaffected.
