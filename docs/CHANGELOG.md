@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tagged-box dereference successor (tester v0.168.0): the SwiftUIFixture tile tap still died SIGSEGV at SwiftUI+0x5da1c4 (`ldr x26,[x21,#16]`, x21 = 0x8000000f10237640) on the emulator's ndk_translation, which has no top-byte-ignore. The sibling IAG dispatch helper pair at SwiftUI+0x5d9c50 / 0x5d9edc dereferences the still-tagged x21 on every dispatch subtree and was never covered by the 0x5de664 fix. All six subtree entries now branch to alignment-padding caves that replay the entry instruction, clear the tag bits in x21 in place, and branch back, so every later dereference and callee argument sees a masked base; masking is the identity under TBI. Guarded on exact instruction words at all six sites and caves, with a unit test. Emulator proof pending tester rerun.
+
 ## v0.168.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI x21 tagged-box dereference fix (`verify/swiftui-dea44`, CI 50133040454 green). The guest-pack slice was skipped: its Verify run 50139907670 succeeded but Build guest components 50139874019 was still in progress at fold time.
