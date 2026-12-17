@@ -115,6 +115,43 @@ DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" --version | tee -a "$REPORT"
 LINKFOUND="$OUT/combine/linkfoundation"
 mkdir -p "$LINKFOUND"
 cp "$OUT/foundation/libswiftFoundation.dylib" "$LINKFOUND/"
+# Shadow the SDK Dispatch module with a copy whose interface has
+# every Combine reference removed. The SDK Dispatch interface
+# imports Combine (DispatchQueue scheduler surface); when the
+# module being built is itself named Combine, that import
+# resolves to the in-progress module and the compiler reports a
+# circular dependency between Combine and Dispatch. The merged
+# sources use no Dispatch symbols (both scheduler files are
+# deleted above), and Foundation only needs the real Dispatch
+# types, which the stripped copy keeps. -I search paths precede
+# the SDK's own module paths.
+SHADOW="$OUT/combine/shadow-modules"
+mkdir -p "$SHADOW"
+python3 - "$SDK" "$SHADOW" >>"$REPORT" 2>&1 <<'PYEOF'
+import pathlib, re, shutil, sys
+sdk = pathlib.Path(sys.argv[1])
+shadow = pathlib.Path(sys.argv[2])
+src = sdk / "usr/lib/swift/Dispatch.swiftmodule"
+dst = shadow / "Dispatch.swiftmodule"
+if dst.exists():
+    shutil.rmtree(dst)
+dst.mkdir(parents=True)
+for f in src.iterdir():
+    if f.suffix == ".swiftinterface":
+        lines = f.read_text().splitlines(keepends=True)
+        kept = []
+        removed = 0
+        for line in lines:
+            if re.search(r"\bCombine\b", line):
+                removed += 1
+                continue
+            kept.append(line)
+        (dst / f.name).write_text("".join(kept))
+        print(f"shadow Dispatch {f.name}: removed {removed} Combine lines")
+    else:
+        print(f"shadow Dispatch: skipped non-interface {f.name}")
+PYEOF
+ls -R "$SHADOW" | tee -a "$REPORT"
 DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" -O \
   -enable-library-evolution \
   -swift-version 5 \
@@ -126,6 +163,7 @@ DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" -O \
   -emit-module-interface-path "$OUT/combine/modules/Combine.swiftinterface" \
   -Xcc -fmodule-map-file="$OUT/combine/helpers/module.modulemap" \
   -Xcc -I"$OUT/combine/helpers" \
+  -I "$SHADOW" \
   -L "$OUT/swift-runtime" \
   "$LINKFOUND/libswiftFoundation.dylib" \
   "$OUT/combine/helpers/COpenCombineHelpers.o" \
