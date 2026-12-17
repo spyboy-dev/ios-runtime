@@ -4122,6 +4122,19 @@ impl BridgeCore {
         if lookup == 0 || meta == 0 {
             return true;
         }
+        // Swift-only repair: an ObjC class struct has no
+        // nominal type descriptor at +0x40, so the reads
+        // below would interpret whatever follows the struct
+        // as a descriptor and could publish a superclass
+        // size over the class (shrinking its instance size
+        // and corrupting its ro layout). RO_IS_SWIFT on the
+        // class ro marks real Swift metadata.
+        let Ok(data) = self.read_u64(meta + 32) else {
+            return true;
+        };
+        if data == 0 || self.read_u32(data & !7).unwrap_or(0) & 0x80 == 0 {
+            return true;
+        }
         let Ok(descriptor) = self.read_u64(meta + 0x40) else {
             return true;
         };
@@ -8115,6 +8128,55 @@ mod tests {
         let receiver2 = core.data_alloc(64, 8);
         core.write_u64(receiver2, bad_class);
         assert!(core.resolve_receiver(receiver2).is_err());
+    }
+
+    #[test]
+    fn field_offset_repair_skips_objc_classes() {
+        // The Swift field-offset repair must never run on an
+        // ObjC class struct: it has no nominal descriptor at
+        // +0x40, so descriptor-shaped garbage past the struct
+        // made the fieldless branch publish the superclass
+        // size over the class, shrinking its instance size
+        // (calculator delegate alloc 16 instead of 32 on a
+        // root with libswiftCore, corrupting the window isa).
+        let mut core = BridgeCore::new().unwrap();
+        core.swift_get_type_by_mangled_name_in_context = 1;
+        let superclass = core.register_hle_class("NSObject", None);
+        let meta = core.data_alloc(96, 8);
+        core.write_u64(meta + 8, superclass);
+        let ro = core.data_alloc(96, 8);
+        core.write_u32(ro, 0); // ObjC ro: RO_IS_SWIFT clear
+        core.write_u32(ro + 8, 24); // instanceSize
+        let name = core.data_alloc(32, 8);
+        core.write_bytes(name, b"FakeDelegate\0").unwrap();
+        core.write_u64(ro + 24, name);
+        core.write_u64(meta + 32, ro);
+        // Descriptor-shaped garbage past the ObjC struct:
+        // num_fields reads 0, the old fieldless trigger.
+        let descriptor = core.data_alloc(96, 8);
+        core.write_u64(meta + 0x40, descriptor);
+        core.guest_classes.insert(
+            "FakeDelegate".to_string(),
+            GuestClass {
+                name: "FakeDelegate".to_string(),
+                class_addr: meta,
+                metaclass_addr: 0,
+                superclass_name: Some("NSObject".to_string()),
+                instance_size: 24,
+                instance_methods: Vec::new(),
+                class_methods: Vec::new(),
+            },
+        );
+        core.fix_swift_field_offsets(meta);
+        assert_eq!(
+            core.guest_classes["FakeDelegate"].instance_size, 24,
+            "ObjC class size must survive the Swift repair pass"
+        );
+        assert_eq!(
+            core.read_u32(ro + 8).unwrap_or(0),
+            24,
+            "ObjC ro instanceSize must not be rewritten"
+        );
     }
 
     #[test]
