@@ -194,7 +194,16 @@ jobs:
           printf '[target.aarch64-linux-android]\nlinker = "aarch64-linux-android34-clang"\nar = "llvm-ar"\n' > .cargo/config.toml
           export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           sudo mkdir -p /home/hatch/workspace && sudo chmod 777 /home/hatch/workspace
-          cargo test --release --target aarch64-linux-android -p android-bridge --test ${{ matrix.probe }} -- --nocapture 2>&1 | tee probe.log; test ${PIPESTATUS[0]} -eq 0
+          # Retry once: probes intermittently SIGSEGV under
+          # qemu-aarch64-static on CI runners (guest_dylib_probe
+          # run 50087962335, parallel_damage_hash_probe run
+          # 50060822160). A real probe failure fails both attempts.
+          for attempt in 1 2; do
+            cargo test --release --target aarch64-linux-android -p android-bridge --test ${{ matrix.probe }} -- --nocapture 2>&1 | tee probe.log
+            if test ${PIPESTATUS[0]} -eq 0; then exit 0; fi
+            echo "probe attempt $attempt failed; retrying once"
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -222,11 +231,20 @@ jobs:
       # Robolectric downloads its android-all runtime from Maven
       # Central at test time; cache it so a Maven fetch failure
       # cannot fail the job once one fetch has succeeded.
+      # Cache scope is the branch that saved it: a verify/*
+      # branch run cannot warm the cache for main, and every
+      # version bump changes build.gradle (hence the key), so
+      # main always faced a cold Maven download (run 50079944323:
+      # 33 tests failed on MavenArtifactFetcher IOException).
+      # The restore-keys prefix lets main fall back to the most
+      # recent main-scoped robolectric cache instead.
       - name: Cache Robolectric android-all
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('android-launcher/app/build.gradle') }}
+          restore-keys: |
+            robolectric-
           save-always: true
       - name: Launcher unit tests (Robolectric)
         env:
