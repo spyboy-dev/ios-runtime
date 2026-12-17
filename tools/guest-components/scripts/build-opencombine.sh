@@ -115,59 +115,72 @@ DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" --version | tee -a "$REPORT"
 LINKFOUND="$OUT/combine/linkfoundation"
 mkdir -p "$LINKFOUND"
 cp "$OUT/foundation/libswiftFoundation.dylib" "$LINKFOUND/"
-# Shadow the SDK Dispatch module with a copy whose interface has
-# every Combine reference removed. The SDK Dispatch interface
-# imports Combine (DispatchQueue scheduler surface); when the
-# module being built is itself named Combine, that import
-# resolves to the in-progress module and the compiler reports a
-# circular dependency between Combine and Dispatch. The merged
-# sources use no Dispatch symbols (both scheduler files are
-# deleted above), and Foundation only needs the real Dispatch
-# types, which the stripped copy keeps. -I search paths precede
-# the SDK's own module paths.
+# Shadow the SDK Dispatch and Foundation modules with copies
+# whose interfaces have every Combine reference removed. Both
+# SDK interfaces import Combine (DispatchQueue and RunLoop
+# scheduler surfaces); when the module being built is itself
+# named Combine, those imports resolve to the in-progress
+# module and the compiler reports a circular dependency. The
+# merged sources use no scheduler symbols (both scheduler
+# files are deleted above); the stripped copies keep every
+# other type. -I search paths precede the SDK's own module
+# paths.
 SHADOW="$OUT/combine/shadow-modules"
 mkdir -p "$SHADOW"
 python3 - "$SDK" "$SHADOW" >>"$REPORT" 2>&1 <<'PYEOF'
 import pathlib, re, shutil, sys
 sdk = pathlib.Path(sys.argv[1])
 shadow = pathlib.Path(sys.argv[2])
-src = sdk / "usr/lib/swift/Dispatch.swiftmodule"
-dst = shadow / "Dispatch.swiftmodule"
-if dst.exists():
-    shutil.rmtree(dst)
-dst.mkdir(parents=True)
-for f in src.iterdir():
-    if f.suffix == ".swiftinterface":
-        text = f.read_text()
-        # Drop Combine imports outright.
-        text, n_imp = re.subn(r"(?m)^(?:@_exported\s+)?import\s+Combine\b[^\n]*\n", "", text)
-        # Drop Combine conformances from inheritance lists while
-        # keeping the bodies: the SchedulerTimeType and
-        # SchedulerOptions nested types live inside them. A
-        # Combine entry can be first (": Combine.X, Swift.Y"),
-        # later (", Combine.X"), or sole (": Combine.X {");
-        # each shape must leave valid punctuation behind. The
-        # dotted path can be deep (Combine.SchedulerTimeType.Stride
-        # on the Stride struct).
-        conf = r"Combine(?:\.\w+)+"
-        text, n_first = re.subn(r":\s*" + conf + r"\s*,\s*", ": ", text)
-        text, n_later = re.subn(r",\s*" + conf, "", text)
-        text, n_sole = re.subn(r":\s*" + conf + r"(?=\s*\{)", "", text)
-        n_conf = n_first + n_later + n_sole
-        # Any line still naming Combine is a declaration whose
-        # signature returns a Combine type (the interval
-        # schedule returning any Combine.Cancellable). Interface
-        # declarations are single lines with no body, so dropping
-        # the line drops only that declaration.
-        kept, dropped = [], []
-        for ln in text.splitlines(keepends=True):
-            (dropped if re.search(r"\bCombine\b", ln) else kept).append(ln)
-        for ln in dropped:
-            print(f"shadow Dispatch {f.name}: dropped Combine decl: {ln.strip()[:160]}")
-        (dst / f.name).write_text("".join(kept))
-        print(f"shadow Dispatch {f.name}: removed {n_imp} imports, {n_conf} conformances, {len(dropped)} decls")
-    else:
-        print(f"shadow Dispatch: skipped non-interface {f.name}")
+candidates = {
+    "Dispatch": [sdk / "usr/lib/swift/Dispatch.swiftmodule"],
+    "Foundation": [
+        sdk / "System/Library/Frameworks/Foundation.framework/Modules/Foundation.swiftmodule",
+        sdk / "usr/lib/swift/Foundation.swiftmodule",
+    ],
+}
+for module, paths in candidates.items():
+    src = next((p for p in paths if p.is_dir()), None)
+    if src is None:
+        print(f"shadow {module}: no swiftmodule found in {[str(p) for p in paths]}")
+        continue
+    dst = shadow / f"{module}.swiftmodule"
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True)
+    for f in src.iterdir():
+        if f.suffix == ".swiftinterface":
+            text = f.read_text()
+            # Drop Combine imports outright.
+            text, n_imp = re.subn(r"(?m)^(?:@_exported\s+)?import\s+Combine\b[^\n]*\n", "", text)
+            # Drop Combine conformances from inheritance lists
+            # while keeping the bodies: the SchedulerTimeType
+            # and SchedulerOptions nested types live inside
+            # them. A Combine entry can be first
+            # (": Combine.X, Swift.Y"), later (", Combine.X"),
+            # or sole (": Combine.X {"); each shape must leave
+            # valid punctuation behind. The dotted path can be
+            # deep (Combine.SchedulerTimeType.Stride on the
+            # Stride struct).
+            conf = r"Combine(?:\.\w+)+"
+            text, n_first = re.subn(r":\s*" + conf + r"\s*,\s*", ": ", text)
+            text, n_later = re.subn(r",\s*" + conf, "", text)
+            text, n_sole = re.subn(r":\s*" + conf + r"(?=\s*\{)", "", text)
+            n_conf = n_first + n_later + n_sole
+            # Any line still naming Combine is a declaration
+            # whose signature uses a Combine type (the interval
+            # schedule returning any Combine.Cancellable).
+            # Interface declarations are single lines with no
+            # body, so dropping the line drops only that
+            # declaration.
+            kept, dropped = [], []
+            for ln in text.splitlines(keepends=True):
+                (dropped if re.search(r"\bCombine\b", ln) else kept).append(ln)
+            for ln in dropped:
+                print(f"shadow {module} {f.name}: dropped Combine decl: {ln.strip()[:160]}")
+            (dst / f.name).write_text("".join(kept))
+            print(f"shadow {module} {f.name}: removed {n_imp} imports, {n_conf} conformances, {len(dropped)} decls")
+        else:
+            print(f"shadow {module}: skipped non-interface {f.name}")
 PYEOF
 ls -R "$SHADOW" | tee -a "$REPORT"
 DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" -O \
