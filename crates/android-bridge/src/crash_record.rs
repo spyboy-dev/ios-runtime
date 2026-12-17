@@ -847,6 +847,7 @@ mod tests {
                 ("lr", 0x1000_2000),
             ],
             return_addrs: vec![0x1000_2000, 0x1000_3000],
+            guest_entries: vec![],
         };
         let mut buf = [0u8; 4096];
         let n = format_signal_record(
@@ -910,6 +911,7 @@ mod tests {
             fault_addr: None,
             registers: vec![("pc", 0x42)],
             return_addrs: vec![],
+            guest_entries: vec![],
         };
         write_signal_record_to(
             SIGNAL_FD.load(Ordering::Acquire),
