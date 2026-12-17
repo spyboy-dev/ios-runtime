@@ -152,6 +152,19 @@ for module, paths in candidates.items():
             text = f.read_text()
             # Drop Combine imports outright.
             text, n_imp = re.subn(r"(?m)^(?:@_exported\s+)?import\s+Combine\b[^\n]*\n", "", text)
+            # Declarations constraining a generic parameter to a
+            # Combine protocol (receive<S>(subscriber:) where
+            # S : Combine.Subscriber, ...) cannot be repaired by
+            # stripping the conformance entry: the where clause
+            # punctuation breaks. They are Combine surface, so
+            # drop the whole declaration line first.
+            lines = text.splitlines(keepends=True)
+            kept_lines = [ln for ln in lines
+                          if not (re.search(r"\bCombine\b", ln)
+                                  and (re.search(r"\bwhere\b", ln)
+                                       or re.search(r"<[^>\n]*\bCombine\b", ln)))]
+            n_generic = len(lines) - len(kept_lines)
+            text = "".join(kept_lines)
             # Drop Combine conformances from inheritance lists
             # while keeping the bodies: the SchedulerTimeType
             # and SchedulerOptions nested types live inside
@@ -178,7 +191,7 @@ for module, paths in candidates.items():
             for ln in dropped:
                 print(f"shadow {module} {f.name}: dropped Combine decl: {ln.strip()[:160]}")
             (dst / f.name).write_text("".join(kept))
-            print(f"shadow {module} {f.name}: removed {n_imp} imports, {n_conf} conformances, {len(dropped)} decls")
+            print(f"shadow {module} {f.name}: removed {n_imp} imports, {n_conf} conformances, {n_generic + len(dropped)} decls")
         else:
             print(f"shadow {module}: skipped non-interface {f.name}")
 PYEOF
