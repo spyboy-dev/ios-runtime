@@ -488,6 +488,11 @@ pub struct SignalFault {
     /// pc, sp, lr/fp first when the platform gives them.
     pub registers: Vec<(&'static str, u64)>,
     pub return_addrs: Vec<u64>,
+    /// Guest-PC recorder ring at fault time: the last
+    /// trampoline entries. Under a binary translator the
+    /// ucontext arrives all-zero, so this names the guest
+    /// function that was running when it branched to null.
+    pub guest_entries: Vec<native_executor::guest_pc_recorder::GuestEntryRecord>,
 }
 
 /// Extract fault data from the handler arguments. Runs in
@@ -507,6 +512,9 @@ pub fn fault_from_signal(
         // the SA_SIGINFO handler.
         fault.fault_addr = Some(unsafe { (*info).si_addr() as u64 });
     }
+    // The guest-PC recorder ring: fixed atomics, safe to
+    // snapshot here even when the ucontext is all-zero.
+    fault.guest_entries = native_executor::guest_pc_recorder::recorded_entries();
     if ctx.is_null() {
         return fault;
     }
@@ -626,6 +634,30 @@ pub fn format_signal_record(
             w.decimal(i as u64);
             w.push(b" ");
             w.hex(*addr);
+            w.push(b"\n");
+        }
+    }
+    if !fault.guest_entries.is_empty() {
+        // Newest first: the first line is the guest entry
+        // running at the fault.
+        w.push(b"guest entries (newest first):\n");
+        for rec in fault.guest_entries.iter().rev() {
+            w.push(b"  seq ");
+            w.decimal(rec.seq);
+            w.push(b" depth ");
+            w.decimal(rec.depth);
+            w.push(b" pc ");
+            w.hex(rec.pc);
+            w.push(b" sp ");
+            w.hex(rec.sp);
+            w.push(b" fp ");
+            w.hex(rec.fp);
+            w.push(b" lr ");
+            w.hex(rec.lr);
+            w.push(b" x0 ");
+            w.hex(rec.x0);
+            w.push(b" x1 ");
+            w.hex(rec.x1);
             w.push(b"\n");
         }
     }
@@ -815,6 +847,7 @@ mod tests {
                 ("lr", 0x1000_2000),
             ],
             return_addrs: vec![0x1000_2000, 0x1000_3000],
+            guest_entries: vec![],
         };
         let mut buf = [0u8; 4096];
         let n = format_signal_record(
@@ -831,6 +864,38 @@ mod tests {
         assert!(text.contains("#1 0x10003000"));
         assert!(text.contains("doing: guest exec"));
         assert!(text.contains("sound played: audioqueue buffers 30 (30 audible)"));
+        // Guest-PC recorder entries render newest first.
+        let mut fault = fault.clone();
+        fault.guest_entries = vec![
+            native_executor::guest_pc_recorder::GuestEntryRecord {
+                seq: 41,
+                pc: 0x1000_4000,
+                sp: 0x7c00_0000,
+                fp: 0x7c00_1000,
+                lr: 0x1000_5000,
+                x0: 0xaa,
+                x1: 0xbb,
+                depth: 3,
+            },
+            native_executor::guest_pc_recorder::GuestEntryRecord {
+                seq: 42,
+                pc: 0x1000_6000,
+                sp: 0x7c00_2000,
+                fp: 0x7c00_3000,
+                lr: 0x1000_7000,
+                x0: 0xcc,
+                x1: 0xdd,
+                depth: 4,
+            },
+        ];
+        let n = format_signal_record(&mut buf, 1_700_000_000, b"guest exec", &fault, b"");
+        let text = std::str::from_utf8(&buf[..n]).unwrap();
+        assert!(text.contains("guest entries (newest first):"));
+        let newest = text.find("seq 42").expect("newest entry rendered");
+        let oldest = text.find("seq 41").expect("oldest entry rendered");
+        assert!(newest < oldest, "newest guest entry first");
+        assert!(text.contains("pc 0x10006000"));
+        assert!(text.contains("depth 4"));
         // No sample recorded: the none form.
         let n = format_signal_record(&mut buf, 1_700_000_000, b"guest exec", &fault, b"");
         let text = std::str::from_utf8(&buf[..n]).unwrap();
@@ -846,6 +911,7 @@ mod tests {
             fault_addr: None,
             registers: vec![("pc", 0x42)],
             return_addrs: vec![],
+            guest_entries: vec![],
         };
         write_signal_record_to(
             SIGNAL_FD.load(Ordering::Acquire),

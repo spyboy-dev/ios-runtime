@@ -174,6 +174,18 @@ fn run_device_sequence() {
     {
         assert!(report.executed, "guest code executed on relaunch");
         assert!(session.window_is_guest(), "guest window on relaunch");
+        // Guest-PC recorder: the trampoline stamps every
+        // entry, so the fault log can name the guest
+        // function running when a null branch kills the
+        // process under a binary translator.
+        let last = native_executor::guest_pc_recorder::last_entry()
+            .expect("guest entries recorded by the trampoline");
+        assert_ne!(last.pc, 0, "recorded guest pc is never null");
+        assert!(
+            !native_executor::guest_pc_recorder::recorded_entries().is_empty(),
+            "recorder ring populated"
+        );
+        eprintln!("recorder last pc={:#x} depth={}", last.pc, last.depth);
         for _ in 0..4 {
             session.tick(100).expect("relaunch tick");
         }
