@@ -4,6 +4,12 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.162.0 (2026-12-17)
+
+Coverage 15.9% (unchanged, no re-audit). This release folds in the calculator first-launch fix.
+
+Calculator first launch: when the calculator was the first app launched after import, its root view controller never installed and the launcher stayed at placeholder. The Swift field-offset repair pass ran on Objective-C classes too, rewriting their method offsets and breaking the first direct dispatch. The repair now skips Objective-C classes and runs only on Swift classes. Proof: Verify CI green on the calculator-first-launch branch; device proof pending tester rerun on this build.
+
 ## v0.161.0 (2026-12-17)
 
 Coverage 15.9% (unchanged, registry re-audit 5 folded in, Metal guest 7.4%). This release folds in the SwiftUI emulator relaunch crash fix and registry re-audit 5.
