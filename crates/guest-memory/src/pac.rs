@@ -44,7 +44,53 @@ const VA_MASK: u64 = (1u64 << VA_BITS) - 1;
 /// where the software model carries the semantics.
 pub fn pauth_available() -> bool {
     // HWCAP_PACA = 1<<30, HWCAP_PACG = 1<<31 (asm/hwcap.h).
+    // Under a binary translator `host_hwcaps` masks these
+    // bits off (see `under_binary_translator`), so this reads
+    // false there even when the synthetic aux vector claims
+    // FEAT_PAuth.
     host_hwcaps().0 & ((1u64 << 30) | (1u64 << 31)) != 0
+}
+
+/// Pure maps test for binary-translation markers: Android
+/// emulator ndk_translation and Houdini leave their libraries
+/// mapped in the process. Full CPU emulators (qemu) are not
+/// matched: they execute PAC faithfully, so the signed path
+/// stays correct there.
+fn maps_indicate_translator(maps: &str) -> bool {
+    maps.contains("ndk_translation") || maps.contains("houdini")
+}
+
+/// Whether this process runs under a binary translator rather
+/// than on native arm64 silicon. Cached once: a process does
+/// not change translator identity over its lifetime.
+///
+/// A translator presents a synthetic HWCAP that may claim
+/// FEAT_PAuth while executing PAC instructions unfaithfully
+/// or not at all. Host-signed authenticated fixups (chained
+/// arm64e binds in guest SwiftUI/Swift images) then fail
+/// guest authentication and kill the process: SIGSEGV
+/// SI_KERNEL, fault addr 0, zeroed context on the launcher
+/// worker thread (tester v0.161.0, run 50021912473; UIKit
+/// images use classic binds and never authenticate). The
+/// fix is to not trust the claimed HWCAP under translation:
+/// `host_hwcaps` masks the PAC (and LRCPC) bits off there,
+/// so every consumer takes the plain-pointer path (unsigned
+/// fixups plus load-time PAC instruction rewrites) whose
+/// correctness does not depend on translator PAC fidelity.
+/// Native arm64 processes are unaffected.
+fn under_binary_translator() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        static TRANSLATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *TRANSLATED.get_or_init(|| {
+            let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+            maps_indicate_translator(&maps)
+        })
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        false
+    }
 }
 
 /// Host AArch64 feature words `(AT_HWCAP, AT_HWCAP2)` from
@@ -55,6 +101,14 @@ pub fn pauth_available() -> bool {
 /// off AArch64, where the aux vector carries no ARM feature
 /// bits; callers that model a feature in software (the PAC
 /// model below) say so themselves instead of this lying.
+///
+/// Under a binary translator the PAC bits (HWCAP_PACA,
+/// HWCAP_PACG) and the LRCPC bits (HWCAP_LRCPC,
+/// HWCAP2_ILRCPC) are masked off before caching: the
+/// synthetic aux vector may claim them while the translator
+/// executes the instructions unfaithfully (see
+/// `under_binary_translator`). Every consumer then agrees
+/// on the plain-pointer world.
 pub fn host_hwcaps() -> (u64, u64) {
     #[cfg(target_arch = "aarch64")]
     {
@@ -63,8 +117,14 @@ pub fn host_hwcaps() -> (u64, u64) {
             // AT_HWCAP = 16, AT_HWCAP2 = 26 (linux/auxvec.h).
             const AT_HWCAP: libc::c_ulong = 16;
             const AT_HWCAP2: libc::c_ulong = 26;
-            let hwcap = unsafe { libc::getauxval(AT_HWCAP) } as u64;
-            let hwcap2 = unsafe { libc::getauxval(AT_HWCAP2) } as u64;
+            let mut hwcap = unsafe { libc::getauxval(AT_HWCAP) } as u64;
+            let mut hwcap2 = unsafe { libc::getauxval(AT_HWCAP2) } as u64;
+            if under_binary_translator() {
+                // HWCAP_PACA | HWCAP_PACG | HWCAP_LRCPC.
+                hwcap &= !((1u64 << 30) | (1u64 << 31) | (1u64 << 15));
+                // HWCAP2_ILRCPC.
+                hwcap2 &= !(1u64 << 26);
+            }
             (hwcap, hwcap2)
         })
     }
@@ -394,5 +454,27 @@ mod tests {
     fn diversifier_blends_slot_address() {
         assert_eq!(diversifier_for(0x1234, false, 0x1_0000_0100), 0x1234);
         assert_eq!(diversifier_for(0x1234, true, 0x1_0000_0100), 0x1_0000_1234);
+    }
+
+    #[test]
+    fn translator_maps_gate_pauth() {
+        // Binary translators leave their libraries mapped:
+        // the aux vector there is synthetic and its PAC bits
+        // must not be trusted (see under_binary_translator).
+        assert!(maps_indicate_translator(
+            "7f00000000-7f01000000 r-xp 00000000 00:00 0 /apex/com.android.runtime/lib64/libndk_translation.so"
+        ));
+        assert!(maps_indicate_translator(
+            "7f00000000-7f01000000 r-xp 00000000 00:00 0 /system/lib64/libhoudini.so"
+        ));
+        // Native arm64 and full CPU emulation (qemu executes
+        // PAC faithfully) keep the signed path.
+        assert!(!maps_indicate_translator(
+            "7f00000000-7f01000000 r-xp 00000000 00:00 0 /apex/com.android.runtime/lib64/bionic/libc.so"
+        ));
+        assert!(!maps_indicate_translator(
+            "7f00000000-7f01000000 r-xp 00000000 00:00 0 /usr/bin/qemu-aarch64-static"
+        ));
+        assert!(!maps_indicate_translator(""));
     }
 }
