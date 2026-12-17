@@ -5618,15 +5618,36 @@ impl BridgeCore {
                 // resolution already does. Only a name the
                 // registry knows is accepted, so a corrupt
                 // isa cannot invent a class.
+                let known = |name: &String| {
+                    !name.is_empty()
+                        && name.len() <= 512
+                        && name.bytes().all(|b| (0x20..0x7f).contains(&b))
+                        && (self.guest_classes.contains_key(name)
+                            || self.classes.contains_key(name))
+                };
                 let name = self
                     .name_from_class_struct(isa)
                     .ok()
-                    .filter(|name| {
-                        !name.is_empty()
-                            && name.len() <= 512
-                            && name.bytes().all(|b| (0x20..0x7f).contains(&b))
-                            && (self.guest_classes.contains_key(name)
-                                || self.classes.contains_key(name))
+                    .filter(|name| known(name))
+                    .or_else(|| {
+                        // Heap class copy: a relaunch in this
+                        // process can hand out a guest-heap copy
+                        // of the class struct whose data word is
+                        // still zero (the guest runtime realizes
+                        // it lazily), so the ro name is
+                        // unreadable. Its first word is the
+                        // image metaclass, which registration
+                        // maps to the class name; the metaclass
+                        // ro name is the same name when present.
+                        let meta = self.read_ptr(isa).unwrap_or(0);
+                        self.class_by_addr
+                            .get(&meta)
+                            .cloned()
+                            .or_else(|| {
+                                self.name_from_class_struct(meta)
+                                    .ok()
+                                    .filter(|name| known(name))
+                            })
                     })
                     .ok_or(BridgeError::UnknownReceiver(addr))?;
                 self.class_by_addr.insert(isa, name.clone());
@@ -8066,6 +8087,34 @@ mod tests {
         core.write_u64(cf + 16, cstr);
         core.write_u64(cf + 24, 4);
         assert_eq!(core.cf_string_value(cf).as_deref(), Some(text));
+    }
+
+    #[test]
+    fn resolve_receiver_via_heap_class_copy_metaclass() {
+        // A relaunch can hand out a guest-heap copy of a
+        // class struct whose data word is still zero, so
+        // the ro name is unreadable; its first word is the
+        // registered image metaclass, which names the class.
+        let mut core = BridgeCore::new().unwrap();
+        core.register_hle_class("UIWindow", Some("NSObject"));
+        let meta = core.metaclass_object("UIWindow").unwrap();
+        let heap_class = core.data_alloc(48, 8);
+        core.write_u64(heap_class, meta);
+        let receiver = core.data_alloc(64, 8);
+        core.write_u64(receiver, heap_class);
+        match core.resolve_receiver(receiver).unwrap() {
+            ResolvedReceiver::GuestObject { class, addr } => {
+                assert_eq!(class, "UIWindow");
+                assert_eq!(addr, receiver);
+            }
+            other => panic!("expected GuestObject, got {other:?}"),
+        }
+        // An unknown metaclass word still fails closed.
+        let bad_class = core.data_alloc(48, 8);
+        core.write_u64(bad_class, 0xdead_0000);
+        let receiver2 = core.data_alloc(64, 8);
+        core.write_u64(receiver2, bad_class);
+        assert!(core.resolve_receiver(receiver2).is_err());
     }
 
     #[test]
