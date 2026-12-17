@@ -99,6 +99,22 @@ public final class GpuCheck {
         }
 
         /**
+         * Short verdict for the About row, where it sits
+         * beside the device name on one line; the full
+         * sentence stays on the home card via verdictLine.
+         */
+        public String shortVerdict() {
+            switch (verdict) {
+                case READY:
+                    return "Ready";
+                case LIMITED:
+                    return gpuUsable() ? "Ready, CPU depth" : "Limited";
+                default:
+                    return "Unavailable";
+            }
+        }
+
+        /**
          * The self-diagnosing second line: device, Vulkan
          * version, depth format, tier, and missing features,
          * so a screenshot names the exact condition.

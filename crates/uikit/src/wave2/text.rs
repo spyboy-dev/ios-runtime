@@ -875,10 +875,10 @@ impl UIKitRuntime {
         if let Some(handle) = self.wave2.symbol_cache.get(&key) {
             return Some(*handle);
         }
-        let image = render_symbol(name, point_size, config.weight)?;
+        let image = render_symbol_raster(name, point_size, config.weight, 9.0)?;
         let handle = self.register_image(ImageState {
             image,
-            scale: 3.0,
+            scale: 9.0,
             orientation: 0,
             rendering_mode: 2,
             cap_insets: (0.0, 0.0, 0.0, 0.0),
@@ -2833,10 +2833,25 @@ const SYMBOL_EM_SCALE: f32 = 1.035;
 /// 1.0 / 1.25) is applied to it by the caller, relative to
 /// this em.
 pub fn render_symbol(name: &str, point_size: f32, weight: f64) -> Option<coregraphics::CGImage> {
+    render_symbol_raster(name, point_size, weight, 3.0)
+}
+
+/// Render a symbol at an explicit raster scale (pixels per
+/// point). The image's point size is pixels / scale, so a
+/// caller that registers the matching scale gets the same
+/// point size with a sharper bitmap: system images render
+/// at 9x because apps routinely display a 17pt symbol in a
+/// 60pt image view, where the 3x bitmap upscaled 3.4x and
+/// stair-stepped.
+pub fn render_symbol_raster(
+    name: &str,
+    point_size: f32,
+    weight: f64,
+    scale: f32,
+) -> Option<coregraphics::CGImage> {
     let filled = symbol_is_filled(name);
     let glyph = resolve_symbol_glyph(&symbol_base_name(name))?;
     let (aspect_w, aspect_h) = symbol_aspect(&glyph);
-    let scale = 3.0f32;
     let em = point_size * SYMBOL_EM_SCALE;
     let pw = em * aspect_w;
     let ph = em * aspect_h;

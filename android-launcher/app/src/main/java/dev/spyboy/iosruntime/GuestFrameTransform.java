@@ -200,6 +200,35 @@ final class GuestFrameTransform {
         return new float[]{dst[0] + fx * dst[2], dst[1] + fy * dst[3]};
     }
 
+    /**
+     * Most frequent color among samples, forced opaque, or
+     * black for no samples. The runner fills the letterbox
+     * band left by contentFitRect with the dominant color of
+     * the guest content's edge row/column, so a white guest
+     * window meets the panel edge white instead of showing
+     * the dark runner background as a black band. Fitting
+     * whole (never cropping) is unchanged; only the band
+     * outside the guest rect is painted.
+     */
+    static int dominantColor(int[] samples) {
+        int best = 0xFF000000;
+        int bestCount = 0;
+        for (int i = 0; i < samples.length; i++) {
+            int color = samples[i] | 0xFF000000;
+            int count = 0;
+            for (int sample : samples) {
+                if ((sample | 0xFF000000) == color) {
+                    count++;
+                }
+            }
+            if (count > bestCount) {
+                bestCount = count;
+                best = color;
+            }
+        }
+        return best;
+    }
+
     private static float clamp(float value) {
         return Math.max(0f, Math.min(SQUARE_POINTS, value));
     }

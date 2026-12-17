@@ -357,10 +357,44 @@ pub fn fill_path(ctx: &mut CGContext, path: &CGPath) -> Result<(), CGError> {
     let y1 = (max_y.ceil() as usize).min(ctx.height);
     for y in y0..y1 {
         for x in x0..x1 {
-            let user = inverse.apply(CGPoint::new(x as f32 + 0.5, y as f32 + 0.5));
-            if path.contains_point(user) {
+            // Coverage antialiasing: classify by center and
+            // corners first so interior/exterior pixels stay
+            // one test each; only edge pixels pay for a 4x4
+            // supersample, and they blend by coverage
+            // instead of stair-stepping at full alpha.
+            let inside = |dx: f32, dy: f32| {
+                path.contains_point(
+                    inverse.apply(CGPoint::new(x as f32 + dx, y as f32 + dy)),
+                )
+            };
+            let probes = [
+                inside(0.5, 0.5),
+                inside(0.0, 0.0),
+                inside(1.0, 0.0),
+                inside(0.0, 1.0),
+                inside(1.0, 1.0),
+            ];
+            if probes.iter().all(|p| *p) {
                 ctx.set_pixel(x, y, color);
+                continue;
             }
+            if probes.iter().all(|p| !*p) {
+                continue;
+            }
+            let mut hits = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    if inside((sx as f32 + 0.5) / 4.0, (sy as f32 + 0.5) / 4.0) {
+                        hits += 1;
+                    }
+                }
+            }
+            if hits == 0 {
+                continue;
+            }
+            let mut shaded = color;
+            shaded.a *= hits as f32 / 16.0;
+            ctx.set_pixel(x, y, shaded);
         }
     }
     Ok(())
@@ -453,6 +487,24 @@ mod tests {
         assert_eq!(ctx.pixel(10, 10), Some([255, 0, 0, 255]));
         assert_eq!(ctx.pixel(0, 0), Some([0, 0, 0, 0]));
         assert_eq!(ctx.pixel(19, 19), Some([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn fill_path_antialiases_diagonal_edges() {
+        let mut ctx = CGContext::new(20, 20).unwrap();
+        ctx.set_fill_color(CGColor::new(1.0, 0.0, 0.0, 1.0));
+        let mut path = CGPath::new();
+        path.move_to(CGPoint::new(0.0, 0.0));
+        path.add_line_to(CGPoint::new(20.0, 0.0));
+        path.add_line_to(CGPoint::new(0.0, 20.0));
+        path.close();
+        fill_path(&mut ctx, &path).unwrap();
+        // Interior is full alpha, exterior is clear, and the
+        // hypotenuse pixel blends by coverage.
+        assert_eq!(ctx.pixel(2, 2), Some([255, 0, 0, 255]));
+        assert_eq!(ctx.pixel(18, 18), Some([0, 0, 0, 0]));
+        let edge = ctx.pixel(10, 9).unwrap();
+        assert!(edge[3] > 0 && edge[3] < 255, "edge alpha {}", edge[3]);
     }
 
     #[test]

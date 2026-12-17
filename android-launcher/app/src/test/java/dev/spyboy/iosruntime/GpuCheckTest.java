@@ -27,6 +27,7 @@ public class GpuCheckTest {
         assertEquals("1.3", r.vulkanVersion);
         assertTrue(r.d32Depth);
         assertEquals("GPU ready for Metal apps", r.verdictLine());
+        assertEquals("Ready", r.shortVerdict());
     }
 
     @Test
@@ -36,6 +37,7 @@ public class GpuCheckTest {
         assertEquals(GpuCheck.Verdict.LIMITED, r.verdict);
         assertFalse(r.d32Depth);
         assertEquals("GPU limited: Metal apps use CPU rendering", r.verdictLine());
+        assertEquals("Limited", r.shortVerdict());
     }
 
     @Test

@@ -88,6 +88,30 @@ public class GuestFrameTransformTest {
     }
 
     @Test
+    public void dominantColorPicksEdgeMajority() {
+        // White guest edge with one dark sample (a status
+        // glyph on the sampled row) still fills white.
+        int[] samples = {0xFFFFFFFF, 0xFFFFFFFF, 0xFF000000,
+                0xFFFFFFFF, 0x00FFFFFF};
+        assertEquals(0xFFFFFFFF, GuestFrameTransform.dominantColor(samples));
+        assertEquals(0xFF000000,
+                GuestFrameTransform.dominantColor(new int[0]));
+    }
+
+    @Test
+    public void contentFitLeavesBandForEdgeFill() {
+        // 390x844 guest on 1080x2400: fit keeps every pixel
+        // and leaves a top/bottom band the runner paints with
+        // the guest edge color instead of black.
+        int[] guest = {0, 0, 1170, 2532};
+        float[] rect = GuestFrameTransform.contentFitRect(1080, 2400, guest);
+        assertEquals(0f, rect[0], 0.001f);
+        assertEquals(1080f, rect[2], 0.001f);
+        assertTrue(rect[1] > 20f && rect[1] < 45f);
+        assertTrue(rect[1] + rect[3] < 2400f);
+    }
+
+    @Test
     public void touchRoundTripsThroughCoverRect() {
         float[] rect = GuestFrameTransform.coverRect(1080, 2400, 1170, 2532);
         int[] guest = {0, 0, 1170, 2532};
