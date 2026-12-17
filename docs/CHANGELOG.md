@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tagged-box dereference, second helper (tester v0.166.0): the v0.164.0 x8-site fix did not cure the SwiftUIFixture launch crash; the v0.166.0 tester died at SwiftUI+0x64b910 with x4 = 0x8000000f10230c40 and x8 = 2. The sibling IAG enum helper at 0x64b860 receives the box word directly in x4, extracts its tag from bits 63:62, and loads through the tagged x4 in both the tag 1 path (0x64b8a0) and the tag 2+ path (0x64b910, plus +0x20/+0x30/+0x40 loads). Both sites now branch to alignment-padding caves that clear the tag bits in x4, replay the load, and branch back; x4 stays masked for the loads that follow. Guarded on exact instruction words at both sites and caves, with a unit test. The only other #62 tag-extract sites in the 0x64b000-0x64d000 region are the already-patched x8 helper and tag get/set helpers that never dereference the box. Regression: `swiftui_device_root_probe` exact tester sequence under qemu. Emulator proof pending tester rerun.
+
 ## v0.166.0 (2026-12-17)
 
 Coverage 15.9% (unchanged). This release folds in the SwiftUI tagged-box dereference fix (`verify/swiftui-pc6803`, CI 50094044379 green). The guest-pack slice was skipped: its Build run 50091287486 failed.
