@@ -13,21 +13,25 @@ permissions:
 
 jobs:
   build:
-    # macos-26 carries Xcode 26.6 / Swift 6.3.3, which OpenSwiftUI
-    # 0.26.0 (swift-tools 6.3) needs; macos-15 tops out at Xcode
-    # 26.2 / Swift 6.2.3 and the 0.20.0 pin it forced shipped a
-    # Button-less SwiftUI (v0.177.0/v0.178.0 fixture: no Increment,
-    # no gesture recognizers).
-    runs-on: macos-26
+    # macos-15 queues normally and carries Xcode 16 (Combine
+    # pairing) + 26.2; macos-26 jobs were cancelled after 15 min
+    # queued with no runner assigned (2026-12-07 and again
+    # 2026-12-18 run 50339825056). OpenSwiftUI 0.26.0 needs
+    # swift-tools 6.3, so the SwiftUI steps run under a swift.org
+    # 6.3.3 toolchain installed below; the 0.20.0 pin Swift 6.2.3
+    # forced shipped a Button-less SwiftUI (v0.177.0/v0.178.0
+    # fixture: no Increment, no gesture recognizers).
+    runs-on: macos-15
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select newest Xcode
+      - name: Select Xcode 26 (Swift 6.2)
         run: |
           ls -d /Applications/Xcode*.app || true
-          X="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
-          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          for x in /Applications/Xcode_26.2.app /Applications/Xcode_26.1.app /Applications/Xcode_26.0.app /Applications/Xcode_16.4.app; do
+            if [ -d "$x" ]; then sudo xcode-select -s "$x"; break; fi
+          done
           xcodebuild -version
           swift --version
 
@@ -69,6 +73,18 @@ jobs:
           OUT: ${{ github.workspace }}/tools/guest-components/out
         run: bash scripts/build-fixture.sh
 
+      - name: Install Swift 6.3.3 toolchain (OpenSwiftUI 0.26.0)
+        id: swift63
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/swift-6.3.3.pkg" \
+            https://download.swift.org/swift-6.3.3-release/xcode/swift-6.3.3-RELEASE/swift-6.3.3-RELEASE-osx.pkg
+          sudo installer -pkg "$RUNNER_TEMP/swift-6.3.3.pkg" -target /
+          TC="$(ls -d /Library/Developer/Toolchains/swift-6.3.3-RELEASE.xctoolchain)"
+          ID="$(plutil -extract CFBundleIdentifier raw "$TC/Info.plist")"
+          echo "toolchain: $TC id: $ID"
+          "$TC/usr/bin/swift" --version
+          echo "toolchain_id=$ID" >> "$GITHUB_OUTPUT"
+
       - name: Cache SwiftUI derived data
         uses: actions/cache@v4
         with:
@@ -80,12 +96,14 @@ jobs:
         env:
           OUT: ${{ github.workspace }}/tools/guest-components/out
           SRC: ${{ github.workspace }}/tools/guest-components/src
+          TOOLCHAINS: ${{ steps.swift63.outputs.toolchain_id }}
         run: bash scripts/build-openswiftui.sh
 
       - name: Build SwiftUI fixture app (guest Mach-O + IPA)
         working-directory: tools/guest-components
         env:
           OUT: ${{ github.workspace }}/tools/guest-components/out
+          TOOLCHAINS: ${{ steps.swift63.outputs.toolchain_id }}
         run: bash scripts/build-swiftui-fixture.sh
 
       - name: Build guest Combine (OpenCombine 0.14.0, merged module)

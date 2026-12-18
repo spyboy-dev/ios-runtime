@@ -83,8 +83,9 @@ the shipped image rendered the fixture rows/Count with no
 Increment button and no gesture recognizers (v0.177.0/v0.178.0).
 The build now fails if ButtonGesture/UIKitGestureRecognizer
 strings are absent from the guest SwiftUI. 0.26.0 needs
-swift-tools 6.3, so the workflow runs macos-26 with the newest
-Xcode; the Combine steps still prefer an Xcode 16 swiftc when
+swift-tools 6.3, so the workflow installs a swift.org 6.3.3
+toolchain for the SwiftUI steps on macos-15 (macos-26 jobs
+queue-cancel); the Combine steps still prefer an Xcode 16 swiftc when
 present and otherwise use the selected toolchain with shadow
 Dispatch/Foundation modules.
 `fixture-swiftui/SwiftUIFixture.swift` is the app gate: App +
