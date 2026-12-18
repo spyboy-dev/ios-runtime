@@ -692,6 +692,70 @@ fn app_gate() {
         }
     }
 
+    // Gate-picker: the wheel shape settings screens use.
+    // Two components (color x size), frame 20,260,350,216,
+    // row height 44, center y 368. Tap below center on the
+    // color wheel selects Green, below center on the size
+    // wheel selects Large, above center on color selects
+    // back to Red; each tap must fire didSelectRow and
+    // flip the label. Reset selectRow:0 restores Small
+    // without firing the delegate (guest-side check).
+    {
+        let path = fixture("gate-picker-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-picker SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-picker", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let tap = |s: &mut Session, x: f32, y: f32| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, x, y)
+                        .map_err(|e| format!("picker tap down {x},{y}: {e}"))?;
+                    s.touch_window(TouchPhase::Up, x, y)
+                        .map_err(|e| format!("picker tap up {x},{y}: {e}"))?;
+                    Ok(())
+                };
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Picked: Red Small") {
+                    return Err(format!(
+                        "initial label wrong: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                tap(s, 107.0, 412.0)?;
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Picked: Green Small") {
+                    return Err(format!(
+                        "after color tap label wrong: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                tap(s, 282.0, 412.0)?;
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Picked: Green Large") {
+                    return Err(format!(
+                        "after size tap label wrong: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                tap(s, 107.0, 324.0)?;
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Picked: Red Large") {
+                    return Err(format!(
+                        "after color tap back label wrong: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                if !tap_button(s, "Reset") {
+                    return Err("tap Reset not delivered".into());
+                }
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Picked: Red Small") {
+                    return Err(format!(
+                        "after reset label wrong: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                Ok(())
+            });
+        }
+    }
+
     // Gate-alert: the confirm shape nearly every real
     // utility app uses. Tap Show Alert presents a
     // UIAlertController (title/message labels and both
