@@ -21449,11 +21449,17 @@ fn bridge_touch(
                                             )
                                         })
                                         .unwrap_or((false, false, 0, 0, control_view));
-                                let scope_height = if shows_scope && scope_count > 0 {
-                                    32.0
-                                } else {
-                                    0.0
-                                };
+                                // A bar too short for its own scope
+                                // strip (intrinsic 88pt with scope)
+                                // keeps the whole frame as field:
+                                // the drawn strip would overlap it.
+                                let scope_height =
+                                    if shows_scope && scope_count > 0 && frame.size.height >= 72.0
+                                    {
+                                        32.0
+                                    } else {
+                                        0.0
+                                    };
                                 let in_scope = scope_height > 0.0
                                     && y >= frame.max_y() - scope_height
                                     && x >= frame.origin.x + 8.0
