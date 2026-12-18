@@ -2,25 +2,21 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## v0.171.0 (2026-12-18)
+## v0.172.0 (2026-12-18)
 
-Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference successor at the v0.170.0 tester fault function (`verify/swiftui-pc6036f4`, CI 50194067100 green): the v0.170.0 tester SwiftUIFixture tile tap died SIGSEGV at pc 0x5806036f4, a dereference of a still-tagged box field the 342-site sweep missed because the tag extract and the dereference sit in different arms of the same function. The sweep now also patches the 46 dereferences of that field in the fault function, including the fault arm and its sibling arm, for 388 sites total, with the same cave replay and exact-word guards. The guest-pack slice was skipped: its Build guest components run failed at fold time. Emulator proof pending tester rerun.
-
-## Unreleased
+Selector completion fold: batches 1 (registry property pairs, all frameworks), 3 (UIKit remaining property pairs), 4 (Foundation, 3,148 selectors), and 7 (WebKit/NetworkExtension state accessors, 1,321 selectors) merged onto v0.171.0. Overlaps dedupe at dispatch: guest IMPs and hand-written routing win, WebKit accessors run before registry routing, UIKit pairs answer only after hand-written routing declines, and the batch 1 property bag is the last fallback. `respondsToSelector:` and the coverage probe count all four batches.
 
 Selector completion batch 1: registry read-write property pairs (getter plus matching `set<Name>:` setter on the same owner, 8,794 pairs across every framework) now dispatch through per-receiver round-trip property storage where no guest IMP or host route implements them, instead of returning unknown-selector. Float-shaped properties store and return the double argument, frame/bounds/insets return CGRect-shaped values, center/point/offset CGPoint, size CGSize, range NSRange, transform affine; object values are retained on store. Guest IMPs and hand-written UIKit/Foundation routing still win, so properties with real behavior keep it. `respondsToSelector:` and the coverage probe agree with dispatch. Measured with `ipa-audit --registry` plus guest and Swift inventories on the same base: selectors real 28,801 to 44,856 (+16,055), host overall 15.1% to 23.0%, guest-adjusted 15.8% to 23.6%. Regression: `selector_batch1_property_round_trip` dispatch probe plus pair-index and shape unit tests.
 
-## Unreleased
-
 Selector completion batch 3 (UIKit remaining): every UIKit registry property pair (getter plus `setX:` setter, including the `isX` bool spelling) now answers from per-object host storage when guest IMPs and the hand-written UIKit registry decline it: 2,529 selectors across 1,225 properties on 255 classes. A setter stores the value in both argument lanes, the getter returns it in the lane its type uses, and an unset property returns its typed default (nil/0, or 0.0 for floating properties). Struct-valued properties (frames, bounds, transforms, insets, sizes, ranges, offsets) stay excluded because they travel in vector registers or through stret. New module `crates/android-bridge/src/uikit_selectors.rs`; dispatch hooks sit after hand-written routing in `try_class`, so no real implementation is shadowed, and placeholder UIKit classes answer their property pairs too. Coverage counting includes the declaring pairs; pairs the hand-written registry already declares do not double-count.
-
-## Unreleased
 
 Foundation selector batch 4: 3,148 previously uncovered Foundation selectors across 289 classes are now registered and dispatched through the new `selectors_foundation` module, including 170 NS-prefixed classes the runtime did not route before. NSString path/case operations, NSArray adding/joining, and NSURL path edits run real behavior on the modelled state; property setter/getter pairs round-trip through per-receiver storage; singleton factories vend one shared instance; the rest answer typed defaults inferred from the selector name (predicates NO, counts 0, setters void, initializers the receiver, object factories a fresh instance, otherwise nil) instead of unknown-selector errors.
 
-## Unreleased
-
 Selector completion batch 7 (WebKit, NetworkExtension): state accessors for WKWebView, WKPreferences, WKWebViewConfiguration, the DOM classes, web extension types, and NetworkExtension configuration types now dispatch through per-object host storage in `selectors_web` instead of typed unknown-selector errors. Setters store, getters return the stored value, unset getters return typed defaults (known nonzero defaults such as `javaScriptEnabled` included), and a setter is accepted for getter-only registry properties. Action/verb methods, struct-valued properties, delegate protocol classes, and registry availability noise stay excluded; guest IMPs still win dispatch. JavaScriptCore and Network have no Objective-C selector rows in the registry (Swift types and C functions only), so the selector delta comes from WebKit and NetworkExtension: 1,321 registry selectors covered (1,293 WebKit, 28 NetworkExtension), counted by the module unit tests.
+
+## v0.171.0 (2026-12-18)
+
+Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference successor at the v0.170.0 tester fault function (`verify/swiftui-pc6036f4`, CI 50194067100 green): the v0.170.0 tester SwiftUIFixture tile tap died SIGSEGV at pc 0x5806036f4, a dereference of a still-tagged box field the 342-site sweep missed because the tag extract and the dereference sit in different arms of the same function. The sweep now also patches the 46 dereferences of that field in the fault function, including the fault arm and its sibling arm, for 388 sites total, with the same cave replay and exact-word guards. The guest-pack slice was skipped: its Build guest components run failed at fold time. Emulator proof pending tester rerun.
 
 
 ## v0.170.0 (2026-12-18)
