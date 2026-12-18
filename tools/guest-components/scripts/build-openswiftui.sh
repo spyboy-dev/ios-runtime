@@ -147,9 +147,8 @@ for root in "$OUT/swiftui-derived/SourcePackages/checkouts" \
     done
 done
 
-# Typed memory operations off: Xcode 26.2 passes
-# -ftyped-memory-operations, which the swift.org 6.3.3 clang does
-# not know (run 50363295393).
+# Typed-allocator clang flags are dropped by the clang wrapper the
+# workflow installs into the swift.org toolchain.
 # -Wno-elaborated-enum-base: the swift.org 6.3.3 clang errors on
 # OpenRenderBoxCxx ORBPath.h forward enums that Xcode 26.6's clang
 # accepts (run 50360404806).
@@ -165,8 +164,6 @@ xcodebuild build \
   BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
   OTHER_CFLAGS='$(inherited) -Wno-elaborated-enum-base' \
   OTHER_CPLUSPLUSFLAGS='$(inherited) -Wno-elaborated-enum-base' \
-  CLANG_ENABLE_C_TYPED_ALLOCATOR_SUPPORT=NO \
-  CLANG_ENABLE_CPLUSPLUS_TYPED_ALLOCATOR_SUPPORT=NO \
   > "$OUT/swiftui/xcodebuild.log" 2>&1
 status=$?
 set -e

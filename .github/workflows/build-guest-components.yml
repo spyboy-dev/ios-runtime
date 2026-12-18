@@ -93,6 +93,22 @@ jobs:
             fi
           done
           ls -l "$TC/usr/bin/ld" "$TC/usr/bin/ld64" || true
+          # Xcode 26.2 passes typed-allocator clang flags
+          # (-ftyped-memory-operations and friends, or their -fno-
+          # forms when the settings are off) that the swift.org
+          # clang does not know. Wrap clang to drop them.
+          if [ -e "$TC/usr/bin/clang" ] && [ ! -e "$TC/usr/bin/clang-real" ]; then
+            sudo mv "$TC/usr/bin/clang" "$TC/usr/bin/clang-real"
+            printf '%s\n' '#!/bin/bash' \
+              'args=()' \
+              'for a in "$@"; do' \
+              '  case "$a" in -f*typed*|-fno-*typed*) ;; *) args+=("$a") ;; esac' \
+              'done' \
+              'exec "$(dirname "$0")/clang-real" "${args[@]}"' \
+              | sudo tee "$TC/usr/bin/clang" > /dev/null
+            sudo chmod +x "$TC/usr/bin/clang"
+          fi
+          ls -l "$TC/usr/bin/clang" "$TC/usr/bin/clang++" || true
           "$TC/usr/bin/swift" --version
           echo "toolchain_id=$ID" >> "$GITHUB_OUTPUT"
 
