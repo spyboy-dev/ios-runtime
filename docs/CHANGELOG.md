@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+SwiftUI tap no-fire: v0.173.0 renders the fixture on the emulator and the Increment tap no longer crashes, but Count stays 0. Root cause is not the libswiftCore superclass guard (null is the right answer for the CGFloat field type, which is not a DynamicProperty): nothing on Android ever called `RealAppSession::tick`, the only path that drained CFRunLoop observers, so SwiftUI's deferred transaction flush never ran after a touch. The qemu probe hid it by ticking after the tap. `render_frame` now runs one run loop turn (drain observers/blocks, mark hosting views dirty, layout, drain, layout) before presenting, shared with `tick` as `run_loop_turn`, and the fixture probe taps then renders with no tick, matching the launcher touch path.
+
 ## v0.173.0 (2026-12-18)
 
 Guest components pin: Build APK staged the latest guest-components artifact unpinned, so v0.172.0 shipped a rebuilt SwiftUI image (stamp ed01e089, Combine and LongPress included) whose layout matched 0/388 tagged-box patch sites; every guarded SwiftUI patch refused and the SwiftUIFixture launch crashed at SwiftUI+0x48aff4 (`ldr x26,[x21,#0x10]`, x21 still tagged) on the emulator. Build APK now pins the known-good artifact (run 49241716543, stamp b399c3da, the v0.171.0 image that launched and rendered) and runs `verify-pinned-image.py` before packaging: the build fails on stamp mismatch or on any of the 403 guarded SwiftUI/libswiftCore patch sites not matching the staged binaries, instead of shipping an unpatched image. The Combine/LongPress image returns only with regenerated patch tables and a matching pin update.
