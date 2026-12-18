@@ -47,8 +47,17 @@ EXTERNAL_DYLIBS = (
     '/usr/lib/swift/libswiftDemangle.dylib',
 )
 
+# The Xcode 16 Foundation interface autolinks the C overlay
+# force-load markers below; they carry no code and the loader
+# provides them like the Foundation/Contacts markers.
 LOADER_PROVIDED = ('__swift_FORCE_LOAD_$_swiftFoundation',
-                   '__swift_FORCE_LOAD_$_swiftContacts')
+                   '__swift_FORCE_LOAD_$_swiftContacts',
+                   '__swift_FORCE_LOAD_$_swift_math',
+                   '__swift_FORCE_LOAD_$_swift_signal',
+                   '__swift_FORCE_LOAD_$_swift_stdio',
+                   '__swift_FORCE_LOAD_$_swift_time',
+                   '__swift_FORCE_LOAD_$_swiftsys_time',
+                   '__swift_FORCE_LOAD_$_swiftunistd')
 
 FLAT_PREFIXES = ('_OBJC_CLASS_$_NS', '_OBJC_CLASS_$_UI', '_OBJC_CLASS_$_CA',
                  '_OBJC_CLASS_$_MTL', '_OBJC_METACLASS_$_NS',
