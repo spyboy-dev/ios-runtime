@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.171.0 (2026-12-18)
+
+Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference successor at the v0.170.0 tester fault function (`verify/swiftui-pc6036f4`, CI 50194067100 green): the v0.170.0 tester SwiftUIFixture tile tap died SIGSEGV at pc 0x5806036f4, a dereference of a still-tagged box field the 342-site sweep missed because the tag extract and the dereference sit in different arms of the same function. The sweep now also patches the 46 dereferences of that field in the fault function, including the fault arm and its sibling arm, for 388 sites total, with the same cave replay and exact-word guards. The guest-pack slice was skipped: its Build guest components run failed at fold time. Emulator proof pending tester rerun.
+
 ## v0.170.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference sweep (`verify/swiftui-tagsweep`, CI 50162645263 green, 342 sites), which supersedes the v0.169.0 da1c4 sibling-helper patch: the sibling patch is removed and the sweep covers its fault site 0x5da1c4 directly, plus the six x22 dereferences in the v0.169.0 tester fault function at 0x606b7c (`ldrb w20,[x22,#32]`, x22 still tagged) that the same-function sweep missed. Launcher UI round 4 already shipped in v0.169.0. The guest-pack slice was skipped: its Verify and Build guest components runs were still in progress at fold time.
