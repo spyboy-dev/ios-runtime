@@ -101,17 +101,20 @@ jobs:
             sudo mv "$TC/usr/bin/clang" "$TC/usr/bin/clang-real"
             sudo tee "$TC/usr/bin/clang" > /dev/null <<'WRAP'
           #!/usr/bin/env python3
-          import os, sys, tempfile
+          import os, shlex, sys, tempfile
           args = []
           for a in sys.argv[1:]:
               if "typed-" in a and a.startswith("-f"):
                   continue
               if a.startswith("@") and os.path.isfile(a[1:]):
                   with open(a[1:], errors="replace") as f:
-                      lines = [l for l in f if "typed-" not in l]
+                      tokens = shlex.split(f.read())
+                  tokens = [t for t in tokens
+                            if not (t.startswith("-f") and "typed-" in t)]
                   fd, path = tempfile.mkstemp(prefix="clang-args-")
                   with os.fdopen(fd, "w") as f:
-                      f.writelines(lines)
+                      for t in tokens:
+                          f.write(shlex.quote(t) + "\n")
                   args.append("@" + path)
                   continue
               args.append(a)
