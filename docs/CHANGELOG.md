@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Selector completion batch 6 (AVFoundation, CoreMedia, CoreAudio): the method surface beyond the property pairs now dispatches host-side in `media_selectors` instead of landing on unknown-selector errors. Init selectors store their arguments and return the receiver, class factories return a fresh host object of the receiving class, add/remove selectors maintain a per-object collection, write-only setters store their value, action verbs record the last action, and queries answer typed defaults (bool, count, float, nil object, YES for error-out methods). Property pairs, delegate protocol classes, completion-handler and block selectors, and struct-valued selectors (CMTime, ranges, rects, transforms) stay excluded. 3,391 registry selectors covered (AVFoundation 3,291, CoreAudio 86, CoreMedia 14).
+
 ## v0.170.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference sweep (`verify/swiftui-tagsweep`, CI 50162645263 green, 342 sites), which supersedes the v0.169.0 da1c4 sibling-helper patch: the sibling patch is removed and the sweep covers its fault site 0x5da1c4 directly, plus the six x22 dereferences in the v0.169.0 tester fault function at 0x606b7c (`ldrb w20,[x22,#32]`, x22 still tagged) that the same-function sweep missed. Launcher UI round 4 already shipped in v0.169.0. The guest-pack slice was skipped: its Verify and Build guest components runs were still in progress at fold time.

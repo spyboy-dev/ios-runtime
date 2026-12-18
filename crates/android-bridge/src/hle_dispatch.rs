@@ -321,6 +321,9 @@ pub struct HleState {
     pub(crate) guest_layers: HashMap<u64, u32>,
     pub(crate) media_web: crate::guest_media::MediaWebMap,
     pub(crate) media_players: crate::guest_media::MediaPlayerMap,
+    /// Batch 6 media selector state (AVFoundation,
+    /// CoreMedia, CoreAudio method surface).
+    pub(crate) media_selectors: crate::media_selectors::MediaStorage,
     /// Guest Metal registry (devices, buffers,
     /// textures, drawables) behind the Metal bridge.
     pub(crate) metal: crate::guest_metal::MetalState,
@@ -564,6 +567,7 @@ impl HleState {
             guest_layers: HashMap::new(),
             media_web: HashMap::new(),
             media_players: HashMap::new(),
+            media_selectors: Default::default(),
             metal: crate::guest_metal::MetalState::default(),
             xpc: crate::guest_xpc::XpcState::default(),
             display_links: HashMap::new(),
@@ -2544,6 +2548,21 @@ fn try_class(
     }
     if cell.borrow().is_foundation_class(class) {
         return foundation_dispatch(cell, core, class, call);
+    }
+    // Batch 6 media selectors (AVFoundation, CoreMedia,
+    // CoreAudio): typed host behavior for the method
+    // surface beyond the property pairs. Runs after
+    // UIKit/Foundation routing and guest IMPs, so real
+    // implementations are never shadowed.
+    if crate::media_selectors::media_covers(class, &call.selector) {
+        let mut state = cell.borrow_mut();
+        if let Some(result) = crate::media_selectors::media_dispatch(
+            &mut state.media_selectors,
+            class,
+            call,
+        ) {
+            return result;
+        }
     }
     match class {
         "UIApplication" => {
@@ -24883,6 +24902,9 @@ impl CoverageProbe {
             if foundation_extra(&name, selector) {
                 return true;
             }
+            if crate::media_selectors::media_covers(&name, selector) {
+                return true;
+            }
             let hand_routed = match name.as_str() {
                 "UIApplication" => matches!(
                     selector,
@@ -25022,6 +25044,12 @@ impl CoverageProbe {
                     }
                 }
             }
+        }
+        // Batch 6 media selectors dispatch through
+        // media_selectors in try_class; count each
+        // declaring (class, selector).
+        for (class, selector) in crate::media_selectors::media_covered() {
+            covered.insert((class, selector));
         }
         for (class, selectors) in [
             (
