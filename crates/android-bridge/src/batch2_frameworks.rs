@@ -259,6 +259,10 @@ fn setter_property(class: &str, selector: &str) -> Option<String> {
     if pairs.contains(&(class, property.as_str())) {
         return Some(property);
     }
+    // Acronym getter spelling: `BOOL` pairs with `setBOOL:`.
+    if pairs.contains(&(class, rest)) {
+        return Some(rest.to_string());
+    }
     let bool_getter = format!("is{rest}");
     if pairs.contains(&(class, bool_getter.as_str())) {
         return Some(property);
