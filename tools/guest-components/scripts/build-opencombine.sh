@@ -110,6 +110,18 @@ extension RunLoop {
 }
 '''
     f.write_text(s)
+# The shadow Foundation interface declares CFRunLoopMode as a
+# RawRepresentable struct, not a CFString typealias, so the
+# portability helpers' bridged casts no longer typecheck.
+for f in root.rglob('*Portability.swift'):
+    s = f.read_text()
+    s = s.replace(
+        'CFRunLoopPerformBlock(getCFRunLoop(), kCFRunLoopDefaultMode, block)',
+        'perform(block)')
+    s = s.replace(
+        'return rawValue as CFString',
+        'return CFRunLoopMode(rawValue: rawValue as CFString)')
+    f.write_text(s)
 # The shadow Foundation interface keeps its own
 # URLSession.DataTaskPublisher struct, so the merged module's
 # typealias of the same name is ambiguous at use sites.
