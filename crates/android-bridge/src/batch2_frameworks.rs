@@ -67,6 +67,21 @@ fn in_batch_framework(class: &str) -> bool {
     )
 }
 
+/// Classes the guest AVFoundation dylib implements: its
+/// IMPs own these properties (player rate/volume, item
+/// state), including for bridge receivers that reach guest
+/// IMPs only after host routing declines. Host storage
+/// must not shadow them.
+const GUEST_OWNED_CLASSES: [&str; 7] = [
+    "AVAssetTrack",
+    "AVAsset",
+    "AVURLAsset",
+    "AVPlayerItem",
+    "AVPlayer",
+    "AVPlayerLayer",
+    "AVAudioSession",
+];
+
 /// Protocol-shaped classes whose methods guest code owns.
 fn is_protocol_class(class: &str) -> bool {
     class.ends_with("Delegate")
@@ -259,7 +274,10 @@ fn setter_property(class: &str, selector: &str) -> Option<String> {
 /// Whether this (class, selector) is a batch 2 property
 /// getter or setter with host storage behind it.
 pub(crate) fn batch2_covers(class: &str, selector: &str) -> bool {
-    if !in_batch_framework(class) || is_protocol_class(class) {
+    if !in_batch_framework(class)
+        || is_protocol_class(class)
+        || GUEST_OWNED_CLASSES.contains(&class)
+    {
         return false;
     }
     let property = getter_property(class, selector).or_else(|| setter_property(class, selector));
@@ -340,14 +358,14 @@ mod tests {
     fn property_roundtrip_all_three_frameworks() {
         let mut storage = Batch2Storage::new();
         // AVFoundation float property.
-        let set = call("AVPlayerItem", 0x1000, "setPreferredPeakBitRate:", 0, 2_500_000.0);
+        let set = call("AVMutableCompositionTrack", 0x1000, "setPreferredVolume:", 0, 0.75);
         assert!(matches!(
-            batch2_dispatch(&mut storage, "AVPlayerItem", &set),
+            batch2_dispatch(&mut storage, "AVMutableCompositionTrack", &set),
             Some(Ok(MsgSendResult::Void))
         ));
-        let get = call("AVPlayerItem", 0x1000, "preferredPeakBitRate", 0, 0.0);
-        match batch2_dispatch(&mut storage, "AVPlayerItem", &get) {
-            Some(Ok(MsgSendResult::Double(value))) => assert_eq!(value, 2_500_000.0),
+        let get = call("AVMutableCompositionTrack", 0x1000, "preferredVolume", 0, 0.0);
+        match batch2_dispatch(&mut storage, "AVMutableCompositionTrack", &get) {
+            Some(Ok(MsgSendResult::Double(value))) => assert_eq!(value, 0.75),
             other => panic!("expected double roundtrip, got {other:?}"),
         }
         // MapKit bool property, unset reads the typed default.
