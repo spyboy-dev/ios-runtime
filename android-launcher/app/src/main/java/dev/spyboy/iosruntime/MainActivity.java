@@ -164,6 +164,13 @@ public class MainActivity extends AppCompatActivity {
     // vsync, so the bitmap swap composites in the same
     // refresh instead of queueing behind UI work.
     private volatile Bitmap pendingFrame;
+    // Orders staged vs direct frames by render generation
+    // so a frame staged before a direct render (touch
+    // down, frame-loop poll) cannot swap over the direct
+    // frame (touch up) at vsync and revert the screen to
+    // the pre-tap state. See FrameGate.
+    private final FrameGate frameGate = new FrameGate();
+    private final Object frameLock = new Object();
     private final java.util.concurrent.atomic.AtomicBoolean presentQueued =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private boolean frameLoopRunning;
@@ -1967,7 +1974,16 @@ public class MainActivity extends AppCompatActivity {
         if (bitmap == null) {
             return;
         }
+        long generation = frameGate.nextGeneration();
         runOnUiThread(() -> {
+            synchronized (frameLock) {
+                if (!frameGate.showDirect(generation)) {
+                    return;
+                }
+                if (!frameGate.hasPending()) {
+                    pendingFrame = null;
+                }
+            }
             frameView.setImageBitmap(bitmap);
             adaptIndicator(bitmap);
         });
@@ -2023,7 +2039,10 @@ public class MainActivity extends AppCompatActivity {
         }
         Bitmap bitmap = pullFrameBitmap(GUEST_CANVAS_W, GUEST_CANVAS_H);
         if (bitmap != null) {
-            pendingFrame = bitmap;
+            synchronized (frameLock) {
+                frameGate.stage(frameGate.nextGeneration());
+                pendingFrame = bitmap;
+            }
         }
     }
 
@@ -2040,9 +2059,14 @@ public class MainActivity extends AppCompatActivity {
                     frameLoopRunning = false;
                     return;
                 }
-                Bitmap frame = pendingFrame;
-                if (frame != null) {
+                Bitmap frame = null;
+                synchronized (frameLock) {
+                    if (frameGate.takePending() >= 0) {
+                        frame = pendingFrame;
+                    }
                     pendingFrame = null;
+                }
+                if (frame != null) {
                     frameView.setImageBitmap(frame);
                     adaptIndicator(frame);
                 }
