@@ -35,6 +35,7 @@ pub mod audiounit_pull;
 pub mod damage_present;
 pub mod audit;
 pub mod selectors_data;
+pub mod batch2_frameworks;
 pub mod frame;
 pub mod display_rate;
 pub mod fast_core;

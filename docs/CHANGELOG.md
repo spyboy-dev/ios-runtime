@@ -4,7 +4,7 @@ Per-version history for ios-runtime. Newest first.
 
 ## v0.172.0 (2026-12-18)
 
-Selector completion fold: batches 1 (registry property pairs, all frameworks), 3 (UIKit remaining property pairs), 4 (Foundation, 3,148 selectors), 7 (WebKit/NetworkExtension state accessors, 1,321 selectors), 8 (MapKit/CoreLocation/CoreData/CloudKit local surface), 5 (QuartzCore/CoreAnimation property pairs, 297 covered, 113 net new), and 6 (AVFoundation/CoreMedia/CoreAudio method surface, 3,391 selectors) merged onto v0.171.0. Overlaps dedupe at dispatch: guest IMPs and hand-written routing win, WebKit accessors run before registry routing, UIKit pairs answer only after hand-written routing declines, and the batch 1 property bag is the last fallback. `respondsToSelector:` and the coverage probe count all seven batches.
+Selector completion fold: batches 1 (registry property pairs, all frameworks), 3 (UIKit remaining property pairs), 4 (Foundation, 3,148 selectors), 7 (WebKit/NetworkExtension state accessors, 1,321 selectors), 8 (MapKit/CoreLocation/CoreData/CloudKit local surface), 5 (QuartzCore/CoreAnimation property pairs, 297 covered, 113 net new), 6 (AVFoundation/CoreMedia/CoreAudio method surface, 3,391 selectors), and 2 (AVFoundation/MapKit/CoreData property pairs, 1,090 selectors) merged onto v0.171.0. Overlaps dedupe at dispatch: guest IMPs and hand-written routing win, WebKit accessors run before registry routing, UIKit pairs answer only after hand-written routing declines, and the batch 1 property bag is the last fallback. `respondsToSelector:` and the coverage probe count all eight batches.
 
 Guest components packaging: the guest-pack slice (`verify/guest-pack` 81a444f, Build guest components 50219666814 and Verify 50219737197 green, artifact 46,664,895 bytes with Combine and LongPress) folds in clean; the Combine-inclusive guest image rebuilds from the fixed OpenCombine build scripts.
 
@@ -30,6 +30,10 @@ Selector completion batch 6 (AVFoundation, CoreMedia, CoreAudio): the method sur
 
 
 SwiftUI tap superclass guard: the v0.171.0 tester renders the SwiftUI fixture but the Increment tap faults in libswiftCore `getSuperclassForMaybeIncompleteMetadata` (+0x32cbe0) dereferencing a small-int superclass value (0x100085, a Mach-O header flags word) as metadata. Five libswiftCore metadata entries (`getSuperclassForMaybeIncompleteMetadata`, `swift_class_getSuperclass`, `swift_getObjCClassMetadata`, both `swift_conformsToProtocol` entries) now branch to zero-padding caves that return null for a metadata pointer below 0xff0000 and otherwise replay the entry instruction, so a bogus superclass ends the conformance walk like a null superclass. Guarded on exact instruction words at all five sites and all seven cave words, with a unit test. Emulator proof pending tester rerun.
+
+
+
+Selector completion batch 2 (AVFoundation, MapKit, CoreData): every registry property pair in the three frameworks (getter plus `setX:` setter, 1,090 selectors across 128 classes) now dispatches through per-object host storage in `batch2_frameworks`: setters store, getters return the stored value, unset properties return typed defaults (nil/0, or 0.0 for floating properties). Struct-valued properties (transforms, regions, rects, coordinates) and delegate/data-source protocol classes are excluded; guest IMPs still win dispatch for guest receivers. At this fold it runs after the data (batch 8) and media (batch 6) storages, so MapKit/CoreData and AVFoundation overlaps dedupe to those first.
 
 ## v0.171.0 (2026-12-18)
 

@@ -382,6 +382,9 @@ pub struct HleState {
     /// Batch 5 QuartzCore property storage (emitter, shape,
     /// text, animation, and CALayer property roundtrips).
     pub(crate) quartz_props: crate::quartz_selectors::QuartzStorage,
+    /// Batch 2 framework property storage (AVFoundation,
+    /// MapKit, CoreData property pairs).
+    pub(crate) batch2_props: crate::batch2_frameworks::Batch2Storage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -600,6 +603,7 @@ impl HleState {
             web_props: HashMap::new(),
             data_props: HashMap::new(),
             quartz_props: HashMap::new(),
+            batch2_props: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -2493,6 +2497,7 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
             || crate::selectors_data::data_covers(&name, selector, call.is_class_method)
             || crate::quartz_selectors::quartz_covers(&name, selector)
             || crate::media_selectors::media_covers(&name, selector)
+            || crate::batch2_frameworks::batch2_covers(&name, selector)
         {
             return true;
         }
@@ -2698,6 +2703,18 @@ fn try_class(
             class,
             call,
         ) {
+            return result;
+        }
+    }
+    // Batch 2 property pairs (AVFoundation, MapKit,
+    // CoreData): per-object storage roundtrip for pairs the
+    // earlier batches (data, media) do not cover; overlaps
+    // dedupe to those specific storages first.
+    if crate::batch2_frameworks::batch2_covers(class, &call.selector) {
+        let mut state = cell.borrow_mut();
+        if let Some(result) =
+            crate::batch2_frameworks::batch2_dispatch(&mut state.batch2_props, class, call)
+        {
             return result;
         }
     }
@@ -25216,6 +25233,7 @@ impl CoverageProbe {
                 || crate::selectors_data::data_covers(&name, selector, true)
                 || crate::quartz_selectors::quartz_covers(&name, selector)
                 || crate::media_selectors::media_covers(&name, selector)
+                || crate::batch2_frameworks::batch2_covers(&name, selector)
             {
                 return true;
             }
@@ -25381,6 +25399,9 @@ impl CoverageProbe {
             covered.insert((class, selector));
         }
         for (class, selector) in crate::media_selectors::media_covered() {
+            covered.insert((class, selector));
+        }
+        for (class, selector) in crate::batch2_frameworks::batch2_covered() {
             covered.insert((class, selector));
         }
         for (class, selectors) in [
@@ -26303,6 +26324,61 @@ mod tests {
         assert!(state.placeholders.contains("AVPlayer"));
         assert!(state.placeholders.contains("WKWebView"));
         assert!(!state.placeholders.contains("UIApplication"));
+    }
+
+    #[test]
+    fn batch2_property_roundtrip_through_dispatch() {
+        let (mut bridge, cell) = test_bridge();
+        // CoreData fetch limit: unset default, then roundtrip.
+        let addr = 0xB2000;
+        let get = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call("NSFetchRequest", false, None, addr, "fetchLimit", [0; 6]),
+        )
+        .unwrap();
+        assert_eq!(get, MsgSendResult::Value(0));
+        dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSFetchRequest",
+                false,
+                None,
+                addr,
+                "setFetchLimit:",
+                [42, 0, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        let get = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call("NSFetchRequest", false, None, addr, "fetchLimit", [0; 6]),
+        )
+        .unwrap();
+        assert_eq!(get, MsgSendResult::Value(42));
+        // MapKit bool property on the UIKit-registered class.
+        dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "MKMapView",
+                false,
+                None,
+                addr,
+                "setShowsBuildings:",
+                [1, 0, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        let get = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call("MKMapView", false, None, addr, "showsBuildings", [0; 6]),
+        )
+        .unwrap();
+        assert_eq!(get, MsgSendResult::Value(1));
     }
 
     #[test]
