@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tap crash at SwiftUI+0x4babac: the v0.177.0 tester renders the fixture, the Increment tap now delivers, and the process dies in DisplayList.ViewUpdater.Platform._makeItem at `ldrb w8,[x22,#0x20]` with x22 still tagged (0x8000000f10117c70). The 339-site tagged-box sweep missed it: the kind switch extracts x22's tag, one arm redefines x22, and the linear per-function scan then drops the tagged mark before the later switch arms that dereference x22. `regen-patch-tables.py` now unions the linear scan with a CFG may-analysis (basic blocks, decoded jump-table edges, mov propagation, caller-saved clobber at calls), and scratch selection no longer reuses a load's destination when it is also the index register. The sweep grows to 604 sites including 0x4babac; caves still fit the __TEXT tail padding (end 0x87ecd0 of 0x880000). `verify-pinned-image.py` passes on the pinned ed01e089 image with 619/619 patch sites matching. Regression: the guarded sweep unit test carries the new table and asserts the 0x4babac cave words.
+
 ## v0.177.0 (2026-12-18)
 
 Coverage 34.2% guest-adjusted (unchanged).
