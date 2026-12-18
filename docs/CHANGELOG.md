@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Selector completion batch 2 (AVFoundation, MapKit, CoreData): every registry property pair in the three frameworks (getter plus `setX:` setter, 1,178 selectors across 132 classes) now dispatches through per-object host storage in `batch2_frameworks`: setters store, getters return the stored value, unset properties return typed defaults (nil/0, or 0.0 for floating properties). Struct-valued properties (transforms, regions, rects, coordinates) and delegate/data-source protocol classes are excluded; guest IMPs still win dispatch for guest receivers. Registry coverage delta measured with `ipa-audit --registry` in the slice report.
+
 ## v0.170.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference sweep (`verify/swiftui-tagsweep`, CI 50162645263 green, 342 sites), which supersedes the v0.169.0 da1c4 sibling-helper patch: the sibling patch is removed and the sweep covers its fault site 0x5da1c4 directly, plus the six x22 dereferences in the v0.169.0 tester fault function at 0x606b7c (`ldrb w20,[x22,#32]`, x22 still tagged) that the same-function sweep missed. Launcher UI round 4 already shipped in v0.169.0. The guest-pack slice was skipped: its Verify and Build guest components runs were still in progress at fold time.

@@ -363,6 +363,9 @@ pub struct HleState {
     /// Object-valued NSStringDrawingContext fields by
     /// (object address, selector).
     pub(crate) drawing_context_objects: HashMap<(u64, String), u64>,
+    /// Batch 2 framework property storage (AVFoundation,
+    /// MapKit, CoreData property pairs).
+    pub(crate) batch2_props: crate::batch2_frameworks::Batch2Storage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -575,6 +578,7 @@ impl HleState {
             present_damage_full: false,
             drawing_contexts: HashMap::new(),
             drawing_context_objects: HashMap::new(),
+            batch2_props: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -2502,6 +2506,20 @@ fn try_class(
             return basics(cell, core, call);
         }
         return foundation_dispatch(cell, core, class, call);
+    }
+    // Batch 2 property pairs (AVFoundation, MapKit,
+    // CoreData): per-object storage roundtrip. Runs before
+    // UIKit/Foundation registry routing because MKMapView
+    // is UIKit-registered and its map properties are not in
+    // the UIKit method table; guest IMPs already won in
+    // phase 1, so guest implementations are not shadowed.
+    if crate::batch2_frameworks::batch2_covers(class, &call.selector) {
+        let mut state = cell.borrow_mut();
+        if let Some(result) =
+            crate::batch2_frameworks::batch2_dispatch(&mut state.batch2_props, class, call)
+        {
+            return result;
+        }
     }
     // Foundation-internal receivers (undo proxies, auth
     // challenge senders) route by object identity.
@@ -24883,6 +24901,9 @@ impl CoverageProbe {
             if foundation_extra(&name, selector) {
                 return true;
             }
+            if crate::batch2_frameworks::batch2_covers(&name, selector) {
+                return true;
+            }
             let hand_routed = match name.as_str() {
                 "UIApplication" => matches!(
                     selector,
@@ -25022,6 +25043,12 @@ impl CoverageProbe {
                     }
                 }
             }
+        }
+        // Batch 2 property pairs (AVFoundation, MapKit,
+        // CoreData) dispatch through per-object storage in
+        // try_class; count each declaring (class, selector).
+        for (class, selector) in crate::batch2_frameworks::batch2_covered() {
+            covered.insert((class, selector));
         }
         for (class, selectors) in [
             (
@@ -25849,6 +25876,61 @@ mod tests {
         assert!(state.placeholders.contains("AVPlayer"));
         assert!(state.placeholders.contains("WKWebView"));
         assert!(!state.placeholders.contains("UIApplication"));
+    }
+
+    #[test]
+    fn batch2_property_roundtrip_through_dispatch() {
+        let (mut bridge, cell) = test_bridge();
+        // CoreData fetch limit: unset default, then roundtrip.
+        let addr = 0xB2000;
+        let get = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call("NSFetchRequest", false, None, addr, "fetchLimit", [0; 6]),
+        )
+        .unwrap();
+        assert_eq!(get, MsgSendResult::Value(0));
+        dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSFetchRequest",
+                false,
+                None,
+                addr,
+                "setFetchLimit:",
+                [42, 0, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        let get = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call("NSFetchRequest", false, None, addr, "fetchLimit", [0; 6]),
+        )
+        .unwrap();
+        assert_eq!(get, MsgSendResult::Value(42));
+        // MapKit bool property on the UIKit-registered class.
+        dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "MKMapView",
+                false,
+                None,
+                addr,
+                "setShowsBuildings:",
+                [1, 0, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        let get = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call("MKMapView", false, None, addr, "showsBuildings", [0; 6]),
+        )
+        .unwrap();
+        assert_eq!(get, MsgSendResult::Value(1));
     }
 
     #[test]
