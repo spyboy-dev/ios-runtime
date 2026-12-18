@@ -82,6 +82,17 @@ jobs:
           TC="$(ls -d /Library/Developer/Toolchains/swift-6.3.3-RELEASE.xctoolchain)"
           ID="$(plutil -extract CFBundleIdentifier raw "$TC/Info.plist")"
           echo "toolchain: $TC id: $ID"
+          ls "$TC/usr/bin" | grep -E '^(ld|clang)' || true
+          # The swift.org toolchain clang cannot spawn a linker
+          # under xcodebuild (posix_spawn failed, run 50350824296):
+          # it ships no ld. Link Xcode's ld/ld64 into it.
+          XBIN="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+          for tool in ld ld64; do
+            if [ ! -e "$TC/usr/bin/$tool" ] && [ -e "$XBIN/$tool" ]; then
+              sudo ln -s "$XBIN/$tool" "$TC/usr/bin/$tool"
+            fi
+          done
+          ls -l "$TC/usr/bin/ld" "$TC/usr/bin/ld64" || true
           "$TC/usr/bin/swift" --version
           echo "toolchain_id=$ID" >> "$GITHUB_OUTPUT"
 
