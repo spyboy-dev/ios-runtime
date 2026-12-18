@@ -373,6 +373,9 @@ pub struct HleState {
     /// Batch 7 property storage (WebKit, NetworkExtension
     /// state accessors).
     pub(crate) web_props: crate::selectors_web::WebStorage,
+    /// Batch 8 data-framework storage (MapKit, CoreLocation,
+    /// CoreData, CloudKit local surface).
+    pub(crate) data_props: crate::selectors_data::DataStorage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -588,6 +591,7 @@ impl HleState {
             drawing_context_objects: HashMap::new(),
             uikit_props: HashMap::new(),
             web_props: HashMap::new(),
+            data_props: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -661,6 +665,10 @@ impl HleState {
     fn is_routed(&self, name: &str) -> bool {
         self.is_uikit_class(name)
             || self.is_foundation_class(name)
+            || matches!(
+                api_registry::class_framework(name),
+                Some("MapKit" | "CoreLocation" | "CoreData" | "CloudKit")
+            )
             || matches!(
                 name,
                 "NSObject" | "UIResponder" | "UIApplication" | "NSUserDefaults" | "NSValue"
@@ -2469,6 +2477,7 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
         if crate::selector_batch1::covers(&name, selector)
             || crate::uikit_selectors::uikit_prop_covers(&name, selector)
             || crate::selectors_web::web_covers(&name, selector)
+            || crate::selectors_data::data_covers(&name, selector, call.is_class_method)
         {
             return true;
         }
@@ -2504,6 +2513,21 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
         class = core.superclass_name(&name).map(|s| s.to_string());
     }
     false
+}
+
+/// Batch 8 data-framework dispatch when covered; guest
+/// IMPs already won in the chain walk, so guest
+/// implementations are not shadowed.
+fn data_dispatch_fallback(
+    cell: &HleCell,
+    class: &str,
+    call: &MsgCall,
+) -> Option<Result<MsgSendResult, BridgeError>> {
+    if !crate::selectors_data::data_covers(class, &call.selector, call.is_class_method) {
+        return None;
+    }
+    let mut state = cell.borrow_mut();
+    crate::selectors_data::data_dispatch(&mut state.data_props, class, call)
 }
 
 fn try_class(
@@ -2596,11 +2620,17 @@ fn try_class(
         }
         // Batch 3: registry property pairs the hand-written
         // UIKit registry declines answer from per-object
-        // storage instead of unknown-selector.
+        // storage instead of unknown-selector. Batch 8 data
+        // frameworks (MKMapView and friends are
+        // UIKit-registered) then fall through to local data
+        // storage for selectors the UIKit table lacks.
         if matches!(result, Err(BridgeError::UnknownSelector { .. })) {
             if let Some(stored) = uikit_prop_fallback(cell, class, call) {
                 return stored;
             }
+        }
+        if let Some(data_result) = data_dispatch_fallback(cell, class, call) {
+            return data_result;
         }
         return result;
     }
@@ -2618,7 +2648,16 @@ fn try_class(
         }
     }
     if cell.borrow().is_foundation_class(class) {
-        return foundation_dispatch(cell, core, class, call);
+        let result = foundation_dispatch(cell, core, class, call);
+        if result.is_err() {
+            if let Some(data_result) = data_dispatch_fallback(cell, class, call) {
+                return data_result;
+            }
+        }
+        return result;
+    }
+    if let Some(data_result) = data_dispatch_fallback(cell, class, call) {
+        return data_result;
     }
     match class {
         "UIApplication" => {
@@ -17001,6 +17040,9 @@ fn seed_host_methods(core: &mut BridgeCore, state: &HleState) {
     for (class, selector) in FOUNDATION_EXTRA {
         core.register_host_method(class, selector);
     }
+    for (class, selector) in crate::selectors_data::data_covered() {
+        core.register_host_method(&class, &selector);
+    }
     for selector in [
         "sharedApplication",
         "delegate",
@@ -25043,6 +25085,8 @@ impl CoverageProbe {
             if crate::selector_batch1::covers(&name, selector)
                 || crate::uikit_selectors::uikit_prop_covers(&name, selector)
                 || crate::selectors_web::web_covers(&name, selector)
+                || crate::selectors_data::data_covers(&name, selector, false)
+                || crate::selectors_data::data_covers(&name, selector, true)
             {
                 return true;
             }
@@ -25192,15 +25236,19 @@ impl CoverageProbe {
                 }
             }
         }
-        // Batch 3 UIKit property pairs and batch 7 state
-        // accessors (WebKit, NetworkExtension) dispatch
-        // through per-object storage in try_class; count
-        // each declaring (class, selector). Pairs already
+        // Batch 3 UIKit property pairs, batch 7 state
+        // accessors (WebKit, NetworkExtension), and batch 8
+        // data-framework selectors dispatch through
+        // per-object storage in try_class; count each
+        // declaring (class, selector). Pairs already
         // declared above insert as duplicates.
         for (class, selector) in crate::uikit_selectors::uikit_prop_covered() {
             covered.insert((class, selector));
         }
         for (class, selector) in crate::selectors_web::web_covered() {
+            covered.insert((class, selector));
+        }
+        for (class, selector) in crate::selectors_data::data_covered() {
             covered.insert((class, selector));
         }
         for (class, selectors) in [
