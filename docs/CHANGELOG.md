@@ -2,7 +2,9 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.176.0 (2026-12-18)
+
+Coverage 34.2% guest-adjusted (registry re-audit after selector round 2).
 
 SwiftUI tap diagnostics and present suppression: v0.175.0 still leaves Count at 0 on the emulator while the qemu launcher-sequence probe taps through. The remaining emulator-only difference is timing: the frame loop polls present at vsync and the touch-down handler presented right after ACTION_DOWN, so on a slow translator a full render (run loop turn plus hosting layout) lands between touch down and up, where layout can replace the recognizer that saw began before ended arrives, and the render starves the queued touch-up on the single worker. `present_if_due` now suppresses renders while a touch is down and unmoved (the commit stays pending, touch-up renders directly; drags still present), the launcher no longer presents after ACTION_DOWN, and the vsync present poll does not queue ahead of a pending touch task. Permanent TAPDIAG diagnostics land in logcat and the startup trail: touch screen/square/guest point, hit view and chain, recognizer class/state/touch count, touchesBegan/Ended delivery result, gesture-fired target count, CFRunLoop observer drain counts around the tap, and frame generations staged/shown. Regression: device-root probe second tap after thirty present polls with a suppressed between-phases present.
 
