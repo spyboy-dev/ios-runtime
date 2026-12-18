@@ -46,6 +46,7 @@ pub mod prebind;
 pub mod crash_record;
 pub mod startup_trail;
 pub mod guest_quartzcore;
+pub mod quartz_selectors;
 pub mod cxx_eh;
 pub mod guest_libsystem;
 pub mod guest_sockets;
