@@ -139,6 +139,11 @@ public final class StartupTrail {
         }
     }
 
+    /** Appends a diagnostic line to the trail (no stage mirror). */
+    public static synchronized void note(String line) {
+        writeTrail(line + "\n", true);
+    }
+
     /** Marks a clean launch: home is on screen. */
     public static synchronized void markHomeShown() {
         mark(STAGE_HOME_SHOWN);

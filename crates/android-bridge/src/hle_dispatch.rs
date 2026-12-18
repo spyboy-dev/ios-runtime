@@ -19269,6 +19269,7 @@ fn deliver_touch_responder(
         }
         found
     };
+    let recognizers_empty = recognizers.is_empty();
     for addr in recognizers {
         // The event recognizer deallocs during the first
         // tick (isa poisoned, unowned count zero) while the
@@ -19283,6 +19284,21 @@ fn deliver_touch_responder(
             }
         }
         let r = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
+        tap_diag(format!(
+            "deliver {selector} recognizer@{addr:#x} class={} result={}",
+            cell.borrow()
+                .guest_object_classes
+                .get(&addr)
+                .cloned()
+                .unwrap_or_else(|| "?".to_string()),
+            match &r {
+                Ok(_) => "ok".to_string(),
+                Err(e) => format!("err:{e}"),
+            }
+        ));
+    }
+    if recognizers_empty {
+        tap_diag(format!("deliver {selector} recognizers=[] candidates={candidates:?}"));
     }
     for addr in candidates {
         let implements = match core.resolve_receiver(addr) {
@@ -19846,6 +19862,50 @@ fn window_frame_of(state: &HleState, view: uikit::ViewId) -> coregraphics::CGRec
     state.uikit.frame_in_window(view, &frames)
 }
 
+/// Permanent touch/frame diagnostics: one line to logcat
+/// (stderr) and the startup trail, so a tester run shows
+/// exactly where a tap stopped: guest point, hit view,
+/// recognizer states, action dispatch, observer drain,
+/// frame generation. Prefix TAPDIAG for grep.
+pub(crate) fn tap_diag(line: String) {
+    eprintln!("IosRuntime TAPDIAG {line}");
+    crate::startup_trail::append_line(&format!("TAPDIAG {line}"));
+}
+
+/// Recognizer snapshot for diagnostics: addr, guest class,
+/// host mirror state, touch count.
+fn recognizer_diag(cell: &HleCell) -> String {
+    let state = cell.borrow();
+    let mut parts: Vec<String> = Vec::new();
+    for (view_addr, recognizers) in &state.guest_gesture_recognizers {
+        for addr in recognizers {
+            let class = state
+                .guest_object_classes
+                .get(addr)
+                .cloned()
+                .unwrap_or_else(|| "?".to_string());
+            let host = state
+                .guest_gestures
+                .get(addr)
+                .and_then(|h| {
+                    state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get(&uikit::GestureId(*h as u32))
+                })
+                .map(|ext| format!("state={} touches={}", ext.state, ext.touch_count))
+                .unwrap_or_else(|| "no-host-mirror".to_string());
+            parts.push(format!("rec@{addr:#x} {class} view@{view_addr:#x} {host}"));
+        }
+    }
+    if parts.is_empty() {
+        "recognizers=[]".to_string()
+    } else {
+        format!("recognizers=[{}]", parts.join("; "))
+    }
+}
+
 fn bridge_touch(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -19861,6 +19921,10 @@ fn bridge_touch(
         touch_clock_advance(&mut state)
     };
     let mut presses = 0usize;
+    tap_diag(format!(
+        "bridge_touch phase={phase:?} guest=({x:.1},{y:.1}) clock_ms={now_ms} {}",
+        recognizer_diag(cell)
+    ));
     match phase {
         TouchPhase::Down => {
             let (hit, chain) = {
@@ -19871,6 +19935,29 @@ fn bridge_touch(
                     .hit_test(backing, coregraphics::CGPoint::new(x, y))
                     .unwrap_or(backing);
                 let chain = view_chain(&state, hit);
+                tap_diag(format!(
+                    "hit view={} chain={:?} guest_views={:?}",
+                    hit.0,
+                    chain.iter().map(|v| v.0).collect::<Vec<_>>(),
+                    chain
+                        .iter()
+                        .filter_map(|v| {
+                            state
+                                .guest_views
+                                .iter()
+                                .find(|(_, h)| **h == v.0 as u64)
+                                .map(|(addr, _)| format!(
+                                    "{:#x}:{}",
+                                    addr,
+                                    state
+                                        .guest_object_classes
+                                        .get(addr)
+                                        .cloned()
+                                        .unwrap_or_else(|| "?".to_string())
+                                ))
+                        })
+                        .collect::<Vec<_>>()
+                ));
                 (hit, chain)
             };
             let control = chain
@@ -22697,6 +22784,7 @@ pub fn launch_real_ipa_session_with_system(
         report,
         first_frame_us: 0,
         frames_rendered: 0,
+        diag_turns: 0,
         frame_total_us: 0,
         frame_dispatches: 0,
         present_canvas: crate::damage_present::PresentCanvas::default(),
@@ -23746,6 +23834,15 @@ fn deliver_gesture_fired(
             .cloned()
             .unwrap_or_default()
     };
+    tap_diag(format!(
+        "gesture_fired addr={addr:#x} class={} state={fired_state} targets={}",
+        cell.borrow()
+            .guest_object_classes
+            .get(&addr)
+            .cloned()
+            .unwrap_or_else(|| "?".to_string()),
+        targets.len()
+    ));
     for (target, action) in &targets {
         if *target != 0 {
             deliver_action_to(cell, core, *target, action, addr);
@@ -24562,6 +24659,9 @@ pub struct RealAppSession {
     /// (display-link ticks, draw delivery, layout): the
     /// per-frame dispatch cost.
     frame_dispatches: u64,
+    /// Run-loop turns left to log after a touch (tap
+    /// diagnostics: observer drain counts around a tap).
+    diag_turns: u32,
     /// Retained frame + canvas for damage-aware presents.
     present_canvas: crate::damage_present::PresentCanvas,
 }
@@ -24758,6 +24858,29 @@ impl RealAppSession {
     /// decides, so renders start at commit time instead
     /// of at the next timer tick.
     pub fn present_if_due(&mut self, width: u32, height: u32) -> Option<(u32, u32, Vec<u8>)> {
+        // Never render between touch down and up: the
+        // launcher polls present at vsync and right after
+        // ACTION_DOWN, and on a slow translator that render
+        // (run loop turn + hosting layout) lands between
+        // the phases, where layout can replace the
+        // recognizer that saw began before ended arrives,
+        // and the render itself starves the queued touch-up
+        // on the single worker. The commit stays pending;
+        // touch-up renders directly. A drag (moved touch)
+        // still presents so scrolling stays live.
+        let touch_down_unmoved = {
+            let state = self.state.borrow();
+            state
+                .touch_state
+                .as_ref()
+                .is_some_and(|t| t.last == t.start)
+        };
+        if touch_down_unmoved {
+            if self.diag_turns > 0 {
+                tap_diag("present_if_due suppressed: touch down, not yet up".to_string());
+            }
+            return None;
+        }
         let due = {
             let state = self.state.borrow();
             let links_active = state.display_links.values().any(|paused| !paused);
@@ -24864,7 +24987,18 @@ impl RealAppSession {
         let offset_y = (200.0 - win_h * scale) / 2.0;
         let gx = (x - offset_x) / scale;
         let gy = (y - offset_y) / scale;
-        self.touch_window(phase, gx, gy)
+        tap_diag(format!(
+            "touch_square phase={phase:?} square=({x:.2},{y:.2}) guest=({gx:.1},{gy:.1}) window=({win_w:.0}x{win_h:.0}) frames_rendered={}",
+            self.frames_rendered
+        ));
+        self.diag_turns = 4;
+        let result = self.touch_window(phase, gx, gy);
+        tap_diag(format!(
+            "touch_square done phase={phase:?} result={result:?} guest_presses={} {}",
+            self.guest_presses,
+            recognizer_diag(&self.state)
+        ));
+        result
     }
 
     /// Inject one touch in window points. A completed press
@@ -24919,7 +25053,9 @@ impl RealAppSession {
     /// turn. Drain errors are dropped: a failed observer
     /// must not take the frame down with it.
     fn run_loop_turn(&mut self) {
-        let _ = crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core);
+        let drained_first =
+            crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
+                .unwrap_or(0);
         {
             let mut state = self.state.borrow_mut();
             let handles: Vec<u64> = state
@@ -24938,8 +25074,18 @@ impl RealAppSession {
             }
         }
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
-        let _ = crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core);
+        let drained_second =
+            crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
+                .unwrap_or(0);
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
+        if self.diag_turns > 0 {
+            self.diag_turns -= 1;
+            tap_diag(format!(
+                "run_loop_turn drained={drained_first}+{drained_second} touch_active={} frames_rendered={}",
+                self.state.borrow().touch_state.is_some(),
+                self.frames_rendered
+            ));
+        }
     }
 
     /// Advance the touch clock: gesture timers, stepper

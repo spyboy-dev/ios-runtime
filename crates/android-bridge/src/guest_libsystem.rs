@@ -10376,7 +10376,12 @@ fn fill_statfs(core: &mut BridgeCore, addr: u64) {
 /// guest code that defers work to a run loop observer (SwiftUI
 /// transaction flush) runs here, once per generation, until
 /// no new work was queued during the drain.
-pub fn drain_cf_runloop(cell: &HleCell, core: &mut BridgeCore) -> Result<(), BridgeError> {
+/// Drain queued CFRunLoop observers/blocks. Returns how
+/// many callouts fired (blocks + observer activities), so
+/// touch diagnostics can tell a flush that ran from one
+/// that never queued.
+pub fn drain_cf_runloop(cell: &HleCell, core: &mut BridgeCore) -> Result<usize, BridgeError> {
+    let mut fired = 0usize;
     for _ in 0..8 {
         let (observers, blocks, generation) = {
             let mut state = cell.borrow_mut();
@@ -10386,9 +10391,10 @@ pub fn drain_cf_runloop(cell: &HleCell, core: &mut BridgeCore) -> Result<(), Bri
             (observers, blocks, state.libsys.cf_runloop_generation)
         };
         if observers.is_empty() && blocks.is_empty() {
-            return Ok(());
+            return Ok(fired);
         }
         for block in blocks {
+            fired += 1;
             run_block_arg(core, block, &[])?;
         }
         for (observer, callout, info, _, activities) in observers {
@@ -10401,6 +10407,7 @@ pub fn drain_cf_runloop(cell: &HleCell, core: &mut BridgeCore) -> Result<(), Bri
                 // renders unexecuted.
                 for activity in [1u64, 2, 4, 32, 64, 128] {
                     if activities & activity != 0 {
+                        fired += 1;
                         core.call_guest_fn(callout, &[observer, activity, info], &[])?;
                     }
                 }
@@ -10408,10 +10415,10 @@ pub fn drain_cf_runloop(cell: &HleCell, core: &mut BridgeCore) -> Result<(), Bri
         }
         let now = cell.borrow().libsys.cf_runloop_generation;
         if now == generation {
-            return Ok(());
+            return Ok(fired);
         }
     }
-    Ok(())
+    Ok(fired)
 }
 
 fn call_libsys_fn_census(
@@ -10485,7 +10492,7 @@ fn call_libsys_fn_census(
             ret(gate, 0);
         }
         f::CF_RUNLOOP_RUN_IN_MODE => {
-            drain_cf_runloop(cell, core)?;
+            let _ = drain_cf_runloop(cell, core)?;
             ret(gate, 2);
         }
         f::CF_RUNLOOP_REMOVE_OBSERVER | f::CF_RUNLOOP_OBSERVER_INVALIDATE => {
