@@ -50,6 +50,7 @@ build_one() {
 
 build_one list GateListApp com.example.gate.list
 build_one tabs GateTabsApp com.example.gate.tabs
+build_one nav GateNavApp com.example.gate.nav
 build_one form GateFormApp com.example.gate.form
 build_one scroll GateScrollApp com.example.gate.scroll
 build_one network GateNetworkApp com.example.gate.network
