@@ -143,15 +143,30 @@ jobs:
           TOOLCHAINS: ${{ steps.swift63.outputs.toolchain_id }}
         run: bash scripts/build-openswiftui.sh
 
-      # Fixture compiles with the selected Xcode toolchain: the
-      # swift.org 6.3.3 compiler cannot import the Xcode 26.2 SDK
-      # modules or the guest Foundation module built with 6.2.3
-      # (run 50386948422).
-      - name: Build SwiftUI fixture app (guest Mach-O + IPA)
+      # The fixture cannot be recompiled in this job: guest SwiftUI
+      # is built with swift.org 6.3.3 while the Xcode 26.2 SDK and
+      # guest Foundation modules are 6.2.3, and each compiler
+      # rejects the other's modules (runs 50386948422, 50392470448).
+      # Stage the committed fixture IPA instead; it is the binary
+      # the runtime probes and tester install, so the bind proof
+      # below measures exactly what runs against this image.
+      - name: Stage committed SwiftUI fixture (guest Mach-O + IPA)
         working-directory: tools/guest-components
         env:
           OUT: ${{ github.workspace }}/tools/guest-components/out
-        run: bash scripts/build-swiftui-fixture.sh
+        run: |
+          mkdir -p "$OUT/swiftui-fixture"
+          cp ../../tests/fixtures/SwiftUIFixture.ipa "$OUT/swiftui-fixture/SwiftUIFixture.ipa"
+          python3 - "$OUT" <<'PYEOF'
+          import sys, zipfile
+          out = sys.argv[1]
+          with zipfile.ZipFile(out + "/swiftui-fixture/SwiftUIFixture.ipa") as z:
+              data = z.read("Payload/SwiftUIFixture.app/SwiftUIFixture")
+          with open(out + "/swiftui-fixture/SwiftUIFixture-guest", "wb") as f:
+              f.write(data)
+          print("fixture guest bytes:", len(data))
+          PYEOF
+          file "$OUT/swiftui-fixture/SwiftUIFixture-guest"
 
       - name: Build guest Combine (OpenCombine 0.14.0, merged module)
         working-directory: tools/guest-components
