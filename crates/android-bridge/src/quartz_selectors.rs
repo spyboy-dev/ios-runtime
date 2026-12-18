@@ -411,8 +411,8 @@ mod tests {
     use objc_runtime::bridge::MsgSendArgs;
 
     fn call(class: &str, addr: u64, selector: &str, int_arg: u64, float_arg: f64) -> MsgCall {
-        let mut floats = [0u64; 8];
-        floats[0] = float_arg.to_bits();
+        let mut floats = [0u128; 8];
+        floats[0] = float_arg.to_bits() as u128;
         MsgCall {
             class: class.to_string(),
             is_class_method: false,
