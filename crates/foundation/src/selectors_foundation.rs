@@ -3781,12 +3781,13 @@ mod tests {
             .as_object()
             .unwrap();
         assert_eq!(rt.nsarray_count(grown).unwrap(), 2);
+        let dash = rt.nsstring("-");
         let joined_text = rt
             .send_message(
                 "NSArray",
                 "componentsJoinedBy:",
                 grown,
-                &[FoundationValue::Object(rt.nsstring("-"))],
+                &[FoundationValue::Object(dash)],
             )
             .unwrap()
             .as_object()
