@@ -3,7 +3,7 @@ name: Build guest components
 on:
   workflow_dispatch:
   push:
-    branches: [guest-components-p2, guest-swiftui, combine-slice, main, verify/guest-pack]
+    branches: [guest-components-p2, guest-swiftui, combine-slice, main, verify/guest-pack, verify/swiftui-button-attach]
     paths:
       - 'tools/guest-components/**'
       - '.github/workflows/build-guest-components.yml'
@@ -13,19 +13,21 @@ permissions:
 
 jobs:
   build:
-    # macos-26 jobs were cancelled after 15 min queued with no
-    # runner assigned (2026-12-07, three attempts); macos-15
-    # carries Xcode 26 and queues normally.
-    runs-on: macos-15
+    # macos-26 carries Xcode 26.6 / Swift 6.3.3, which OpenSwiftUI
+    # 0.26.0 (swift-tools 6.3) needs; macos-15 tops out at Xcode
+    # 26.2 / Swift 6.2.3 and the 0.20.0 pin it forced shipped a
+    # Button-less SwiftUI (v0.177.0/v0.178.0 fixture: no Increment,
+    # no gesture recognizers).
+    runs-on: macos-26
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Xcode 26 (Swift 6.2)
+      - name: Select newest Xcode
         run: |
-          for x in /Applications/Xcode_26.2.app /Applications/Xcode_26.1.app /Applications/Xcode_26.0.app /Applications/Xcode_16.4.app; do
-            if [ -d "$x" ]; then sudo xcode-select -s "$x"; break; fi
-          done
+          ls -d /Applications/Xcode*.app || true
+          X="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
           swift --version
 
@@ -71,9 +73,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: tools/guest-components/out/swiftui-derived
-          key: swiftui-derived-${{ hashFiles('tools/guest-components/scripts/build-openswiftui.sh', 'tools/guest-components/scripts/rename-openswiftui.py', 'tools/guest-components/scripts/apply-openswiftui-backports.py', 'tools/guest-components/backports/openswiftui-0.20-longpress/*.swift') }}
+          key: swiftui-derived-${{ hashFiles('tools/guest-components/scripts/build-openswiftui.sh', 'tools/guest-components/scripts/rename-openswiftui.py') }}
 
-      - name: Build guest SwiftUI (OpenSwiftUI 0.20.0, renamed modules)
+      - name: Build guest SwiftUI (OpenSwiftUI 0.26.0, renamed modules)
         working-directory: tools/guest-components
         env:
           OUT: ${{ github.workspace }}/tools/guest-components/out

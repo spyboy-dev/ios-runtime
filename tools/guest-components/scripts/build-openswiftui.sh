@@ -1,12 +1,16 @@
 #!/bin/bash
-# Build guest SwiftUI from OpenSwiftUI 0.20.0 (MIT, OpenSwiftUIProject)
+# Build guest SwiftUI from OpenSwiftUI 0.26.0 (MIT, OpenSwiftUIProject)
 # for arm64-apple-ios, renamed to modules SwiftUI / SwiftUICore so
 # Xcode-compiled guest apps bind against it.
 #
-# Pin rationale: 0.20.0 is the newest OpenSwiftUI tag on swift-tools 6.2
-# (0.21.0+ require swift-tools 6.3, no released toolchain on the
-# macos-26 / Xcode 26.2 / Swift 6.2.3 runner). Approved by the user
-# 2026-12-06.
+# Pin rationale: 0.26.0 implements Button (Status: Complete) and wires
+# the UIKit hosting gesture system (UIKitResponderEventBindingBridge);
+# 0.20.0 had Button as an Empty stub and gesture hosting unwired, so
+# taps could never reach the view graph. 0.21.0+ declare
+# swift-tools 6.3; the workflow selects the newest Xcode on the
+# runner, and if its Swift is still < 6.3 the manifest tools-version
+# is lowered to 6.2 in the clone (source compatibility is then proven
+# or refuted by this build).
 #
 # Configuration (env gates in OpenSwiftUI's Package.swift):
 # - Compute graph backend (open source) instead of Apple's private
@@ -25,8 +29,8 @@ GC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$OUT/swiftui" "$SRC"
 REPORT="$OUT/swiftui/swiftui-report.txt"
 
-PIN_TAG="0.20.0"
-PIN_SHA="84c73d51daf828aea0158afeb0c0fe0619fbfece"
+PIN_TAG="0.26.0"
+PIN_SHA="ce3bd38c37e98228e4fd9c3a357d75ac51b28f55"
 
 if [ ! -d "$SRC/OpenSwiftUI" ]; then
   git clone --depth 1 --branch "$PIN_TAG" \
@@ -37,24 +41,73 @@ HEAD_SHA="$(git rev-parse HEAD)"
 echo "OpenSwiftUI HEAD: $HEAD_SHA (pin $PIN_SHA)"
 [ "$HEAD_SHA" = "$PIN_SHA" ] || { echo "FAIL: pin mismatch"; exit 1; }
 
-echo "== guest backports onto the 0.20.0 pin (LongPressGesture, upstream d940c196)"
-python3 "$GC_DIR/scripts/apply-openswiftui-backports.py" "$SRC/OpenSwiftUI"
+SWIFT_VER="$(swift --version | head -1)"
+echo "toolchain: $SWIFT_VER"
+case "$SWIFT_VER" in
+  *"Swift version 6.3"*|*"Swift version 6.4"*|*"Swift version 7"*) ;;
+  *)
+    echo "== Swift < 6.3: lowering manifest tools-version 6.3 -> 6.2"
+    sed -i '' 's|// swift-tools-version: 6.3|// swift-tools-version: 6.2|' Package.swift
+    head -1 Package.swift
+    ;;
+esac
 
 echo "== module rename OpenSwiftUI -> SwiftUI, OpenSwiftUICore -> SwiftUICore"
 python3 "$GC_DIR/scripts/rename-openswiftui.py" "$SRC/OpenSwiftUI"
 
+# LegacyPreviewProvider bridges OpenSwiftUI previews to Apple's real
+# SwiftUI (import SwiftUI). After the rename this module IS SwiftUI,
+# so the import is a self-import and PreviewContext conformances
+# collide (invalid redeclaration of subscript). Preview bridging to
+# the real framework is meaningless in the guest image; drop the file.
+rm -f "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/PreviewShims.swift"
+# COpenSwiftUI's PreviewProvider.m links against the witness symbol
+# from LegacyPreviewProvider.swift; keep a stub defining it.
+cat > "$SRC/OpenSwiftUI/Sources/SwiftUI/Integration/LegacyPreviewProvider.swift" <<'STUB'
+// Guest stub: upstream LegacyPreviewProvider bridges previews to
+// Apple's real SwiftUI, which cannot exist after the module rename
+// (this module IS SwiftUI). COpenSwiftUI links the witness symbol,
+// so define it returning a dummy type; previews never run in guest.
+private final class LegacyPreviewProviderWitnessStub {}
+
+@_used
+@_silgen_name("_OpenSwiftUI_LegacyPreviewProviderWitnessType")
+public func legacyPreviewProviderWitnessType() -> Any.Type {
+    LegacyPreviewProviderWitnessStub.self
+}
+
+// Mach-O spelling hedge: COpenSwiftUI references
+// __OpenSwiftUI_LegacyPreviewProviderWitnessType; depending on
+// whether silgen_name gets the platform underscore prefix, one of
+// these two definitions is the referenced symbol. The other is a
+// harmless extra export. (Run 49188438083: private stub did not
+// resolve the reference.)
+@_used
+@_silgen_name("__OpenSwiftUI_LegacyPreviewProviderWitnessType")
+public func legacyPreviewProviderWitnessTypeMachO() -> Any.Type {
+    LegacyPreviewProviderWitnessStub.self
+}
+STUB
+echo "stubbed LegacyPreviewProvider.swift, dropped PreviewShims.swift (real-SwiftUI preview bridge)"
+
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_COMPUTE=1
-# Compute 0.4.1 (OAG's default) requires swift-tools 6.3; 0.3.0-bugfix.1
-# is the newest Compute on tools 6.2 and OAG's shims are unchanged
-# between the two (OAG #233 touched only manifests/scripts).
-export OPENATTRIBUTEGRAPH_OPENATTRIBUTESHIMS_COMPUTE_SOURCE_VERSION=0.3.0-bugfix.1
-export OPENSWIFTUI_OPENATTRIBUTESHIMS_COMPUTE_SOURCE_VERSION=0.3.0-bugfix.1
+# Compute at OAG's default (0.4.1, swift-tools 6.3): the runner now
+# ships Xcode 26.6 / Swift 6.3.3. The old 0.3.0-bugfix.1 pin (tools
+# 6.2 era) lacks InputOptions/TraceFlags that 0.26.0's shims use.
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_ATTRIBUTEGRAPH=0
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_DANCEUIGRAPH=0
 export OPENSWIFTUI_RENDERBOX=0
 export OPENSWIFTUI_LINK_COREUI=0
 export OPENSWIFTUI_LINK_CORESVG=0
 export OPENSWIFTUI_LINK_SFSYMBOLS=0
+# FeatureFlags/Symbols/CoreMaterial/Gestures are private frameworks
+# with no guest image; linking them binds Swift protocol descriptors
+# to bulk placeholders and the runtime aborts validating generic
+# witness tables (GestureContainerFeature: FeatureFlagsKey).
+export OPENSWIFTUI_LINK_FEATUREFLAGS=0
+export OPENSWIFTUI_LINK_SYMBOLS=0
+export OPENSWIFTUI_LINK_COREMATERIAL=0
+export OPENSWIFTUI_LINK_GESTURES=0
 export OPENSWIFTUI_LINK_BACKLIGHTSERVICES=0
 export OPENSWIFTUI_SWIFTUI_RENDERER=0
 export OPENSWIFTUI_SYMBOL_LOCATOR=0
@@ -115,8 +168,15 @@ for fw in SwiftUI; do
   echo "$fw s7SwiftUI exports: $(nm -gU "$OUT/swiftui/$fw" | grep -c 's7SwiftUI' || true)"
   echo "$fw s11SwiftUICore exports: $(nm -gU "$OUT/swiftui/$fw" | grep -c 's11SwiftUICore' || true)"
   echo "$fw s11OpenSwiftUI exports (must be 0): $(nm -gU "$OUT/swiftui/$fw" | grep -c 's11OpenSwiftUI' || true)"
-  echo "$fw LongPressGesture exports (backport gate, must be > 0): $(nm -gU "$OUT/swiftui/$fw" | grep -c 'LongPressGesture' || true)"
-  [ "$(nm -gU "$OUT/swiftui/$fw" | grep -c 'LongPressGesture' || true)" -gt 0 ] || { echo "FAIL: LongPressGesture backport missing from $fw exports"; exit 1; }
+  # Button gate: OpenSwiftUI 0.20.0 shipped Button as an Empty stub
+  # with gesture hosting unwired; that image rendered the fixture
+  # rows/Count with no Increment button and no recognizers
+  # (v0.177.0/v0.178.0). Fail the build if Button/gesture hosting
+  # is absent again.
+  echo "$fw ButtonGesture strings: $(strings "$OUT/swiftui/$fw" | grep -c 'ButtonGesture' || true)"
+  echo "$fw UIKitGestureRecognizer strings: $(strings "$OUT/swiftui/$fw" | grep -c 'UIKitGestureRecognizer' || true)"
+  [ "$(strings "$OUT/swiftui/$fw" | grep -c 'ButtonGesture' || true)" -gt 0 ] || { echo "FAIL: ButtonGesture missing from $fw (Button stub build)"; exit 1; }
+  [ "$(strings "$OUT/swiftui/$fw" | grep -c 'UIKitGestureRecognizer' || true)" -gt 0 ] || { echo "FAIL: UIKitGestureRecognizer missing from $fw (gesture hosting unwired)"; exit 1; }
 done
 
 # Compile-time modules for fixture/client builds: SwiftUI's public

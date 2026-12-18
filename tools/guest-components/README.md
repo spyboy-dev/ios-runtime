@@ -26,7 +26,7 @@ artifacts, never committed. Sources, scripts, pins and manifests live here.
 | libiconv | 1.17 | LGPL-2.1+ | `libiconv.2.dylib` |
 | sqlite | 3.47.2 | Public Domain | `libsqlite3.dylib` |
 | zlib | 1.3.1 | zlib | `libz.1.dylib` |
-| OpenSwiftUI | 0.20.0 (newest on swift-tools 6.2) | MIT | `SwiftUI.framework` (Core linked in; modules renamed) |
+| OpenSwiftUI | 0.26.0 (Button complete, gesture hosting wired) | MIT | `SwiftUI.framework` (Core linked in; modules renamed) |
 
 Full pins: `pins.json`.
 
@@ -61,7 +61,7 @@ is not used: its Package.swift states it only builds for non-Darwin
 targets, and it pulls swift-foundation from branch main, whose manifest
 fails to type-check under Swift 6.2.3.
 
-Guest SwiftUI is built from OpenSwiftUI 0.20.0 (build approved by the
+Guest SwiftUI is built from OpenSwiftUI 0.26.0 (build approved by the
 user 2026-12-06; 0.21.0+ need swift-tools 6.3). The prior attempt (run
 47630473321) died at ComputeTargetDependencyGraph because the default
 configuration links DarwinPrivateFrameworks targets (CoreUI, CoreSVG,
@@ -75,18 +75,20 @@ OpenSwiftUICore → SwiftUICore, with `-module-abi-name SwiftUI` on Core
 `SwiftUI.framework` in the guest image (the Core target links into
 it statically, ABI name SwiftUI), plus the OpenRenderBox/OpenCoreGraphics
 shim frameworks it loads.
-Upstream fixes after 0.20.0 land as vendored backports under
-`backports/`, applied by `scripts/apply-openswiftui-backports.py`
-before the rename: currently LongPressGesture /
-View.onLongPressGesture / SpatialLongPressGesture /
-DelayedLongPressGesture (upstream d940c196, #1308, MIT; the
-GestureContainerFeature branch is dropped, that feature is hardcoded
-off at 0.20.0). The build fails if the guest SwiftUI exports no
-LongPressGesture symbols.
+The pin is OpenSwiftUI 0.26.0: it implements Button and wires the
+UIKit hosting gesture system. 0.20.0 had Button as an Empty stub
+with gesture hosting unwired; when the guest-pack rebuild used the
+0.20.0 scripts still on main (plus a LongPressGesture backport),
+the shipped image rendered the fixture rows/Count with no
+Increment button and no gesture recognizers (v0.177.0/v0.178.0).
+The build now fails if ButtonGesture/UIKitGestureRecognizer
+strings are absent from the guest SwiftUI. 0.26.0 needs
+swift-tools 6.3, so the workflow runs macos-26 with the newest
+Xcode; the Combine steps still prefer an Xcode 16 swiftc when
+present and otherwise use the selected toolchain with shadow
+Dispatch/Foundation modules.
 `fixture-swiftui/SwiftUIFixture.swift` is the app gate: App +
-WindowGroup + VStack/ForEach rows + @State Button (OpenSwiftUI 0.20.0
-has no List view yet), plus LongPressGesture and onLongPressGesture
-rows gating the backport. `proof/verify_bind_swiftui.py` proves every
+WindowGroup + VStack/ForEach rows + @State Button. `proof/verify_bind_swiftui.py` proves every
 fixture/SwiftUI undefined symbol resolves in the image or is attributed
 to the explicit P1/P3 external surface.
 

@@ -2,14 +2,13 @@ import SwiftUI
 
 // Guest SwiftUI fixture: a minimal list-style app compiled against the
 // guest SwiftUI (OpenSwiftUI renamed to module SwiftUI). Exercises App,
-// WindowGroup, VStack, ForEach, Text, Button and @State. OpenSwiftUI
-// 0.20.0 has no List view yet, so rows are a VStack + ForEach. The
-// LongPressGesture / onLongPressGesture rows gate the 0.20.0 backport
-// (upstream d940c196): the fixture only compiles and binds if the
-// guest SwiftUI exports them.
+// WindowGroup, VStack, ForEach, Text, Button and @State.
+// OpenSwiftUI 0.26.0 implements Button (Status: Complete) and wires the
+// UIKit hosting gesture system (UIKitResponderEventBindingBridge), so
+// Increment is a plain SwiftUI Button; tapping it raises the count.
 //
-// Expected behavior when run: window titled by the scene, three rows,
-// a count label starting at 0, and an Increment button that raises it.
+// Expected behavior when run: three rows, a count label starting at 0,
+// and an Increment button that raises it when tapped.
 
 @main
 struct SwiftUIFixtureApp: App {
@@ -22,8 +21,6 @@ struct SwiftUIFixtureApp: App {
 
 struct ContentView: View {
     @State private var count = 0
-    @GestureState private var isPressing = false
-    @State private var longPressCount = 0
 
     var body: some View {
         VStack {
@@ -32,26 +29,9 @@ struct ContentView: View {
                 Text("Row \(row)")
             }
             Text("Count: \(count)")
-            Button(action: { count += 1 }) {
-                Text("Increment")
+            Button("Increment") {
+                count += 1
             }
-            Text("Long presses: \(longPressCount)\(isPressing ? " (pressing)" : "")")
-                .gesture(
-                    LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
-                        .updating($isPressing) { currentState, gestureState, _ in
-                            gestureState = currentState
-                        }
-                        .onEnded { finished in
-                            if finished { longPressCount += 1 }
-                        }
-                )
-            Text("Hold me")
-                .onLongPressGesture(
-                    minimumDuration: 0.5,
-                    maximumDistance: 10,
-                    perform: { longPressCount += 1 },
-                    onPressingChanged: { _ in }
-                )
         }
     }
 }

@@ -25546,6 +25546,19 @@ impl RealAppSession {
             .sum()
     }
 
+    /// Guest gesture recognizers attached to guest views,
+    /// live. Zero on the v0.177.0/v0.178.0 guest image: its
+    /// OpenSwiftUI 0.20.0 Button was an Empty stub, so no
+    /// recognizer ever attached and taps had nowhere to land.
+    pub fn gesture_recognizer_count(&self) -> usize {
+        self.state
+            .borrow()
+            .guest_gesture_recognizers
+            .values()
+            .map(|recognizers| recognizers.len())
+            .sum()
+    }
+
     /// Message dispatches so far, live.
     pub fn dispatch_count(&self) -> usize {
         self.bridge.core.dispatch_total as usize

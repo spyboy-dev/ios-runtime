@@ -29,6 +29,12 @@ done
 for mm in "$OUT/swiftui-derived/SourcePackages/checkouts"/*/Sources/*Cxx/include/module.modulemap; do
   [ -f "$mm" ] && MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
 done
+# COpenSwiftUI (required by the 0.26.0 interface) lives somewhere in
+# the OpenSwiftUI checkout; add every modulemap from that package.
+while IFS= read -r mm; do
+  echo "modulemap: $mm"
+  MODULEMAPS+=(-Xcc "-fmodule-map-file=$mm" -Xcc "-I$(dirname "$mm")")
+done < <(find "$GC_DIR/src/OpenSwiftUI/Sources/COpenSwiftUI" -name 'module.modulemap')
 # SwiftUI's interface also requires the UIFoundation_Private clang
 # module, declared by OpenSwiftUI_SPI's own modulemap in the renamed
 # OpenSwiftUI checkout (it also declares the other *_Private shims).
@@ -39,11 +45,44 @@ else
   echo "FAIL: OpenSwiftUI_SPI modulemap not found at $mm"
   exit 1
 fi
+# C++20 mode (needed by the Cxx modules' concepts) rejects
+# RenderBox's unnamed-struct parameters; name the struct in the
+# built headers (layout unchanged, fixture never calls it).
+python3 - "$OUT" <<'PYEOF'
+import glob, os, pathlib, stat, sys
+for f in glob.glob(sys.argv[1] + "/swiftui-derived/Build/Products/Release-iphoneos/PackageFrameworks/RenderBox.framework/Headers/*.h"):
+    p = pathlib.Path(f); s = p.read_text()
+    old = "struct { float x; float y; float z; }"
+    if old in s:
+        # C++ also forbids defining even a named struct in a
+        # parameter type; hoist the definition to the top.
+        s = s.replace(old, "struct RBVector3")
+        s = "struct RBVector3 { float x; float y; float z; };\n" + s
+        os.chmod(f, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+        p.write_text(s); print("patched", f)
+PYEOF
+# Private swiftinterfaces in the built products come from
+# DarwinPrivateFrameworks (Swift 6.1.2) and this compiler rejects
+# them; the fixture only needs public interfaces.
+find "$OUT/swiftui-derived/Build/Products/Release-iphoneos/PackageFrameworks" \
+  -name '*.private.swiftinterface' -delete
+# C++20 mode also parses COpenSwiftUI's ObjC headers, where a
+# parameter named `class` is a keyword; rename it in the checkout.
+python3 - "$GC_DIR" <<'PYEOF'
+import glob, os, pathlib, re, stat, sys
+for f in glob.glob(sys.argv[1] + "/src/OpenSwiftUI/Sources/COpenSwiftUI/**/*.h", recursive=True):
+    p = pathlib.Path(f); s = p.read_text()
+    n = re.sub(r"\bClass class\b", "Class cls", s)
+    if n != s:
+        os.chmod(f, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+        p.write_text(n); print("patched", f)
+PYEOF
 swiftc -O \
   -parse-as-library \
   -target arm64-apple-ios18.0 \
   -sdk "$SDK" \
   -cxx-interoperability-mode=default \
+  -Xcc -std=c++20 \
   -F "$SDK/System/Library/PrivateFrameworks" \
   "${MODULEMAPS[@]}" \
   -I "$OUT/swiftui/modules" \

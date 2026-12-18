@@ -205,6 +205,25 @@ fn run_device_sequence() {
             session.window_size()
         );
         let clusters = dark_clusters(w, h, &frame);
+        // Button-visible gate: title, three rows, Count, and
+        // Increment are six dark row clusters. The
+        // v0.177.0/v0.178.0 image (OpenSwiftUI 0.20.0, Button
+        // an Empty stub) rendered five: no Increment cluster
+        // and no attached gesture recognizers.
+        eprintln!("dark clusters: {}", clusters.len());
+        assert!(
+            clusters.len() >= 6,
+            "Increment button visible ({} dark clusters, want >= 6)",
+            clusters.len()
+        );
+        eprintln!(
+            "gesture recognizers attached: {}",
+            session.gesture_recognizer_count()
+        );
+        assert!(
+            session.gesture_recognizer_count() > 0,
+            "gesture recognizers attached to hosting view"
+        );
         let button = clusters.last().expect("Increment cluster");
         let cx = (button.0 + button.2) as f32 / 2.0 * (390.0 / w as f32);
         let cy = (button.1 + button.3) as f32 / 2.0 * (844.0 / h as f32);
