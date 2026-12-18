@@ -40,7 +40,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use objc_runtime::bridge::{BridgeError, MsgCall, MsgSendResult};
+use objc_runtime::bridge::{BridgeError, MsgSendResult};
+use objc_runtime::direct::MsgCall;
 
 /// Frameworks covered by this batch.
 pub(crate) const MEDIA_FRAMEWORKS: [&str; 3] = ["AVFoundation", "CoreMedia", "CoreAudio"];
