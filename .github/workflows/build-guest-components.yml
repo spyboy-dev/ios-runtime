@@ -99,13 +99,27 @@ jobs:
           # clang does not know. Wrap clang to drop them.
           if [ -e "$TC/usr/bin/clang" ] && [ ! -e "$TC/usr/bin/clang-real" ]; then
             sudo mv "$TC/usr/bin/clang" "$TC/usr/bin/clang-real"
-            printf '%s\n' '#!/bin/bash' \
-              'args=()' \
-              'for a in "$@"; do' \
-              '  case "$a" in -f*typed*|-fno-*typed*) ;; *) args+=("$a") ;; esac' \
-              'done' \
-              'case "$(basename "$0")" in *++) exec "$(dirname "$0")/clang-real" --driver-mode=g++ "${args[@]}" ;; *) exec "$(dirname "$0")/clang-real" "${args[@]}" ;; esac' \
-              | sudo tee "$TC/usr/bin/clang" > /dev/null
+            sudo tee "$TC/usr/bin/clang" > /dev/null <<'WRAP'
+          #!/usr/bin/env python3
+          import os, sys, tempfile
+          args = []
+          for a in sys.argv[1:]:
+              if "typed-" in a and a.startswith("-f"):
+                  continue
+              if a.startswith("@") and os.path.isfile(a[1:]):
+                  with open(a[1:], errors="replace") as f:
+                      lines = [l for l in f if "typed-" not in l]
+                  fd, path = tempfile.mkstemp(prefix="clang-args-")
+                  with os.fdopen(fd, "w") as f:
+                      f.writelines(lines)
+                  args.append("@" + path)
+                  continue
+              args.append(a)
+          real = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clang-real")
+          if os.path.basename(sys.argv[0]).endswith("++"):
+              args = ["--driver-mode=g++"] + args
+          os.execv(real, [real] + args)
+          WRAP
             sudo chmod +x "$TC/usr/bin/clang"
           fi
           ls -l "$TC/usr/bin/clang" "$TC/usr/bin/clang++" || true
