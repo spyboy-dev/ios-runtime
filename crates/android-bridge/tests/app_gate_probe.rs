@@ -832,6 +832,30 @@ fn app_gate() {
                         .map_err(|e| format!("datepicker tap down {x},{y}: {e}"))?;
                     s.touch_window(TouchPhase::Up, x, y)
                         .map_err(|e| format!("datepicker tap up {x},{y}: {e}"))?;
+    // Gate-table: row selection, the tap nearly every
+    // real app is built on. Two sections of three rows,
+    // table frame 0,110,390,264, row height 44, no
+    // headers, so centers sit at y 132/176/220 (section
+    // 0) and 264/308/352 (section 1). Tap Alpha selects
+    // s0r0; tap Locked is vetoed by willSelect returning
+    // nil (status stays Alpha, veto count flips); tap
+    // Delta selects s1r1 across sections; Clear
+    // deselects programmatically; tap Beta reselects.
+    // Guest side checks indexPathForSelectedRow and the
+    // cell selected state in didSelect.
+    {
+        let path = fixture("gate-table-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-table SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-table", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let tap = |s: &mut Session, y: f32| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, 195.0, y)
+                        .map_err(|e| format!("table tap down y={y}: {e}"))?;
+                    s.touch_window(TouchPhase::Up, 195.0, y)
+                        .map_err(|e| format!("table tap up y={y}: {e}"))?;
                     Ok(())
                 };
                 let expect = |s: &Session, label: &str| -> Result<(), String> {
@@ -856,6 +880,20 @@ fn app_gate() {
                 expect(s, "Date: 2026-01-15")?;
                 tap(s, 195.0, 324.0)?;
                 expect(s, "Date: 2026-01-14")?;
+                expect(s, "Picked: none")?;
+                tap(s, 132.0)?;
+                expect(s, "Picked: Alpha s0r0")?;
+                tap(s, 220.0)?;
+                expect(s, "Picked: Alpha s0r0")?;
+                expect(s, "Vetoes: 1")?;
+                tap(s, 308.0)?;
+                expect(s, "Picked: Delta s1r1")?;
+                if !tap_button(s, "Clear") {
+                    return Err("tap Clear not delivered".into());
+                }
+                expect(s, "Picked: none")?;
+                tap(s, 176.0)?;
+                expect(s, "Picked: Beta s0r1")?;
                 Ok(())
             });
         }
