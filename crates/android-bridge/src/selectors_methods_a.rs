@@ -974,7 +974,7 @@ mod tests {
         let covered = methods_a_covered();
         println!("methods_a covered selectors: {}", covered.len());
         assert!(
-            covered.len() > 1_000,
+            covered.len() > 900_000,
             "methods_a covered only {} selectors",
             covered.len()
         );
@@ -988,7 +988,9 @@ mod tests {
         let factory = covered
             .iter()
             .find(|(_, selector)| {
-                selector.contains("With") && selector.contains(':')
+                selector.contains("With")
+                    && selector.contains(':')
+                    && !selector.starts_with("init")
             })
             .expect("a With factory in the covered surface")
             .clone();

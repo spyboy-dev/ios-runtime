@@ -11,7 +11,7 @@ fn method_family_selectors_covered() {
     let covered = probe.covered_selector_set();
     eprintln!("covered selector set rows: {}", covered.len());
     assert!(
-        covered.len() > 40_000,
+        covered.len() > 900_000,
         "covered rows {}",
         covered.len()
     );
