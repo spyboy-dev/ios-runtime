@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tap superclass guard: the v0.171.0 tester renders the SwiftUI fixture but the Increment tap faults in libswiftCore `getSuperclassForMaybeIncompleteMetadata` (+0x32cbe0) dereferencing a small-int superclass value (0x100085, a Mach-O header flags word) as metadata. Five libswiftCore metadata entries (`getSuperclassForMaybeIncompleteMetadata`, `swift_class_getSuperclass`, `swift_getObjCClassMetadata`, both `swift_conformsToProtocol` entries) now branch to zero-padding caves that return null for a metadata pointer below 0xff0000 and otherwise replay the entry instruction, so a bogus superclass ends the conformance walk like a null superclass. Guarded on exact instruction words at all five sites and all seven cave words, with a unit test. Emulator proof pending tester rerun.
+
 ## v0.171.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference successor at the v0.170.0 tester fault function (`verify/swiftui-pc6036f4`, CI 50194067100 green): the v0.170.0 tester SwiftUIFixture tile tap died SIGSEGV at pc 0x5806036f4, a dereference of a still-tagged box field the 342-site sweep missed because the tag extract and the dereference sit in different arms of the same function. The sweep now also patches the 46 dereferences of that field in the fault function, including the fault arm and its sibling arm, for 388 sites total, with the same cave replay and exact-word guards. The guest-pack slice was skipped: its Build guest components run failed at fold time. Emulator proof pending tester rerun.

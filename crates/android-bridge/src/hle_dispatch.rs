@@ -18194,6 +18194,90 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
     }
     true
 }
+
+/// Small-int metadata guard for the shipped libswiftCore
+/// image. The v0.171.0 tester renders the SwiftUI fixture
+/// (Row 0-2, Count: 0, Increment) but the Increment tap
+/// faults in `getSuperclassForMaybeIncompleteMetadata`
+/// (libswiftCore+0x32cbe0, `ldr x8,[x0]`) with
+/// x0 = 0x100085: the superclass walk in
+/// `swift_conformsToProtocolMaybeInstantiateSuperclasses`
+/// (DynamicPropertyCache.Fields.name(at:) checking the
+/// CGFloat field type against DynamicProperty) received
+/// that small-int value as a superclass metadata pointer
+/// and dereferenced it on the next iteration. 0x100085 is
+/// a Mach-O header flags word, not a metadata address:
+/// every real guest metadata pointer lives in a mapped
+/// image (main executable near 0x1_0000_0000, system
+/// images above 0x5_0000_0000) or on the guest heap, all
+/// far above 0xff_0000. Each entry below branches to a
+/// cave in the zero padding after `__eh_frame` inside
+/// the __TEXT segment (0x4a2bdc..0x4a4000) that returns
+/// null for a metadata pointer below that threshold and
+/// otherwise replays the entry instruction and branches
+/// back, so a bogus superclass ends the walk the way a
+/// null superclass does and the conformance lookup
+/// proceeds to the section scan. The sibling entries
+/// (`swift_class_getSuperclass`,
+/// `swift_getObjCClassMetadata`, and both
+/// `swift_conformsToProtocol` entries) dereference the
+/// same metadata argument the same way, so they carry
+/// the same guard. Guarded on the exact instruction
+/// word at every site and all seven cave words at every
+/// cave; any mismatch refuses the whole patch.
+fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 5] = [
+        // getSuperclassForMaybeIncompleteMetadata
+        (0x32cbd4, 0xa9be_4ff4, 0x4a3000),
+        // swift_class_getSuperclass
+        (0x2d94f0, 0xa9bd_57f6, 0x4a3020),
+        // swift_getObjCClassMetadata
+        (0x2f357c, 0xd103_43ff, 0x4a3040),
+        // swift_conformsToProtocol2
+        (0x32c240, 0xd101_03ff, 0x4a3060),
+        // swift_conformsToProtocol
+        (0x32c07c, 0xd101_03ff, 0x4a3080),
+    ];
+    // cmp x0, #0xff0, lsl #12 ; b.hs +0x10 ; mov x0, #0 ;
+    // mov x1, #0 ; ret
+    const GUARD: [u32; 5] = [0xf17f_c01f, 0x5400_0082, 0xd280_0000, 0xd280_0001, 0xd65f_03c0];
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..7 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave) in SITES {
+        let mut cave_words = [0u32; 7];
+        cave_words[..5].copy_from_slice(&GUARD);
+        cave_words[5] = site_word;
+        cave_words[6] = branch(cave + 24, site + 4);
+        for (i, w) in cave_words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -21564,6 +21648,7 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftui_box_deref_x4x23(&shipped.install_name, &mut patched);
         patch_guest_swiftui_box_deref_x21(&shipped.install_name, &mut patched);
         patch_guest_swiftui_tagged_deref_sweep(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_small_metadata_guard(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -25773,6 +25858,44 @@ mod tests {
         // original load/store words.
         assert!(!patch_guest_swiftui_tagged_deref_sweep(
             "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+    }
+    #[test]
+    fn guest_swiftcore_small_metadata_guard_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x4a30a0];
+        for (site, word) in [
+            (0x32cbd4usize, 0xa9be_4ff4u32),
+            (0x2d94f0, 0xa9bd_57f6),
+            (0x2f357c, 0xd103_43ff),
+            (0x32c240, 0xd101_03ff),
+            (0x32c07c, 0xd101_03ff),
+        ] {
+            bytes[site..site + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        assert!(!patch_guest_swiftcore_small_metadata_guard(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftcore_small_metadata_guard(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+        let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        // getSuperclassForMaybeIncompleteMetadata branches to
+        // its cave; the cave guards, replays, and returns.
+        assert_eq!(at(0x32cbd4), 0x1405_d90b);
+        assert_eq!(at(0x4a3000), 0xf17f_c01f);
+        assert_eq!(at(0x4a3004), 0x5400_0082);
+        assert_eq!(at(0x4a3008), 0xd280_0000);
+        assert_eq!(at(0x4a300c), 0xd280_0001);
+        assert_eq!(at(0x4a3010), 0xd65f_03c0);
+        assert_eq!(at(0x4a3014), 0xa9be_4ff4);
+        assert_eq!(at(0x4a3018), 0x17fa_26f0);
+        // Second application refuses: sites no longer hold
+        // the original entry words.
+        assert!(!patch_guest_swiftcore_small_metadata_guard(
+            "/usr/lib/swift/libswiftCore.dylib",
             &mut bytes
         ));
     }
