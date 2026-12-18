@@ -360,6 +360,10 @@ pub struct HleState {
     /// (scaledLineHeight, baselineOffset, actualScaleFactor,
     /// minimumScaleFactor, numberOfLineFragments).
     pub(crate) drawing_contexts: HashMap<u64, (f64, f64, f64, f64, i64)>,
+    /// Selector batch 1 property storage: registry
+    /// read-write properties served by round-trip storage
+    /// where no guest IMP or host route implements them.
+    pub(crate) property_bag: crate::selector_batch1::PropertyBag,
     /// Object-valued NSStringDrawingContext fields by
     /// (object address, selector).
     pub(crate) drawing_context_objects: HashMap<(u64, String), u64>,
@@ -574,6 +578,7 @@ impl HleState {
             present_damage_rects: Vec::new(),
             present_damage_full: false,
             drawing_contexts: HashMap::new(),
+            property_bag: HashMap::new(),
             drawing_context_objects: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
@@ -1721,6 +1726,31 @@ pub(crate) fn dispatch_call(
             }
         }
     }
+    // Phase 4: selector batch 1 property storage. A
+    // registry read-write property with no guest IMP and no
+    // host route round-trips through the per-receiver
+    // property bag instead of failing unknown-selector.
+    if !call.is_class_method && call.object_addr != 0 {
+        let mut class = start.clone();
+        for _ in 0..256 {
+            if let Some((getter, is_setter)) =
+                crate::selector_batch1::lookup(&class, &call.selector)
+            {
+                let mut state = cell.borrow_mut();
+                return Ok(crate::selector_batch1::dispatch_property(
+                    &mut state.property_bag,
+                    core,
+                    call,
+                    getter,
+                    is_setter,
+                ));
+            }
+            match core.superclass_name(&class).map(|s| s.to_string()) {
+                Some(superclass) => class = superclass,
+                None => break,
+            }
+        }
+    }
     if !tried_registry_step {
         core.dispatch_cache_put(cache_key, CachedResolution::Unknown);
     }
@@ -2426,6 +2456,9 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
             }
         }
         if foundation_extra(&name, selector) {
+            return true;
+        }
+        if crate::selector_batch1::covers(&name, selector) {
             return true;
         }
         if name == "UIApplication"
@@ -24935,6 +24968,9 @@ impl CoverageProbe {
             if foundation_extra(&name, selector) {
                 return true;
             }
+            if crate::selector_batch1::covers(&name, selector) {
+                return true;
+            }
             let hand_routed = match name.as_str() {
                 "UIApplication" => matches!(
                     selector,
@@ -25052,6 +25088,12 @@ impl CoverageProbe {
                     for method in methods {
                         covered.insert((class.clone(), method.clone()));
                     }
+                }
+                // Selector batch 1: registry property pairs
+                // served by round-trip storage dispatch.
+                for (getter, setter) in crate::selector_batch1::pairs_of(&name) {
+                    covered.insert((class.clone(), getter.to_string()));
+                    covered.insert((class.clone(), setter.to_string()));
                 }
                 current = state.superclass_of(&name);
                 if current.as_deref() == Some(name.as_str()) {
@@ -26937,6 +26979,62 @@ mod tests {
             hits + 1,
             "bridge entry hits"
         );
+    }
+
+    #[test]
+    fn selector_batch1_property_round_trip() {
+        let (mut bridge, cell) = test_bridge();
+        // Unset property on a placeholder class returns the
+        // typed zero instead of unknown-selector.
+        let unset = call("CIGloom", false, None, 0x777000, "radius", [0; 6]);
+        assert_eq!(
+            dispatch_call(&cell, &mut bridge.core, &unset).unwrap(),
+            MsgSendResult::Double(0.0)
+        );
+        // Double property round-trips through the bag.
+        let mut set_radius = call("CIGloom", false, None, 0x777000, "setRadius:", [0; 6]);
+        set_radius.args.floats[0] = 12.5f64.to_bits() as u128;
+        assert_eq!(
+            dispatch_call(&cell, &mut bridge.core, &set_radius).unwrap(),
+            MsgSendResult::Void
+        );
+        let get_radius = call("CIGloom", false, None, 0x777000, "radius", [0; 6]);
+        assert_eq!(
+            dispatch_call(&cell, &mut bridge.core, &get_radius).unwrap(),
+            MsgSendResult::Double(12.5)
+        );
+        // Object property round-trips the stored word, and a
+        // different receiver keeps its own value.
+        let set_image = call(
+            "CIGloom",
+            false,
+            None,
+            0x777000,
+            "setInputImage:",
+            [0xabc000, 0, 0, 0, 0, 0],
+        );
+        dispatch_call(&cell, &mut bridge.core, &set_image).unwrap();
+        let get_image = call("CIGloom", false, None, 0x777000, "inputImage", [0; 6]);
+        assert_eq!(
+            dispatch_call(&cell, &mut bridge.core, &get_image).unwrap(),
+            MsgSendResult::Value(0xabc000)
+        );
+        let other = call("CIGloom", false, None, 0x777100, "inputImage", [0; 6]);
+        assert_eq!(
+            dispatch_call(&cell, &mut bridge.core, &other).unwrap(),
+            MsgSendResult::Value(0)
+        );
+        // Non-property selectors still fail typed.
+        let unknown = call("CIGloom", false, None, 0x777000, "frobnicate:", [0; 6]);
+        assert!(matches!(
+            dispatch_call(&cell, &mut bridge.core, &unknown),
+            Err(BridgeError::UnknownSelector { .. })
+        ));
+        // Coverage probe agrees with dispatch.
+        let probe = CoverageProbe::new().unwrap();
+        assert!(probe.selector_covered("CIGloom", "radius"));
+        assert!(probe.selector_covered("CIGloom", "setRadius:"));
+        assert!(crate::selector_batch1::pair_count() > 8_000);
     }
 
     // --- TLS front-cache probes (round 84) ---
