@@ -660,24 +660,24 @@ mod tests {
         );
         assert!(matches!(result, MsgSendResult::Value(0xBB)));
         // A CloudKit property pair stores and reads back.
-        assert!(data_covers("CKOperation", "qualityOfService", false));
+        assert!(data_covers("CKOperation", "allowsCellularAccess", false));
         send(
             &mut storage,
             "CKOperation",
             0x2000,
-            "setQualityOfService:",
-            [17, 0, 0, 0, 0, 0],
+            "setAllowsCellularAccess:",
+            [1, 0, 0, 0, 0, 0],
             [0.0; 8],
         );
         let result = send(
             &mut storage,
             "CKOperation",
             0x2000,
-            "qualityOfService",
+            "allowsCellularAccess",
             [0; 6],
             [0.0; 8],
         );
-        assert!(matches!(result, MsgSendResult::Value(17)));
+        assert!(matches!(result, MsgSendResult::Value(1)));
     }
 
     #[test]
