@@ -189,12 +189,29 @@ fn run_device_sequence() {
         for _ in 0..4 {
             session.tick(100).expect("relaunch tick");
         }
-        let (_w, _h, _frame) = session.render_frame(780, 1688).expect("relaunch frame");
+        let (w, h, frame) = session.render_frame(780, 1688).expect("relaunch frame");
         eprintln!(
             "relaunch post-tick dispatches={} guest_imp={}",
             session.dispatch_count(),
             session.guest_imp_calls()
         );
+        // Increment tap with no tick after it, the exact
+        // launcher sequence: touch down/up, then render.
+        // v0.173.0 left Count at 0 here because nothing
+        // on Android drained the CFRunLoop observer
+        // SwiftUI defers its transaction flush to; the
+        // presented frame must run that turn itself.
+        let clusters = dark_clusters(w, h, &frame);
+        let button = clusters.last().expect("Increment cluster");
+        let cx = (button.0 + button.2) as f32 / 2.0 * (390.0 / w as f32);
+        let cy = (button.1 + button.3) as f32 / 2.0 * (844.0 / h as f32);
+        use android_bridge::touch::TouchPhase;
+        session.touch_window(TouchPhase::Down, cx, cy).expect("touch down");
+        session.touch_window(TouchPhase::Up, cx, cy).expect("touch up");
+        let (_w2, _h2, frame2) = session.render_frame(780, 1688).expect("tapped frame");
+        let changed = frame.iter().zip(frame2.iter()).filter(|(a, b)| a != b).count();
+        eprintln!("after tap no tick: changed bytes {changed}");
+        assert!(changed > 50, "Count changes after Increment tap with no tick (changed {changed})");
     }
 }
 
@@ -216,4 +233,46 @@ fn swiftui_fixture_runs_on_device_root() {
         }
         Err(_) => run_device_sequence(),
     }
+}
+
+/// Group dark (text-like) pixels into row clusters:
+/// (x0, y0, x1, y1, dark_count) per cluster, top to bottom.
+fn dark_clusters(w: u32, h: u32, rgba: &[u8]) -> Vec<(u32, u32, u32, u32, usize)> {
+    let dark = |x: u32, y: u32| -> bool {
+        let i = ((y * w + x) * 4) as usize;
+        rgba[i] < 100 && rgba[i + 1] < 100 && rgba[i + 2] < 100
+    };
+    let mut clusters: Vec<(u32, u32, u32, u32, usize)> = Vec::new();
+    let mut y = 0;
+    while y < h {
+        let mut row_dark = 0usize;
+        for x in 0..w {
+            if dark(x, y) {
+                row_dark += 1;
+            }
+        }
+        if row_dark < 3 {
+            y += 1;
+            continue;
+        }
+        let y0 = y;
+        let (mut x0, mut x1, mut count) = (w, 0u32, 0usize);
+        while y < h {
+            let mut rd = 0usize;
+            for x in 0..w {
+                if dark(x, y) {
+                    rd += 1;
+                    x0 = x0.min(x);
+                    x1 = x1.max(x);
+                }
+            }
+            if rd < 3 {
+                break;
+            }
+            count += rd;
+            y += 1;
+        }
+        clusters.push((x0, y0, x1, y - 1, count));
+    }
+    clusters
 }

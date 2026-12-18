@@ -24650,6 +24650,14 @@ impl RealAppSession {
         let _guard = self.bridge.activate();
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
         crate::guest_media::tick_players(&self.state, &mut self.bridge.core);
+        // One run loop turn per presented frame. The
+        // launcher's frame loop and touch handler only
+        // render; nothing on Android called tick(), so
+        // work guest code defers to a CFRunLoop observer
+        // (SwiftUI's transaction flush after a tap) never
+        // ran and the frame stayed stale. A real run loop
+        // turns before every frame it presents.
+        self.run_loop_turn();
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         prepare_guest_draw(&self.state, &mut self.bridge.core, self.window_handle);
         drain_uikit_pending(&self.state, &mut self.bridge.core);
@@ -24900,25 +24908,18 @@ impl RealAppSession {
         Ok(presses > 0)
     }
 
-    /// Advance the touch clock: gesture timers, stepper
-    /// auto-repeat, scroll deceleration.
-    pub fn tick(&mut self, ms: u64) -> Result<bool, String> {
-        let _guard = self.bridge.activate();
-        let presses =
-            bridge_tick(&self.state, &mut self.bridge.core, ms).map_err(|e| e.to_string())?;
-        self.guest_presses += presses as u64;
-        // Run loop turn: fire CFRunLoop observers and perform
-        // blocks queued by guest code (SwiftUI defers its
-        // transaction flush to a beforeWaiting observer).
-        crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
-        crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
-            .map_err(|e| e.to_string())?;
-        // SwiftUI schedules its render on the hosting view
-        // and executes it from layoutSubviews, but the
-        // schedule flag is guest-private and no
-        // setNeedsLayout reaches the host mirror. A real
-        // run loop turn lays out dirty views; mark hosting
-        // views dirty each turn so scheduled renders run.
+    /// One run loop turn: fire CFRunLoop observers and
+    /// perform blocks queued by guest code (SwiftUI
+    /// defers its transaction flush to a beforeWaiting
+    /// observer), then lay out. SwiftUI schedules its
+    /// render on the hosting view and executes it from
+    /// layoutSubviews, but the schedule flag is
+    /// guest-private and no setNeedsLayout reaches the
+    /// host mirror, so mark hosting views dirty each
+    /// turn. Drain errors are dropped: a failed observer
+    /// must not take the frame down with it.
+    fn run_loop_turn(&mut self) {
+        let _ = crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core);
         {
             let mut state = self.state.borrow_mut();
             let handles: Vec<u64> = state
@@ -24937,9 +24938,19 @@ impl RealAppSession {
             }
         }
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
-        crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
-            .map_err(|e| e.to_string())?;
+        let _ = crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core);
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
+    }
+
+    /// Advance the touch clock: gesture timers, stepper
+    /// auto-repeat, scroll deceleration.
+    pub fn tick(&mut self, ms: u64) -> Result<bool, String> {
+        let _guard = self.bridge.activate();
+        let presses =
+            bridge_tick(&self.state, &mut self.bridge.core, ms).map_err(|e| e.to_string())?;
+        self.guest_presses += presses as u64;
+        crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
+        self.run_loop_turn();
         Ok(presses > 0)
     }
 

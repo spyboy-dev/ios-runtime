@@ -286,9 +286,11 @@ fn swiftui_fixture_runs_on_guest_components() {
         eprintln!("tapping button cluster at window ({cx}, {cy})");
         let before = session.dispatch_count();
         tap(&mut session, cx, cy);
-        for _ in 0..4 {
-            session.tick(100).expect("tick after tap");
-        }
+        // No tick after the tap: the Android launcher
+        // only renders after a touch, so the presented
+        // frame itself must run the run loop turn that
+        // flushes the SwiftUI transaction. Ticking here
+        // hid the v0.173.0 emulator tap no-fire.
         let (_w2, _h2, frame2) = session.render_frame(780, 1688).expect("tapped frame");
         let changed = frame
             .iter()
