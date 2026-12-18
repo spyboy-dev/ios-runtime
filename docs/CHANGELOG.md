@@ -2,9 +2,15 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.179.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
 
 SwiftUI Increment button missing: the v0.178.0 tester renders the fixture rows and Count with no Increment button and `recognizers=[]` at tap. Root cause is the guest image, not attach logic: the guest-pack rebuild that produced the ed01e089 image used the OpenSwiftUI 0.20.0 build scripts still on main, while 0.26.0 (Button complete, UIKit gesture hosting wired) only existed on `verify/swiftui-exec`. OpenSwiftUI 0.20.0 ships Button as an Empty stub, and the ed01e089 SwiftUI binary contains no ButtonGesture or UIKitGestureRecognizer strings at all. The 0.26.0 build scripts, fixture, and bind-proof externals are ported to main, the guest build installs a swift.org Swift 6.3.3 toolchain for the SwiftUI steps on macos-15 (macos-26 jobs queue-cancel), and the SwiftUI build fails if ButtonGesture/UIKitGestureRecognizer are absent. The device-root probe asserts the Increment cluster is visible (six dark row clusters; ed01e089 renders five) and gesture recognizers are attached before its Count 0 to 1 tap.
+
+Guest image pin moves to Build guest components run 50398406396 (stamp 7929474c, OpenSwiftUI 0.26.0; ButtonGesture and UIKitGestureRecognizer present in the SwiftUI binary). Guarded SwiftUI patch tables are regenerated for that image with `regen-patch-tables.py`, updated for the 0.26.0 helper register allocation (x4 tag paths load x24/x25, x23 second-box loads x8,x9 and x7,x8, one canonicalize x21 extract): find_partial and render_assert move, the tagged-box sweep grows to 838 sites, caves fit 0xaf1000..0xaf37b8 of 0xaf4000, and `verify-pinned-image.py` passes with 852/852 patch sites matching. libswiftCore guard sites are unchanged.
+
+App gate hard 38/38: gate-controls (UIStepper valueChanged drives count label and progress, Count 2 to 4 to 3; the network fixture build failure is fixed in GuestFoundation declarations) and gate-alert (UIAlertController present, Delete/Cancel action handlers run after dismiss) join as hard rows. Selector round 3 completion-handler selectors invoke their trailing block.
 
 ## v0.178.0 (2026-12-18)
 

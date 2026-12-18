@@ -538,30 +538,33 @@ def main():
     # Helper sites by unique load words.
     box_x8 = [find_unique(ws, base, 0xA9415100, "box x8 tag1"),
               find_unique(ws, base, 0xA9412900, "box x8 tag2")]
+    # OpenSwiftUI 0.26.0 register allocation: tag paths load
+    # x0,x24 and x0,x25 from the x4 box (0.20.0 used x24/x26).
     box_x4 = [find_unique(ws, base, 0xA9416080, "box x4 tag1"),
-              find_unique(ws, base, 0xA9416880, "box x4 tag2")]
+              find_unique(ws, base, 0xA9416480, "box x4 tag2")]
     # x23 second-box loads inside the x8 helper function.
     fn_start = max(s for s in starts if s <= box_x8[0])
     fn_end = min([s for s in starts if s > box_x8[0]] + [base + len(ws) * 4])
+    # 0.26.0: ldp x8,x9,[x23,#16] and ldp x7,x8,[x23,#16].
     box_x23 = [base + i * 4 for i, w in enumerate(ws)
-               if w == 0xA94126E8 and fn_start <= base + i * 4 < fn_end]
+               if w in (0xA94126E8, 0xA94122E7)
+               and fn_start <= base + i * 4 < fn_end]
     if len(box_x23) != 2:
         sys.exit(f"box x23: expected 2 sites, got {[hex(x) for x in box_x23]}")
-    # Canonicalize x21 extract sites: lsr x9, x21, #60 is unique; the
-    # lsr x8, x21, #60 in the same function is the second.
-    x21_a = find_unique(ws, base, 0xD37CFEA9, "x21 extract a")
-    fn_start = max(s for s in starts if s <= x21_a)
-    fn_end = min([s for s in starts if s > x21_a] + [base + len(ws) * 4])
-    # The canonicalize function is large and split by function starts;
-    # search a window after the first extract instead.
-    x21_b = [base + i * 4 for i, w in enumerate(ws)
-             if w == 0xD37CFEA8 and x21_a < base + i * 4 < x21_a + 0x2000]
-    if len(x21_b) != 1:
-        sys.exit(f"x21 extract b: expected 1 site, got {[hex(x) for x in x21_b]}")
+    # Canonicalize x21 extract site: in 0.26.0 the canonicalize
+    # helper has one extract, lsr x9, x21, #60 followed by
+    # cmp w9, #0xa (the other lsr x9, x21, #60 compares #4 and
+    # its dereferences are sweep-covered). Masking x21 here
+    # covers the helper subtree; caller extracts keep their tag
+    # bits for later kind checks.
+    x21_sites = [base + i * 4 for i in range(len(ws) - 1)
+                 if ws[i] == 0xD37CFEA9 and ws[i + 1] == 0x7100293F]
+    if len(x21_sites) != 1:
+        sys.exit(f"x21 extract: expected 1 site, got {[hex(x) for x in x21_sites]}")
 
     for label, sites in (("box_deref", box_x8),
                          ("box_deref_x4x23", box_x4 + box_x23),
-                         ("box_deref_x21", [x21_a, x21_b[0]])):
+                         ("box_deref_x21", x21_sites)):
         print(f"{label} sites:")
         for site in sites:
             cave = alloc_cave(4)
