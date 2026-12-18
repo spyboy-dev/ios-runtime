@@ -143,11 +143,14 @@ jobs:
           TOOLCHAINS: ${{ steps.swift63.outputs.toolchain_id }}
         run: bash scripts/build-openswiftui.sh
 
+      # Fixture compiles with the selected Xcode toolchain: the
+      # swift.org 6.3.3 compiler cannot import the Xcode 26.2 SDK
+      # modules or the guest Foundation module built with 6.2.3
+      # (run 50386948422).
       - name: Build SwiftUI fixture app (guest Mach-O + IPA)
         working-directory: tools/guest-components
         env:
           OUT: ${{ github.workspace }}/tools/guest-components/out
-          TOOLCHAINS: ${{ steps.swift63.outputs.toolchain_id }}
         run: bash scripts/build-swiftui-fixture.sh
 
       - name: Build guest Combine (OpenCombine 0.14.0, merged module)
