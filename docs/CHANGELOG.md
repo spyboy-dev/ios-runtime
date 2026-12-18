@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Selector completion batch 7 (WebKit, NetworkExtension): state accessors for WKWebView, WKPreferences, WKWebViewConfiguration, the DOM classes, web extension types, and NetworkExtension configuration types now dispatch through per-object host storage in `selectors_web` instead of typed unknown-selector errors. Setters store, getters return the stored value, unset getters return typed defaults (known nonzero defaults such as `javaScriptEnabled` included), and a setter is accepted for getter-only registry properties. Action/verb methods, struct-valued properties, delegate protocol classes, and registry availability noise stay excluded; guest IMPs still win dispatch. JavaScriptCore and Network have no Objective-C selector rows in the registry (Swift types and C functions only), so the selector delta comes from WebKit and NetworkExtension: 1,321 registry selectors covered (1,293 WebKit, 28 NetworkExtension), counted by the module unit tests.
+
 ## v0.170.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference sweep (`verify/swiftui-tagsweep`, CI 50162645263 green, 342 sites), which supersedes the v0.169.0 da1c4 sibling-helper patch: the sibling patch is removed and the sweep covers its fault site 0x5da1c4 directly, plus the six x22 dereferences in the v0.169.0 tester fault function at 0x606b7c (`ldrb w20,[x22,#32]`, x22 still tagged) that the same-function sweep missed. Launcher UI round 4 already shipped in v0.169.0. The guest-pack slice was skipped: its Verify and Build guest components runs were still in progress at fold time.

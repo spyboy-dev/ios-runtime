@@ -363,6 +363,9 @@ pub struct HleState {
     /// Object-valued NSStringDrawingContext fields by
     /// (object address, selector).
     pub(crate) drawing_context_objects: HashMap<(u64, String), u64>,
+    /// Batch 7 property storage (WebKit, NetworkExtension
+    /// state accessors).
+    pub(crate) web_props: crate::selectors_web::WebStorage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -575,6 +578,7 @@ impl HleState {
             present_damage_full: false,
             drawing_contexts: HashMap::new(),
             drawing_context_objects: HashMap::new(),
+            web_props: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -2502,6 +2506,20 @@ fn try_class(
             return basics(cell, core, call);
         }
         return foundation_dispatch(cell, core, class, call);
+    }
+    // Batch 7 state accessors (WebKit, NetworkExtension):
+    // per-object storage roundtrip. Runs before UIKit and
+    // Foundation registry routing because WKWebView is a
+    // UIView subclass whose web properties are not in the
+    // UIKit method table; guest IMPs already won in phase
+    // 1, so guest implementations are not shadowed.
+    if crate::selectors_web::web_covers(class, &call.selector) {
+        let mut state = cell.borrow_mut();
+        if let Some(result) =
+            crate::selectors_web::web_dispatch(&mut state.web_props, class, call)
+        {
+            return result;
+        }
     }
     // Foundation-internal receivers (undo proxies, auth
     // challenge senders) route by object identity.
@@ -24883,6 +24901,9 @@ impl CoverageProbe {
             if foundation_extra(&name, selector) {
                 return true;
             }
+            if crate::selectors_web::web_covers(&name, selector) {
+                return true;
+            }
             let hand_routed = match name.as_str() {
                 "UIApplication" => matches!(
                     selector,
@@ -25022,6 +25043,13 @@ impl CoverageProbe {
                     }
                 }
             }
+        }
+        // Batch 7 state accessors (WebKit,
+        // NetworkExtension) dispatch through per-object
+        // storage in try_class; count each declaring
+        // (class, selector).
+        for (class, selector) in crate::selectors_web::web_covered() {
+            covered.insert((class, selector));
         }
         for (class, selectors) in [
             (
