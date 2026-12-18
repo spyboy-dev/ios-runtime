@@ -363,6 +363,9 @@ pub struct HleState {
     /// Object-valued NSStringDrawingContext fields by
     /// (object address, selector).
     pub(crate) drawing_context_objects: HashMap<(u64, String), u64>,
+    /// Batch 5 QuartzCore property storage (emitter, shape,
+    /// text, animation, and CALayer property roundtrips).
+    pub(crate) quartz_props: crate::quartz_selectors::QuartzStorage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -575,6 +578,7 @@ impl HleState {
             present_damage_full: false,
             drawing_contexts: HashMap::new(),
             drawing_context_objects: HashMap::new(),
+            quartz_props: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -2412,6 +2416,11 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
         {
             return true;
         }
+        // Batch 5 QuartzCore properties dispatch host-side
+        // even on guest receivers (guest IMPs won above).
+        if crate::quartz_selectors::quartz_covers(&name, selector) {
+            return true;
+        }
         if core.is_guest_class(&name) && !bridge_receiver {
             class = core.superclass_name(&name).map(|s| s.to_string());
             continue;
@@ -2426,6 +2435,9 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
             }
         }
         if foundation_extra(&name, selector) {
+            return true;
+        }
+        if crate::quartz_selectors::quartz_covers(&name, selector) {
             return true;
         }
         if name == "UIApplication"
@@ -2489,6 +2501,18 @@ fn try_class(
     };
     let bridge_receiver =
         !call.is_class_method && core.lookup_object(call.object_addr).is_some();
+    // Batch 5 QuartzCore property pairs: per-object storage
+    // roundtrip. Guest IMPs already won in phase 1, so this
+    // only answers property sends the guest dylib does not
+    // implement, including on guest layer receivers.
+    if crate::quartz_selectors::quartz_covers(class, &call.selector) {
+        let mut state = cell.borrow_mut();
+        if let Some(result) =
+            crate::quartz_selectors::quartz_dispatch(&mut state.quartz_props, class, call)
+        {
+            return result;
+        }
+    }
     if core.is_guest_class(class) && !is_stub && !bridge_receiver && !guest_mirrored {
         return Err(unknown_selector(&call.class, &call.selector));
     }
@@ -24883,6 +24907,9 @@ impl CoverageProbe {
             if foundation_extra(&name, selector) {
                 return true;
             }
+            if crate::quartz_selectors::quartz_covers(&name, selector) {
+                return true;
+            }
             let hand_routed = match name.as_str() {
                 "UIApplication" => matches!(
                     selector,
@@ -25057,6 +25084,12 @@ impl CoverageProbe {
             for selector in selectors {
                 covered.insert((class.to_string(), selector.to_string()));
             }
+        }
+        // Batch 5 QuartzCore property pairs dispatch through
+        // per-object storage in try_class; count each
+        // declaring (class, selector).
+        for (class, selector) in crate::quartz_selectors::quartz_covered() {
+            covered.insert((class, selector));
         }
         covered
     }
