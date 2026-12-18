@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Selector completion batch 1: registry read-write property pairs (getter plus matching `set<Name>:` setter on the same owner, 8,794 pairs across every framework) now dispatch through per-receiver round-trip property storage where no guest IMP or host route implements them, instead of returning unknown-selector. Float-shaped properties store and return the double argument, frame/bounds/insets return CGRect-shaped values, center/point/offset CGPoint, size CGSize, range NSRange, transform affine; object values are retained on store. Guest IMPs and hand-written UIKit/Foundation routing still win, so properties with real behavior keep it. `respondsToSelector:` and the coverage probe agree with dispatch. Measured with `ipa-audit --registry` plus guest and Swift inventories on the same base: selectors real 28,801 to 44,856 (+16,055), host overall 15.1% to 23.0%, guest-adjusted 15.8% to 23.6%. Regression: `selector_batch1_property_round_trip` dispatch probe plus pair-index and shape unit tests.
+
 ## v0.170.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference sweep (`verify/swiftui-tagsweep`, CI 50162645263 green, 342 sites), which supersedes the v0.169.0 da1c4 sibling-helper patch: the sibling patch is removed and the sweep covers its fault site 0x5da1c4 directly, plus the six x22 dereferences in the v0.169.0 tester fault function at 0x606b7c (`ldrb w20,[x22,#32]`, x22 still tagged) that the same-function sweep missed. Launcher UI round 4 already shipped in v0.169.0. The guest-pack slice was skipped: its Verify and Build guest components runs were still in progress at fold time.

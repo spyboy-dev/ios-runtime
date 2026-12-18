@@ -59,6 +59,7 @@ pub mod guest_xpc;
 pub mod hle_dispatch;
 pub mod lifeline;
 pub mod round2;
+pub mod selector_batch1;
 pub mod touch;
 
 pub use round2::{
