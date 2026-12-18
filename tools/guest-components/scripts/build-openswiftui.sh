@@ -165,9 +165,8 @@ xcodebuild build \
   BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
   OTHER_CFLAGS='$(inherited) -Wno-elaborated-enum-base' \
   OTHER_CPLUSPLUSFLAGS='$(inherited) -Wno-elaborated-enum-base' \
-  ENABLE_TYPED_MEMORY_OPERATIONS=NO \
-  CLANG_ENABLE_TYPED_MEMORY_OPERATIONS=NO \
-  CLANG_TYPED_MEMORY_OPERATIONS=NO \
+  CLANG_ENABLE_C_TYPED_ALLOCATOR_SUPPORT=NO \
+  CLANG_ENABLE_CPLUSPLUS_TYPED_ALLOCATOR_SUPPORT=NO \
   > "$OUT/swiftui/xcodebuild.log" 2>&1
 status=$?
 set -e
