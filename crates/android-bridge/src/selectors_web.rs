@@ -36,7 +36,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use objc_runtime::bridge::{BridgeError, MsgCall, MsgSendResult};
+use objc_runtime::bridge::{BridgeError, MsgSendResult};
+use objc_runtime::direct::MsgCall;
 
 /// Frameworks covered by this batch.
 pub(crate) const WEB_FRAMEWORKS: [&str; 2] = ["WebKit", "NetworkExtension"];
@@ -461,8 +462,8 @@ mod tests {
     use objc_runtime::bridge::MsgSendArgs;
 
     fn call(class: &str, addr: u64, selector: &str, int_arg: u64, float_arg: f64) -> MsgCall {
-        let mut floats = [0u64; 8];
-        floats[0] = float_arg.to_bits();
+        let mut floats = [0u128; 8];
+        floats[0] = float_arg.to_bits() as u128;
         MsgCall {
             class: class.to_string(),
             is_class_method: false,
