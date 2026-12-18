@@ -25,13 +25,17 @@ for lib in libz.1.dylib libsqlite3.dylib libiconv.2.dylib libxml2.2.dylib \
 done
 [ -f "$OUT/c-libs/icu-data/icudt76l.dat" ] && cp "$OUT/c-libs/icu-data/icudt76l.dat" "$IMG/usr/share/icu/"
 for fw in SwiftUI; do
-  if [ -f "$OUT/swiftui/$fw" ]; then
-    cp "$OUT/swiftui/$fw" "$IMG/System/Library/Frameworks/$fw.framework/$fw"
+  if [ ! -f "$OUT/swiftui/$fw" ]; then
+    echo "assemble-image: missing required guest component: $OUT/swiftui/$fw" >&2
+    exit 1
   fi
+  cp "$OUT/swiftui/$fw" "$IMG/System/Library/Frameworks/$fw.framework/$fw"
 done
-if [ -f "$OUT/combine/Combine" ]; then
-  cp "$OUT/combine/Combine" "$IMG/System/Library/Frameworks/Combine.framework/Combine"
+if [ ! -f "$OUT/combine/Combine" ]; then
+  echo "assemble-image: missing required guest component: $OUT/combine/Combine" >&2
+  exit 1
 fi
+cp "$OUT/combine/Combine" "$IMG/System/Library/Frameworks/Combine.framework/Combine"
 for shim in "$OUT/swiftui"/OpenRenderBoxShims "$OUT/swiftui"/OpenCoreGraphicsShims*; do
   [ -f "$shim" ] || continue
   name="$(basename "$shim")"

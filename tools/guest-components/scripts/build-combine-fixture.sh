@@ -18,10 +18,27 @@ echo "host result: $RESULT"
 [ "$RESULT" = "$EXPECTED" ] || { echo "unexpected host result"; exit 1; }
 
 echo "== guest build (arm64-apple-ios18.0, guest Combine)"
+# Same Xcode 16 pairing as build-opencombine.sh: the guest
+# Combine interface was emitted by that compiler, and the
+# Xcode 26 SDK Dispatch interface imports Combine, which makes
+# the fixture module graph circular. The shadow modules from
+# the Combine build strip those imports.
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-swiftc -O \
+SWIFTC=swiftc
+DEVELOPER_DIR=""
+for xc in /Applications/Xcode_16.4.app /Applications/Xcode_16.3.app /Applications/Xcode_16.2.app /Applications/Xcode_16.1.app /Applications/Xcode_16.0.app; do
+  if [ -x "$xc/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" ]; then
+    SWIFTC="$xc/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    DEVELOPER_DIR="$xc/Contents/Developer"
+    SDK="$xc/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"
+    break
+  fi
+done
+echo "swiftc: $SWIFTC"
+DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" -O \
   -target arm64-apple-ios18.0 \
   -sdk "$SDK" \
+  -I "$OUT/combine/shadow-modules" \
   -I "$OUT/combine/modules" \
   -I "$OUT/foundation" \
   -L "$OUT/swift-runtime" \
