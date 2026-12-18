@@ -53,6 +53,7 @@ pub mod guest_sockets;
 pub mod guest_nib;
 pub mod nib;
 pub mod guest_media;
+pub mod media_selectors;
 pub mod guest_metal;
 pub mod snapshot;
 pub mod guest_uikit;

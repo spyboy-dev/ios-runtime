@@ -4,7 +4,7 @@ Per-version history for ios-runtime. Newest first.
 
 ## v0.172.0 (2026-12-18)
 
-Selector completion fold: batches 1 (registry property pairs, all frameworks), 3 (UIKit remaining property pairs), 4 (Foundation, 3,148 selectors), 7 (WebKit/NetworkExtension state accessors, 1,321 selectors), 8 (MapKit/CoreLocation/CoreData/CloudKit local surface), and 5 (QuartzCore/CoreAnimation property pairs, 297 covered, 113 net new) merged onto v0.171.0. Overlaps dedupe at dispatch: guest IMPs and hand-written routing win, WebKit accessors run before registry routing, UIKit pairs answer only after hand-written routing declines, and the batch 1 property bag is the last fallback. `respondsToSelector:` and the coverage probe count all six batches.
+Selector completion fold: batches 1 (registry property pairs, all frameworks), 3 (UIKit remaining property pairs), 4 (Foundation, 3,148 selectors), 7 (WebKit/NetworkExtension state accessors, 1,321 selectors), 8 (MapKit/CoreLocation/CoreData/CloudKit local surface), 5 (QuartzCore/CoreAnimation property pairs, 297 covered, 113 net new), and 6 (AVFoundation/CoreMedia/CoreAudio method surface, 3,391 selectors) merged onto v0.171.0. Overlaps dedupe at dispatch: guest IMPs and hand-written routing win, WebKit accessors run before registry routing, UIKit pairs answer only after hand-written routing declines, and the batch 1 property bag is the last fallback. `respondsToSelector:` and the coverage probe count all seven batches.
 
 Guest components packaging: the guest-pack slice (`verify/guest-pack` 81a444f, Build guest components 50219666814 and Verify 50219737197 green, artifact 46,664,895 bytes with Combine and LongPress) folds in clean; the Combine-inclusive guest image rebuilds from the fixed OpenCombine build scripts.
 
@@ -23,6 +23,10 @@ Selector completion batch 8 (MapKit, CoreLocation, CoreData, CloudKit local surf
 
 
 Selector completion batch 5 (QuartzCore/CoreAnimation): every registry QuartzCore property pair (emitter, shape, text, gradient, replicator, metal, and animation classes) plus the CALayer scalar/object properties whose setters the registry snapshot omits now dispatch to per-object host storage with typed defaults, so property sends the guest dylib does not implement roundtrip instead of failing unknown-selector. Struct-valued geometry (bounds, frame, position, transform, anchorPoint) stays excluded, and guest IMPs still win dispatch. CoreGraphics has no Objective-C property pairs; its C API already routes through the CGContext/CGColor function table. Covered registry selectors: 297, of which 113 are net new coverage at this fold.
+
+
+
+Selector completion batch 6 (AVFoundation, CoreMedia, CoreAudio): the method surface beyond the property pairs now dispatches host-side in `media_selectors` instead of landing on unknown-selector errors. Init selectors store their arguments and return the receiver, class factories return a fresh host object of the receiving class, add/remove selectors maintain a per-object collection, write-only setters store their value, action verbs record the last action, and queries answer typed defaults (bool, count, float, nil object, YES for error-out methods). Property pairs, delegate protocol classes, completion-handler and block selectors, and struct-valued selectors (CMTime, ranges, rects, transforms) stay excluded. 3,391 registry selectors covered (AVFoundation 3,291, CoreAudio 86, CoreMedia 14).
 
 ## v0.171.0 (2026-12-18)
 

@@ -1075,7 +1075,7 @@ mod tests {
         assert!(!probe.class_routed("AVPlayer"));
         assert!(probe.selector_covered("UILabel", "setText:"));
         assert!(probe.selector_covered("NSObject", "description"));
-        assert!(!probe.selector_covered("AVPlayer", "play"));
+        assert!(probe.selector_covered("AVPlayer", "play"));
     }
 
     use ipa_loader::audit::{Reexport, UndefinedSymbol};

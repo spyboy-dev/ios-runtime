@@ -321,6 +321,9 @@ pub struct HleState {
     pub(crate) guest_layers: HashMap<u64, u32>,
     pub(crate) media_web: crate::guest_media::MediaWebMap,
     pub(crate) media_players: crate::guest_media::MediaPlayerMap,
+    /// Batch 6 media selector state (AVFoundation,
+    /// CoreMedia, CoreAudio method surface).
+    pub(crate) media_selectors: crate::media_selectors::MediaStorage,
     /// Guest Metal registry (devices, buffers,
     /// textures, drawables) behind the Metal bridge.
     pub(crate) metal: crate::guest_metal::MetalState,
@@ -580,6 +583,7 @@ impl HleState {
             guest_layers: HashMap::new(),
             media_web: HashMap::new(),
             media_players: HashMap::new(),
+            media_selectors: Default::default(),
             metal: crate::guest_metal::MetalState::default(),
             xpc: crate::guest_xpc::XpcState::default(),
             display_links: HashMap::new(),
@@ -2488,6 +2492,7 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
             || crate::selectors_web::web_covers(&name, selector)
             || crate::selectors_data::data_covers(&name, selector, call.is_class_method)
             || crate::quartz_selectors::quartz_covers(&name, selector)
+            || crate::media_selectors::media_covers(&name, selector)
         {
             return true;
         }
@@ -2680,6 +2685,21 @@ fn try_class(
     }
     if let Some(data_result) = data_dispatch_fallback(cell, class, call) {
         return data_result;
+    }
+    // Batch 6 media selectors (AVFoundation, CoreMedia,
+    // CoreAudio): typed host behavior for the method
+    // surface beyond the property pairs. Runs after
+    // UIKit/Foundation routing and guest IMPs, so real
+    // implementations are never shadowed.
+    if crate::media_selectors::media_covers(class, &call.selector) {
+        let mut state = cell.borrow_mut();
+        if let Some(result) = crate::media_selectors::media_dispatch(
+            &mut state.media_selectors,
+            class,
+            call,
+        ) {
+            return result;
+        }
     }
     match class {
         "UIApplication" => {
@@ -25110,6 +25130,7 @@ impl CoverageProbe {
                 || crate::selectors_data::data_covers(&name, selector, false)
                 || crate::selectors_data::data_covers(&name, selector, true)
                 || crate::quartz_selectors::quartz_covers(&name, selector)
+                || crate::media_selectors::media_covers(&name, selector)
             {
                 return true;
             }
@@ -25260,11 +25281,11 @@ impl CoverageProbe {
             }
         }
         // Batch 3 UIKit property pairs, batch 7 state
-        // accessors (WebKit, NetworkExtension), and batch 8
-        // data-framework selectors dispatch through
-        // per-object storage in try_class; count each
-        // declaring (class, selector). Pairs already
-        // declared above insert as duplicates.
+        // accessors (WebKit, NetworkExtension), batch 8
+        // data-framework selectors, and batch 6 media
+        // selectors dispatch through per-object storage in
+        // try_class; count each declaring (class, selector).
+        // Pairs already declared above insert as duplicates.
         for (class, selector) in crate::uikit_selectors::uikit_prop_covered() {
             covered.insert((class, selector));
         }
@@ -25272,6 +25293,9 @@ impl CoverageProbe {
             covered.insert((class, selector));
         }
         for (class, selector) in crate::selectors_data::data_covered() {
+            covered.insert((class, selector));
+        }
+        for (class, selector) in crate::media_selectors::media_covered() {
             covered.insert((class, selector));
         }
         for (class, selectors) in [
@@ -26197,16 +26221,34 @@ mod tests {
             },
             "init returns self"
         );
-        // Unimplemented selectors are typed errors at dispatch
-        // level; the bridge turns them into zero + census.
+        // Media selectors dispatch host-side (batch 6):
+        // play records the action and returns void.
         let play = dispatch_call(
             &cell,
             &mut bridge.core,
             &call("AVPlayer", false, Some(handle), addr, "play", [0; 6]),
         );
         assert!(
-            matches!(play, Err(BridgeError::UnknownSelector { .. })),
+            matches!(play, Ok(MsgSendResult::Void)),
             "play returned {play:?}"
+        );
+        // Unimplemented selectors are typed errors at dispatch
+        // level; the bridge turns them into zero + census.
+        let unknown = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "AVPlayer",
+                false,
+                Some(handle),
+                addr,
+                "definitelyNotASelectorXYZ",
+                [0; 6],
+            ),
+        );
+        assert!(
+            matches!(unknown, Err(BridgeError::UnknownSelector { .. })),
+            "unknown returned {unknown:?}"
         );
     }
 
