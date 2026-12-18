@@ -548,6 +548,55 @@ fn app_gate() {
         }
     }
 
+    // Gate-nav: the navigation-stack shape nearly every
+    // real utility app uses. Tap Open Detail pushes the
+    // detail controller (its label must replace the home
+    // label in the attached tree, not just join the stack
+    // array); tap Back pops it (detail label gone, home
+    // label back). Guest side also checks stack counts
+    // and topViewController at each step.
+    {
+        let path = fixture("gate-nav-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-nav SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-nav", &ipa, Some(&system), &|s| {
+                if cfg!(target_arch = "aarch64") {
+                    if !has_label(s, "Nav Home") || has_label(s, "Detail Page") {
+                        return Err(format!(
+                            "initial labels wrong: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                }
+                if !tap_button(s, "Open Detail") {
+                    return Err("tap Open Detail not delivered".into());
+                }
+                if cfg!(target_arch = "aarch64") {
+                    if !has_label(s, "Detail Page") || has_label(s, "Nav Home") {
+                        return Err(format!(
+                            "after push labels wrong: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                }
+                if !tap_button(s, "Back") {
+                    return Err("tap Back not delivered".into());
+                }
+                if cfg!(target_arch = "aarch64") {
+                    if !has_label(s, "Nav Home") || has_label(s, "Detail Page") {
+                        return Err(format!(
+                            "after pop labels wrong: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
