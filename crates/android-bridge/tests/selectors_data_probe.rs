@@ -22,7 +22,7 @@ fn data_framework_selectors_covered() {
         ("NSManagedObjectContext", "save:"),
         ("CKRecord", "initWithRecordType:"),
         ("CKRecord", "setObject:forKey:"),
-        ("CKOperation", "qualityOfService"),
+        ("CKOperation", "allowsCellularAccess"),
     ] {
         assert!(
             probe.selector_covered(class, selector),
