@@ -186,32 +186,59 @@ fn run_device_sequence() {
             "recorder ring populated"
         );
         eprintln!("recorder last pc={:#x} depth={}", last.pc, last.depth);
-        for _ in 0..4 {
-            session.tick(100).expect("relaunch tick");
-        }
-        let (w, h, frame) = session.render_frame(780, 1688).expect("relaunch frame");
+        // Exact launcher sequence from here: Android never
+        // calls tick(). loadAndShow renders the 1170x2532
+        // canvas at once, the frame loop polls
+        // present_if_due at vsync, touch down runs
+        // present_if_due, touch up renders directly.
+        // v0.173.0 left Count at 0 because nothing drained
+        // the CFRunLoop observer SwiftUI defers its
+        // transaction flush to; v0.174.0 still left it at
+        // 0 on the emulator while this probe passed with
+        // ticks before the tap, touch_window guest points,
+        // and no present between down and up.
+        let (w, h, frame) = session.render_frame(1170, 2532).expect("relaunch frame");
         eprintln!(
-            "relaunch post-tick dispatches={} guest_imp={}",
+            "relaunch launcher-sequence dispatches={} guest_imp={} window={:?}",
             session.dispatch_count(),
-            session.guest_imp_calls()
+            session.guest_imp_calls(),
+            session.window_size()
         );
-        // Increment tap with no tick after it, the exact
-        // launcher sequence: touch down/up, then render.
-        // v0.173.0 left Count at 0 here because nothing
-        // on Android drained the CFRunLoop observer
-        // SwiftUI defers its transaction flush to; the
-        // presented frame must run that turn itself.
         let clusters = dark_clusters(w, h, &frame);
         let button = clusters.last().expect("Increment cluster");
         let cx = (button.0 + button.2) as f32 / 2.0 * (390.0 / w as f32);
         let cy = (button.1 + button.3) as f32 / 2.0 * (844.0 / h as f32);
+        // The launcher maps the screen tap (455,1277 on the
+        // 1080x2400 tester panel, Increment text center)
+        // through GuestFrameTransform.screenToSquareInRect
+        // into 200-point square coordinates; touch_square
+        // converts back to window points. Reproduce that
+        // square point from the rendered cluster center:
+        // scale = min(200/390, 200/844), x offset centers
+        // the 390-wide window in the square.
+        let scale = (200.0f32 / 390.0).min(200.0 / 844.0);
+        let sx = (200.0 - 390.0 * scale) / 2.0 + cx * scale;
+        let sy = cy * scale;
+        eprintln!("Increment guest=({cx:.1},{cy:.1}) square=({sx:.2},{sy:.2})");
+        assert!(
+            (sx - 92.7).abs() < 3.0 && (sy - 106.6).abs() < 3.0,
+            "square point matches tester screen tap mapping (got {sx:.2},{sy:.2})"
+        );
         use android_bridge::touch::TouchPhase;
-        session.touch_window(TouchPhase::Down, cx, cy).expect("touch down");
-        session.touch_window(TouchPhase::Up, cx, cy).expect("touch up");
-        let (_w2, _h2, frame2) = session.render_frame(780, 1688).expect("tapped frame");
+        session
+            .touch_square(TouchPhase::Down, sx, sy)
+            .expect("touch down");
+        // ACTION_DOWN handler: presentAttempt() right after.
+        let _ = session.present_if_due(1170, 2532);
+        session.touch_square(TouchPhase::Up, sx, sy).expect("touch up");
+        // ACTION_UP handler: renderAndShow() directly.
+        let (_w2, _h2, frame2) = session.render_frame(1170, 2532).expect("tapped frame");
         let changed = frame.iter().zip(frame2.iter()).filter(|(a, b)| a != b).count();
-        eprintln!("after tap no tick: changed bytes {changed}");
-        assert!(changed > 50, "Count changes after Increment tap with no tick (changed {changed})");
+        eprintln!("after launcher-sequence tap: changed bytes {changed}");
+        assert!(
+            changed > 50,
+            "Count changes after Increment tap in launcher sequence (changed {changed})"
+        );
     }
 }
 
