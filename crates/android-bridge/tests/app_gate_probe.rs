@@ -648,6 +648,66 @@ fn app_gate() {
         }
     }
 
+    // Gate-alert: the confirm shape nearly every real
+    // utility app uses. Tap Show Alert presents a
+    // UIAlertController (title/message labels and both
+    // action buttons must attach to the window tree); tap
+    // Delete dismisses it and runs only the Delete handler
+    // (choice label flips, alert labels gone); present
+    // again and tap Cancel for the other handler. Guest
+    // side also checks title/message/preferredStyle,
+    // actions order, and that the handler runs after
+    // dismissal.
+    {
+        let path = fixture("gate-alert-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-alert SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-alert", &ipa, Some(&system), &|s| {
+                if cfg!(target_arch = "aarch64") {
+                    if !has_label(s, "Choice: none")
+                        || has_label(s, "Delete Item?")
+                    {
+                        return Err(format!(
+                            "initial labels wrong: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                }
+                for (action, choice) in
+                    [("Delete", "Choice: deleted"), ("Cancel", "Choice: cancelled")]
+                {
+                    if !tap_button(s, "Show Alert") {
+                        return Err("tap Show Alert not delivered".into());
+                    }
+                    if cfg!(target_arch = "aarch64") {
+                        if !has_label(s, "Delete Item?")
+                            || !has_label(s, "This cannot be undone.")
+                        {
+                            return Err(format!(
+                                "alert labels missing: {:?}",
+                                s.ui_stats().label_texts
+                            ));
+                        }
+                    }
+                    if !tap_button(s, action) {
+                        return Err(format!("tap {action} not delivered"));
+                    }
+                    if cfg!(target_arch = "aarch64") {
+                        if !has_label(s, choice) || has_label(s, "Delete Item?") {
+                            return Err(format!(
+                                "after {action} labels wrong: {:?}",
+                                s.ui_stats().label_texts
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

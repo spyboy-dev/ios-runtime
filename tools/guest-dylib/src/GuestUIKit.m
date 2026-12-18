@@ -4699,6 +4699,166 @@ static void gu_sync_bar_button_item(UIViewController *owner, NSInteger side,
 
 @end
 
+// --- UIAlertController ----------------------------------------
+//
+// Real apps confirm destructive or committing actions with
+// an alert: title/message labels plus one button per action,
+// presented modally; tapping a button dismisses the alert
+// and then runs that action's handler. The handler block is
+// copied at creation (it outlives the presenting method's
+// stack frame) and released after it runs.
+
+extern void *_Block_copy(const void *block);
+extern void _Block_release(const void *block);
+
+@implementation UIAlertAction
+
++ (UIAlertAction *)actionWithTitle:(NSString *)title
+                             style:(UIAlertActionStyle)style
+                           handler:(void (^)(UIAlertAction *action))handler {
+    UIAlertAction *action = [[UIAlertAction alloc] init];
+    action->_title = title;
+    action->_style = style;
+    action->_enabled = YES;
+    action->_handler = handler ? _Block_copy(handler) : 0;
+    return action;
+}
+
+- (NSString *)title {
+    return _title;
+}
+
+- (UIAlertActionStyle)style {
+    return (UIAlertActionStyle)_style;
+}
+
+- (BOOL)isEnabled {
+    return _enabled;
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    _enabled = enabled;
+}
+
+@end
+
+@implementation UIAlertController
+
++ (UIAlertController *)alertControllerWithTitle:(NSString *)title
+                                        message:(NSString *)message
+                                 preferredStyle:(UIAlertControllerStyle)preferredStyle {
+    UIAlertController *controller = [[UIAlertController alloc] init];
+    [controller setTitle:title];
+    controller->_message = message;
+    controller->_preferredStyle = preferredStyle;
+    return controller;
+}
+
+- (id)init {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    _message = nil;
+    _preferredStyle = UIAlertControllerStyleAlert;
+    _actions = [NSMutableArray array];
+    _preferredAction = nil;
+    _guAlertBuilt = NO;
+    return self;
+}
+
+- (NSString *)message {
+    return _message;
+}
+
+- (void)setMessage:(NSString *)message {
+    _message = message;
+}
+
+- (UIAlertControllerStyle)preferredStyle {
+    return (UIAlertControllerStyle)_preferredStyle;
+}
+
+- (NSArray *)actions {
+    return [NSArray arrayWithArray:_actions];
+}
+
+- (void)addAction:(UIAlertAction *)action {
+    if (action) {
+        [_actions addObject:action];
+    }
+}
+
+- (UIAlertAction *)preferredAction {
+    return _preferredAction;
+}
+
+- (void)setPreferredAction:(UIAlertAction *)action {
+    _preferredAction = action;
+}
+
+- (void)gu_buildAlertView {
+    if (_guAlertBuilt) {
+        return;
+    }
+    _guAlertBuilt = YES;
+    UIView *view = [self view];
+    [view setBackgroundColor:[UIColor whiteColor]];
+    UILabel *titleLabel = [[UILabel alloc]
+        initWithFrame:CGRectMake(20, 120, 350, 40)];
+    [titleLabel setText:[self title]];
+    [titleLabel setFont:[UIFont boldSystemFontOfSize:24]];
+    [titleLabel setTextAlignment:NSTextAlignmentCenter];
+    [view addSubview:titleLabel];
+    UILabel *messageLabel = [[UILabel alloc]
+        initWithFrame:CGRectMake(20, 170, 350, 40)];
+    [messageLabel setText:_message];
+    [messageLabel setFont:[UIFont systemFontOfSize:17]];
+    [messageLabel setTextAlignment:NSTextAlignmentCenter];
+    [view addSubview:messageLabel];
+    for (NSUInteger i = 0; i < [_actions count]; i++) {
+        UIAlertAction *action = [_actions objectAtIndex:i];
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        [button setFrame:CGRectMake(95, 240 + (CGFloat)i * 70, 200, 50)];
+        [button setTitle:[action title] forState:UIControlStateNormal];
+        [button setTitleColor:[UIColor whiteColor]
+                     forState:UIControlStateNormal];
+        [button setBackgroundColor:[UIColor systemBlueColor]];
+        [button setTag:(NSInteger)i];
+        [button setEnabled:[action isEnabled]];
+        [button addTarget:self action:@selector(gu_actionTapped:)
+            forControlEvents:UIControlEventTouchUpInside];
+        [view addSubview:button];
+    }
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    [self gu_buildAlertView];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self gu_buildAlertView];
+}
+
+- (void)gu_actionTapped:(UIButton *)sender {
+    NSInteger index = [sender tag];
+    if (index < 0 || (NSUInteger)index >= [_actions count]) {
+        return;
+    }
+    UIAlertAction *action = [_actions objectAtIndex:(NSUInteger)index];
+    void (^handler)(UIAlertAction *) = action->_handler;
+    action->_handler = 0;
+    [self dismissViewControllerAnimated:YES completion:nil];
+    if (handler) {
+        handler(action);
+        _Block_release(handler);
+    }
+}
+
+@end
+
 // --- UIApplicationMain ----------------------------------------
 //
 // The guest export forwards to the host launch sequence

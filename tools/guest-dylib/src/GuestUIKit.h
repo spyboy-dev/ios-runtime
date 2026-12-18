@@ -2258,6 +2258,53 @@ typedef enum {
 - (void)endAppearanceTransition;
 @end
 
+typedef enum {
+    UIAlertActionStyleDefault = 0,
+    UIAlertActionStyleCancel = 1,
+    UIAlertActionStyleDestructive = 2
+} UIAlertActionStyle;
+
+typedef enum {
+    UIAlertControllerStyleActionSheet = 0,
+    UIAlertControllerStyleAlert = 1
+} UIAlertControllerStyle;
+
+@interface UIAlertAction : NSObject {
+@public
+    NSString *_title;
+    NSInteger _style;
+    BOOL _enabled;
+    void *_handler;
+}
++ (UIAlertAction *)actionWithTitle:(NSString *)title
+                             style:(UIAlertActionStyle)style
+                           handler:(void (^)(UIAlertAction *action))handler;
+- (NSString *)title;
+- (UIAlertActionStyle)style;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)enabled;
+@end
+
+@interface UIAlertController : UIViewController {
+@public
+    NSString *_message;
+    NSInteger _preferredStyle;
+    NSMutableArray *_actions;
+    UIAlertAction *_preferredAction;
+    BOOL _guAlertBuilt;
+}
++ (UIAlertController *)alertControllerWithTitle:(NSString *)title
+                                        message:(NSString *)message
+                                 preferredStyle:(UIAlertControllerStyle)preferredStyle;
+- (NSString *)message;
+- (void)setMessage:(NSString *)message;
+- (UIAlertControllerStyle)preferredStyle;
+- (NSArray *)actions;
+- (void)addAction:(UIAlertAction *)action;
+- (UIAlertAction *)preferredAction;
+- (void)setPreferredAction:(UIAlertAction *)action;
+@end
+
 // --- Slice 2: scroll, bars, containers ------------------------
 
 typedef enum {
