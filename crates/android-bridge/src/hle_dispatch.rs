@@ -385,6 +385,10 @@ pub struct HleState {
     /// Batch 2 framework property storage (AVFoundation,
     /// MapKit, CoreData property pairs).
     pub(crate) batch2_props: crate::batch2_frameworks::Batch2Storage,
+    /// Round 2 batch A method-family state (factory
+    /// constructors, collection/string/date operations,
+    /// action verbs across frameworks).
+    pub(crate) methods_a: crate::selectors_methods_a::MethodsStorage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -604,6 +608,7 @@ impl HleState {
             data_props: HashMap::new(),
             quartz_props: HashMap::new(),
             batch2_props: HashMap::new(),
+            methods_a: Default::default(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -1779,6 +1784,32 @@ pub(crate) fn dispatch_call(
             }
         }
     }
+    // Phase 4b: round 2 batch A method families. Factory
+    // constructors, collection/string/date operations, and
+    // action verbs with no guest IMP and no host route
+    // answer typed host behavior instead of
+    // unknown-selector. Runs last, after every round 1
+    // storage, so nothing real is shadowed. Class methods
+    // included: factories are class sends.
+    if call.object_addr != 0 {
+        let mut class = start.clone();
+        for _ in 0..256 {
+            if crate::selectors_methods_a::methods_a_covers(&class, &call.selector) {
+                let mut state = cell.borrow_mut();
+                if let Some(result) = crate::selectors_methods_a::methods_a_dispatch(
+                    &mut state.methods_a,
+                    &class,
+                    call,
+                ) {
+                    return result;
+                }
+            }
+            match core.superclass_name(&class).map(|s| s.to_string()) {
+                Some(superclass) => class = superclass,
+                None => break,
+            }
+        }
+    }
     if !tried_registry_step {
         core.dispatch_cache_put(cache_key, CachedResolution::Unknown);
     }
@@ -2498,6 +2529,7 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
             || crate::quartz_selectors::quartz_covers(&name, selector)
             || crate::media_selectors::media_covers(&name, selector)
             || crate::batch2_frameworks::batch2_covers(&name, selector)
+            || crate::selectors_methods_a::methods_a_covers(&name, selector)
         {
             return true;
         }
@@ -25234,6 +25266,7 @@ impl CoverageProbe {
                 || crate::quartz_selectors::quartz_covers(&name, selector)
                 || crate::media_selectors::media_covers(&name, selector)
                 || crate::batch2_frameworks::batch2_covers(&name, selector)
+                || crate::selectors_methods_a::methods_a_covers(&name, selector)
             {
                 return true;
             }
@@ -25402,6 +25435,11 @@ impl CoverageProbe {
             covered.insert((class, selector));
         }
         for (class, selector) in crate::batch2_frameworks::batch2_covered() {
+            covered.insert((class, selector));
+        }
+        // Round 2 batch A method families dispatch as the
+        // last fallback; count each declaring pair.
+        for (class, selector) in crate::selectors_methods_a::methods_a_covered() {
             covered.insert((class, selector));
         }
         for (class, selectors) in [
