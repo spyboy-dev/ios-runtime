@@ -1536,7 +1536,15 @@ pub(crate) fn dispatch_call(
             // on the host mirror and sync the guest ivar,
             // or state reads possible forever and the
             // recognizer's own phase logic never advances.
-            let new_state = call.args.ints.first().copied().unwrap_or(0) as i64;
+            // Swift enum assignment can leave tag bits in the
+            // argument register (began arrived as 0x3100000011
+            // in the qemu probe); the state cases are 0..=5.
+            let raw_state = call.args.ints.first().copied().unwrap_or(0) as i64;
+            let new_state = if (0..=5).contains(&raw_state) {
+                raw_state
+            } else {
+                raw_state & 7
+            };
             let snap = {
                 let mut state = cell.borrow_mut();
                 let handle = state.guest_gestures.get(&call.object_addr).copied();
