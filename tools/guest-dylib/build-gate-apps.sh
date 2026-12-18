@@ -64,3 +64,4 @@ build_one controls GateControlsApp com.example.gate.controls
 build_one datepicker GateDatePickerApp com.example.gate.datepicker
 build_one table GateTableApp com.example.gate.table
 build_one text GateTextApp com.example.gate.text
+build_one value GateValueApp com.example.gate.value

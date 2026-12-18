@@ -877,6 +877,23 @@ fn app_gate() {
         } else {
             let ipa = std::fs::read(&path).expect("gate fixture present");
             gate_session_app(&mut rows, "gate-text", &ipa, Some(&system), &|s| {
+    // Gate-value: segmented, slider and switch
+    // valueChanged target-actions. Segmented frame
+    // 20,120,350,36: tap Auto then Dark. Slider frame
+    // 20,200,350,36, range 0-100, continuous: touch down
+    // at the 75 point fires, drag to the 50 point fires
+    // again, release adds no third event. Switch frame
+    // 300,280,60,34: tap on, tap off. Labels mirror exact
+    // value plus event count; programmatic setup stays
+    // silent, so every count starts at 0. Guest side
+    // checks sender identity and synced values.
+    {
+        let path = fixture("gate-value-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-value SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-value", &ipa, Some(&system), &|s| {
                 use android_bridge::touch::TouchPhase;
                 let expect = |s: &Session, label: &str| -> Result<(), String> {
                     if cfg!(target_arch = "aarch64") && !has_label(s, label) {
@@ -934,6 +951,33 @@ fn app_gate() {
                     .map_err(|e| format!("keyboard return: {e}"))?;
                 expect(s, "Returns: 1")?;
                 expect(s, "State: ended")?;
+                let tap = |s: &mut Session, x: f32, y: f32| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, x, y)
+                        .map_err(|e| format!("tap down {x},{y}: {e}"))?;
+                    s.touch_window(TouchPhase::Up, x, y)
+                        .map_err(|e| format!("tap up {x},{y}: {e}"))?;
+                    Ok(())
+                };
+                expect(s, "Segment: 0 (0)")?;
+                expect(s, "Volume: 25 (0)")?;
+                expect(s, "Notify: off (0)")?;
+                tap(s, 311.0, 138.0)?;
+                expect(s, "Segment: 2 (1)")?;
+                tap(s, 195.0, 138.0)?;
+                expect(s, "Segment: 1 (2)")?;
+                s.touch_window(TouchPhase::Down, 276.5, 218.0)
+                    .map_err(|e| format!("slider down: {e}"))?;
+                expect(s, "Volume: 75 (1)")?;
+                s.touch_window(TouchPhase::Move, 195.0, 218.0)
+                    .map_err(|e| format!("slider move: {e}"))?;
+                expect(s, "Volume: 50 (2)")?;
+                s.touch_window(TouchPhase::Up, 195.0, 218.0)
+                    .map_err(|e| format!("slider up: {e}"))?;
+                expect(s, "Volume: 50 (2)")?;
+                tap(s, 330.0, 297.0)?;
+                expect(s, "Notify: on (1)")?;
+                tap(s, 330.0, 297.0)?;
+                expect(s, "Notify: off (2)")?;
                 Ok(())
             });
         }
