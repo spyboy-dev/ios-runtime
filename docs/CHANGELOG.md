@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Selector completion batch 8 (MapKit, CoreLocation, CoreData, CloudKit local surface): CoreLocation and CloudKit property pairs wired to per-object storage (setter stores, getter returns it, unset reads the typed default; struct-valued properties excluded), every `init`/`initWith...` constructor in the four frameworks returns the receiver and records its first object argument so identity getters (`recordType`, `recordName`, `containerIdentifier`) read back, key-value storage (`setObject:forKey:`/`objectForKey:` and KVC spelling) roundtrips per receiver, and curated local state behaves observably: CLLocationManager authorization and availability, CLLocation coordinate doubles with haversine `distanceFromLocation:`, NSManagedObjectContext change tracking with local `save:`, MKMapView annotation/overlay membership, CKContainer default container. CloudKit server operations stay uncovered. Dispatch is a fallback after UIKit/Foundation routing, so existing behavior is unchanged and guest IMPs still win.
+
 ## v0.170.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference sweep (`verify/swiftui-tagsweep`, CI 50162645263 green, 342 sites), which supersedes the v0.169.0 da1c4 sibling-helper patch: the sibling patch is removed and the sweep covers its fault site 0x5da1c4 directly, plus the six x22 dereferences in the v0.169.0 tester fault function at 0x606b7c (`ldrb w20,[x22,#32]`, x22 still tagged) that the same-function sweep missed. Launcher UI round 4 already shipped in v0.169.0. The guest-pack slice was skipped: its Verify and Build guest components runs were still in progress at fold time.

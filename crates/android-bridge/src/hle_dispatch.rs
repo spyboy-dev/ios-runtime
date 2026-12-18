@@ -363,6 +363,9 @@ pub struct HleState {
     /// Object-valued NSStringDrawingContext fields by
     /// (object address, selector).
     pub(crate) drawing_context_objects: HashMap<(u64, String), u64>,
+    /// Batch 8 data-framework storage (MapKit, CoreLocation,
+    /// CoreData, CloudKit local surface).
+    pub(crate) data_props: crate::selectors_data::DataStorage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -575,6 +578,7 @@ impl HleState {
             present_damage_full: false,
             drawing_contexts: HashMap::new(),
             drawing_context_objects: HashMap::new(),
+            data_props: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -648,6 +652,10 @@ impl HleState {
     fn is_routed(&self, name: &str) -> bool {
         self.is_uikit_class(name)
             || self.is_foundation_class(name)
+            || matches!(
+                api_registry::class_framework(name),
+                Some("MapKit" | "CoreLocation" | "CoreData" | "CloudKit")
+            )
             || matches!(
                 name,
                 "NSObject" | "UIResponder" | "UIApplication" | "NSUserDefaults" | "NSValue"
@@ -2428,6 +2436,9 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
         if foundation_extra(&name, selector) {
             return true;
         }
+        if crate::selectors_data::data_covers(&name, selector, call.is_class_method) {
+            return true;
+        }
         if name == "UIApplication"
             && matches!(
                 selector,
@@ -2460,6 +2471,21 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
         class = core.superclass_name(&name).map(|s| s.to_string());
     }
     false
+}
+
+/// Batch 8 data-framework dispatch when covered; guest
+/// IMPs already won in the chain walk, so guest
+/// implementations are not shadowed.
+fn data_dispatch_fallback(
+    cell: &HleCell,
+    class: &str,
+    call: &MsgCall,
+) -> Option<Result<MsgSendResult, BridgeError>> {
+    if !crate::selectors_data::data_covers(class, &call.selector, call.is_class_method) {
+        return None;
+    }
+    let mut state = cell.borrow_mut();
+    crate::selectors_data::data_dispatch(&mut state.data_props, class, call)
 }
 
 fn try_class(
@@ -2526,6 +2552,13 @@ fn try_class(
         };
         if result.is_ok() {
             drain_uikit_pending(cell, core);
+            return result;
+        }
+        // Batch 8 data frameworks (MKMapView and friends are
+        // UIKit-registered): selectors the UIKit table does
+        // not implement fall through to local data storage.
+        if let Some(data_result) = data_dispatch_fallback(cell, class, call) {
+            return data_result;
         }
         return result;
     }
@@ -2543,7 +2576,16 @@ fn try_class(
         }
     }
     if cell.borrow().is_foundation_class(class) {
-        return foundation_dispatch(cell, core, class, call);
+        let result = foundation_dispatch(cell, core, class, call);
+        if result.is_err() {
+            if let Some(data_result) = data_dispatch_fallback(cell, class, call) {
+                return data_result;
+            }
+        }
+        return result;
+    }
+    if let Some(data_result) = data_dispatch_fallback(cell, class, call) {
+        return data_result;
     }
     match class {
         "UIApplication" => {
@@ -16896,6 +16938,9 @@ fn seed_host_methods(core: &mut BridgeCore, state: &HleState) {
     for (class, selector) in FOUNDATION_EXTRA {
         core.register_host_method(class, selector);
     }
+    for (class, selector) in crate::selectors_data::data_covered() {
+        core.register_host_method(&class, &selector);
+    }
     for selector in [
         "sharedApplication",
         "delegate",
@@ -24883,6 +24928,11 @@ impl CoverageProbe {
             if foundation_extra(&name, selector) {
                 return true;
             }
+            if crate::selectors_data::data_covers(&name, selector, false)
+                || crate::selectors_data::data_covers(&name, selector, true)
+            {
+                return true;
+            }
             let hand_routed = match name.as_str() {
                 "UIApplication" => matches!(
                     selector,
@@ -25022,6 +25072,9 @@ impl CoverageProbe {
                     }
                 }
             }
+        }
+        for (class, selector) in crate::selectors_data::data_covered() {
+            covered.insert((class, selector));
         }
         for (class, selectors) in [
             (
