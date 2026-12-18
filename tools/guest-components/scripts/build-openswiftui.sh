@@ -147,6 +147,9 @@ for root in "$OUT/swiftui-derived/SourcePackages/checkouts" \
     done
 done
 
+# -Wno-elaborated-enum-base: the swift.org 6.3.3 clang errors on
+# OpenRenderBoxCxx ORBPath.h forward enums that Xcode 26.6's clang
+# accepts (run 50360404806).
 set +e
 xcodebuild build \
   -scheme SwiftUI \
@@ -156,7 +159,10 @@ xcodebuild build \
   -clonedSourcePackagesDirPath "$SRC/OpenSwiftUI/.build" \
   -skipMacroValidation \
   -skipPackagePluginValidation \
-  BUILD_LIBRARY_FOR_DISTRIBUTION=YES > "$OUT/swiftui/xcodebuild.log" 2>&1
+  BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+  OTHER_CFLAGS='$(inherited) -Wno-elaborated-enum-base' \
+  OTHER_CPLUSPLUSFLAGS='$(inherited) -Wno-elaborated-enum-base' \
+  > "$OUT/swiftui/xcodebuild.log" 2>&1
 status=$?
 set -e
 tail -40 "$OUT/swiftui/xcodebuild.log"
