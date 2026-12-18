@@ -161,6 +161,9 @@ pub mod guest_fn {
     pub const SEARCHBAR_SET_PROPS: u32 = 1243;
     pub const SEARCHBAR_SET_SCOPE_TITLES: u32 = 1244;
     pub const SEARCHBAR_SET_SELECTED_SCOPE: u32 = 1245;
+    // Date picker slice: one props call after the search
+    // bar table.
+    pub const DATEPICKER_SET_PROPS: u32 = 1246;
     // Slice 4: gestures + text depth ride one multiplexed
     // index (256, the free slot in the host table; the
     // stub table caps at 1024 and 396..=1019 are taken by
@@ -299,6 +302,7 @@ pub fn guest_fn_for_symbol(symbol: &str) -> Option<u32> {
         "_IOSGuestSearchBarSetProps" => guest_fn::SEARCHBAR_SET_PROPS,
         "_IOSGuestSearchBarSetScopeTitles" => guest_fn::SEARCHBAR_SET_SCOPE_TITLES,
         "_IOSGuestSearchBarSetSelectedScope" => guest_fn::SEARCHBAR_SET_SELECTED_SCOPE,
+        "_IOSGuestDatePickerSetProps" => guest_fn::DATEPICKER_SET_PROPS,
         "_IOSGuestGestureBridge" => guest_fn::GESTURE_BRIDGE,
         _ => return None,
     })
@@ -335,6 +339,7 @@ fn kind_class(kind: u64) -> &'static str {
         // contents (guest_media.rs render_web).
         25 => "UIView",
         26 => "UISearchBar",
+        27 => "UIDatePicker",
         _ => "UIView",
     }
 }
@@ -670,6 +675,7 @@ fn mirror(state: &mut HleState, core: &mut BridgeCore, addr: u64) -> Option<(u64
             Some("UIStackView") => "UIStackView",
             Some("UIPickerView") => "UIPickerView",
             Some("UISearchBar") => "UISearchBar",
+            Some("UIDatePicker") => "UIDatePicker",
             Some("UINavigationBar") => "UINavigationBar",
             Some("UITabBar") => "UITabBar",
             Some("UIToolbar") => "UIToolbar",
@@ -3453,6 +3459,39 @@ pub fn call_guest_fn(
                     handle,
                     &[DispatchArg::Int(x[1] as i64)],
                 );
+            }
+        }
+        guest_fn::DATEPICKER_SET_PROPS => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let view = uikit::ViewId(handle as u32);
+                let mode = x[1] as i64;
+                let date = double_at(gate, 0).round() as i64;
+                let minimum = (x[2] != 0).then(|| double_at(gate, 1).round() as i64);
+                let maximum = (x[3] != 0).then(|| double_at(gate, 2).round() as i64);
+                let ext = state
+                    .uikit
+                    .wave2
+                    .date_ext
+                    .entry(view)
+                    .or_insert_with(uikit::wave2::DateExt::default);
+                ext.mode = mode;
+                ext.date = date;
+                ext.minimum = minimum;
+                ext.maximum = maximum;
+                ext.minute_interval = x[4] as i64;
+                ext.preferred_style = x[5] as i64;
+                ext.count_down = double_at(gate, 3);
+                if let Some(picker) = state.uikit.date_pickers.get_mut(&view) {
+                    picker.date = date;
+                    picker.mode = match mode {
+                        0 => uikit::UIDatePickerMode::Time,
+                        2 => uikit::UIDatePickerMode::DateAndTime,
+                        3 => uikit::UIDatePickerMode::CountDownTimer,
+                        _ => uikit::UIDatePickerMode::Date,
+                    };
+                    picker.minimum_date = minimum;
+                    picker.maximum_date = maximum;
+                }
             }
         }
         guest_fn::GESTURE_BRIDGE => {

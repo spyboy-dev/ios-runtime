@@ -659,6 +659,17 @@ void IOSGuestSearchBarSetProps(id view, NSInteger showsCancel,
 void IOSGuestSearchBarSetScopeTitles(id view, NSInteger count,
                                      const char *const *titles);
 void IOSGuestSearchBarSetSelectedScope(id view, NSInteger index);
+// Date picker props in one call: mode/hasMinimum/hasMaximum/
+// minuteInterval/style ride the integer registers, the four
+// intervals (date, minimum, maximum, countDownDuration, all
+// seconds since 1970 except countDown) the FP registers.
+void IOSGuestDatePickerSetProps(id view, NSInteger mode,
+                                NSInteger hasMinimum,
+                                NSInteger hasMaximum,
+                                NSInteger minuteInterval,
+                                NSInteger style, double date,
+                                double minimum, double maximum,
+                                double countDownDuration);
 // Gestures + text depth slice. Gesture kinds: 0 tap,
 // 1 longPress, 2 pan, 3 swipe, 4 pinch, 5 rotation,
 // 6 screenEdgePan, 7 hover.
@@ -3510,6 +3521,85 @@ typedef enum {
 - (id)pickerView:(UIPickerView *)pickerView attributedTitleForRow:(NSInteger)row forComponent:(NSInteger)component;
 - (UIView *)pickerView:(UIPickerView *)pickerView viewForRow:(NSInteger)row forComponent:(NSInteger)component reusingView:(UIView *)view;
 - (void)pickerView:(UIPickerView *)pickerView didSelectRow:(NSInteger)row inComponent:(NSInteger)component;
+@end
+
+// --- UIDatePicker ---------------------------------------------
+
+// NSDate/NSCalendar/NSLocale/NSTimeZone are host Foundation
+// classes; only the selectors the picker surface needs are
+// declared here. NSDate objects cross as host objects, the
+// picker state itself is the interval in guest ivars.
+@interface NSDate : NSObject
++ (NSDate *)date;
++ (NSDate *)dateWithTimeIntervalSince1970:(NSTimeInterval)interval;
+- (NSTimeInterval)timeIntervalSince1970;
+@end
+
+@interface NSCalendar : NSObject
++ (NSCalendar *)currentCalendar;
+@end
+
+@interface NSLocale : NSObject
++ (NSLocale *)currentLocale;
+@end
+
+@interface NSTimeZone : NSObject
++ (NSTimeZone *)localTimeZone;
+@end
+
+typedef NSInteger UIDatePickerMode;
+enum {
+    UIDatePickerModeTime = 0,
+    UIDatePickerModeDate = 1,
+    UIDatePickerModeDateAndTime = 2,
+    UIDatePickerModeCountDownTimer = 3,
+};
+
+typedef NSInteger UIDatePickerStyle;
+enum {
+    UIDatePickerStyleAutomatic = 0,
+    UIDatePickerStyleWheels = 1,
+    UIDatePickerStyleCompact = 2,
+    UIDatePickerStyleInline = 3,
+};
+
+@interface UIDatePicker : UIControl {
+@public
+    NSInteger _datePickerMode;
+    NSTimeInterval _dateInterval;
+    NSTimeInterval _minimumInterval;
+    NSTimeInterval _maximumInterval;
+    BOOL _hasMinimum;
+    BOOL _hasMaximum;
+    NSInteger _minuteInterval;
+    NSTimeInterval _countDownDuration;
+    NSInteger _preferredDatePickerStyle;
+    id _calendar;
+    id _locale;
+    id _timeZone;
+}
+- (NSDate *)date;
+- (void)setDate:(NSDate *)date;
+- (void)setDate:(NSDate *)date animated:(BOOL)animated;
+- (UIDatePickerMode)datePickerMode;
+- (void)setDatePickerMode:(UIDatePickerMode)mode;
+- (NSDate *)minimumDate;
+- (void)setMinimumDate:(NSDate *)date;
+- (NSDate *)maximumDate;
+- (void)setMaximumDate:(NSDate *)date;
+- (NSInteger)minuteInterval;
+- (void)setMinuteInterval:(NSInteger)interval;
+- (NSTimeInterval)countDownDuration;
+- (void)setCountDownDuration:(NSTimeInterval)duration;
+- (UIDatePickerStyle)preferredDatePickerStyle;
+- (void)setPreferredDatePickerStyle:(UIDatePickerStyle)style;
+- (UIDatePickerStyle)datePickerStyle;
+- (NSCalendar *)calendar;
+- (void)setCalendar:(NSCalendar *)calendar;
+- (NSLocale *)locale;
+- (void)setLocale:(NSLocale *)locale;
+- (NSTimeZone *)timeZone;
+- (void)setTimeZone:(NSTimeZone *)timeZone;
 @end
 
 @interface NSValue (GuestGeometry)
