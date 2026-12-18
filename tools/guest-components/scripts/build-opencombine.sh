@@ -61,6 +61,12 @@ import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 for f in root.rglob('*.swift'):
     s = f.read_text()
+    # The helpers modulemap is only passed via -Xcc, so the
+    # emitted interface must not import COpenCombineHelpers or
+    # interface verification fails with no such module.
+    s = s.replace('import COpenCombineHelpers',
+                  '@_implementationOnly import COpenCombineHelpers')
+    f.write_text(s)
     # @inlinable is not allowed on inits/deinits in resilient mode
     s2 = re.sub(r'@inlinable\s*(\s*(?:public\s+|internal\s+|private\s+|fileprivate\s+|required\s+|convenience\s+|override\s+)*(?:init|deinit)\b)', r'\1', s)
     s2 = re.sub(r'@inlinable\s+((?:public\s+|internal\s+|private\s+|fileprivate\s+|required\s+|convenience\s+|override\s+)*(?:init|deinit)\b)', r'\1', s2)
@@ -249,7 +255,7 @@ ls -R "$SHADOW" | tee -a "$REPORT"
 # fine. The fixture bind proof covers the interface instead.
 DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" -O \
   -enable-library-evolution \
-  -Xfrontend -no-verify-emitted-module-interface \
+  -no-verify-emitted-module-interface \
   -swift-version 5 \
   -target "$TARGET" \
   -sdk "$SDK" \
