@@ -47,9 +47,10 @@ import java.util.Random;
  * page dots, and a glass dock holding the Install icon.
  *
  * A tap launches an app. A long press starts editing: icons
- * jiggle, removable apps get a minus badge, icons can be
- * dragged to another place or into the dock, and a Done pill
- * ends editing. Lengths follow silike's 390-point-wide basis.
+ * jiggle, removable apps get a minus badge, a pin badge adds
+ * the app to the Android home screen, icons can be dragged
+ * to another place or into the dock, and a Done pill ends
+ * editing. Lengths follow silike's 390-point-wide basis.
  */
 public class HomeView extends FrameLayout {
     public static final String INSTALL_ID = "dev.spyboy.iosruntime.install";
@@ -94,6 +95,10 @@ public class HomeView extends FrameLayout {
         void onRemove(Item item);
 
         default void onSnapshots(Item item) {
+        }
+
+        /** Pin this app to the Android home screen. */
+        default void onPinShortcut(Item item) {
         }
 
         void onOrderChanged(List<String> gridIds, List<String> dockIds);
@@ -751,6 +756,19 @@ public class HomeView extends FrameLayout {
             badgeParams.topMargin = -badgePx / 3;
             badge.setContentDescription("Snapshots");
             badge.setOnClickListener(v -> listener.onSnapshots(item));
+            cell.addView(badge, badgeParams);
+        }
+
+        if (editing && item.kind == Kind.APP) {
+            ImageView badge = new ImageView(getContext());
+            int badgePx = Math.round(22 * unit);
+            badge.setImageBitmap(IconFactory.pinBadge(Math.max(24, badgePx * 2)));
+            LayoutParams badgeParams = new LayoutParams(badgePx, badgePx);
+            badgeParams.gravity = Gravity.TOP | Gravity.RIGHT;
+            badgeParams.rightMargin = Math.max(0, (cellWidth - iconPx) / 2 - badgePx / 2);
+            badgeParams.topMargin = iconPx - badgePx * 2 / 3;
+            badge.setContentDescription("Add to home screen");
+            badge.setOnClickListener(v -> listener.onPinShortcut(item));
             cell.addView(badge, badgeParams);
         }
 

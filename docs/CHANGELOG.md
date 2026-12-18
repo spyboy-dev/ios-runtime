@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Home-screen shortcuts: imported apps can be pinned to the Android home screen from home edit mode (pin badge on each app icon), and the newest apps publish as dynamic shortcuts on the iOS Runtime icon. A shortcut carries only the bundle id and resolves against the app library at tap time, so a cold start queues the launch behind preparation, a tap while another app runs switches to the shortcut app, and a shortcut whose app was removed disables itself with an "App removed" notice instead of launching a stale path. Library refresh reconciles pinned labels and icons after a re-import and disables pinned shortcuts for removed apps; removing an app drops its dynamic shortcut. Feature reference: wkbin/IpaBox (GPL-3.0, iDroid container route not adopted; see `docs/reference/ipabox-study-2026-12-18.md`), implemented in our own code. Regression: `AppShortcutsTest` shortcut id, label, dynamic cap, and intent cases.
+
 ## v0.175.0 (2026-12-18)
 
 SwiftUI tap stale frame: v0.174.0 renders the fixture on the emulator, the Increment tap at the exact text center (455,1277) does not crash, and Count still stays 0, while the qemu probe taps through. Coordinate mapping is not the gap: the screen tap maps to square (92.7,106.6) and guest (164,450), the Increment center, and the device-root probe now reproduces the exact launcher sequence (no tick, 1170x2532 render, square-coordinate touch down, present-if-due, touch up, direct render) instead of ticking first and touching in guest points. The launcher frame loop staged the pre-tap frame from the touch-down present (or a vsync poll) in `pendingFrame`, touch-up showed the post-tap frame directly, and the next vsync swapped the staged pre-tap frame over it; nothing re-presented after that because the pacer commit was already consumed. Frames now carry render generations (`FrameGate`): the vsync swap only takes a staged frame newer than the newest frame shown, and a direct frame drops any older staged frame. Regression: `FrameGateTest` stale-staged-frame cases plus the launcher-sequence device-root probe.
