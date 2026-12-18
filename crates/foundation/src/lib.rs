@@ -2401,14 +2401,25 @@ impl FoundationRuntime {
         }
     }
 
-    /// Create an NSDate.
+    /// Create an NSDate. Stored seconds are since the
+    /// 2001 reference date, the convention every wave1
+    /// NSDate/NSCalendar path uses; this constructor and
+    /// nsdate_interval convert at the boundary. Before
+    /// this, nsdate stored unix seconds raw and
+    /// timeIntervalSince1970 returned the stored value,
+    /// so a date minted by dateWithTimeIntervalSince1970:
+    /// (which stores reference seconds) read back 31
+    /// years early.
     pub fn nsdate(&mut self, seconds_since_1970: f64) -> ObjectId {
-        self.alloc(FoundationObject::Date(seconds_since_1970))
+        self.alloc(FoundationObject::Date(
+            seconds_since_1970 - 978_307_200.0,
+        ))
     }
 
+    /// Seconds since 1970 for an NSDate.
     pub fn nsdate_interval(&self, id: ObjectId) -> Result<f64, FoundationError> {
         match self.get(id)? {
-            FoundationObject::Date(t) => Ok(*t),
+            FoundationObject::Date(t) => Ok(*t + 978_307_200.0),
             _ => Err(FoundationError::TypeMismatch {
                 expected: "NSDate",
                 value: format!("{:?}", self.get(id)?),
@@ -3759,6 +3770,22 @@ mod tests {
             .send_message("NSDate", "timeIntervalSince1970", date, &[])
             .unwrap();
         assert_eq!(t, FoundationValue::Double(1_700_000_000.0));
+        let minted = rt
+            .send_class_message(
+                "NSDate",
+                "dateWithTimeIntervalSince1970:",
+                &[FoundationValue::Double(1_700_000_000.0)],
+            )
+            .unwrap();
+        let minted_id = match minted {
+            FoundationValue::Object(id) => id,
+            other => panic!("expected date object, got {other:?}"),
+        };
+        assert_eq!(
+            rt.send_message("NSDate", "timeIntervalSince1970", minted_id, &[])
+                .unwrap(),
+            FoundationValue::Double(1_700_000_000.0)
+        );
         let url = rt.nsurl("https://example.com/path/to/page");
         assert_eq!(
             rt.send_message("NSURL", "absoluteString", url, &[]).unwrap(),
@@ -4357,7 +4384,10 @@ mod tests {
         let list = obj(send(&mut rt, "NSDictionary", "objectForKey:", restored, &[FoundationValue::Object(list_key)]));
         assert_eq!(rt.bridge_array_items(list).len(), 2);
         let when = obj(send(&mut rt, "NSDictionary", "objectForKey:", restored, &[FoundationValue::Object(when_key)]));
-        assert_eq!(rt.date_value(when).unwrap(), 1000.0);
+        // Stored date seconds are since the 2001 reference
+        // date; nsdate(1000) is unix 1000.
+        assert_eq!(rt.date_value(when).unwrap(), 1000.0 - 978_307_200.0);
+        assert_eq!(rt.nsdate_interval(when).unwrap(), 1000.0);
     }
 
     #[test]
