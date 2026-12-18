@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.174.0 (2026-12-18)
+
+App gate widening: gate-nav fixture proves UINavigationController push to a detail screen and pop back (APP GATE hard 35/35). Selector round 2 batch A method families and batch B struct-valued property pairs fold in; see the batch entries in this section. Coverage unchanged at 27.2% host / 27.8% guest-adjusted (not re-audited).
+
 Selector struct properties (round 2 batch B): the struct-valued registry property pairs the earlier batches excluded or mis-shaped now round-trip with their real arm64 shapes through the batch 1 property bag: 390 pairs (780 selectors) across frame/bounds/insets/margins (CGRect/UIEdgeInsets, v0-v3), center/point/offset/coordinate (CGPoint/CLLocationCoordinate2D, v0-v1), size (CGSize), range (NSRange integer pair), MapKit region (MKCoordinateRegion, four doubles; a bare `region` on non-MapKit classes stays an object property), and regionOfInterest (CGRect). Indirect structs travel by reference in and through the x8 stret buffer out: CGAffineTransform setters now read the 48-byte struct copy the argument points at instead of the v registers, CATransform3D (`transform3D`, previously excluded from the pair index) stores sixteen doubles and returns them as stret words, and CMTimeRange (`timeRange`) round-trips its 48 raw bytes. Net new coverage is the two previously undeclared transform3D pairs (UIView, NSCollectionLayoutVisibleItem, 4 selectors); the rest were counted but answered in the wrong shape. UICollectionViewLayoutAttributes transform3D now stores the setter value as sixteen doubles and returns a stret struct instead of an NSData of f32s. Regression: `selector_struct_property_round_trip` dispatch probe plus shape unit tests.
 
 ## v0.173.0 (2026-12-18)
