@@ -752,6 +752,58 @@ fn app_gate() {
         }
     }
 
+    // Gate-searchscope: UISearchBar scope strip and cancel
+    // button (bar frame 20,120,350,88; scope strip bottom
+    // 32pt, three segments; cancel rightmost 64pt). Tap
+    // Veg, tap Veg again (no second event), tap All, type
+    // "ga" in the field, then tap Cancel. Guest side
+    // checks sender identity and synced scope/text, and
+    // programmatic setup stays silent.
+    {
+        let path = fixture("gate-searchscope-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-searchscope SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-searchscope", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let tap = |s: &mut Session, x: f32, y: f32| {
+                    s.touch_window(TouchPhase::Down, x, y)
+                        .map_err(|e| format!("searchscope tap down: {e}"))?;
+                    s.touch_window(TouchPhase::Up, x, y)
+                        .map_err(|e| format!("searchscope tap up: {e}"))
+                };
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                expect(s, "Scope: 0 Events: 0")?;
+                expect(s, "Cancel: 0")?;
+                expect(s, "Text: []")?;
+                tap(s, 306.0, 194.0)?;
+                expect(s, "Scope: 2 Events: 1")?;
+                tap(s, 306.0, 194.0)?;
+                expect(s, "Scope: 2 Events: 1")?;
+                tap(s, 83.0, 194.0)?;
+                expect(s, "Scope: 0 Events: 2")?;
+                tap(s, 150.0, 148.0)?;
+                s.keyboard_input("ga")
+                    .map_err(|e| format!("keyboard ga: {e}"))?;
+                expect(s, "Text: [ga]")?;
+                tap(s, 338.0, 148.0)?;
+                expect(s, "Cancel: 1")?;
+                expect(s, "Text: []")?;
+                expect(s, "Scope: 0 Events: 2")?;
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
