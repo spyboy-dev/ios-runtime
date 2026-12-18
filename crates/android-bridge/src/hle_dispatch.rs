@@ -1408,6 +1408,47 @@ pub(crate) fn dispatch_call(
             }
         }
     }
+    // Recognizer target registration is recorded bridge-side
+    // before routing: a Swift subclass send (SwiftUI's
+    // UIKitResponderGestureRecognizer addTarget in didAttach,
+    // or a super initWithTarget:action:) must land in the
+    // same target list deliver_gesture_fired reads, whichever
+    // route serves the send afterwards (guest IMP, host
+    // gesture dispatch, or a selector-batch fallback). The
+    // guest IMP still runs below and its bridge op dedupes.
+    if !call.is_class_method
+        && call.object_addr != 0
+        && matches!(
+            call.selector.as_str(),
+            "addTarget:action:" | "removeTarget:action:" | "initWithTarget:action:"
+        )
+        && (call.class.contains("GestureRecognizer")
+            || guest_class_inherits(core, &call.class, "UIGestureRecognizer"))
+    {
+        let target = call.args.ints.first().copied().unwrap_or(0);
+        let action = call
+            .args
+            .ints
+            .get(1)
+            .and_then(|sel| core.selector_name(*sel))
+            .unwrap_or_default();
+        if !action.is_empty() {
+            let count = {
+                let mut state = cell.borrow_mut();
+                record_recognizer_target(
+                    &mut state,
+                    call.object_addr,
+                    target,
+                    &action,
+                    call.selector == "removeTarget:action:",
+                )
+            };
+            tap_diag(format!(
+                "recognizer {} addr={:#x} class={} target={target:#x} action={action} targets={count}",
+                call.selector, call.object_addr, call.class
+            ));
+        }
+    }
     if std::env::var_os("IOS_RUNTIME_TRACE_ALL").is_some()
         || (std::env::var_os("IOS_RUNTIME_TRACE").is_some()
             && (call.class.contains("Window")
@@ -1489,6 +1530,58 @@ pub(crate) fn dispatch_call(
         "instanceMethodForSelector:" => return Ok(MsgSendResult::Value(0)),
         "_registerForGeometryChanges" => return Ok(MsgSendResult::Void),
         "setState:" if call.class.contains("GestureRecognizer") => {
+            // Subclass-driven recognizers (SwiftUI's event
+            // bridge) drive state through super.setState:;
+            // guest UIKit has no setState: IMP, so record it
+            // on the host mirror and sync the guest ivar,
+            // or state reads possible forever and the
+            // recognizer's own phase logic never advances.
+            let new_state = call.args.ints.first().copied().unwrap_or(0) as i64;
+            let snap = {
+                let mut state = cell.borrow_mut();
+                let handle = state.guest_gestures.get(&call.object_addr).copied();
+                handle.and_then(|h| {
+                    state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get_mut(&uikit::GestureId(h as u32))
+                        .map(|ext| {
+                            ext.state = new_state;
+                            (
+                                ext.location,
+                                ext.translation,
+                                ext.velocity,
+                                ext.scale,
+                                ext.rotation,
+                                ext.touch_count,
+                            )
+                        })
+                })
+            };
+            tap_diag(format!(
+                "recognizer setState:{new_state} addr={:#x} class={}",
+                call.object_addr, call.class
+            ));
+            if let Some((location, translation, velocity, scale, rotation, touch_count)) = snap {
+                let _ = guest_call_full(
+                    cell,
+                    core,
+                    call.object_addr,
+                    "gu_syncGestureState:locationX:locationY:translationX:translationY:velocityX:velocityY:scale:rotation:touchCount:",
+                    &[new_state as u64, touch_count as u64],
+                    &[
+                        f64::from(location.0),
+                        f64::from(location.1),
+                        f64::from(translation.0),
+                        f64::from(translation.1),
+                        f64::from(velocity.0),
+                        f64::from(velocity.1),
+                        scale,
+                        rotation,
+                    ],
+                );
+            }
             return Ok(MsgSendResult::Void);
         }
         "convertRect:toCoordinateSpace:" | "convertRect:fromCoordinateSpace:" => {
@@ -23663,6 +23756,43 @@ fn deliver_wave2_event(
 /// failure requirements), then deliver target-actions.
 /// Host-created recognizers (no guest mirror) already
 /// delivered through their Action events and skip here.
+/// Record one recognizer target registration in both target
+/// stores (guest map by recognizer address, host mirror ext
+/// list), deduped. Returns the guest-map count after the
+/// update. Removal drops matching entries from both.
+fn record_recognizer_target(
+    state: &mut HleState,
+    addr: u64,
+    target: u64,
+    action: &str,
+    remove: bool,
+) -> usize {
+    let targets = state.guest_gesture_targets.entry(addr).or_default();
+    if remove {
+        targets.retain(|(t, a)| !(*t == target && a == action));
+    } else if !targets.iter().any(|(t, a)| *t == target && a == action) {
+        targets.push((target, action.to_string()));
+    }
+    let count = targets.len();
+    if let Some(handle) = state.guest_gestures.get(&addr).copied() {
+        if let Some(ext) = state
+            .uikit
+            .wave2
+            .gesture_ext
+            .get_mut(&uikit::GestureId(handle as u32))
+        {
+            if remove {
+                ext.targets
+                    .retain(|(t, a)| !(t.id == target && a == action));
+            } else if !ext.targets.iter().any(|(t, a)| t.id == target && a == action) {
+                ext.targets
+                    .push((uikit::wave2::ObjRef::guest(target), action.to_string()));
+            }
+        }
+    }
+    count
+}
+
 fn deliver_gesture_fired(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -23827,12 +23957,37 @@ fn deliver_gesture_fired(
         }
     }
     let targets = {
-        let state = cell.borrow();
-        state
+        let mut state = cell.borrow_mut();
+        let mut targets = state
             .guest_gesture_targets
             .get(&addr)
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // Host-routed registration (bridge-object recognizers)
+        // records into the mirror's ext list instead of the
+        // guest map; merge both so no registration is lost
+        // to the routing split.
+        let ext_targets = state
+            .uikit
+            .wave2
+            .gesture_ext
+            .get(&gesture)
+            .map(|ext| ext.targets.clone())
+            .unwrap_or_default();
+        for (target, action) in ext_targets {
+            if action.is_empty() {
+                continue;
+            }
+            let target_addr = if target.guest || target.id == 0 {
+                target.id
+            } else {
+                addr_for_handle(&state, core, target.id)
+            };
+            if !targets.iter().any(|(t, a)| *t == target_addr && *a == action) {
+                targets.push((target_addr, action));
+            }
+        }
+        targets
     };
     tap_diag(format!(
         "gesture_fired addr={addr:#x} class={} state={fired_state} targets={}",
@@ -25154,6 +25309,17 @@ impl RealAppSession {
     /// the count at launch time).
     pub fn guest_imp_calls(&self) -> u64 {
         self.bridge.core.guest_imp_calls
+    }
+
+    /// Registered gesture-recognizer target-actions across
+    /// all guest recognizers, live.
+    pub fn gesture_target_count(&self) -> usize {
+        self.state
+            .borrow()
+            .guest_gesture_targets
+            .values()
+            .map(|targets| targets.len())
+            .sum()
     }
 
     /// Message dispatches so far, live.

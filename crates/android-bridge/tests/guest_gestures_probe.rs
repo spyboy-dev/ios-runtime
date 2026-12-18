@@ -241,6 +241,17 @@ fn gestures_fixture_on_guest_uikit() {
             .render_png(780, 1688, "/home/hatch/workspace/guest-gestures.png")
             .expect("gestures PNG");
 
+        // Target registration recorded bridge-side before
+        // routing: every fixture recognizer's
+        // initWithTarget/addTarget must be in the list
+        // deliver_gesture_fired reads (v176 TAPDIAG showed
+        // targets=0 for the SwiftUI recognizer).
+        assert!(
+            session.gesture_target_count() > 0,
+            "recognizer targets recorded, got {}",
+            session.gesture_target_count()
+        );
+
         // Tap fires once, state reads Ended in the handler.
         tap(&mut session, 75.0, 125.0);
         assert!(

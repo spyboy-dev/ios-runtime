@@ -1442,7 +1442,10 @@ fn gesture_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[
         }
         "addTarget:action:" => {
             if let Some(ext) = rt.wave2.gesture_ext.get_mut(&key) {
-                ext.targets.push((ref_arg(args, 0), text_arg(args, 1)));
+                let entry = (ref_arg(args, 0), text_arg(args, 1));
+                if !ext.targets.contains(&entry) {
+                    ext.targets.push(entry);
+                }
             }
             DispatchValue::Void
         }

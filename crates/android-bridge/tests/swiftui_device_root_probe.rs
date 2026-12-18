@@ -220,6 +220,10 @@ fn run_device_sequence() {
         let sx = (200.0 - 390.0 * scale) / 2.0 + cx * scale;
         let sy = cy * scale;
         eprintln!("Increment guest=({cx:.1},{cy:.1}) square=({sx:.2},{sy:.2})");
+        eprintln!(
+            "recognizer targets recorded: {}",
+            session.gesture_target_count()
+        );
         assert!(
             (sx - 92.7).abs() < 3.0 && (sy - 106.6).abs() < 3.0,
             "square point matches tester screen tap mapping (got {sx:.2},{sy:.2})"
