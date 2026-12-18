@@ -367,6 +367,9 @@ pub struct HleState {
     /// Object-valued NSStringDrawingContext fields by
     /// (object address, selector).
     pub(crate) drawing_context_objects: HashMap<(u64, String), u64>,
+    /// Batch 3 UIKit property storage (registry property
+    /// pairs the hand-written UIKit registry declines).
+    pub(crate) uikit_props: crate::uikit_selectors::UikitPropStorage,
     /// Session start for CACurrentMediaTime.
     pub(crate) media_epoch: std::time::Instant,
     /// Guest view controller address to its UIKit controller
@@ -580,6 +583,7 @@ impl HleState {
             drawing_contexts: HashMap::new(),
             property_bag: HashMap::new(),
             drawing_context_objects: HashMap::new(),
+            uikit_props: HashMap::new(),
             media_epoch: std::time::Instant::now(),
             guest_controllers: HashMap::new(),
             guest_cells: HashMap::new(),
@@ -2458,7 +2462,9 @@ fn responds_to(state: &HleState, core: &BridgeCore, call: &MsgCall, selector: &s
         if foundation_extra(&name, selector) {
             return true;
         }
-        if crate::selector_batch1::covers(&name, selector) {
+        if crate::selector_batch1::covers(&name, selector)
+            || crate::uikit_selectors::uikit_prop_covers(&name, selector)
+        {
             return true;
         }
         if name == "UIApplication"
@@ -2549,8 +2555,16 @@ fn try_class(
         return foundation_dispatch(cell, core, class, call);
     }
     if class == "UIApplication" || guest_class_inherits(core, class, "UIApplication") {
-        let mut state = cell.borrow_mut();
-        return application_dispatch(&mut state, core, call);
+        let result = {
+            let mut state = cell.borrow_mut();
+            application_dispatch(&mut state, core, call)
+        };
+        if matches!(result, Err(BridgeError::UnknownSelector { .. })) {
+            if let Some(stored) = uikit_prop_fallback(cell, class, call) {
+                return stored;
+            }
+        }
+        return result;
     }
     if cell.borrow().is_uikit_class(class) {
         let result = {
@@ -2559,6 +2573,15 @@ fn try_class(
         };
         if result.is_ok() {
             drain_uikit_pending(cell, core);
+            return result;
+        }
+        // Batch 3: registry property pairs the hand-written
+        // UIKit registry declines answer from per-object
+        // storage instead of unknown-selector.
+        if matches!(result, Err(BridgeError::UnknownSelector { .. })) {
+            if let Some(stored) = uikit_prop_fallback(cell, class, call) {
+                return stored;
+            }
         }
         return result;
     }
@@ -2583,9 +2606,39 @@ fn try_class(
             let mut state = cell.borrow_mut();
             application_dispatch(&mut state, core, call)
         }
-        "UIResponder" => responder_dispatch(call),
-        _ => Err(unknown_selector(&call.class, &call.selector)),
+        "UIResponder" => match responder_dispatch(call) {
+            Err(BridgeError::UnknownSelector { .. }) => {
+                match uikit_prop_fallback(cell, class, call) {
+                    Some(stored) => stored,
+                    None => Err(unknown_selector(&call.class, &call.selector)),
+                }
+            }
+            other => other,
+        },
+        // Placeholder UIKit classes (registry surface with
+        // no hand-written registry entry) still answer
+        // their property pairs from storage.
+        _ => match uikit_prop_fallback(cell, class, call) {
+            Some(stored) => stored,
+            None => Err(unknown_selector(&call.class, &call.selector)),
+        },
     }
+}
+
+/// Batch 3 fallback: UIKit registry property pairs served
+/// from per-object storage. Runs only after guest IMPs and
+/// hand-written routing declined, so nothing real is
+/// shadowed.
+fn uikit_prop_fallback(
+    cell: &HleCell,
+    class: &str,
+    call: &MsgCall,
+) -> Option<Result<MsgSendResult, BridgeError>> {
+    if !crate::uikit_selectors::uikit_prop_covers(class, &call.selector) {
+        return None;
+    }
+    let mut state = cell.borrow_mut();
+    crate::uikit_selectors::uikit_prop_dispatch(&mut state.uikit_props, class, call)
 }
 
 /// Init-family selectors return the receiver.
@@ -24968,7 +25021,9 @@ impl CoverageProbe {
             if foundation_extra(&name, selector) {
                 return true;
             }
-            if crate::selector_batch1::covers(&name, selector) {
+            if crate::selector_batch1::covers(&name, selector)
+                || crate::uikit_selectors::uikit_prop_covers(&name, selector)
+            {
                 return true;
             }
             let hand_routed = match name.as_str() {
@@ -25116,6 +25171,13 @@ impl CoverageProbe {
                     }
                 }
             }
+        }
+        // Batch 3 UIKit property pairs dispatch through
+        // per-object storage in try_class; count each
+        // declaring (class, selector). Pairs already
+        // declared above insert as duplicates.
+        for (class, selector) in crate::uikit_selectors::uikit_prop_covered() {
+            covered.insert((class, selector));
         }
         for (class, selectors) in [
             (

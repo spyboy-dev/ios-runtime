@@ -10,6 +10,10 @@ Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI ta
 
 Selector completion batch 1: registry read-write property pairs (getter plus matching `set<Name>:` setter on the same owner, 8,794 pairs across every framework) now dispatch through per-receiver round-trip property storage where no guest IMP or host route implements them, instead of returning unknown-selector. Float-shaped properties store and return the double argument, frame/bounds/insets return CGRect-shaped values, center/point/offset CGPoint, size CGSize, range NSRange, transform affine; object values are retained on store. Guest IMPs and hand-written UIKit/Foundation routing still win, so properties with real behavior keep it. `respondsToSelector:` and the coverage probe agree with dispatch. Measured with `ipa-audit --registry` plus guest and Swift inventories on the same base: selectors real 28,801 to 44,856 (+16,055), host overall 15.1% to 23.0%, guest-adjusted 15.8% to 23.6%. Regression: `selector_batch1_property_round_trip` dispatch probe plus pair-index and shape unit tests.
 
+## Unreleased
+
+Selector completion batch 3 (UIKit remaining): every UIKit registry property pair (getter plus `setX:` setter, including the `isX` bool spelling) now answers from per-object host storage when guest IMPs and the hand-written UIKit registry decline it: 2,529 selectors across 1,225 properties on 255 classes. A setter stores the value in both argument lanes, the getter returns it in the lane its type uses, and an unset property returns its typed default (nil/0, or 0.0 for floating properties). Struct-valued properties (frames, bounds, transforms, insets, sizes, ranges, offsets) stay excluded because they travel in vector registers or through stret. New module `crates/android-bridge/src/uikit_selectors.rs`; dispatch hooks sit after hand-written routing in `try_class`, so no real implementation is shadowed, and placeholder UIKit classes answer their property pairs too. Coverage counting includes the declaring pairs; pairs the hand-written registry already declares do not double-count.
+
 
 ## v0.170.0 (2026-12-18)
 
