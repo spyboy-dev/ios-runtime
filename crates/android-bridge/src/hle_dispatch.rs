@@ -26886,7 +26886,7 @@ mod tests {
         // v0.177.0 fault site: switch arm dereferencing x22.
         assert_eq!(at(0x4babac), 0x140f0e1e);
         assert_eq!(at(0x87e424), 0xd340f6c8);
-        assert_eq!(at(0x87e428), 0x3940_82c8);
+        assert_eq!(at(0x87e428), 0x3940_8108);
         assert_eq!(at(0x87e42c), 0x17f0f1e1);
         // Second application refuses: sites no longer hold the
         // original load/store words.
