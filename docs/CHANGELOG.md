@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI launch crash at libswiftCore+0x312458: the v0.179.0 tester dies on fixture launch in `findExtendedTypeContextDescriptor` (`ldr w8,[x0]`) with x0 = 0x52905a13a, reached through the parent recursion in `gatherGenericParameterCounts` from `createBoundGenericType`. The top descriptor is valid; its parent relative pointer resolves to a value 2 mod 4, which no context descriptor can be (descriptors are 4-aligned). The libswiftCore metadata guard now also covers `findExtendedTypeContextDescriptor` and `gatherGenericParameterCounts` with an alignment check ahead of the small-pointer guard: a misaligned or small descriptor returns null and ends the counts recursion like a null parent, so bound-generic creation proceeds on the local counts. Regression: the guarded-patch unit test carries both new sites and asserts the descriptor cave words.
+
 ## v0.179.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
