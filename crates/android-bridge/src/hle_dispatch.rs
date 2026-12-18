@@ -27469,15 +27469,30 @@ mod tests {
             send(&mut bridge, "MKPointAnnotation", 0x880100, "coordinate", [0; 6], [0.0; 4]),
             MsgSendResult::Point(51.5, -0.12)
         );
-        send(&mut bridge, "UIScrollView", 0x880200, "setContentOffset:", [0; 6], [10.0, 20.0, 0.0, 0.0]);
+        send(&mut bridge, "MSStickerBrowserView", 0x880200, "setContentOffset:", [0; 6], [10.0, 20.0, 0.0, 0.0]);
         assert_eq!(
-            send(&mut bridge, "UIScrollView", 0x880200, "contentOffset", [0; 6], [0.0; 4]),
+            send(&mut bridge, "MSStickerBrowserView", 0x880200, "contentOffset", [0; 6], [0.0; 4]),
             MsgSendResult::Point(10.0, 20.0)
         );
-        send(&mut bridge, "UITextView", 0x880300, "setSelectedRange:", [3, 7, 0, 0, 0, 0], [0.0; 4]);
+        send(&mut bridge, "GKLeaderboard", 0x880300, "setRange:", [3, 7, 0, 0, 0, 0], [0.0; 4]);
         assert_eq!(
-            send(&mut bridge, "UITextView", 0x880300, "selectedRange", [0; 6], [0.0; 4]),
+            send(&mut bridge, "GKLeaderboard", 0x880300, "range", [0; 6], [0.0; 4]),
             MsgSendResult::Pair(3, 7)
+        );
+        send(&mut bridge, "PDFAnnotation", 0x880310, "setBounds:", [0; 6], [1.0, 2.0, 30.0, 40.0]);
+        assert_eq!(
+            send(&mut bridge, "PDFAnnotation", 0x880310, "bounds", [0; 6], [0.0; 4]),
+            MsgSendResult::Rect(1.0, 2.0, 30.0, 40.0)
+        );
+        send(&mut bridge, "MSStickerBrowserView", 0x880200, "setContentInset:", [0; 6], [5.0, 6.0, 7.0, 8.0]);
+        assert_eq!(
+            send(&mut bridge, "MSStickerBrowserView", 0x880200, "contentInset", [0; 6], [0.0; 4]),
+            MsgSendResult::Rect(5.0, 6.0, 7.0, 8.0)
+        );
+        send(&mut bridge, "MTKView", 0x880320, "setDrawableSize:", [0; 6], [320.0, 480.0, 0.0, 0.0]);
+        assert_eq!(
+            send(&mut bridge, "MTKView", 0x880320, "drawableSize", [0; 6], [0.0; 4]),
+            MsgSendResult::Size(320.0, 480.0)
         );
         // Indirect structs arrive by reference: the setter
         // argument points at the caller's struct copy.
