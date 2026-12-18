@@ -294,6 +294,32 @@ final class IconFactory {
         return out;
     }
 
+    /** Edit-mode pin badge: light disc, dark pin. */
+    static Bitmap pinBadge(int size) {
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        float c = size / 2f;
+        Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        shadow.setColor(0x40000000);
+        canvas.drawCircle(c, c + size * 0.03f, c * 0.94f, shadow);
+        Paint disc = new Paint(Paint.ANTI_ALIAS_FLAG);
+        disc.setColor(0xF2E9E9EE);
+        canvas.drawCircle(c, c, c * 0.94f, disc);
+        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ring.setStyle(Paint.Style.STROKE);
+        ring.setStrokeWidth(Math.max(1f, size * 0.03f));
+        ring.setColor(0x33000000);
+        canvas.drawCircle(c, c, c * 0.94f, ring);
+        Paint pin = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pin.setColor(0xFF3A3A3C);
+        canvas.drawCircle(size * 0.42f, size * 0.40f, size * 0.17f, pin);
+        pin.setStrokeWidth(size * 0.09f);
+        pin.setStrokeCap(Paint.Cap.ROUND);
+        canvas.drawLine(size * 0.50f, size * 0.48f,
+                size * 0.70f, size * 0.72f, pin);
+        return out;
+    }
+
     /** Edit-mode snapshot badge: light disc, clock hands. */
     static Bitmap snapshotBadge(int size) {
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);

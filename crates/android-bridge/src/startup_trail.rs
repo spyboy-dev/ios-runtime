@@ -51,6 +51,19 @@ pub fn current_stage() -> String {
     String::from_utf8_lossy(stage_bytes()).into_owned()
 }
 
+/// Append one diagnostic line to the trail file (logcat
+/// mirror is the caller's job). No-op before install.
+/// Touch/frame diagnostics land here so a tester run can
+/// read them back from filesDir without logcat access.
+pub fn append_line(line: &str) {
+    let fd = TRAIL_FD.load(Ordering::Acquire);
+    if fd < 0 {
+        return;
+    }
+    write_all(fd, line.as_bytes());
+    write_all(fd, b"\n");
+}
+
 /// Record the current startup stage for the signal handler.
 pub fn set_stage(stage: &str) {
     let bytes = stage.as_bytes();
