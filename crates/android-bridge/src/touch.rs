@@ -152,8 +152,11 @@ impl TouchInjector {
     ) -> Result<bool, UIKitError> {
         match phase {
             TouchPhase::Down => {
-                let root = ui.root_view(window)?;
-                let hit = ui.hit_test(root, CGPoint::new(x, y));
+                ui.root_view(window)?;
+                // Hit-test the whole window hierarchy: a
+                // presented sheet is a window subview sibling
+                // of the root view, not inside it.
+                let hit = ui.hit_test(ViewId(window.0), CGPoint::new(x, y));
                 match hit {
                     Some(view) => {
                         ui.touches_began(view)?;
@@ -196,8 +199,8 @@ impl TouchInjector {
                 match down {
                     Some(view) => {
                         ui.touches_ended(view)?;
-                        let root = ui.root_view(window)?;
-                        let up_hit = ui.hit_test(root, CGPoint::new(x, y));
+                        ui.root_view(window)?;
+                        let up_hit = ui.hit_test(ViewId(window.0), CGPoint::new(x, y));
                         if up_hit == Some(view) {
                             if let Some(button) = ui.buttons.get(&view) {
                                 if button.enabled {

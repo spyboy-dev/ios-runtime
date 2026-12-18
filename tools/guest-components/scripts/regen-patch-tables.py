@@ -17,18 +17,24 @@ What it emits:
     the DisplayList canonicalize x21 extract sites, found by unique
     load/extract words in the helper cluster.
   * The tagged-box dereference sweep: every load/store in __text
-    whose base register is the source of a tag extract (lsr/ubfx
-    #60..#63, and/ands against the top tag bits or bit 0, tbz/tbnz
-    #62/#63) earlier in the same function, before that register is
-    redefined. Two additions from the v0.168-v0.170 tester faults:
-    a register loaded from the [x19,#0x110] frame slot counts as
-    tagged (the ViewUpdater box slot), and a callee-saved tagged
-    register restored from the stack stays tagged. The scan is
-    linear per function on purpose: a box register stays tagged on
-    paths where the extract did not execute, which is exactly where
-    the dereferences fault on a no-top-byte-ignore emulator.
-    Scratch is the load's own destination register; stores and SIMD
-    loads use x16 (x17 when x16 looks live across the site).
+    whose base register may hold a tagged enum box. Two scans union:
+    a linear per-function scan (base is the source of a tag extract
+    -- lsr/ubfx #60..#63, and/ands against the top tag bits or bit 0,
+    tbz/tbnz #62/#63 -- earlier in the same function, before that
+    register is redefined; a register loaded from the [x19,#0x110]
+    frame slot counts as tagged, the ViewUpdater box slot from the
+    v0.170.0 fault, and a callee-saved tagged register restored from
+    the stack stays tagged), which covers dereferences on paths
+    where the extract sat in a caller or a sibling arm; and a CFG
+    may-analysis over basic blocks with decoded jump-table edges,
+    mov propagation, and caller-saved clobber at calls, which covers
+    switch arms the linear scan loses when one arm redefines the box
+    register before the later arms dereference it (the v0.177.0
+    fault at SwiftUI+0x4babac, `ldrb w8,[x22,#0x20]` in
+    DisplayList.ViewUpdater.Platform._makeItem, whose kind switch
+    redefines x22 in an earlier arm). Scratch is the load's own
+    destination register unless that is also the index register;
+    stores and SIMD loads use x16 (x17 when x16 looks live).
   * Caves are allocated sequentially in the zero padding at the tail
     of the __TEXT segment (after the last section, inside the mapped
     segment), guarded on zero words. The old brk-sled caves overlapped
@@ -222,6 +228,198 @@ def sweep(ws, base, starts):
     return sites
 
 
+def branch_target(base, i, w):
+    addr = base + i * 4
+    if (w & 0x7C000000) == 0x14000000:  # b/bl
+        imm = w & 0x03FFFFFF
+        if imm & 0x02000000:
+            imm -= 0x04000000
+        return addr + imm * 4
+    if (w & 0xFF000010) == 0x54000000:  # b.cond
+        imm = (w >> 5) & 0x7FFFF
+        if imm & 0x40000:
+            imm -= 0x80000
+        return addr + imm * 4
+    if (w & 0x7E000000) in (0x34000000, 0x36000000):  # cbz/tbz family
+        imm = (w >> 5) & 0x3FFF
+        if imm & 0x2000:
+            imm -= 0x4000
+        return addr + imm * 4
+    return None
+
+
+def cfg_sweep(ws, base, starts, data):
+    """May-tagged dataflow over basic blocks. Jump-table edges are
+    decoded from the adr/ldrsw/add/br pattern (and ldrb/ldrh scaled
+    variants); other indirect branches get no successors."""
+    n = len(ws)
+    start_set = set(starts)
+
+    def successors(i):
+        w = ws[i]
+        if (w & 0xFC000000) == 0x94000000:  # bl
+            return [i + 1] if i + 1 < n else []
+        if (w & 0x7C000000) == 0x14000000:  # b
+            t = branch_target(base, i, w)
+            return [(t - base) // 4] if t is not None \
+                and base <= t < base + n * 4 else []
+        if w >> 24 == 0xD6:  # br/blr/ret
+            return [i + 1] if ((w >> 21) & 7) == 1 and i + 1 < n else []
+        t = branch_target(base, i, w)
+        if t is not None:
+            out = [i + 1] if i + 1 < n else []
+            if base <= t < base + n * 4:
+                out.append((t - base) // 4)
+            return out
+        return [i + 1] if i + 1 < n else []
+
+    succ_insn = [successors(i) for i in range(n)]
+    leaders = {0}
+    for i in range(n):
+        if base + i * 4 in start_set:
+            leaders.add(i)
+        for s in succ_insn[i]:
+            if s != i + 1:
+                leaders.add(s)
+        if branch_target(base, i, ws[i]) is not None or ws[i] >> 24 == 0xD6:
+            if i + 1 < n:
+                leaders.add(i + 1)
+    leaders = sorted(leaders)
+    blocks = []
+    block_of = [0] * n
+    for bi, st in enumerate(leaders):
+        en = leaders[bi + 1] if bi + 1 < len(leaders) else n
+        blocks.append((st, en))
+        for i in range(st, en):
+            block_of[i] = bi
+    succ = [set() for _ in blocks]
+    pred = [set() for _ in blocks]
+    for bi, (st, en) in enumerate(blocks):
+        for s in succ_insn[en - 1]:
+            succ[bi].add(block_of[s])
+            pred[block_of[s]].add(bi)
+
+    def jump_table_targets(bi):
+        st, en = blocks[bi]
+        br_reg = (ws[en - 1] >> 5) & 31
+        regs = {}
+        for i in range(max(0, en - 16), en - 1):
+            w = ws[i]
+            addr = base + i * 4
+            if (w & 0x9F000000) == 0x10000000:  # adr
+                imm = ((w >> 5) & 0x7FFFF) << 2 | (w >> 29) & 3
+                if imm & 0x100000:
+                    imm -= 0x200000
+                regs[w & 31] = addr + imm
+            elif (w & 0x9F000000) == 0x90000000:  # adrp
+                imm = ((w >> 5) & 0x7FFFF) << 2 | (w >> 29) & 3
+                if imm & 0x100000:
+                    imm -= 0x200000
+                regs[w & 31] = (addr & ~0xFFF) + (imm << 12)
+            elif (w & 0xFF800000) == 0x91000000:  # add imm
+                rn = (w >> 5) & 31
+                if rn in regs:
+                    regs[w & 31] = regs[rn] + ((w >> 10) & 0xFFF)
+        for i in range(max(0, en - 16), en - 1):
+            w = ws[i]
+            is_ldrsw = (w & 0xFFE0FC00) == 0xB8A07800
+            is_ldrb = (w & 0xFFE0FC00) == 0x38607800
+            is_ldrh = (w & 0xFFE0FC00) == 0x78607800
+            if not (is_ldrsw or is_ldrb or is_ldrh):
+                continue
+            rn = (w >> 5) & 31
+            if rn not in regs:
+                continue
+            adr_base = None
+            for j in range(i, en - 1):
+                wj = ws[j]
+                if (wj & 0xFFE0FC00) == 0x8B000000 and (wj & 31) == br_reg:
+                    for r in ((wj >> 5) & 31, (wj >> 16) & 31):
+                        if r in regs:
+                            adr_base = regs[r]
+            if adr_base is None:
+                continue
+            targets = []
+            for k in range(64):
+                if is_ldrsw:
+                    off = struct.unpack_from("<i", data, regs[rn] + k * 4)[0]
+                    scale = 1
+                elif is_ldrh:
+                    off = struct.unpack_from("<H", data, regs[rn] + k * 2)[0]
+                    scale = 2
+                else:
+                    off = data[regs[rn] + k]
+                    scale = 4
+                t = adr_base + off * scale
+                if base <= t < base + n * 4 and (t - base) % 4 == 0:
+                    targets.append((t - base) // 4)
+                else:
+                    break
+            return targets
+        return []
+
+    for bi, (st, en) in enumerate(blocks):
+        w = ws[en - 1]
+        if w >> 24 == 0xD6 and ((w >> 21) & 7) == 0:  # br reg
+            for t in jump_table_targets(bi):
+                succ[bi].add(block_of[t])
+                pred[block_of[t]].add(bi)
+
+    def transfer(bi, tagged):
+        tagged = set(tagged)
+        sites = []
+        st, en = blocks[bi]
+        for i in range(st, en):
+            w = ws[i]
+            if is_ls(w):
+                b = (w >> 5) & 31
+                if b in tagged and b != 31 and not ls_writeback(w):
+                    sites.append((base + i * 4, w))
+            src = tag_extract_src(w)
+            dests = dest_regs(w)
+            stack_restore = is_ls(w) and ls_is_load(w) \
+                and ((w >> 5) & 31) == 31
+            mov_src = (w >> 16) & 31 if (w & 0xFFE0FC00) == 0xAA0003E0 \
+                else None
+            for d in dests:
+                if stack_restore and 19 <= d <= 28:
+                    continue
+                tagged.discard(d)
+            if mov_src is not None and mov_src in tagged and dests:
+                tagged.add(dests[0])
+            if src is not None and src not in dests and src != 31:
+                tagged.add(src)
+            if (w & 0xFFFFFC00) == 0xF9408800:  # ldr xRt, [x19, #0x110]
+                tagged.add(w & 31)
+            if (w & 0xFC000000) == 0x94000000 or \
+                    (w >> 24 == 0xD6 and ((w >> 21) & 7) == 1):
+                tagged = {r for r in tagged if 19 <= r <= 28}
+        return tagged, sites
+
+    in_state = [set() for _ in blocks]
+    out_state = [set() for _ in blocks]
+    work = list(range(len(blocks)))
+    in_work = set(work)
+    while work:
+        bi = work.pop()
+        in_work.discard(bi)
+        new_in = set()
+        for p in pred[bi]:
+            new_in |= out_state[p]
+        in_state[bi] = new_in
+        new_out, _ = transfer(bi, in_state[bi])
+        if new_out != out_state[bi]:
+            out_state[bi] = new_out
+            for s in succ[bi]:
+                if s not in in_work:
+                    work.append(s)
+                    in_work.add(s)
+    sites = []
+    for bi in range(len(blocks)):
+        sites += transfer(bi, in_state[bi])[1]
+    return sites
+
+
 def reg_read(w, reg):
     # Conservative: reg appears in Rn/Rm/Rt fields of a non-branch insn.
     if (w & 0x7C000000) == 0x14000000:
@@ -230,10 +428,17 @@ def reg_read(w, reg):
 
 
 def scratch_for(ws, base, addr, w):
-    if ls_is_load(w) and not is_simd_ls(w) and (w & 31) != 31:
+    # Register-offset forms read an index register; the cave masks
+    # the base into scratch before replaying, so scratch must not
+    # be the index (or, for stores, the stored register).
+    index = (w >> 16) & 31 if is_single_other(w) and (w >> 21) & 1 else None
+    if ls_is_load(w) and not is_simd_ls(w) and (w & 31) != 31 \
+            and (w & 31) != index:
         return w & 31
     idx = (addr - base) // 4
     for cand in (16, 17):
+        if cand == index or (not ls_is_load(w) and cand == (w & 31)):
+            continue
         written_before = any(
             cand in dest_regs(ws[j]) for j in range(max(0, idx - 8), idx))
         read_after = False
@@ -362,7 +567,8 @@ def main():
             cave = alloc_cave(4)
             print(f"    ({site:#x}, {word_at(site):#010x}, {cave:#x}),")
 
-    sites = sweep(ws, base, starts)
+    sites = sorted(set(sweep(ws, base, starts))
+                   | set(cfg_sweep(ws, base, starts, data)))
     # Helper dereferences are patched in place by the helper tables;
     # a sweep entry for the same site would refuse on the branch word.
     helper_sites = set(box_x8 + box_x4 + box_x23)
