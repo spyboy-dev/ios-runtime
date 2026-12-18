@@ -63,6 +63,9 @@ pub(crate) mod carg {
     pub fn transform(args: &[DispatchArg], i: usize) -> [f64; 6] {
         arg::transform_at(args, i, "").unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
     }
+    pub fn transform3d(args: &[DispatchArg], i: usize) -> [f64; 16] {
+        arg::transform3d_at(args, i, "").unwrap_or([0.0; 16])
+    }
     pub fn index_path(args: &[DispatchArg], i: usize) -> (usize, usize) {
         let (s, r) = arg::index_path_at(args, i, "").unwrap_or((0, 0));
         (s.max(0) as usize, r.max(0) as usize)
@@ -6350,11 +6353,15 @@ fn layout_attrs_dispatch(
             }
             DispatchValue::Void
         }
-        "transform3D" => {
-            let t = rt.wave2.layout_attrs.get(&id).map(|a| a.transform3d).unwrap_or([0.0; 16]);
-            DispatchValue::Data(t.iter().flat_map(|v| v.to_le_bytes()).collect())
+        "transform3D" => DispatchValue::Transform3D(
+            rt.wave2.layout_attrs.get(&id).map(|a| a.transform3d).unwrap_or([0.0; 16]),
+        ),
+        "setTransform3D:" => {
+            if let Some(a) = rt.wave2.layout_attrs.get_mut(&id) {
+                a.transform3d = carg::transform3d(args, 0);
+            }
+            DispatchValue::Void
         }
-        "setTransform3D:" => DispatchValue::Void,
         "alpha" => DispatchValue::Double(
             rt.wave2.layout_attrs.get(&id).map(|a| f64::from(a.alpha)).unwrap_or(1.0),
         ),

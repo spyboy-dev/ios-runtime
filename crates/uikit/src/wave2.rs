@@ -2151,7 +2151,7 @@ pub struct LayoutAttrState {
     pub center: coregraphics::CGPoint,
     pub size: CGSize,
     pub transform: [f64; 6],
-    pub transform3d: [f32; 16],
+    pub transform3d: [f64; 16],
     pub alpha: f32,
     pub z_index: i64,
     pub hidden: bool,
@@ -6940,6 +6940,17 @@ pub(crate) mod arg {
     ) -> Result<[f64; 6], UIKitError> {
         match args.get(index) {
             Some(DispatchArg::Transform(t)) => Ok(*t),
+            _ => Err(err(selector)),
+        }
+    }
+
+    pub fn transform3d_at(
+        args: &[DispatchArg],
+        index: usize,
+        selector: &str,
+    ) -> Result<[f64; 16], UIKitError> {
+        match args.get(index) {
+            Some(DispatchArg::Transform3D(t)) => Ok(*t),
             _ => Err(err(selector)),
         }
     }

@@ -1774,6 +1774,7 @@ pub(crate) fn dispatch_call(
                     &mut state.property_bag,
                     core,
                     call,
+                    &class,
                     getter,
                     is_setter,
                 ));
@@ -3695,17 +3696,13 @@ fn convert_uikit_arg(
                 "CATransform3D" => {
                     let ptr = cursor.next_int(call);
                     let bytes = core.read_bytes(ptr, 128).unwrap_or_else(|_| vec![0u8; 128]);
-                    let double_at = |index: usize| -> f64 {
-                        f64::from_le_bytes(bytes[index * 8..index * 8 + 8].try_into().unwrap())
-                    };
-                    return DispatchArg::Transform([
-                        double_at(0),
-                        double_at(1),
-                        double_at(4),
-                        double_at(5),
-                        double_at(12),
-                        double_at(13),
-                    ]);
+                    let mut values = [0.0f64; 16];
+                    for (index, value) in values.iter_mut().enumerate() {
+                        *value = f64::from_le_bytes(
+                            bytes[index * 8..index * 8 + 8].try_into().unwrap(),
+                        );
+                    }
+                    return DispatchArg::Transform3D(values);
                 }
                 _ => {}
             }
@@ -3754,14 +3751,13 @@ fn convert_uikit_arg(
                     double_at(4),
                     double_at(5),
                 ]),
-                "CATransform3D" => DispatchArg::Transform([
-                    double_at(0),
-                    double_at(1),
-                    double_at(4),
-                    double_at(5),
-                    double_at(12),
-                    double_at(13),
-                ]),
+                "CATransform3D" => {
+                    let mut values = [0.0f64; 16];
+                    for (index, value) in values.iter_mut().enumerate() {
+                        *value = double_at(index);
+                    }
+                    DispatchArg::Transform3D(values)
+                }
                 "NSRange" | "_NSRange" => DispatchArg::Range(int_at(0), int_at(1)),
                 _ => {
                     if bytes.len() >= 32 {
@@ -4109,6 +4105,9 @@ fn uikit_value_result(
         DispatchValue::Range(location, length) => MsgSendResult::Pair(location, length),
         DispatchValue::Transform(t) => {
             MsgSendResult::AffineTransform(t[0], t[1], t[2], t[3], t[4], t[5])
+        }
+        DispatchValue::Transform3D(t) => {
+            MsgSendResult::StructWords(t.iter().map(|d| d.to_bits()).collect())
         }
         DispatchValue::Data(bytes) => {
             let id = state.foundation.nsdata(&bytes);
@@ -27477,6 +27476,120 @@ mod tests {
         assert!(probe.selector_covered("CIGloom", "radius"));
         assert!(probe.selector_covered("CIGloom", "setRadius:"));
         assert!(crate::selector_batch1::pair_count() > 8_000);
+    }
+
+    #[test]
+    fn selector_struct_property_round_trip() {
+        let (mut bridge, cell) = test_bridge();
+        let send = |bridge: &mut DirectBridge,
+                    class: &str,
+                    addr: u64,
+                    selector: &str,
+                    ints: [u64; 6],
+                    floats: [f64; 4]|
+         -> MsgSendResult {
+            let mut c = call(class, false, None, addr, selector, ints);
+            for (i, f) in floats.iter().enumerate() {
+                c.args.floats[i] = f.to_bits() as u128;
+            }
+            dispatch_call(&cell, &mut bridge.core, &c).unwrap()
+        };
+        // HFA geometry: frame/bounds/insets in v0-v3,
+        // offset/coordinate in v0-v1, size in v0-v1,
+        // range in the integer registers.
+        send(&mut bridge, "MKMapView", 0x880000, "setRegion:", [0; 6], [37.0, -122.0, 0.5, 0.25]);
+        assert_eq!(
+            send(&mut bridge, "MKMapView", 0x880000, "region", [0; 6], [0.0; 4]),
+            MsgSendResult::Rect(37.0, -122.0, 0.5, 0.25)
+        );
+        send(&mut bridge, "MKPointAnnotation", 0x880100, "setCoordinate:", [0; 6], [51.5, -0.12, 0.0, 0.0]);
+        assert_eq!(
+            send(&mut bridge, "MKPointAnnotation", 0x880100, "coordinate", [0; 6], [0.0; 4]),
+            MsgSendResult::Point(51.5, -0.12)
+        );
+        send(&mut bridge, "MSStickerBrowserView", 0x880200, "setContentOffset:", [0; 6], [10.0, 20.0, 0.0, 0.0]);
+        assert_eq!(
+            send(&mut bridge, "MSStickerBrowserView", 0x880200, "contentOffset", [0; 6], [0.0; 4]),
+            MsgSendResult::Point(10.0, 20.0)
+        );
+        send(&mut bridge, "GKLeaderboard", 0x880300, "setRange:", [3, 7, 0, 0, 0, 0], [0.0; 4]);
+        assert_eq!(
+            send(&mut bridge, "GKLeaderboard", 0x880300, "range", [0; 6], [0.0; 4]),
+            MsgSendResult::Pair(3, 7)
+        );
+        send(&mut bridge, "PDFAnnotation", 0x880310, "setBounds:", [0; 6], [1.0, 2.0, 30.0, 40.0]);
+        assert_eq!(
+            send(&mut bridge, "PDFAnnotation", 0x880310, "bounds", [0; 6], [0.0; 4]),
+            MsgSendResult::Rect(1.0, 2.0, 30.0, 40.0)
+        );
+        send(&mut bridge, "MSStickerBrowserView", 0x880200, "setContentInset:", [0; 6], [5.0, 6.0, 7.0, 8.0]);
+        assert_eq!(
+            send(&mut bridge, "MSStickerBrowserView", 0x880200, "contentInset", [0; 6], [0.0; 4]),
+            MsgSendResult::Rect(5.0, 6.0, 7.0, 8.0)
+        );
+        send(&mut bridge, "MTKView", 0x880320, "setDrawableSize:", [0; 6], [320.0, 480.0, 0.0, 0.0]);
+        assert_eq!(
+            send(&mut bridge, "MTKView", 0x880320, "drawableSize", [0; 6], [0.0; 4]),
+            MsgSendResult::Size(320.0, 480.0)
+        );
+        // Indirect structs arrive by reference: the setter
+        // argument points at the caller's struct copy.
+        let affine: [f64; 6] = [2.0, 0.0, 0.0, 3.0, 4.0, 5.0];
+        let buf = bridge.core.data_alloc(48, 8);
+        let bytes: Vec<u8> = affine.iter().flat_map(|d| d.to_le_bytes()).collect();
+        bridge.core.write_bytes(buf, &bytes).unwrap();
+        send(&mut bridge, "CIAffineClamp", 0x880400, "setTransform:", [buf, 0, 0, 0, 0, 0], [0.0; 4]);
+        assert_eq!(
+            send(&mut bridge, "CIAffineClamp", 0x880400, "transform", [0; 6], [0.0; 4]),
+            MsgSendResult::AffineTransform(2.0, 0.0, 0.0, 3.0, 4.0, 5.0)
+        );
+        // CATransform3D: sixteen doubles by reference in,
+        // stret words out; unset reads as sixteen zeros.
+        let mut t3d = [0.0f64; 16];
+        t3d[0] = 1.0;
+        t3d[5] = 2.0;
+        t3d[10] = 3.0;
+        t3d[15] = 1.0;
+        t3d[12] = 9.0;
+        let buf = bridge.core.data_alloc(128, 8);
+        let bytes: Vec<u8> = t3d.iter().flat_map(|d| d.to_le_bytes()).collect();
+        bridge.core.write_bytes(buf, &bytes).unwrap();
+        send(&mut bridge, "UIView", 0x880500, "setTransform3D:", [buf, 0, 0, 0, 0, 0], [0.0; 4]);
+        assert_eq!(
+            send(&mut bridge, "UIView", 0x880500, "transform3D", [0; 6], [0.0; 4]),
+            MsgSendResult::StructWords(t3d.iter().map(|d| d.to_bits()).collect())
+        );
+        assert_eq!(
+            send(&mut bridge, "UIView", 0x880600, "transform3D", [0; 6], [0.0; 4]),
+            MsgSendResult::StructWords(vec![0; 16])
+        );
+        // CMTimeRange: 48 raw bytes round-trip verbatim.
+        let words: [u64; 6] = [600, 0x0000_0001_0000_0258, 0, 300, 0x0000_0001_0000_0258, 0];
+        let buf = bridge.core.data_alloc(48, 8);
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        bridge.core.write_bytes(buf, &bytes).unwrap();
+        send(&mut bridge, "AVAssetReader", 0x880700, "setTimeRange:", [buf, 0, 0, 0, 0, 0], [0.0; 4]);
+        assert_eq!(
+            send(&mut bridge, "AVAssetReader", 0x880700, "timeRange", [0; 6], [0.0; 4]),
+            MsgSendResult::StructWords(words.to_vec())
+        );
+        // Coverage probe agrees, including the newly
+        // un-excluded transform3D pair.
+        let probe = CoverageProbe::new().unwrap();
+        for (class, selector) in [
+            ("UIView", "transform3D"),
+            ("UIView", "setTransform3D:"),
+            ("MKMapView", "region"),
+            ("MKMapView", "setRegion:"),
+            ("MKPointAnnotation", "coordinate"),
+            ("AVAssetReader", "timeRange"),
+        ] {
+            assert!(probe.selector_covered(class, selector), "{class} {selector}");
+        }
+        println!(
+            "struct property pairs: {}",
+            crate::selector_batch1::struct_pair_count()
+        );
     }
 
     // --- TLS front-cache probes (round 84) ---
