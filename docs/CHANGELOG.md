@@ -18,6 +18,10 @@ Selector completion batch 3 (UIKit remaining): every UIKit registry property pai
 
 Foundation selector batch 4: 3,148 previously uncovered Foundation selectors across 289 classes are now registered and dispatched through the new `selectors_foundation` module, including 170 NS-prefixed classes the runtime did not route before. NSString path/case operations, NSArray adding/joining, and NSURL path edits run real behavior on the modelled state; property setter/getter pairs round-trip through per-receiver storage; singleton factories vend one shared instance; the rest answer typed defaults inferred from the selector name (predicates NO, counts 0, setters void, initializers the receiver, object factories a fresh instance, otherwise nil) instead of unknown-selector errors.
 
+## Unreleased
+
+Selector completion batch 7 (WebKit, NetworkExtension): state accessors for WKWebView, WKPreferences, WKWebViewConfiguration, the DOM classes, web extension types, and NetworkExtension configuration types now dispatch through per-object host storage in `selectors_web` instead of typed unknown-selector errors. Setters store, getters return the stored value, unset getters return typed defaults (known nonzero defaults such as `javaScriptEnabled` included), and a setter is accepted for getter-only registry properties. Action/verb methods, struct-valued properties, delegate protocol classes, and registry availability noise stay excluded; guest IMPs still win dispatch. JavaScriptCore and Network have no Objective-C selector rows in the registry (Swift types and C functions only), so the selector delta comes from WebKit and NetworkExtension: 1,321 registry selectors covered (1,293 WebKit, 28 NetworkExtension), counted by the module unit tests.
+
 
 ## v0.170.0 (2026-12-18)
 

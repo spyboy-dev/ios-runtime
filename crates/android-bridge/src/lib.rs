@@ -57,6 +57,7 @@ pub mod guest_uikit;
 pub mod haptics;
 pub mod guest_xpc;
 pub mod hle_dispatch;
+pub mod selectors_web;
 pub mod lifeline;
 pub mod round2;
 pub mod selector_batch1;
