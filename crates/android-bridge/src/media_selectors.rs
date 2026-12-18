@@ -78,13 +78,32 @@ fn registry_pairs() -> &'static HashSet<(&'static str, &'static str)> {
     })
 }
 
+/// Owner class to framework, from the selector registry:
+/// many selector owners (categories, protocol-shaped
+/// entries) have no CLASSES row, so class_framework alone
+/// misses them.
+fn owner_frameworks() -> &'static HashMap<&'static str, &'static str> {
+    static MAP: OnceLock<HashMap<&'static str, &'static str>> =
+        OnceLock::new();
+    MAP.get_or_init(|| {
+        api_registry::SELECTORS
+            .iter()
+            .filter(|(framework, _, _, _)| {
+                MEDIA_FRAMEWORKS.contains(framework)
+            })
+            .map(|(framework, class, _, _)| (*class, *framework))
+            .collect()
+    })
+}
+
 /// Whether the registry declares this class in a batch
 /// framework.
 fn in_media_framework(class: &str) -> bool {
-    matches!(
-        api_registry::class_framework(class),
-        Some(framework) if MEDIA_FRAMEWORKS.contains(&framework)
-    )
+    owner_frameworks().contains_key(class)
+        || matches!(
+            api_registry::class_framework(class),
+            Some(framework) if MEDIA_FRAMEWORKS.contains(&framework)
+        )
 }
 
 /// Protocol-shaped classes whose methods guest code owns.

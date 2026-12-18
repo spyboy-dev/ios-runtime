@@ -25918,16 +25918,34 @@ mod tests {
             },
             "init returns self"
         );
-        // Unimplemented selectors are typed errors at dispatch
-        // level; the bridge turns them into zero + census.
+        // Media selectors dispatch host-side (batch 6):
+        // play records the action and returns void.
         let play = dispatch_call(
             &cell,
             &mut bridge.core,
             &call("AVPlayer", false, Some(handle), addr, "play", [0; 6]),
         );
         assert!(
-            matches!(play, Err(BridgeError::UnknownSelector { .. })),
+            matches!(play, Ok(MsgSendResult::Void)),
             "play returned {play:?}"
+        );
+        // Unimplemented selectors are typed errors at dispatch
+        // level; the bridge turns them into zero + census.
+        let unknown = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "AVPlayer",
+                false,
+                Some(handle),
+                addr,
+                "definitelyNotASelectorXYZ",
+                [0; 6],
+            ),
+        );
+        assert!(
+            matches!(unknown, Err(BridgeError::UnknownSelector { .. })),
+            "unknown returned {unknown:?}"
         );
     }
 
