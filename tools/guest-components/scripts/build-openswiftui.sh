@@ -126,6 +126,23 @@ for attempt in 1 2 3; do
 done
 swift package show-dependencies 2>/dev/null | head -40 || true
 
+# Same resolver limit for dependency manifests (openobservation,
+# openrenderbox, openattributegraph declare tools 6.3): lower every
+# checkout manifest xcodebuild will read. Sources still compile
+# with the Swift 6.3.3 toolchain via TOOLCHAINS.
+for root in "$OUT/swiftui-derived/SourcePackages/checkouts" \
+            "$SRC/OpenSwiftUI/.build/checkouts"; do
+  [ -d "$root" ] || continue
+  find "$root" -maxdepth 2 -name 'Package*.swift' -print0 |
+    while IFS= read -r -d '' manifest; do
+      if head -1 "$manifest" | grep -q 'swift-tools-version: 6.3'; then
+        echo "lowering tools-version: $manifest"
+        chmod u+w "$manifest" 2>/dev/null || true
+        sed -i '' 's|// swift-tools-version: 6.3|// swift-tools-version: 6.2|' "$manifest"
+      fi
+    done
+done
+
 set +e
 xcodebuild build \
   -scheme SwiftUI \
