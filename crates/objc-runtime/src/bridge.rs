@@ -244,6 +244,11 @@ pub enum MsgSendResult {
     /// `_objc_msgSend_stret`; returning it from a normal msgSend
     /// is an error.
     AffineTransform(f64, f64, f64, f64, f64, f64),
+    /// A raw struct return (CATransform3D, CMTimeRange) as
+    /// 64-bit words, written to the stret destination (x8).
+    /// Only travels through a stret send, like
+    /// `AffineTransform`.
+    StructWords(Vec<u64>),
     /// A struct return a guest IMP already wrote to the stret
     /// destination buffer. Direct bridge only; the sentinel
     /// bridge never produces it.
@@ -802,6 +807,7 @@ impl MsgSendBridge {
                 tx.to_bits(),
                 ty.to_bits(),
             ],
+            MsgSendResult::StructWords(words) => words,
             _ => {
                 return Err(BridgeError::Dispatch(
                     "stret call returned a non-struct value".to_string(),
@@ -860,9 +866,11 @@ impl MsgSendBridge {
                     None,
                 ],
             )),
-            MsgSendResult::AffineTransform(..) => Err(BridgeError::Dispatch(
-                "CGAffineTransform only returns through _objc_msgSend_stret".to_string(),
-            )),
+            MsgSendResult::AffineTransform(..) | MsgSendResult::StructWords(_) => {
+                Err(BridgeError::Dispatch(
+                    "struct results only return through _objc_msgSend_stret".to_string(),
+                ))
+            }
             MsgSendResult::StructWritten => Err(BridgeError::Dispatch(
                 "struct-written results only exist on the direct bridge".to_string(),
             )),

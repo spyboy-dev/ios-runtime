@@ -3186,6 +3186,8 @@ pub enum DispatchArg {
     Range(u64, u64),
     /// CGAffineTransform: a, b, c, d, tx, ty.
     Transform([f64; 6]),
+    /// CATransform3D: sixteen doubles, row-major.
+    Transform3D([f64; 16]),
     /// NSData bytes.
     Data(Vec<u8>),
     /// An NSArray of host object handles.
@@ -3224,6 +3226,8 @@ pub enum DispatchValue {
     Range(u64, u64),
     /// CGAffineTransform: a, b, c, d, tx, ty.
     Transform([f64; 6]),
+    /// CATransform3D: sixteen doubles, row-major.
+    Transform3D([f64; 16]),
     /// NSData bytes.
     Data(Vec<u8>),
     /// An NSArray of host object handles.
@@ -7343,6 +7347,7 @@ impl UIKitRuntime {
             | DispatchValue::Size(_)
             | DispatchValue::Insets(..)
             | DispatchValue::Transform(_)
+            | DispatchValue::Transform3D(_)
             | DispatchValue::Data(_)
             | DispatchValue::Objects(_)
             | DispatchValue::Texts(_)

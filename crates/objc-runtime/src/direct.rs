@@ -7021,6 +7021,19 @@ impl DirectBridge {
                     gate.x[0] = 0;
                 }
             }
+            MsgSendResult::StructWords(words) => {
+                if stret || self.core.is_stret_buffer(dest) {
+                    let bytes: Vec<u8> =
+                        words.iter().flat_map(|w| w.to_le_bytes()).collect();
+                    let _ = self.core.write_bytes(dest, &bytes);
+                    gate.x[0] = dest;
+                } else {
+                    self.core
+                        .traps
+                        .push("struct result returned from a non-stret send".to_string());
+                    gate.x[0] = 0;
+                }
+            }
             MsgSendResult::Void => {
                 gate.x[0] = 0;
             }
