@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Selector completion batch 3 (UIKit remaining): every UIKit registry property pair (getter plus `setX:` setter, including the `isX` bool spelling) now answers from per-object host storage when guest IMPs and the hand-written UIKit registry decline it: 2,529 selectors across 1,225 properties on 255 classes. A setter stores the value in both argument lanes, the getter returns it in the lane its type uses, and an unset property returns its typed default (nil/0, or 0.0 for floating properties). Struct-valued properties (frames, bounds, transforms, insets, sizes, ranges, offsets) stay excluded because they travel in vector registers or through stret. New module `crates/android-bridge/src/uikit_selectors.rs`; dispatch hooks sit after hand-written routing in `try_class`, so no real implementation is shadowed, and placeholder UIKit classes answer their property pairs too. Coverage counting includes the declaring pairs; pairs the hand-written registry already declares do not double-count.
+
 ## v0.170.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference sweep (`verify/swiftui-tagsweep`, CI 50162645263 green, 342 sites), which supersedes the v0.169.0 da1c4 sibling-helper patch: the sibling patch is removed and the sweep covers its fault site 0x5da1c4 directly, plus the six x22 dereferences in the v0.169.0 tester fault function at 0x606b7c (`ldrb w20,[x22,#32]`, x22 still tagged) that the same-function sweep missed. Launcher UI round 4 already shipped in v0.169.0. The guest-pack slice was skipped: its Verify and Build guest components runs were still in progress at fold time.

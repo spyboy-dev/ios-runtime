@@ -60,6 +60,7 @@ pub mod hle_dispatch;
 pub mod lifeline;
 pub mod round2;
 pub mod touch;
+pub mod uikit_selectors;
 
 pub use round2::{
     BridgeError, FrameQueue, FrameRateTracker, LaunchSession, LaunchState, QueuedFrame,
