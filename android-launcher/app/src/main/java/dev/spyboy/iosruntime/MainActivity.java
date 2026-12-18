@@ -155,6 +155,10 @@ public class MainActivity extends AppCompatActivity {
 
     private volatile boolean ipaLoaded;
     private volatile boolean runnerVisible;
+    /** True once prepare() reached the home screen. */
+    private volatile boolean prepared;
+    /** Bundle id from a home-screen shortcut tapped before prepare finished. */
+    private volatile String pendingShortcutBundleId;
     private volatile String runtimeStatus = "Runtime starting";
     private volatile GpuCheck.Result gpuResult = GpuCheck.parse(null);
 
@@ -294,9 +298,19 @@ public class MainActivity extends AppCompatActivity {
         handleIntent(intent);
     }
 
-    /** An IPA opened from another app (Files, a share sheet) installs here. */
+    /**
+     * An IPA opened from another app (Files, a share sheet)
+     * installs here; a home-screen shortcut launches its app.
+     */
     private void handleIntent(Intent intent) {
         if (intent == null) {
+            return;
+        }
+        if (AppShortcuts.ACTION_LAUNCH_APP.equals(intent.getAction())) {
+            String bundleId = intent.getStringExtra(AppShortcuts.EXTRA_BUNDLE_ID);
+            if (bundleId != null && !bundleId.isEmpty()) {
+                worker.execute(() -> launchShortcut(bundleId));
+            }
             return;
         }
         Uri uri = null;
@@ -309,6 +323,35 @@ public class MainActivity extends AppCompatActivity {
             Uri picked = uri;
             worker.execute(() -> importIpa(picked));
         }
+    }
+
+    /**
+     * Home-screen shortcut tap, worker thread. A cold start
+     * queues this behind prepare() on the single worker; if
+     * prepare failed, the launch waits for the retry instead
+     * of loading into an unprepared runtime.
+     */
+    private void launchShortcut(String bundleId) {
+        if (!prepared) {
+            pendingShortcutBundleId = bundleId;
+            return;
+        }
+        AppLibrary.Entry entry = library.find(bundleId);
+        if (entry == null) {
+            AppShortcuts.remove(this, bundleId);
+            runOnUiThread(() -> homeView.showNotice("App removed."));
+            return;
+        }
+        AppShortcuts.reportUsed(this, bundleId);
+        runOnUiThread(() -> {
+            if (runnerVisible) {
+                showHome();
+            }
+            if (entry.usesMetal() && !gpuResult.gpuUsable()) {
+                homeView.showNotice("Metal app: CPU rendering on this GPU");
+            }
+        });
+        launchEntry(entry);
     }
 
     // ------------------------------------------------------------ Preparation
@@ -726,6 +769,7 @@ public class MainActivity extends AppCompatActivity {
         });
         refreshHome();
         StartupTrail.mark(StartupTrail.STAGE_PREPARE_DONE);
+        prepared = true;
         runOnUiThread(() -> {
             preparationScreen.setVisibility(View.GONE);
             homeView.setVisibility(View.VISIBLE);
@@ -734,6 +778,11 @@ public class MainActivity extends AppCompatActivity {
                 homeView.showNotice("App installed.");
             }
         });
+        String pending = pendingShortcutBundleId;
+        if (pending != null) {
+            pendingShortcutBundleId = null;
+            launchShortcut(pending);
+        }
     }
 
     private long directoryBytes(File dir) {
@@ -837,6 +886,28 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @Override
+        public void onPinShortcut(HomeView.Item item) {
+            if (item.entry == null) {
+                return;
+            }
+            homeView.setEditing(false);
+            switch (AppShortcuts.pin(MainActivity.this, item.entry)) {
+                case REQUESTED:
+                    homeView.showNotice("Adding " + item.entry.name
+                            + " to home screen.");
+                    break;
+                case UPDATED:
+                    homeView.showNotice(item.entry.name
+                            + " shortcut updated.");
+                    break;
+                default:
+                    homeView.showNotice(
+                            "Home screen shortcuts are not supported here.");
+                    break;
+            }
+        }
+
+        @Override
         public void onOrderChanged(List<String> gridIds, List<String> dockIds) {
             SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
             prefs.edit()
@@ -847,8 +918,10 @@ public class MainActivity extends AppCompatActivity {
     };
 
     private void refreshHome() {
+        List<AppLibrary.Entry> entries = library.list();
+        AppShortcuts.sync(this, entries);
         List<HomeView.Item> apps = new ArrayList<>();
-        for (AppLibrary.Entry entry : library.list()) {
+        for (AppLibrary.Entry entry : entries) {
             HomeView.Item item = new HomeView.Item(
                     entry.bundleId, entry.name, HomeView.Kind.APP, entry);
             File iconFile = entry.iconFile();
@@ -877,6 +950,7 @@ public class MainActivity extends AppCompatActivity {
                 new boolean[]{false, true},
                 new Runnable[]{null, () -> worker.execute(() -> {
                     library.remove(entry);
+                    AppShortcuts.remove(this, entry.bundleId);
                     refreshHome();
                     runOnUiThread(() -> homeView.showNotice("App removed."));
                 })});
