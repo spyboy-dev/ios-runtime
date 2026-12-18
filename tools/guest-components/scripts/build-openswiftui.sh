@@ -126,6 +126,10 @@ for attempt in 1 2 3; do
 done
 swift package show-dependencies 2>/dev/null | head -40 || true
 
+# xcodebuild reads dependency checkouts from the cloned source
+# packages dir; point it at the SwiftPM .build tree resolved above
+# so the lowered manifests below are the ones it reads, instead of
+# fetching fresh 6.3 manifests into derived data.
 # Same resolver limit for dependency manifests (openobservation,
 # openrenderbox, openattributegraph declare tools 6.3): lower every
 # checkout manifest xcodebuild will read. Sources still compile
@@ -149,6 +153,7 @@ xcodebuild build \
   -destination 'generic/platform=iOS' \
   -configuration Release \
   -derivedDataPath "$OUT/swiftui-derived" \
+  -clonedSourcePackagesDirPath "$SRC/OpenSwiftUI/.build" \
   -skipMacroValidation \
   -skipPackagePluginValidation \
   BUILD_LIBRARY_FOR_DISTRIBUTION=YES > "$OUT/swiftui/xcodebuild.log" 2>&1
