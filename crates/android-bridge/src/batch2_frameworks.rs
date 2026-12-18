@@ -211,7 +211,10 @@ fn is_float_property(property: &str) -> bool {
 /// registry also declares its setter on the same class.
 /// Handles the `isX` bool getter spelling.
 fn getter_property(class: &str, selector: &str) -> Option<String> {
-    if selector.contains(':') || selector.starts_with("init") {
+    if selector.contains(':')
+        || selector.starts_with("init")
+        || !selector.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+    {
         return None;
     }
     let pairs = registry_pairs();
