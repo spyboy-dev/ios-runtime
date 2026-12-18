@@ -597,6 +597,50 @@ fn app_gate() {
         }
     }
 
+    // Gate-controls: stepper (frame 20,170,120,36, value
+    // 2) drives the count label and progress bar through
+    // valueChanged. Tap the increment half twice, then
+    // the decrement half once: Count: 2 -> 4 -> 3.
+    {
+        let path = fixture("gate-controls-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-controls SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-controls", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let tap = |s: &mut Session, x: f32| {
+                    s.touch_window(TouchPhase::Down, x, 188.0)
+                        .map_err(|e| format!("stepper tap down: {e}"))?;
+                    s.touch_window(TouchPhase::Up, x, 188.0)
+                        .map_err(|e| format!("stepper tap up: {e}"))
+                };
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Count: 2") {
+                    return Err(format!(
+                        "initial count missing: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                tap(s, 110.0)?;
+                tap(s, 110.0)?;
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Count: 4") {
+                    return Err(format!(
+                        "incremented count missing: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                tap(s, 50.0)?;
+                if cfg!(target_arch = "aarch64") && !has_label(s, "Count: 3") {
+                    return Err(format!(
+                        "decremented count missing: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

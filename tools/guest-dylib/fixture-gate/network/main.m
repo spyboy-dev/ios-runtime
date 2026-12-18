@@ -5,13 +5,10 @@
 #import "GuestUIKit.h"
 
 @class UIApplication;
-@class NSError;
-@class NSData;
 NSString *NSStringFromClass(Class aClass);
 
-@interface NSJSONSerialization : NSObject
-+ (id)JSONObjectWithData:(NSData *)data options:(NSUInteger)opt error:(NSError **)error;
-@end
+// NSData, NSJSONSerialization, and -[NSString dataUsingEncoding:]
+// come from GuestFoundation.h (via GuestUIKit.h).
 
 typedef unsigned int socklen_t;
 typedef unsigned short uint16_t;
@@ -46,9 +43,6 @@ extern unsigned long strlen(const char *s);
 extern int snprintf(char *buf, unsigned long n, const char *fmt, ...);
 extern char *strstr(const char *haystack, const char *needle);
 
-@interface NSString (GateNetwork)
-- (NSData *)dataUsingEncoding:(NSUInteger)encoding;
-@end
 #define NSUTF8StringEncoding 4
 
 #define AF_INET 2
@@ -157,7 +151,7 @@ static NSString *fetch_loopback_json(void) {
         return;
     }
     NSData *data = [body dataUsingEncoding:NSUTF8StringEncoding];
-    NSError *error = nil;
+    id error = nil;
     id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
     check([parsed isKindOfClass:[NSDictionary class]]);
     NSString *status = [parsed objectForKey:@"status"];
