@@ -15,6 +15,6 @@ fn method_family_selectors_covered() {
         "covered rows {}",
         covered.len()
     );
-    // Completion handlers stay uncovered.
-    assert!(!probe.selector_covered("CKDatabase", "saveRecord:completionHandler:"));
+    // Completion handlers are round 3 territory now.
+    assert!(probe.selector_covered("CKDatabase", "saveRecord:completionHandler:"));
 }

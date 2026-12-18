@@ -29,8 +29,9 @@ fn data_framework_selectors_covered() {
             "{class} {selector} should be covered"
         );
     }
-    // CloudKit server operations stay uncovered.
-    assert!(!probe.selector_covered("CKDatabase", "saveRecord:completionHandler:"));
+    // CloudKit completion-handler operations are round 3
+    // territory now: covered, trailing block invoked.
+    assert!(probe.selector_covered("CKDatabase", "saveRecord:completionHandler:"));
     let covered = probe.covered_selector_set();
     let data_rows = covered
         .iter()
