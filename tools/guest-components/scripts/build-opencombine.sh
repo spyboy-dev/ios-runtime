@@ -89,12 +89,27 @@ for f in root.rglob('*DispatchQueue+Scheduler.swift'):
 # the extension. Same not-fixture-covered scheduler surface.
 for f in root.rglob('*RunLoop+Scheduler.swift'):
     f.unlink()
-# Timer+Publisher spelled the scheduler options through the
-# RunLoop.OCombine typealias that lived in the deleted file;
-# the OCombine namespace itself is still merged in.
+# Timer+Publisher spells the scheduler options as
+# RunLoop.OCombine.SchedulerOptions, a type that lived in the
+# deleted RunLoop+Scheduler file. Re-declare just that options
+# struct (Timer ignores tolerance, matching Combine) so the
+# original spelling resolves.
 for f in root.rglob('*Timer+Publisher.swift'):
     s = f.read_text()
-    f.write_text(s.replace('RunLoop.OCombine.', 'OCombine.'))
+    s += '''
+
+extension RunLoop {
+    public enum OCombine {
+        public struct SchedulerOptions {
+            public var tolerance: Double?
+            public init(tolerance: Double? = nil) {
+                self.tolerance = tolerance
+            }
+        }
+    }
+}
+'''
+    f.write_text(s)
 # The shadow Foundation interface keeps its own
 # URLSession.DataTaskPublisher struct, so the merged module's
 # typealias of the same name is ambiguous at use sites.
