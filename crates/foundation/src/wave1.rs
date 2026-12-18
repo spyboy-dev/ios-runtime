@@ -5908,7 +5908,12 @@ impl FoundationRuntime {
                 name: String::new(),
                 value: None,
             },
-            _ => return self.alloc_service_default(class).map(|object| self.alloc(object)),
+            _ => {
+                return self
+                    .alloc_service_default(class)
+                    .or_else(|| crate::selectors_foundation::batch_object(class))
+                    .map(|object| self.alloc(object))
+            }
         };
         Some(self.alloc(object))
     }

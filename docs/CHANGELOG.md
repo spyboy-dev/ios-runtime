@@ -14,6 +14,10 @@ Selector completion batch 1: registry read-write property pairs (getter plus mat
 
 Selector completion batch 3 (UIKit remaining): every UIKit registry property pair (getter plus `setX:` setter, including the `isX` bool spelling) now answers from per-object host storage when guest IMPs and the hand-written UIKit registry decline it: 2,529 selectors across 1,225 properties on 255 classes. A setter stores the value in both argument lanes, the getter returns it in the lane its type uses, and an unset property returns its typed default (nil/0, or 0.0 for floating properties). Struct-valued properties (frames, bounds, transforms, insets, sizes, ranges, offsets) stay excluded because they travel in vector registers or through stret. New module `crates/android-bridge/src/uikit_selectors.rs`; dispatch hooks sit after hand-written routing in `try_class`, so no real implementation is shadowed, and placeholder UIKit classes answer their property pairs too. Coverage counting includes the declaring pairs; pairs the hand-written registry already declares do not double-count.
 
+## Unreleased
+
+Foundation selector batch 4: 3,148 previously uncovered Foundation selectors across 289 classes are now registered and dispatched through the new `selectors_foundation` module, including 170 NS-prefixed classes the runtime did not route before. NSString path/case operations, NSArray adding/joining, and NSURL path edits run real behavior on the modelled state; property setter/getter pairs round-trip through per-receiver storage; singleton factories vend one shared instance; the rest answer typed defaults inferred from the selector name (predicates NO, counts 0, setters void, initializers the receiver, object factories a fresh instance, otherwise nil) instead of unknown-selector errors.
+
 
 ## v0.170.0 (2026-12-18)
 
