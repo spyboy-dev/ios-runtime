@@ -7,8 +7,10 @@ The v0.172.0 tester crash (SwiftUI+0x48aff4, tagged x21) was not a new
 tagged-box site: Build APK staged the latest guest-components artifact
 unpinned, the rebuilt SwiftUI image (stamp ed01e089) matched 0/388
 tagged-box patch sites, and every guarded patch silently refused.
-Pinning the artifact plus this check makes that class of drift a build
-failure instead of a device crash.
+The patch tables were regenerated for that image
+(regen-patch-tables.py) and the pin moved to it; pinning the artifact
+plus this check makes that class of drift a build failure instead of
+a device crash.
 
 Usage: verify-pinned-image.py <guest-image-dir> <expected-stamp> [hle_dispatch.rs]
 """
@@ -17,9 +19,6 @@ import os
 import re
 import struct
 import sys
-
-BRK = 0xD4200020
-
 
 def image_stamp(root):
     files = []
@@ -118,11 +117,13 @@ def main():
             if word(swiftui, off + i * 4) != want:
                 failures.append(f"{name} word at {off + i * 4:#x} mismatch")
     # Cave patches: (label, binary, cave word count, cave padding word).
+    # SwiftUI caves live in the zero padding at the __TEXT segment
+    # tail; the libswiftCore caves are zero padding after __eh_frame.
     for name, data, cave_words, cave_word in (
-        ("patch_guest_swiftui_box_deref", swiftui, 4, BRK),
-        ("patch_guest_swiftui_box_deref_x4x23", swiftui, 4, BRK),
-        ("patch_guest_swiftui_box_deref_x21", swiftui, 4, BRK),
-        ("patch_guest_swiftui_tagged_deref_sweep", swiftui, 3, BRK),
+        ("patch_guest_swiftui_box_deref", swiftui, 4, 0),
+        ("patch_guest_swiftui_box_deref_x4x23", swiftui, 4, 0),
+        ("patch_guest_swiftui_box_deref_x21", swiftui, 4, 0),
+        ("patch_guest_swiftui_tagged_deref_sweep", swiftui, 3, 0),
         ("patch_guest_swiftcore_small_metadata_guard", swiftcore, 7, 0),
     ):
         sites = tuple_sites(fn_segment(src, name))
