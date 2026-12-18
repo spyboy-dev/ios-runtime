@@ -7746,7 +7746,11 @@ impl UIKitRuntime {
             .ok_or(UIKitError::UnknownController(root.0))
     }
 
-    /// Render a window's root view controller view into a PNG file.
+    /// Render a window into a PNG file. The whole window
+    /// hierarchy draws, not just the root controller's
+    /// view: a presented sheet is a window subview sibling
+    /// of the root view, and rendering the root alone left
+    /// every modal invisible.
     pub fn render_window_to_png(
         &self,
         window: WindowId,
@@ -7754,8 +7758,8 @@ impl UIKitRuntime {
         height: usize,
         path: &std::path::Path,
     ) -> Result<(usize, usize), UIKitError> {
-        let view = self.root_view(window)?;
-        self.render_view_to_png(view, width, height, path)
+        self.root_view(window)?;
+        self.render_view_to_png(ViewId(window.0), width, height, path)
     }
 
     /// Draw the first responder's input accessory view as a
@@ -7783,17 +7787,21 @@ impl UIKitRuntime {
         ctx.translate_ctm(acc_frame.x(), acc_frame.y() - y);
     }
 
-    /// Render a window's root view controller view into raw RGBA
-    /// bytes, row-major, top to bottom. The Android bridge hands
-    /// these bytes to the surface callback; no PNG is written.
+    /// Render a window into raw RGBA bytes, row-major, top
+    /// to bottom. The Android bridge hands these bytes to
+    /// the surface callback; no PNG is written. The whole
+    /// window hierarchy draws (root view plus presented
+    /// sheets and other window subviews, in subview order),
+    /// scaled by the root view's frame.
     pub fn render_window_to_rgba(
         &self,
         window: WindowId,
         width: usize,
         height: usize,
     ) -> Result<RenderedFrame, UIKitError> {
-        let view = self.root_view(window)?;
-        let frame = self.view(view)?.frame;
+        let root = self.root_view(window)?;
+        let frame = self.view(root)?.frame;
+        let view = ViewId(window.0);
         let mut ctx = CGContext::new(width, height)
             .map_err(|e| UIKitError::RenderError(e.to_string()))?;
         ctx.clear(CGColor::white());
@@ -8662,6 +8670,32 @@ mod tests {
         assert_eq!(frame.pixel(320, 75), Some([255, 0, 0, 255]));
         assert_eq!(frame.pixel(340, 75), Some([255, 255, 255, 255]));
         assert_eq!(frame.pixel(590, 590), Some([255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn render_window_draws_presented_sheet_over_root() {
+        // A presented sheet is a window subview sibling of
+        // the root view. Rendering the root alone left every
+        // modal invisible; the window hierarchy must draw.
+        let mut rt = UIKitRuntime::new();
+        let root = rt.create_view("UIView", frame()).unwrap();
+        rt.view_mut(root).unwrap().background_color = Some(CGColor::white());
+        let vc = rt.create_controller("MainViewController");
+        rt.controllers.get_mut(&vc).unwrap().load_view(root);
+        let window = rt.create_window();
+        rt.make_key_and_visible(window, vc).unwrap();
+        let sheet = rt
+            .create_view("UIView", CGRect::new(0.0, 100.0, 200.0, 100.0))
+            .unwrap();
+        rt.view_mut(sheet).unwrap().background_color = Some(CGColor::red());
+        rt.add_subview(ViewId(window.0), sheet).unwrap();
+        let frame = rt.render_window_to_rgba(window, 200, 200).unwrap();
+        assert_eq!(frame.pixel(100, 50), Some([255, 255, 255, 255]));
+        assert_eq!(frame.pixel(100, 150), Some([255, 0, 0, 255]));
+        // Dismissal removes the sheet; the root shows again.
+        rt.remove_from_superview(sheet).unwrap();
+        let frame = rt.render_window_to_rgba(window, 200, 200).unwrap();
+        assert_eq!(frame.pixel(100, 150), Some([255, 255, 255, 255]));
     }
 
     #[test]
