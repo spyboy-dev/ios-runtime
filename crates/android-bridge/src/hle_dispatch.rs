@@ -25350,9 +25350,17 @@ impl RealAppSession {
         if self.window_handle == 0 {
             return stats;
         }
-        let Ok(root) = state.uikit.root_view(uikit::WindowId(self.window_handle as u32)) else {
+        if state
+            .uikit
+            .root_view(uikit::WindowId(self.window_handle as u32))
+            .is_err()
+        {
             return stats;
-        };
+        }
+        // Walk the whole window hierarchy: a presented
+        // sheet is a window subview sibling of the root
+        // view, so a root-only walk misses modal content.
+        let root = uikit::ViewId(self.window_handle as u32);
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {
             let Ok(view) = state.uikit.view(id) else {
