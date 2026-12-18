@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Guest components pin: Build APK staged the latest guest-components artifact unpinned, so v0.172.0 shipped a rebuilt SwiftUI image (stamp ed01e089, Combine and LongPress included) whose layout matched 0/388 tagged-box patch sites; every guarded SwiftUI patch refused and the SwiftUIFixture launch crashed at SwiftUI+0x48aff4 (`ldr x26,[x21,#0x10]`, x21 still tagged) on the emulator. Build APK now pins the known-good artifact (run 49241716543, stamp b399c3da, the v0.171.0 image that launched and rendered) and runs `verify-pinned-image.py` before packaging: the build fails on stamp mismatch or on any of the 403 guarded SwiftUI/libswiftCore patch sites not matching the staged binaries, instead of shipping an unpatched image. The Combine/LongPress image returns only with regenerated patch tables and a matching pin update.
+
 ## v0.172.0 (2026-12-18)
 
 Selector completion fold: batches 1 (registry property pairs, all frameworks), 3 (UIKit remaining property pairs), 4 (Foundation, 3,148 selectors), 7 (WebKit/NetworkExtension state accessors, 1,321 selectors), 8 (MapKit/CoreLocation/CoreData/CloudKit local surface), 5 (QuartzCore/CoreAnimation property pairs, 297 covered, 113 net new), 6 (AVFoundation/CoreMedia/CoreAudio method surface, 3,391 selectors), and 2 (AVFoundation/MapKit/CoreData property pairs, 1,090 selectors) merged onto v0.171.0. Overlaps dedupe at dispatch: guest IMPs and hand-written routing win, WebKit accessors run before registry routing, UIKit pairs answer only after hand-written routing declines, and the batch 1 property bag is the last fallback. `respondsToSelector:` and the coverage probe count all eight batches.

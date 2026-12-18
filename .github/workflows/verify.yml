@@ -12,6 +12,8 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'android-launcher/**'
+      - 'tools/guest-components/scripts/verify-pinned-image.py'
+      - '.github/workflows/build-apk.yml'
       - '.github/workflows/verify.yml'
 
 concurrency:

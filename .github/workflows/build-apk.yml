@@ -62,19 +62,26 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Stage guest components image
+      # Pinned known-good guest-components image. The SwiftUI and
+      # libswiftCore patch tables in hle_dispatch.rs are guarded on exact
+      # instruction words in this image; staging the latest artifact
+      # unpinned shipped a rebuilt SwiftUI in v0.172.0 (stamp ed01e089)
+      # that matched 0/388 tagged-box sites, so every patch refused and
+      # the fixture crashed at SwiftUI+0x48aff4. Update the run id and
+      # stamp only together with regenerated patch tables.
+      - name: Stage guest components image (pinned)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GUEST_COMPONENTS_RUN_ID: '49241716543'
+          GUEST_COMPONENTS_STAMP: 'b399c3daa38ef01b5b1e7d8270552fd3c8c90c924ebaa3a493fd4d9deb6688d4'
         run: |
-          RUN_ID=$(gh run list --workflow=build-guest-components.yml --status=success --limit=1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
-          if [ -n "$RUN_ID" ] && gh run download "$RUN_ID" -n guest-components -D "$RUNNER_TEMP/guest-components" 2>/dev/null; then
-            mkdir -p tools/guest-components/out
-            tar xzf "$RUNNER_TEMP/guest-components/guest-image.tar.gz" -C tools/guest-components/out
-            echo "GUEST_COMPONENTS_DIR=$PWD/tools/guest-components/out/guest-image" >> "$GITHUB_ENV"
-            du -sh tools/guest-components/out/guest-image
-          else
-            echo "::warning::no guest-components artifact staged; APK packages the absent stamp"
-          fi
+          gh run download "$GUEST_COMPONENTS_RUN_ID" -n guest-components -D "$RUNNER_TEMP/guest-components"
+          mkdir -p tools/guest-components/out
+          tar xzf "$RUNNER_TEMP/guest-components/guest-image.tar.gz" -C tools/guest-components/out
+          python3 tools/guest-components/scripts/verify-pinned-image.py \
+            tools/guest-components/out/guest-image "$GUEST_COMPONENTS_STAMP"
+          echo "GUEST_COMPONENTS_DIR=$PWD/tools/guest-components/out/guest-image" >> "$GITHUB_ENV"
+          du -sh tools/guest-components/out/guest-image
 
       - name: Build debug APK
         env:
