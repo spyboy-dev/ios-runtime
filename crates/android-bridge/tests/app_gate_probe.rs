@@ -597,6 +597,57 @@ fn app_gate() {
         }
     }
 
+    // Gate-modal: the other shape nearly every real
+    // utility app uses. Tap Open Sheet presents the sheet
+    // controller (its label must attach to the window tree,
+    // not just record presentedViewController); tap Done
+    // dismisses it from the sheet itself (sheet label
+    // gone, home label back); tap Open Sheet again proves
+    // re-present after dismiss. Guest side also checks
+    // presented/presenting links and completion blocks at
+    // each step.
+    {
+        let path = fixture("gate-modal-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-modal SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-modal", &ipa, Some(&system), &|s| {
+                if cfg!(target_arch = "aarch64") {
+                    if !has_label(s, "Modal Home") || has_label(s, "Sheet Page") {
+                        return Err(format!(
+                            "initial labels wrong: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                }
+                for round in 0..2 {
+                    if !tap_button(s, "Open Sheet") {
+                        return Err(format!("tap Open Sheet round {round} not delivered"));
+                    }
+                    if cfg!(target_arch = "aarch64") && !has_label(s, "Sheet Page") {
+                        return Err(format!(
+                            "after present round {round} labels wrong: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    if !tap_button(s, "Done") {
+                        return Err(format!("tap Done round {round} not delivered"));
+                    }
+                    if cfg!(target_arch = "aarch64") {
+                        if !has_label(s, "Modal Home") || has_label(s, "Sheet Page") {
+                            return Err(format!(
+                                "after dismiss round {round} labels wrong: {:?}",
+                                s.ui_stats().label_texts
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
