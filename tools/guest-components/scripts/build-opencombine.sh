@@ -269,6 +269,7 @@ DEVELOPER_DIR="$DEVELOPER_DIR" "$SWIFTC" -O \
   -L "$OUT/swift-runtime" \
   "$LINKFOUND/libswiftFoundation.dylib" \
   "$OUT/combine/helpers/COpenCombineHelpers.o" \
+  -Xlinker -lc++ \
   -Xlinker -install_name -Xlinker /System/Library/Frameworks/Combine.framework/Combine \
   -Xlinker -rpath -Xlinker /usr/lib/swift \
   -o "$OUT/combine/Combine" \
