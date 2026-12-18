@@ -25553,16 +25553,16 @@ mod tests {
             &mut bytes
         ));
         let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        assert_eq!(at(0x503188), 0x140de79e_e79e);
-        assert_eq!(at(0x50320c), 0x140de781_e781);
-        assert_eq!(at(0x87d000), 0xd37ef508_f508);
-        assert_eq!(at(0x87d004), 0xd342fd08_fd08);
-        assert_eq!(at(0x87d008), 0xa9415100_5100);
-        assert_eq!(at(0x87d00c), 0x17f21860_1860);
-        assert_eq!(at(0x87d010), 0xd37ef508_f508);
-        assert_eq!(at(0x87d014), 0xd342fd08_fd08);
-        assert_eq!(at(0x87d018), 0xa9412900_2900);
-        assert_eq!(at(0x87d01c), 0x17f2187d_187d);
+        assert_eq!(at(0x503188), 0x140d_e79e);
+        assert_eq!(at(0x50320c), 0x140d_e781);
+        assert_eq!(at(0x87d000), 0xd37e_f508);
+        assert_eq!(at(0x87d004), 0xd342_fd08);
+        assert_eq!(at(0x87d008), 0xa941_5100);
+        assert_eq!(at(0x87d00c), 0x17f2_1860);
+        assert_eq!(at(0x87d010), 0xd37e_f508);
+        assert_eq!(at(0x87d014), 0xd342_fd08);
+        assert_eq!(at(0x87d018), 0xa941_2900);
+        assert_eq!(at(0x87d01c), 0x17f2_187d);
         // Second application refuses: sites no longer hold the
         // original words.
         assert!(!patch_guest_swiftui_box_deref(
@@ -25591,26 +25591,26 @@ mod tests {
             &mut bytes
         ));
         let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        assert_eq!(at(0x502f94), 0x140de823_e823);
-        assert_eq!(at(0x50300c), 0x140de809_e809);
-        assert_eq!(at(0x503258), 0x140de77a_e77a);
-        assert_eq!(at(0x5032a8), 0x140de76a_e76a);
-        assert_eq!(at(0x87d020), 0xd37ef484_f484);
-        assert_eq!(at(0x87d024), 0xd342fc84_fc84);
-        assert_eq!(at(0x87d028), 0xa9416080_6080);
-        assert_eq!(at(0x87d02c), 0x17f217db_17db);
-        assert_eq!(at(0x87d030), 0xd37ef484_f484);
-        assert_eq!(at(0x87d034), 0xd342fc84_fc84);
-        assert_eq!(at(0x87d038), 0xa9416880_6880);
-        assert_eq!(at(0x87d03c), 0x17f217f5_17f5);
-        assert_eq!(at(0x87d040), 0xd37ef6f7_f6f7);
-        assert_eq!(at(0x87d044), 0xd342fef7_fef7);
-        assert_eq!(at(0x87d048), 0xa94126e8_26e8);
-        assert_eq!(at(0x87d04c), 0x17f21884_1884);
-        assert_eq!(at(0x87d050), 0xd37ef6f7_f6f7);
-        assert_eq!(at(0x87d054), 0xd342fef7_fef7);
-        assert_eq!(at(0x87d058), 0xa94126e8_26e8);
-        assert_eq!(at(0x87d05c), 0x17f21894_1894);
+        assert_eq!(at(0x502f94), 0x140d_e823);
+        assert_eq!(at(0x50300c), 0x140d_e809);
+        assert_eq!(at(0x503258), 0x140d_e77a);
+        assert_eq!(at(0x5032a8), 0x140d_e76a);
+        assert_eq!(at(0x87d020), 0xd37e_f484);
+        assert_eq!(at(0x87d024), 0xd342_fc84);
+        assert_eq!(at(0x87d028), 0xa941_6080);
+        assert_eq!(at(0x87d02c), 0x17f2_17db);
+        assert_eq!(at(0x87d030), 0xd37e_f484);
+        assert_eq!(at(0x87d034), 0xd342_fc84);
+        assert_eq!(at(0x87d038), 0xa941_6880);
+        assert_eq!(at(0x87d03c), 0x17f2_17f5);
+        assert_eq!(at(0x87d040), 0xd37e_f6f7);
+        assert_eq!(at(0x87d044), 0xd342_fef7);
+        assert_eq!(at(0x87d048), 0xa941_26e8);
+        assert_eq!(at(0x87d04c), 0x17f2_1884);
+        assert_eq!(at(0x87d050), 0xd37e_f6f7);
+        assert_eq!(at(0x87d054), 0xd342_fef7);
+        assert_eq!(at(0x87d058), 0xa941_26e8);
+        assert_eq!(at(0x87d05c), 0x17f2_1894);
         // Second application refuses: sites no longer hold the
         // original words.
         assert!(!patch_guest_swiftui_box_deref_x4x23(
@@ -25637,16 +25637,16 @@ mod tests {
             &mut bytes
         ));
         let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        assert_eq!(at(0x48ad24), 0x140fc8cf_c8cf);
-        assert_eq!(at(0x48b7e8), 0x140fc622_c622);
-        assert_eq!(at(0x87d060), 0xd37cfea9_fea9);
-        assert_eq!(at(0x87d064), 0xd37ef6b5_f6b5);
-        assert_eq!(at(0x87d068), 0xd342feb5_feb5);
-        assert_eq!(at(0x87d06c), 0x17f0372f_372f);
-        assert_eq!(at(0x87d070), 0xd37cfea8_fea8);
-        assert_eq!(at(0x87d074), 0xd37ef6b5_f6b5);
-        assert_eq!(at(0x87d078), 0xd342feb5_feb5);
-        assert_eq!(at(0x87d07c), 0x17f039dc_39dc);
+        assert_eq!(at(0x48ad24), 0x140f_c8cf);
+        assert_eq!(at(0x48b7e8), 0x140f_c622);
+        assert_eq!(at(0x87d060), 0xd37c_fea9);
+        assert_eq!(at(0x87d064), 0xd37e_f6b5);
+        assert_eq!(at(0x87d068), 0xd342_feb5);
+        assert_eq!(at(0x87d06c), 0x17f0_372f);
+        assert_eq!(at(0x87d070), 0xd37c_fea8);
+        assert_eq!(at(0x87d074), 0xd37e_f6b5);
+        assert_eq!(at(0x87d078), 0xd342_feb5);
+        assert_eq!(at(0x87d07c), 0x17f0_39dc);
         // Second application refuses: sites no longer hold the
         // original words.
         assert!(!patch_guest_swiftui_box_deref_x21(
@@ -26011,18 +26011,18 @@ mod tests {
             &mut bytes
         ));
         let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        assert_eq!(at(0xe860), 0x1421ba08_ba08);
-        assert_eq!(at(0x87d080), 0xd340f660_f660);
-        assert_eq!(at(0x87d084), 0xf9401000_1000);
-        assert_eq!(at(0x87d088), 0x17de45f7_45f7);
-        assert_eq!(at(0x48aff4), 0x140fc8e0_c8e0);
-        assert_eq!(at(0x87d374), 0xd340f6ba_f6ba);
-        assert_eq!(at(0x87d378), 0xf9400b5a_0b5a);
-        assert_eq!(at(0x87d37c), 0x17f0371f_371f);
-        assert_eq!(at(0x6e14dc), 0x140672df_72df);
-        assert_eq!(at(0x87e058), 0xd340f6e9_f6e9);
-        assert_eq!(at(0x87e05c), 0xf9401929_1929);
-        assert_eq!(at(0x87e060), 0x17f98d20_8d20);
+        assert_eq!(at(0xe860), 0x1421_ba08);
+        assert_eq!(at(0x87d080), 0xd340_f660);
+        assert_eq!(at(0x87d084), 0xf940_1000);
+        assert_eq!(at(0x87d088), 0x17de_45f7);
+        assert_eq!(at(0x48aff4), 0x140f_c8e0);
+        assert_eq!(at(0x87d374), 0xd340_f6ba);
+        assert_eq!(at(0x87d378), 0xf940_0b5a);
+        assert_eq!(at(0x87d37c), 0x17f0_371f);
+        assert_eq!(at(0x6e14dc), 0x1406_72df);
+        assert_eq!(at(0x87e058), 0xd340_f6e9);
+        assert_eq!(at(0x87e05c), 0xf940_1929);
+        assert_eq!(at(0x87e060), 0x17f9_8d20);
         // Second application refuses: sites no longer hold the
         // original load/store words.
         assert!(!patch_guest_swiftui_tagged_deref_sweep(
