@@ -142,7 +142,7 @@ public final class GpuCheck {
                 return;
             }
             if (out.length() > 0) {
-                out.append(" · ");
+                out.append("\u00A0\u00b7 ");
             }
             out.append(part);
         }
