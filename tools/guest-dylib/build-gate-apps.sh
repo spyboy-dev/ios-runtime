@@ -63,3 +63,4 @@ build_one arm64e GateArm64eApp com.example.gate.arm64e arm64e
 build_one controls GateControlsApp com.example.gate.controls
 build_one datepicker GateDatePickerApp com.example.gate.datepicker
 build_one table GateTableApp com.example.gate.table
+build_one text GateTextApp com.example.gate.text
