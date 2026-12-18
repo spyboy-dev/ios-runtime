@@ -62,18 +62,19 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      # Pinned known-good guest-components image. The SwiftUI and
-      # libswiftCore patch tables in hle_dispatch.rs are guarded on exact
-      # instruction words in this image; staging the latest artifact
-      # unpinned shipped a rebuilt SwiftUI in v0.172.0 (stamp ed01e089)
-      # that matched 0/388 tagged-box sites, so every patch refused and
-      # the fixture crashed at SwiftUI+0x48aff4. Update the run id and
-      # stamp only together with regenerated patch tables.
+      # Pinned guest-components image (Combine and LongPress included).
+      # The SwiftUI and libswiftCore patch tables in hle_dispatch.rs are
+      # guarded on exact instruction words in this image and were
+      # regenerated for it with regen-patch-tables.py; staging the latest
+      # artifact unpinned shipped this same image in v0.172.0 against the
+      # old tables (0/388 sites matched) and the fixture crashed at
+      # SwiftUI+0x48aff4. Update the run id and stamp only together with
+      # regenerated patch tables.
       - name: Stage guest components image (pinned)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GUEST_COMPONENTS_RUN_ID: '49241716543'
-          GUEST_COMPONENTS_STAMP: 'b399c3daa38ef01b5b1e7d8270552fd3c8c90c924ebaa3a493fd4d9deb6688d4'
+          GUEST_COMPONENTS_RUN_ID: '50219666814'
+          GUEST_COMPONENTS_STAMP: 'ed01e0894f641ef7bba4ddcb331c4b8781fd7b9ef621c16d590aa3372f548df5'
         run: |
           gh run download "$GUEST_COMPONENTS_RUN_ID" -n guest-components -D "$RUNNER_TEMP/guest-components"
           mkdir -p tools/guest-components/out

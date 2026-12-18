@@ -4,6 +4,8 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+Guest patch tables regenerated for the Combine/LongPress guest image: the guarded SwiftUI tables in `hle_dispatch.rs` now match the ed01e089 image (Build guest components run 50219666814) that v0.172.0 shipped unpinned against the old tables, and the Build APK pin moves from run 49241716543 (stamp b399c3da) to that run and stamp in the same change, so the Combine/LongPress image returns. `tools/guest-components/scripts/regen-patch-tables.py` regenerates the tables from a SwiftUI binary: find_partial and render_assert single sites, the IAG box helpers (x8, x4/x23) and DisplayList canonicalize x21 extract sites by unique instruction patterns, and a 339-site tagged-box dereference sweep (tag-extract sources per function, plus the [x19,#0x110] frame-slot and stack-restore rules from the v0.170.0 fault), including SwiftUI+0x48aff4, the v0.172.0 crash site. Caves move from brk sleds, which overlapped trap entries, to the zero padding at the __TEXT segment tail, guarded on zero words. `verify-pinned-image.py` passes on the new image with 354/354 patch sites matching (libswiftCore is byte-identical between the images, so its guard table is unchanged). Regression: the guarded-patch unit tests carry the new tables.
+
 ## v0.174.0 (2026-12-18)
 
 App gate widening: gate-nav fixture proves UINavigationController push to a detail screen and pop back (APP GATE hard 35/35). Selector round 2 batch A method families and batch B struct-valued property pairs fold in; see the batch entries in this section. Coverage unchanged at 27.2% host / 27.8% guest-adjusted (not re-audited).
