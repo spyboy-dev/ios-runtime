@@ -27,7 +27,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use objc_runtime::bridge::{BridgeError, MsgCall, MsgSendResult};
+use objc_runtime::bridge::{BridgeError, MsgSendResult};
+use objc_runtime::direct::MsgCall;
 
 /// Frameworks covered by this batch. Batch 1 owns the
 /// UIKit/Foundation surface; WebKit property pairs are
@@ -84,9 +85,7 @@ const GUEST_OWNED_CLASSES: [&str; 7] = [
 
 /// Protocol-shaped classes whose methods guest code owns.
 fn is_protocol_class(class: &str) -> bool {
-    class.ends_with("Delegate")
-        || class.ends_with("DataSource")
-        || class.ends_with("Protocol")
+    class.ends_with("Delegate") || class.ends_with("DataSource") || class.ends_with("Protocol")
 }
 
 /// Struct-valued property names: excluded, see module docs.
@@ -233,11 +232,7 @@ fn getter_property(class: &str, selector: &str) -> Option<String> {
             if pairs.contains(&(class, setter.as_str())) {
                 let mut chars = rest.chars();
                 let first = chars.next()?;
-                return Some(format!(
-                    "{}{}",
-                    first.to_ascii_lowercase(),
-                    chars.as_str()
-                ));
+                return Some(format!("{}{}", first.to_ascii_lowercase(), chars.as_str()));
             }
         }
     }
@@ -358,12 +353,24 @@ mod tests {
     fn property_roundtrip_all_three_frameworks() {
         let mut storage = Batch2Storage::new();
         // AVFoundation float property.
-        let set = call("AVMutableCompositionTrack", 0x1000, "setPreferredVolume:", 0, 0.75);
+        let set = call(
+            "AVMutableCompositionTrack",
+            0x1000,
+            "setPreferredVolume:",
+            0,
+            0.75,
+        );
         assert!(matches!(
             batch2_dispatch(&mut storage, "AVMutableCompositionTrack", &set),
             Some(Ok(MsgSendResult::Void))
         ));
-        let get = call("AVMutableCompositionTrack", 0x1000, "preferredVolume", 0, 0.0);
+        let get = call(
+            "AVMutableCompositionTrack",
+            0x1000,
+            "preferredVolume",
+            0,
+            0.0,
+        );
         match batch2_dispatch(&mut storage, "AVMutableCompositionTrack", &get) {
             Some(Ok(MsgSendResult::Double(value))) => assert_eq!(value, 0.75),
             other => panic!("expected double roundtrip, got {other:?}"),
@@ -405,7 +412,10 @@ mod tests {
         assert!(!batch2_covers("MKMapView", "setRegion:"));
         // Outside the batch frameworks.
         assert!(!batch2_covers("UIView", "alpha"));
-        assert!(!batch2_covers("WKWebView", "allowsBackForwardNavigationGestures"));
+        assert!(!batch2_covers(
+            "WKWebView",
+            "allowsBackForwardNavigationGestures"
+        ));
     }
 
     #[test]

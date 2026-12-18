@@ -4,7 +4,7 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
-Selector completion batch 2 (AVFoundation, MapKit, CoreData): every registry property pair in the three frameworks (getter plus `setX:` setter, 1,178 selectors across 132 classes) now dispatches through per-object host storage in `batch2_frameworks`: setters store, getters return the stored value, unset properties return typed defaults (nil/0, or 0.0 for floating properties). Struct-valued properties (transforms, regions, rects, coordinates) and delegate/data-source protocol classes are excluded; guest IMPs still win dispatch for guest receivers. Registry coverage delta measured with `ipa-audit --registry` in the slice report.
+Selector completion batch 2 (AVFoundation, MapKit, CoreData): every registry property pair in the three frameworks (getter plus `setX:` setter, 1,089 selectors across 129 classes) now dispatches through per-object host storage in `batch2_frameworks`: setters store, getters return the stored value, unset properties return typed defaults (nil/0, or 0.0 for floating properties). Struct-valued properties (transforms, regions, rects, coordinates) and delegate/data-source protocol classes are excluded; guest IMPs still win dispatch for guest receivers. Registry coverage delta measured with `ipa-audit --registry` in the slice report.
 
 ## v0.170.0 (2026-12-18)
 
