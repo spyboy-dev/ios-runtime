@@ -38,7 +38,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use objc_runtime::bridge::{BridgeError, MsgCall, MsgSendResult};
+use objc_runtime::bridge::{BridgeError, MsgSendResult};
+use objc_runtime::direct::MsgCall;
 
 /// Frameworks in this batch.
 pub(crate) const DATA_FRAMEWORKS: [&str; 4] = ["MapKit", "CoreLocation", "CoreData", "CloudKit"];
@@ -595,7 +596,7 @@ mod tests {
             selector: selector.to_string(),
             args: MsgSendArgs {
                 ints,
-                floats: floats.map(|f| f.to_bits()),
+                floats: floats.map(|f| f.to_bits() as u128),
                 stack: [0; 8],
             },
             super_class: None,
