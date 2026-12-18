@@ -9046,6 +9046,14 @@ fn encode_result_bytes(
                 bytes[i * 8..i * 8 + 8].copy_from_slice(&v.to_le_bytes());
             }
         }
+        MsgSendResult::StructWords(words) => {
+            if bytes.len() < words.len() * 8 {
+                bytes.resize(words.len() * 8, 0);
+            }
+            for (i, w) in words.iter().enumerate() {
+                bytes[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+            }
+        }
         MsgSendResult::StructWritten => {
             if stret_dest != 0 {
                 bytes = core.read_bytes(stret_dest, size).unwrap_or(bytes);
