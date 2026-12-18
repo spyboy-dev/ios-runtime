@@ -811,6 +811,51 @@ fn app_gate() {
                         }
                     }
                 }
+    // Gate-datepicker: the booking-screen shape. UIDatePicker
+    // in date mode, frame 20,260,350,216, center y 368,
+    // initial 2026-01-15 bounded two days either side. Tap
+    // below center steps a day (valueChanged flips the
+    // label), again to the maximum, once more against the
+    // clamp (no move, no event: guest Reset checks the
+    // change count), Reset restores programmatically, tap
+    // above center steps back a day.
+    {
+        let path = fixture("gate-datepicker-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-datepicker SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-datepicker", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let tap = |s: &mut Session, x: f32, y: f32| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, x, y)
+                        .map_err(|e| format!("datepicker tap down {x},{y}: {e}"))?;
+                    s.touch_window(TouchPhase::Up, x, y)
+                        .map_err(|e| format!("datepicker tap up {x},{y}: {e}"))?;
+                    Ok(())
+                };
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                expect(s, "Date: 2026-01-15")?;
+                tap(s, 195.0, 412.0)?;
+                expect(s, "Date: 2026-01-16")?;
+                tap(s, 195.0, 412.0)?;
+                expect(s, "Date: 2026-01-17")?;
+                tap(s, 195.0, 412.0)?;
+                expect(s, "Date: 2026-01-17")?;
+                if !tap_button(s, "Reset") {
+                    return Err("tap Reset not delivered".into());
+                }
+                expect(s, "Date: 2026-01-15")?;
+                tap(s, 195.0, 324.0)?;
+                expect(s, "Date: 2026-01-14")?;
                 Ok(())
             });
         }

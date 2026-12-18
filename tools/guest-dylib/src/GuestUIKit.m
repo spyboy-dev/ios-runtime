@@ -481,6 +481,9 @@ static NSInteger gu_view_kind(UIView *view) {
     if ([view isKindOfClass:[UISearchBar class]]) {
         return 26;
     }
+    if ([view isKindOfClass:[UIDatePicker class]]) {
+        return 27;
+    }
     if ([view isKindOfClass:[UIControl class]]) {
         return 5;
     }
@@ -13243,6 +13246,229 @@ static NSRange gu_text_range_from(UITextRange *range, NSUInteger length) {
     }
     [_selectedRows replaceObjectAtIndex:(NSUInteger)component
                              withObject:[NSNumber numberWithLong:row]];
+}
+
+@end
+
+// --- UIDatePicker ---------------------------------------------
+
+// The guest object owns the picker state (mode, date and
+// bounds as intervals, minute interval, count-down, style);
+// the host mirror owns presentation and the wheel tap, which
+// steps the date by one mode unit per row from center and
+// fires valueChanged, syncing the new interval back through
+// gu_syncDate: before the handler runs. Programmatic
+// setDate: clamps to minimum/maximum and never fires
+// valueChanged, matching UIKit. NSDate itself is a host
+// Foundation object: getters mint one from the interval,
+// setters read the interval back off the passed date.
+@implementation UIDatePicker
+
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) {
+        return nil;
+    }
+    _datePickerMode = UIDatePickerModeDateAndTime;
+    // 2001-01-01 UTC, the host DateExt default, until the
+    // app sets a date; UIKit defaults to now, but a fixed
+    // epoch keeps gate fixtures deterministic and apps that
+    // care set the date explicitly.
+    _dateInterval = 978307200.0;
+    _minuteInterval = 1;
+    _preferredDatePickerStyle = UIDatePickerStyleAutomatic;
+    [self gu_bridgeDateProps];
+    return self;
+}
+
+- (void)gu_bridgeDateProps {
+    IOSGuestDatePickerSetProps(self, _datePickerMode,
+                               _hasMinimum ? 1 : 0,
+                               _hasMaximum ? 1 : 0,
+                               _minuteInterval,
+                               _preferredDatePickerStyle,
+                               _dateInterval, _minimumInterval,
+                               _maximumInterval,
+                               _countDownDuration);
+}
+
+- (NSTimeInterval)gu_clampedInterval:(NSTimeInterval)interval {
+    if (_hasMinimum && interval < _minimumInterval) {
+        interval = _minimumInterval;
+    }
+    if (_hasMaximum && interval > _maximumInterval) {
+        interval = _maximumInterval;
+    }
+    return interval;
+}
+
+- (NSDate *)gu_dateForInterval:(NSTimeInterval)interval {
+    Class dateClass = objc_getClass("NSDate");
+    if (!dateClass) {
+        return nil;
+    }
+    return [dateClass dateWithTimeIntervalSince1970:interval];
+}
+
+- (NSDate *)date {
+    return [self gu_dateForInterval:_dateInterval];
+}
+
+- (void)setDate:(NSDate *)date {
+    [self setDate:date animated:NO];
+}
+
+- (void)setDate:(NSDate *)date animated:(BOOL)animated {
+    if (!date) {
+        return;
+    }
+    _dateInterval = [self gu_clampedInterval:[date timeIntervalSince1970]];
+    [self gu_bridgeDateProps];
+    [self setNeedsDisplay];
+}
+
+- (UIDatePickerMode)datePickerMode {
+    return _datePickerMode;
+}
+
+- (void)setDatePickerMode:(UIDatePickerMode)mode {
+    if (mode < UIDatePickerModeTime ||
+        mode > UIDatePickerModeCountDownTimer) {
+        return;
+    }
+    _datePickerMode = mode;
+    [self gu_bridgeDateProps];
+    [self setNeedsDisplay];
+}
+
+- (NSDate *)minimumDate {
+    return _hasMinimum ? [self gu_dateForInterval:_minimumInterval] : nil;
+}
+
+- (void)setMinimumDate:(NSDate *)date {
+    _hasMinimum = date != nil;
+    if (date) {
+        _minimumInterval = [date timeIntervalSince1970];
+    }
+    _dateInterval = [self gu_clampedInterval:_dateInterval];
+    [self gu_bridgeDateProps];
+    [self setNeedsDisplay];
+}
+
+- (NSDate *)maximumDate {
+    return _hasMaximum ? [self gu_dateForInterval:_maximumInterval] : nil;
+}
+
+- (void)setMaximumDate:(NSDate *)date {
+    _hasMaximum = date != nil;
+    if (date) {
+        _maximumInterval = [date timeIntervalSince1970];
+    }
+    _dateInterval = [self gu_clampedInterval:_dateInterval];
+    [self gu_bridgeDateProps];
+    [self setNeedsDisplay];
+}
+
+- (NSInteger)minuteInterval {
+    return _minuteInterval;
+}
+
+- (void)setMinuteInterval:(NSInteger)interval {
+    // UIKit only accepts divisors of 60 up to 30.
+    if (interval < 1 || interval > 30 || 60 % interval != 0) {
+        return;
+    }
+    _minuteInterval = interval;
+    [self gu_bridgeDateProps];
+}
+
+- (NSTimeInterval)countDownDuration {
+    return _countDownDuration;
+}
+
+- (void)setCountDownDuration:(NSTimeInterval)duration {
+    _countDownDuration = duration < 0 ? 0 : duration;
+    [self gu_bridgeDateProps];
+}
+
+- (UIDatePickerStyle)preferredDatePickerStyle {
+    return _preferredDatePickerStyle;
+}
+
+- (void)setPreferredDatePickerStyle:(UIDatePickerStyle)style {
+    if (style < UIDatePickerStyleAutomatic ||
+        style > UIDatePickerStyleInline) {
+        return;
+    }
+    _preferredDatePickerStyle = style;
+    [self gu_bridgeDateProps];
+    [self setNeedsDisplay];
+}
+
+- (UIDatePickerStyle)datePickerStyle {
+    // Automatic resolves to wheels in this runtime; the
+    // compact/inline presentations are not drawn yet.
+    return _preferredDatePickerStyle == UIDatePickerStyleAutomatic
+        ? UIDatePickerStyleWheels
+        : _preferredDatePickerStyle;
+}
+
+- (NSCalendar *)calendar {
+    if (!_calendar) {
+        Class calendarClass = objc_getClass("NSCalendar");
+        _calendar = calendarClass
+            ? [(id)calendarClass currentCalendar]
+            : nil;
+    }
+    return _calendar;
+}
+
+- (void)setCalendar:(NSCalendar *)calendar {
+    _calendar = calendar;
+}
+
+- (NSLocale *)locale {
+    if (!_locale) {
+        Class localeClass = objc_getClass("NSLocale");
+        _locale = localeClass ? [(id)localeClass currentLocale] : nil;
+    }
+    return _locale;
+}
+
+- (void)setLocale:(NSLocale *)locale {
+    _locale = locale;
+}
+
+- (NSTimeZone *)timeZone {
+    if (!_timeZone) {
+        Class zoneClass = objc_getClass("NSTimeZone");
+        _timeZone = zoneClass ? [(id)zoneClass localTimeZone] : nil;
+    }
+    return _timeZone;
+}
+
+- (void)setTimeZone:(NSTimeZone *)timeZone {
+    _timeZone = timeZone;
+}
+
+- (CGSize)intrinsicContentSize {
+    if (_preferredDatePickerStyle == UIDatePickerStyleCompact) {
+        return CGSizeMake(120, 34);
+    }
+    return CGSizeMake(-1, 216);
+}
+
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGSize fit = [self intrinsicContentSize];
+    CGFloat width = fit.width > 0 ? fit.width
+                                  : (size.width > 0 ? size.width : 320);
+    return CGSizeMake(width, fit.height);
+}
+
+// Host wheel tap sync: the mirror stepped and clamped the
+// date; adopt it before valueChanged handlers read -date.
+- (void)gu_syncDate:(NSTimeInterval)interval {
+    _dateInterval = interval;
 }
 
 @end

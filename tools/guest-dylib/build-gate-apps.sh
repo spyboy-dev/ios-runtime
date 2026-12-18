@@ -61,3 +61,4 @@ build_one svc GateSvcApp com.example.gate.svc
 build_one search GateSearchApp com.example.gate.search
 build_one arm64e GateArm64eApp com.example.gate.arm64e arm64e
 build_one controls GateControlsApp com.example.gate.controls
+build_one datepicker GateDatePickerApp com.example.gate.datepicker

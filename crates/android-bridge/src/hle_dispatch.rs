@@ -12411,7 +12411,7 @@ fn call_c_fn(
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
     }
     if (crate::guest_uikit::guest_fn::SEARCHBAR_SET_TEXT
-        ..=crate::guest_uikit::guest_fn::SEARCHBAR_SET_SELECTED_SCOPE)
+        ..=crate::guest_uikit::guest_fn::DATEPICKER_SET_PROPS)
         .contains(&index)
     {
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
@@ -19603,6 +19603,7 @@ fn is_control_view(state: &HleState, view: uikit::ViewId) -> bool {
         || w.segmented_ext.contains_key(&view)
         || w.page_ext.contains_key(&view)
         || w.picker_ext.contains_key(&view)
+        || w.date_ext.contains_key(&view)
         || w.text_field_ext.contains_key(&view)
         || w.text_view_ext.contains_key(&view)
         || w.search_bar_ext.contains_key(&view)
@@ -20152,6 +20153,9 @@ fn sync_guest_view_state(cell: &HleCell, core: &mut BridgeCore, view: uikit::Vie
                     f64::from(zoom),
                 ],
             ));
+        }
+        if let Some(date) = wave2.date_ext.get(&view) {
+            calls.push(("gu_syncDate:", Vec::new(), vec![date.date as f64]));
         }
         if let Some(picker) = wave2.picker_ext.get(&view) {
             for (component, selected) in picker.selected.iter().enumerate() {
@@ -21396,6 +21400,71 @@ fn bridge_touch(
                                             component: component as i64,
                                         },
                                     );
+                                }
+                            }
+                            // Date picker wheel tap: one row
+                            // from center steps the date by
+                            // one mode unit (day in date mode,
+                            // hour in date-and-time, minute
+                            // interval in time/count-down),
+                            // clamped to minimum/maximum;
+                            // valueChanged fires only when
+                            // the date actually moves. The
+                            // guest interval syncs through
+                            // gu_syncDate: in
+                            // sync_guest_view_state before
+                            // the handler runs.
+                            if state.uikit.wave2.date_ext.contains_key(&control_view) {
+                                let frame = window_frame_of(&*state, control_view);
+                                let (mode, date, minimum, maximum, minute_interval) = state
+                                    .uikit
+                                    .wave2
+                                    .date_ext
+                                    .get(&control_view)
+                                    .map(|d| {
+                                        (
+                                            d.mode,
+                                            d.date,
+                                            d.minimum,
+                                            d.maximum,
+                                            d.minute_interval.max(1),
+                                        )
+                                    })
+                                    .unwrap_or((1, 0, None, None, 1));
+                                let center_y =
+                                    frame.origin.y + frame.size.height / 2.0;
+                                let delta = ((y - center_y) / 44.0).round() as i64;
+                                let unit = match mode {
+                                    0 | 3 => minute_interval * 60,
+                                    2 => 3_600,
+                                    _ => 86_400,
+                                };
+                                let mut next = date + delta * unit;
+                                if let Some(minimum) = minimum {
+                                    next = next.max(minimum);
+                                }
+                                if let Some(maximum) = maximum {
+                                    next = next.min(maximum);
+                                }
+                                if next != date {
+                                    if let Some(ext) = state
+                                        .uikit
+                                        .wave2
+                                        .date_ext
+                                        .get_mut(&control_view)
+                                    {
+                                        ext.date = next;
+                                        if mode == 3 {
+                                            ext.count_down = next as f64;
+                                        }
+                                    }
+                                    if let Some(picker) =
+                                        state.uikit.date_pickers.get_mut(&control_view)
+                                    {
+                                        picker.date = next;
+                                        picker.value_changed_count += 1;
+                                    }
+                                    state.uikit.fire_control_events(control_view, 1 << 12);
                                 }
                             }
                             // Text input focus.
