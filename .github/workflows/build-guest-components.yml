@@ -104,7 +104,7 @@ jobs:
               'for a in "$@"; do' \
               '  case "$a" in -f*typed*|-fno-*typed*) ;; *) args+=("$a") ;; esac' \
               'done' \
-              'exec "$(dirname "$0")/clang-real" "${args[@]}"' \
+              'case "$(basename "$0")" in *++) exec "$(dirname "$0")/clang-real" --driver-mode=g++ "${args[@]}" ;; *) exec "$(dirname "$0")/clang-real" "${args[@]}" ;; esac' \
               | sudo tee "$TC/usr/bin/clang" > /dev/null
             sudo chmod +x "$TC/usr/bin/clang"
           fi
