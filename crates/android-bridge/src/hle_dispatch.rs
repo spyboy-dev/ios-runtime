@@ -1430,7 +1430,7 @@ pub(crate) fn dispatch_call(
             .args
             .ints
             .get(1)
-            .and_then(|sel| core.selector_name(*sel))
+            .and_then(|sel| core.selector_name(*sel).ok())
             .unwrap_or_default();
         if !action.is_empty() {
             let count = {
