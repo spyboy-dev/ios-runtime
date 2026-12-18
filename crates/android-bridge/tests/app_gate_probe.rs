@@ -648,6 +648,60 @@ fn app_gate() {
         }
     }
 
+    // Gate-text: UITextField editing through its
+    // delegate. Field frame 20,120,350,44. Tap begins
+    // editing (didBeginEditing flips the state label),
+    // typing "gate" lands through
+    // shouldChangeCharactersInRange and the
+    // editingChanged target-action mirrors it, typing
+    // "x" is vetoed by the delegate (text stays, veto
+    // count flips), backspace deletes through the same
+    // gate, and the return key reaches
+    // textFieldShouldReturn, which resigns so
+    // didEndEditing fires. Guest side checks isEditing
+    // at each delegate step.
+    {
+        let path = fixture("gate-text-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-text SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-text", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                expect(s, "State: idle")?;
+                s.touch_window(TouchPhase::Down, 195.0, 142.0)
+                    .map_err(|e| format!("field tap down: {e}"))?;
+                s.touch_window(TouchPhase::Up, 195.0, 142.0)
+                    .map_err(|e| format!("field tap up: {e}"))?;
+                expect(s, "State: editing")?;
+                s.keyboard_input("gate")
+                    .map_err(|e| format!("keyboard gate: {e}"))?;
+                expect(s, "Text: gate")?;
+                s.keyboard_input("x")
+                    .map_err(|e| format!("keyboard x: {e}"))?;
+                expect(s, "Text: gate")?;
+                expect(s, "Vetoes: 1")?;
+                s.keyboard_delete()
+                    .map_err(|e| format!("keyboard delete: {e}"))?;
+                expect(s, "Text: gat")?;
+                s.keyboard_return()
+                    .map_err(|e| format!("keyboard return: {e}"))?;
+                expect(s, "Returns: 1")?;
+                expect(s, "State: ended")?;
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
