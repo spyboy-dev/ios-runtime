@@ -242,6 +242,9 @@ fn collection_key(selector: &str) -> Option<String> {
     for prefix in ["add", "remove"] {
         if let Some(rest) = selector.strip_prefix(prefix) {
             let noun = rest.split(':').next().unwrap_or(rest);
+            if noun.is_empty() {
+                return Some("item".to_string());
+            }
             if !noun.is_empty() && noun.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
                 return Some(noun.to_string());
             }
@@ -546,6 +549,7 @@ mod tests {
             .iter()
             .find(|(_, selector)| {
                 selector.starts_with("add")
+                    && selector.len() > 4
                     && selector.ends_with(':')
                     && selector.matches(':').count() == 1
             })
