@@ -54,6 +54,7 @@ build_one nav GateNavApp com.example.gate.nav
 build_one modal GateModalApp com.example.gate.modal
 build_one form GateFormApp com.example.gate.form
 build_one scroll GateScrollApp com.example.gate.scroll
+build_one picker GatePickerApp com.example.gate.picker
 build_one network GateNetworkApp com.example.gate.network
 build_one svc GateSvcApp com.example.gate.svc
 build_one search GateSearchApp com.example.gate.search
