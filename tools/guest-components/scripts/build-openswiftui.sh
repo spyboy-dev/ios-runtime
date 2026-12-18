@@ -43,14 +43,14 @@ echo "OpenSwiftUI HEAD: $HEAD_SHA (pin $PIN_SHA)"
 
 SWIFT_VER="$(swift --version | head -1)"
 echo "toolchain: $SWIFT_VER"
-case "$SWIFT_VER" in
-  *"Swift version 6.3"*|*"Swift version 6.4"*|*"Swift version 7"*) ;;
-  *)
-    echo "== Swift < 6.3: lowering manifest tools-version 6.3 -> 6.2"
-    sed -i '' 's|// swift-tools-version: 6.3|// swift-tools-version: 6.2|' Package.swift
-    head -1 Package.swift
-    ;;
-esac
+# Lower the manifest tools-version unconditionally: xcodebuild's
+# package resolver uses the selected Xcode's SwiftPM (6.2.1 on
+# Xcode 26.2) even when TOOLCHAINS points at the swift.org 6.3.3
+# toolchain, and refuses a 6.3 manifest before compiling anything
+# (run 50348320673). The sources still compile with Swift 6.3.3.
+echo "== lowering manifest tools-version 6.3 -> 6.2 for xcodebuild resolver"
+sed -i '' 's|// swift-tools-version: 6.3|// swift-tools-version: 6.2|' Package.swift
+head -1 Package.swift
 
 echo "== module rename OpenSwiftUI -> SwiftUI, OpenSwiftUICore -> SwiftUICore"
 python3 "$GC_DIR/scripts/rename-openswiftui.py" "$SRC/OpenSwiftUI"
