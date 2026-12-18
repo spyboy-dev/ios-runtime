@@ -58,3 +58,4 @@ build_one network GateNetworkApp com.example.gate.network
 build_one svc GateSvcApp com.example.gate.svc
 build_one search GateSearchApp com.example.gate.search
 build_one arm64e GateArm64eApp com.example.gate.arm64e arm64e
+build_one table GateTableApp com.example.gate.table
