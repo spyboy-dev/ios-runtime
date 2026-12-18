@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Foundation selector batch 4: 3,148 previously uncovered Foundation selectors across 289 classes are now registered and dispatched through the new `selectors_foundation` module, including 170 NS-prefixed classes the runtime did not route before. NSString path/case operations, NSArray adding/joining, and NSURL path edits run real behavior on the modelled state; property setter/getter pairs round-trip through per-receiver storage; singleton factories vend one shared instance; the rest answer typed defaults inferred from the selector name (predicates NO, counts 0, setters void, initializers the receiver, object factories a fresh instance, otherwise nil) instead of unknown-selector errors.
+
 ## v0.170.0 (2026-12-18)
 
 Coverage 15.9% (unchanged, not re-audited). This release folds in the SwiftUI tagged-box dereference sweep (`verify/swiftui-tagsweep`, CI 50162645263 green, 342 sites), which supersedes the v0.169.0 da1c4 sibling-helper patch: the sibling patch is removed and the sweep covers its fault site 0x5da1c4 directly, plus the six x22 dereferences in the v0.169.0 tester fault function at 0x606b7c (`ldrb w20,[x22,#32]`, x22 still tagged) that the same-function sweep missed. Launcher UI round 4 already shipped in v0.169.0. The guest-pack slice was skipped: its Verify and Build guest components runs were still in progress at fold time.

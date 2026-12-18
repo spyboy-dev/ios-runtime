@@ -30,6 +30,7 @@ pub mod operation;
 pub mod pasteboard;
 pub mod plist;
 pub mod regex;
+pub mod selectors_foundation;
 pub mod round2;
 pub mod round3;
 pub mod round4;
@@ -1098,6 +1099,11 @@ pub struct FoundationRuntime {
     /// Guest locale/appearance prefs following the host
     /// settings, with per-field change stamps.
     pub(crate) guest_locale: crate::host_locale::GuestLocaleStore,
+    /// Property values stored by the selectors_foundation
+    /// batch handlers, by (receiver, property).
+    pub(crate) batch_properties: HashMap<(ObjectId, String), FoundationValue>,
+    /// Shared instances vended by batch singleton factories.
+    pub(crate) batch_singletons: HashMap<String, ObjectId>,
 }
 
 impl FoundationRuntime {
@@ -1151,6 +1157,8 @@ impl FoundationRuntime {
             interned_small_ints: [None; 256],
             interned_bools: [None; 2],
             guest_locale: crate::host_locale::GuestLocaleStore::new(),
+            batch_properties: HashMap::new(),
+            batch_singletons: HashMap::new(),
         };
         runtime.register_classes();
         runtime
@@ -1212,7 +1220,7 @@ impl FoundationRuntime {
     }
 
     fn register_classes(&mut self) {
-        let classes = crate::wave1::all_classes();
+        let classes = crate::selectors_foundation::merge_batch_classes(crate::wave1::all_classes());
         for (i, mut class) in classes.into_iter().enumerate() {
             class.id = objc_runtime::ClassId((i + 1) as u32);
             for m in &class.methods {
@@ -3366,7 +3374,10 @@ impl FoundationRuntime {
                 Some(s) => Ok(FoundationValue::String(s)),
                 None => Ok(FoundationValue::Null),
             },
-            _ => self.wave1_send_message(class, selector, receiver, args),
+            _ => match self.selectors_foundation_send(class, selector, receiver, args) {
+                Some(result) => result,
+                None => self.wave1_send_message(class, selector, receiver, args),
+            },
         }
     }
 
@@ -3447,7 +3458,10 @@ impl FoundationRuntime {
                 };
                 Ok(FoundationValue::Object(self.nsnumber_double(d)))
             }
-            _ => self.wave1_send_class_message(class, selector, args),
+            _ => match self.selectors_foundation_send_class(class, selector, args) {
+                Some(result) => result,
+                None => self.wave1_send_class_message(class, selector, args),
+            },
         };
         let result = result?;
         if receiver_class != class {
