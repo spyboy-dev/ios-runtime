@@ -17743,7 +17743,13 @@ fn patch_guest_swiftui_box_deref_x21(install_name: &str, bytes: &mut [u8]) -> bo
 /// x22 dereferences in the v0.169.0 tester fault
 /// function (0x606b7c `ldrb w20,[x22,#32]`, x22 still
 /// tagged; its tag extract sits in a caller, so the
-/// same-function sweep missed it): 342 sites. Each site
+/// same-function sweep missed it), plus 46 dereferences
+/// of the tagged box loaded from `[x19,#0x110]` in the
+/// v0.170.0 tester fault function (0x6036f4
+/// `ldp x10,x8,[x21,#0x10]`, x21 reloaded tagged from
+/// that field, so the tag extract is not in this
+/// function and the field load redefines the base):
+/// 388 sites. Each site
 /// branches to a brk-sled cave that copies the base
 /// into a scratch register with the tag bits cleared
 /// (`ubfx t,base,#0,#62`), replays the original
@@ -17762,7 +17768,7 @@ fn patch_guest_swiftui_box_deref_x21(install_name: &str, bytes: &mut [u8]) -> bo
 /// any mismatch refuses the whole sweep.
 fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave, scratch register)
-    const SITES: [(usize, u32, usize, u32); 342] = [
+    const SITES: [(usize, u32, usize, u32); 388] = [
         (0x160a8, 0xf9401308, 0x1cd44, 8),
         (0x19108, 0xf9401288, 0x740c8, 8),
         (0x19b68, 0xf9401028, 0x773f8, 8),
@@ -18105,6 +18111,52 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
         (0x606ac8, 0x386c6acc, 0x877694, 16),
         (0x606b7c, 0x394082d4, 0x8776b4, 20),
         (0x71fbb8, 0xf9401295, 0x8775f4, 21),
+        (0x6026b0, 0x2d422ace, 0x8776d4, 16),
+        (0x6026b4, 0x2d4332cb, 0x8776f4, 16),
+        (0x6026b8, 0xbd4022cd, 0x877714, 16),
+        (0x603220, 0x3dc00ae1, 0x877734, 16),
+        (0x603224, 0x3940c2e9, 0x877754, 9),
+        (0x60323c, 0xa941e6f8, 0x877774, 24),
+        (0x603240, 0xf94016e8, 0x877794, 8),
+        (0x603248, 0xf9401ee8, 0x8777b4, 8),
+        (0x603250, 0x394102e8, 0x8777d4, 8),
+        (0x603258, 0x394106e8, 0x8777f4, 8),
+        (0x6032d4, 0xf9400ae8, 0x877814, 8),
+        (0x6032dc, 0x794032e8, 0x877834, 8),
+        (0x6032e4, 0x39406afb, 0x877854, 27),
+        (0x6032e8, 0xa94222e9, 0x877874, 9),
+        (0x6032f0, 0x3940c2e8, 0x877894, 8),
+        (0x6032f8, 0xb94036e8, 0x8778b4, 8),
+        (0x603300, 0x3940e2e8, 0x8778d4, 8),
+        (0x603308, 0xb9403ee8, 0x8778f4, 8),
+        (0x603310, 0x394102e8, 0x877914, 8),
+        (0x6033b8, 0xad4206c0, 0x877934, 16),
+        (0x6033c0, 0x3dc01ac0, 0x877954, 16),
+        (0x6033c8, 0xb94072c8, 0x877974, 8),
+        (0x6033d0, 0xad4086c0, 0x877994, 16),
+        (0x6033d8, 0x3dc00ec0, 0x8779b4, 16),
+        (0x6034d8, 0x2d422eaa, 0x8779d4, 16),
+        (0x6034dc, 0x2d4336ac, 0x8779f4, 16),
+        (0x6034e0, 0x3940e2c8, 0x877a14, 8),
+        (0x603548, 0xad4086e0, 0x877a34, 16),
+        (0x603550, 0x3940c2e8, 0x877a54, 8),
+        (0x603558, 0x3cc382e0, 0x877a74, 16),
+        (0x60355c, 0x3cc482e1, 0x877a94, 16),
+        (0x603564, 0x3cc552e0, 0x877ab4, 16),
+        (0x603570, 0x3940e2a8, 0x877ad4, 8),
+        (0x6035e8, 0x3940e2a8, 0x877af4, 8),
+        (0x603654, 0xa9412317, 0x877b14, 23),
+        (0x60365c, 0xf9401308, 0x877b34, 8),
+        (0x603664, 0x3940a308, 0x877b54, 8),
+        (0x60366c, 0xb9402f08, 0x877b74, 8),
+        (0x603674, 0x3940c308, 0x877b94, 8),
+        (0x60367c, 0xb9403708, 0x877bb4, 8),
+        (0x603684, 0x3940e308, 0x877bd4, 8),
+        (0x6036f4, 0xa94122aa, 0x877bf4, 10),
+        (0x603700, 0x394082a8, 0x877c14, 8),
+        (0x603708, 0x6d42b2ab, 0x877c34, 16),
+        (0x6037b4, 0xf9400aa0, 0x877c54, 0),
+        (0x6037bc, 0xf9000ab4, 0x877c74, 16),
     ];
     const BRK: u32 = 0xd420_0020;
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
@@ -25291,8 +25343,8 @@ mod tests {
 
     #[test]
     fn guest_swiftui_tagged_deref_sweep_patch_is_guarded() {
-        let mut bytes = vec![0u8; 8877824];
-        let sites: [(usize, u32, usize, u32); 342] = [
+        let mut bytes = vec![0u8; 8879360];
+        let sites: [(usize, u32, usize, u32); 388] = [
             (0x160a8, 0xf9401308, 0x1cd44, 8),
             (0x19108, 0xf9401288, 0x740c8, 8),
             (0x19b68, 0xf9401028, 0x773f8, 8),
@@ -25635,6 +25687,52 @@ mod tests {
             (0x606ac8, 0x386c6acc, 0x877694, 16),
             (0x606b7c, 0x394082d4, 0x8776b4, 20),
             (0x71fbb8, 0xf9401295, 0x8775f4, 21),
+            (0x6026b0, 0x2d422ace, 0x8776d4, 16),
+            (0x6026b4, 0x2d4332cb, 0x8776f4, 16),
+            (0x6026b8, 0xbd4022cd, 0x877714, 16),
+            (0x603220, 0x3dc00ae1, 0x877734, 16),
+            (0x603224, 0x3940c2e9, 0x877754, 9),
+            (0x60323c, 0xa941e6f8, 0x877774, 24),
+            (0x603240, 0xf94016e8, 0x877794, 8),
+            (0x603248, 0xf9401ee8, 0x8777b4, 8),
+            (0x603250, 0x394102e8, 0x8777d4, 8),
+            (0x603258, 0x394106e8, 0x8777f4, 8),
+            (0x6032d4, 0xf9400ae8, 0x877814, 8),
+            (0x6032dc, 0x794032e8, 0x877834, 8),
+            (0x6032e4, 0x39406afb, 0x877854, 27),
+            (0x6032e8, 0xa94222e9, 0x877874, 9),
+            (0x6032f0, 0x3940c2e8, 0x877894, 8),
+            (0x6032f8, 0xb94036e8, 0x8778b4, 8),
+            (0x603300, 0x3940e2e8, 0x8778d4, 8),
+            (0x603308, 0xb9403ee8, 0x8778f4, 8),
+            (0x603310, 0x394102e8, 0x877914, 8),
+            (0x6033b8, 0xad4206c0, 0x877934, 16),
+            (0x6033c0, 0x3dc01ac0, 0x877954, 16),
+            (0x6033c8, 0xb94072c8, 0x877974, 8),
+            (0x6033d0, 0xad4086c0, 0x877994, 16),
+            (0x6033d8, 0x3dc00ec0, 0x8779b4, 16),
+            (0x6034d8, 0x2d422eaa, 0x8779d4, 16),
+            (0x6034dc, 0x2d4336ac, 0x8779f4, 16),
+            (0x6034e0, 0x3940e2c8, 0x877a14, 8),
+            (0x603548, 0xad4086e0, 0x877a34, 16),
+            (0x603550, 0x3940c2e8, 0x877a54, 8),
+            (0x603558, 0x3cc382e0, 0x877a74, 16),
+            (0x60355c, 0x3cc482e1, 0x877a94, 16),
+            (0x603564, 0x3cc552e0, 0x877ab4, 16),
+            (0x603570, 0x3940e2a8, 0x877ad4, 8),
+            (0x6035e8, 0x3940e2a8, 0x877af4, 8),
+            (0x603654, 0xa9412317, 0x877b14, 23),
+            (0x60365c, 0xf9401308, 0x877b34, 8),
+            (0x603664, 0x3940a308, 0x877b54, 8),
+            (0x60366c, 0xb9402f08, 0x877b74, 8),
+            (0x603674, 0x3940c308, 0x877b94, 8),
+            (0x60367c, 0xb9403708, 0x877bb4, 8),
+            (0x603684, 0x3940e308, 0x877bd4, 8),
+            (0x6036f4, 0xa94122aa, 0x877bf4, 10),
+            (0x603700, 0x394082a8, 0x877c14, 8),
+            (0x603708, 0x6d42b2ab, 0x877c34, 16),
+            (0x6037b4, 0xf9400aa0, 0x877c54, 0),
+            (0x6037bc, 0xf9000ab4, 0x877c74, 16),
         ];
         for (site, word, cave, _) in sites {
             bytes[site..site + 4].copy_from_slice(&word.to_le_bytes());
@@ -25663,6 +25761,10 @@ mod tests {
         assert_eq!(at(0x606b7c), 0x1409c2ce);
         assert_eq!(at(0x8776b4), 0xd340f6d4);
         assert_eq!(at(0x8776b8), 0x39408294);
+        assert_eq!(at(0x6036f4), 0x1409d140);
+        assert_eq!(at(0x877bf4), 0xd340f6aa);
+        assert_eq!(at(0x877bf8), 0xa941214a);
+        assert_eq!(at(0x877bfc), 0x17f62ebf);
         assert_eq!(at(0x71fbb8), 0x14055e8f);
         assert_eq!(at(0x8775f4), 0xd340f695);
         assert_eq!(at(0x8775f8), 0xf94012b5);
