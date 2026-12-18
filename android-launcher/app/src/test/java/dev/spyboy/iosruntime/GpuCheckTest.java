@@ -59,8 +59,8 @@ public class GpuCheckTest {
         assertEquals("small", r.tier);
         assertEquals("shaderOutputLayer,shaderOutputViewportIndex",
                 r.missingFeatures);
-        assertEquals("Adreno 618 · Vulkan 1.1 · depth D32_SFLOAT · tier small"
-                + " · missing shaderOutputLayer, shaderOutputViewportIndex",
+        assertEquals("Adreno 618\u00A0\u00b7 Vulkan 1.1\u00A0\u00b7 depth D32_SFLOAT\u00A0\u00b7 tier small"
+                + "\u00A0\u00b7 missing shaderOutputLayer, shaderOutputViewportIndex",
                 r.detailLine());
     }
 

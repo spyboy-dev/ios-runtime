@@ -103,7 +103,7 @@ public class HomeViewGpuTest {
 
         View card = findByDescription(home,
                 "GPU limited: Metal apps use CPU rendering. "
-                        + "Mali-G720 · Vulkan 1.3");
+                        + "Mali-G720\u00A0\u00b7 Vulkan 1.3");
         assertNotNull(card);
         assertTrue(card.performClick());
         assertEquals(true, listener.rechecked);
@@ -120,7 +120,7 @@ public class HomeViewGpuTest {
                         + "tier=small;driver=system;timing=untimed"));
         assertNotNull(findText(home, "GPU ready for Metal apps"));
         assertNotNull(findText(home,
-                "Adreno 618 · Vulkan 1.1 · depth D32_SFLOAT · tier small"
-                        + " · missing shaderOutputLayer, shaderOutputViewportIndex"));
+                "Adreno 618\u00A0\u00b7 Vulkan 1.1\u00A0\u00b7 depth D32_SFLOAT\u00A0\u00b7 tier small"
+                        + "\u00A0\u00b7 missing shaderOutputLayer, shaderOutputViewportIndex"));
     }
 }

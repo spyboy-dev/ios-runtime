@@ -241,11 +241,15 @@ public class HomeView extends FrameLayout {
         // dots. Tap re-runs the check.
         gpuCard = new LinearLayout(getContext());
         gpuCard.setOrientation(LinearLayout.HORIZONTAL);
-        gpuCard.setGravity(Gravity.CENTER_VERTICAL);
+        gpuCard.setGravity(Gravity.TOP);
         gpuCard.setBackground(new Design.GlassDrawable(dp(Design.RADIUS_CHIP), true));
         gpuCard.setPadding(dp(16), dp(10), dp(16), dp(10));
         gpuDot = new View(getContext());
-        gpuCard.addView(gpuDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        LinearLayout.LayoutParams gpuDotParams =
+                new LinearLayout.LayoutParams(dp(8), dp(8));
+        // Align with the 13sp verdict line, not the whole text block.
+        gpuDotParams.topMargin = dp(4);
+        gpuCard.addView(gpuDot, gpuDotParams);
         LinearLayout gpuLines = new LinearLayout(getContext());
         gpuLines.setOrientation(LinearLayout.VERTICAL);
         gpuText = new TextView(getContext());
