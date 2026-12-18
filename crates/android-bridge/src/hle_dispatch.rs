@@ -23756,10 +23756,10 @@ fn deliver_wave2_event(
 /// failure requirements), then deliver target-actions.
 /// Host-created recognizers (no guest mirror) already
 /// delivered through their Action events and skip here.
-/// Record one recognizer target registration in both target
-/// stores (guest map by recognizer address, host mirror ext
-/// list), deduped. Returns the guest-map count after the
-/// update. Removal drops matching entries from both.
+/// Record one recognizer target registration in the guest
+/// map by recognizer address, deduped. Returns the count
+/// after the update. Removal drops matching entries from
+/// the guest map and the host ext list.
 fn record_recognizer_target(
     state: &mut HleState,
     addr: u64,
@@ -23774,19 +23774,22 @@ fn record_recognizer_target(
         targets.push((target, action.to_string()));
     }
     let count = targets.len();
-    if let Some(handle) = state.guest_gestures.get(&addr).copied() {
-        if let Some(ext) = state
-            .uikit
-            .wave2
-            .gesture_ext
-            .get_mut(&uikit::GestureId(handle as u32))
-        {
-            if remove {
+    // The host ext list is not written here: misc
+    // fire_gesture queues an Action event per ext target on
+    // top of GestureFired, so mirroring registration into
+    // ext double-delivers guest recognizers. Removal still
+    // cleans ext so a host-routed registration cannot
+    // outlive its removeTarget.
+    if remove {
+        if let Some(handle) = state.guest_gestures.get(&addr).copied() {
+            if let Some(ext) = state
+                .uikit
+                .wave2
+                .gesture_ext
+                .get_mut(&uikit::GestureId(handle as u32))
+            {
                 ext.targets
                     .retain(|(t, a)| !(t.id == target && a == action));
-            } else if !ext.targets.iter().any(|(t, a)| t.id == target && a == action) {
-                ext.targets
-                    .push((uikit::wave2::ObjRef::guest(target), action.to_string()));
             }
         }
     }
