@@ -173,6 +173,22 @@ public class MainActivity extends AppCompatActivity {
     private final Object frameLock = new Object();
     private final java.util.concurrent.atomic.AtomicBoolean presentQueued =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Touch tasks queued/running on the worker. The vsync
+    // present poll must not queue a render ahead of a
+    // queued touch-up: on a slow translator one guest
+    // render can take longer than the tap itself, and the
+    // screenshot then shows the pre-tap frame with the
+    // touch still starved behind presents.
+    private final java.util.concurrent.atomic.AtomicInteger touchPending =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+
+    /** Permanent touch/frame diagnostics: logcat + trail. */
+    private volatile long lastTouchDiagMs;
+
+    private void tapDiag(String line) {
+        android.util.Log.i("IosRuntimeTap", "TAPDIAG " + line);
+        StartupTrail.note("TAPDIAG " + line);
+    }
     private boolean frameLoopRunning;
 
     @Override
@@ -1986,6 +2002,9 @@ public class MainActivity extends AppCompatActivity {
             }
             frameView.setImageBitmap(bitmap);
             adaptIndicator(bitmap);
+            if (System.currentTimeMillis() - lastTouchDiagMs < 5000) {
+                tapDiag("frame shown direct generation=" + generation);
+            }
         });
     }
 
@@ -2034,14 +2053,23 @@ public class MainActivity extends AppCompatActivity {
         if (haptics != null) {
             haptics.poll();
         }
+        if (touchPending.get() > 0) {
+            tapDiag("presentAttempt skipped: touch pending=" + touchPending.get());
+            return;
+        }
         if (bridge.nativePresentIfDue(GUEST_CANVAS_W, GUEST_CANVAS_H) != 1) {
             return;
         }
         Bitmap bitmap = pullFrameBitmap(GUEST_CANVAS_W, GUEST_CANVAS_H);
         if (bitmap != null) {
+            long generation;
             synchronized (frameLock) {
-                frameGate.stage(frameGate.nextGeneration());
+                generation = frameGate.nextGeneration();
+                frameGate.stage(generation);
                 pendingFrame = bitmap;
+            }
+            if (System.currentTimeMillis() - lastTouchDiagMs < 5000) {
+                tapDiag("frame staged generation=" + generation);
             }
         }
     }
@@ -2060,8 +2088,10 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
                 Bitmap frame = null;
+                long generation = -1;
                 synchronized (frameLock) {
-                    if (frameGate.takePending() >= 0) {
+                    generation = frameGate.takePending();
+                    if (generation >= 0) {
                         frame = pendingFrame;
                     }
                     pendingFrame = null;
@@ -2069,6 +2099,9 @@ public class MainActivity extends AppCompatActivity {
                 if (frame != null) {
                     frameView.setImageBitmap(frame);
                     adaptIndicator(frame);
+                    if (System.currentTimeMillis() - lastTouchDiagMs < 5000) {
+                        tapDiag("frame shown vsync generation=" + generation);
+                    }
                 }
                 if (presentQueued.compareAndSet(false, true)) {
                     worker.execute(() -> {
@@ -2111,11 +2144,27 @@ public class MainActivity extends AppCompatActivity {
             x = event.getX() * WINDOW_POINTS / width;
             y = event.getY() * WINDOW_POINTS / height;
         }
+        lastTouchDiagMs = System.currentTimeMillis();
+        tapDiag("touch action=" + event.getActionMasked()
+                + " screen=(" + event.getX() + "," + event.getY() + ")"
+                + " square=(" + x + "," + y + ")"
+                + " view=" + width + "x" + height
+                + " bounds=" + java.util.Arrays.toString(bounds)
+                + " touchPending=" + touchPending.get());
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                touchPending.incrementAndGet();
                 worker.execute(() -> {
-                    bridge.nativeTouchDown(x, y);
-                    presentAttempt();
+                    try {
+                        tapDiag("touch down executing square=(" + x + "," + y + ")");
+                        bridge.nativeTouchDown(x, y);
+                        // No present between down and up: a
+                        // render here (run loop + layout) can
+                        // replace the recognizer that saw
+                        // began, and starves the queued up.
+                    } finally {
+                        touchPending.decrementAndGet();
+                    }
                 });
                 return true;
             case MotionEvent.ACTION_MOVE:
@@ -2128,8 +2177,12 @@ public class MainActivity extends AppCompatActivity {
                 });
                 return true;
             case MotionEvent.ACTION_UP:
+                touchPending.incrementAndGet();
                 worker.execute(() -> {
+                  try {
+                    tapDiag("touch up executing square=(" + x + "," + y + ")");
                     int pressed = bridge.nativeTouchUp(x, y);
+                    tapDiag("touch up pressed=" + pressed);
                     renderAndShow();
                     if (pressed == 1) {
                         int taps;
@@ -2144,6 +2197,9 @@ public class MainActivity extends AppCompatActivity {
                             tapChip.setVisibility(View.VISIBLE);
                         });
                     }
+                  } finally {
+                    touchPending.decrementAndGet();
+                  }
                 });
                 return true;
             case MotionEvent.ACTION_CANCEL:

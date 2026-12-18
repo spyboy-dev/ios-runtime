@@ -239,6 +239,34 @@ fn run_device_sequence() {
             changed > 50,
             "Count changes after Increment tap in launcher sequence (changed {changed})"
         );
+        // Emulator timing shape: seconds of vsync present
+        // polls before the tap, then a present poll between
+        // down and up. present_if_due must suppress the
+        // between-phases render (layout there can replace
+        // the recognizer that saw began, and the render
+        // starves the queued touch-up on the single
+        // worker), and the second tap must still land.
+        for _ in 0..30 {
+            let _ = session.present_if_due(1170, 2532);
+        }
+        let (_w3, _h3, frame3) = session.render_frame(1170, 2532).expect("pre second tap");
+        session
+            .touch_square(TouchPhase::Down, sx, sy)
+            .expect("second touch down");
+        assert!(
+            session.present_if_due(1170, 2532).is_none(),
+            "present suppressed between touch down and up"
+        );
+        session
+            .touch_square(TouchPhase::Up, sx, sy)
+            .expect("second touch up");
+        let (_w4, _h4, frame4) = session.render_frame(1170, 2532).expect("second tapped frame");
+        let changed2 = frame3.iter().zip(frame4.iter()).filter(|(a, b)| a != b).count();
+        eprintln!("after emulator-timing tap: changed bytes {changed2}");
+        assert!(
+            changed2 > 50,
+            "Count changes after emulator-timing tap (changed {changed2})"
+        );
     }
 }
 
