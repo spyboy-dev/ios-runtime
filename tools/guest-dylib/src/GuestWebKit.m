@@ -490,6 +490,7 @@ static char gw_string_buffer[1024];
     if (!_loadFailed) {
         item->_title = [self title];
         item->_urlString = _urlString;
+        _failedURL = nil;
     }
     return navigation;
 }
@@ -514,6 +515,9 @@ static char gw_string_buffer[1024];
         _lastWasHTML = current ? current->_wasHTML : NO;
         _lastHTML = current ? current->_html : nil;
         _lastURL = current ? current->_urlString : nil;
+        // Reload retries the failed request, like the
+        // browser reload button after a failed load.
+        _failedURL = item->_wasHTML ? nil : item->_urlString;
     }
     return navigation;
 }
@@ -606,6 +610,10 @@ static char gw_string_buffer[1024];
 }
 
 - (WKNavigation *)reload {
+    if (_failedURL) {
+        return [self loadRequest:[NSURLRequest
+            requestWithURL:[NSURL URLWithString:_failedURL]]];
+    }
     WKBackForwardListItem *item = [_backForwardList currentItem];
     if (!item) {
         return nil;

@@ -242,6 +242,7 @@ enum {
     NSInteger _historyIndex;
     WKBackForwardList *_backForwardList;
     BOOL _loadFailed;
+    NSString *_failedURL;
 }
 - (id)initWithFrame:(CGRect)frame
       configuration:(WKWebViewConfiguration *)configuration;

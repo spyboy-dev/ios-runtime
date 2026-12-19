@@ -6,8 +6,8 @@
 // returns to Beta; Next loads Delta, truncating Gamma
 // off the forward stack; Fail loads an https URL that
 // cannot commit and must leave title, URL, and history
-// untouched; Reload replays Delta without growing
-// history. Guest side checks canGoBack/canGoForward,
+// untouched; Reload retries the failed https request
+// (and fails again) without growing history. Guest side checks canGoBack/canGoForward,
 // backForwardList current/back/forward items (title and
 // URL), backList/forwardList counts, itemAtIndex:
 // bounds, delegate sender identity and event counts;
