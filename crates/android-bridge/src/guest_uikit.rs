@@ -3676,13 +3676,32 @@ pub fn call_guest_fn(
                             &[DispatchArg::Number(width)],
                         );
                     }
-                    state
-                        .uikit
-                        .wave2
-                        .bar_item_ext
-                        .entry(bar_item)
-                        .or_default()
-                        .guest_addr = x[5];
+                    {
+                        let ext = state
+                            .uikit
+                            .wave2
+                            .bar_item_ext
+                            .entry(bar_item)
+                            .or_default();
+                        ext.guest_addr = x[5];
+                        ext.target = uikit::wave2::ObjRef::guest(x[3]);
+                        ext.action = cstr(core, x[4]);
+                        ext.style = style;
+                    }
+                    if let Some(model) =
+                        state.uikit.bar_button_items.get_mut(&bar_item)
+                    {
+                        model.title = cstr(core, x[2]);
+                        model.system_item = if system_item >= 0 {
+                            Some(system_item as u64)
+                        } else {
+                            None
+                        };
+                        model.enabled = enabled;
+                        if width > 0.0 {
+                            model.width = width;
+                        }
+                    }
                     let items = {
                         let ext = state
                             .uikit
@@ -3696,11 +3715,6 @@ pub fn call_guest_fn(
                         ext.item_handles[index] = bar_item;
                         ext.item_handles.clone()
                     };
-                    eprintln!(
-                        "trace: toolbar item bar={} index={index} count={count} item={bar_item} items={items:?} action={:?}",
-                        bar.0,
-                        cstr(core, x[4])
-                    );
                     if items.iter().all(|h| *h != 0) {
                         dispatch(
                             &mut state,

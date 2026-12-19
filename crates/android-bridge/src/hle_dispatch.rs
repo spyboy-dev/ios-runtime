@@ -20636,11 +20636,6 @@ fn bar_tap_of(state: &HleState, view: uikit::ViewId, point: (f32, f32)) -> Optio
         return None;
     }
     if state.uikit.wave2.toolbar_ext.contains_key(&view) {
-        eprintln!(
-            "trace: toolbar tap view={} frame={frame:?} point={point:?} layout={:?}",
-            view.0,
-            uikit::wave2::containers::toolbar_layout(&state.uikit, view, frame)
-        );
         for (handle, rect) in uikit::wave2::containers::toolbar_layout(&state.uikit, view, frame) {
             if rect.contains(p) {
                 return Some(BarTap::BarItem(handle));
@@ -20674,9 +20669,6 @@ fn deliver_bar_item(
             None => (0, String::new(), 0),
         }
     };
-    eprintln!(
-        "trace: deliver bar item handle={handle} target={target:#x} action={action:?} guest={guest_addr:#x}"
-    );
     if action.is_empty() {
         return false;
     }
