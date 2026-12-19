@@ -1175,8 +1175,13 @@ public class MainActivity extends AppCompatActivity {
                         new boolean[]{false},
                         new Runnable[]{this::shareLaunchDiagnostics}));
             }
-            pane.addView(alertButtonRow(new String[]{"Done"},
-                    new boolean[]{false}, new Runnable[]{null}));
+            View doneRow = alertButtonRow(new String[]{"Done"},
+                    new boolean[]{false}, new Runnable[]{null});
+            LinearLayout.LayoutParams doneParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            doneParams.topMargin = dp(10);
+            pane.addView(doneRow, doneParams);
             presentAlertPane(pane);
         });
     }
