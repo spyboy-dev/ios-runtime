@@ -3901,6 +3901,63 @@ enum {
 - (void)setTimeZone:(NSTimeZone *)timeZone;
 @end
 
+// --- UIPasteboard ---------------------------------------------
+//
+// The general pasteboard plus named pasteboards, the copy /
+// paste surface every real app touches. State is guest-side:
+// items are type -> value dictionaries (NSString for
+// public.utf8-plain-text, NSData for raw types, UIImage for
+// public.png), changeCount bumps on every mutation, and the
+// typed accessors (string / strings / image / data / value)
+// read and replace the item list the way UIKit does.
+
+typedef NSString *UIPasteboardName;
+extern UIPasteboardName const UIPasteboardNameGeneral;
+
+@interface UIPasteboard : NSObject {
+@public
+    NSString *_name;
+    NSMutableArray *_items;
+    NSInteger _changeCount;
+    BOOL _persistent;
+}
++ (UIPasteboard *)generalPasteboard;
++ (UIPasteboard *)pasteboardWithName:(UIPasteboardName)name
+                              create:(BOOL)create;
++ (UIPasteboard *)pasteboardWithUniqueName;
++ (void)removePasteboardWithName:(UIPasteboardName)name;
+- (UIPasteboardName)name;
+- (NSInteger)changeCount;
+- (BOOL)isPersistent;
+- (void)setPersistent:(BOOL)persistent;
+- (NSArray *)pasteboardTypes;
+- (BOOL)containsPasteboardTypes:(NSArray *)pasteboardTypes;
+- (NSData *)dataForPasteboardType:(NSString *)pasteboardType;
+- (id)valueForPasteboardType:(NSString *)pasteboardType;
+- (void)setValue:(id)value forPasteboardType:(NSString *)pasteboardType;
+- (void)setData:(NSData *)data forPasteboardType:(NSString *)pasteboardType;
+- (NSArray *)items;
+- (void)setItems:(NSArray *)items;
+- (void)addItems:(NSArray *)items;
+- (NSUInteger)numberOfItems;
+- (NSIndexSet *)itemSetWithPasteboardTypes:(NSArray *)pasteboardTypes;
+- (NSArray *)dataForPasteboardType:(NSString *)pasteboardType
+                       inItemSet:(NSIndexSet *)itemSet;
+- (NSArray *)valuesForPasteboardType:(NSString *)pasteboardType
+                         inItemSet:(NSIndexSet *)itemSet;
+- (NSString *)string;
+- (void)setString:(NSString *)string;
+- (NSArray *)strings;
+- (void)setStrings:(NSArray *)strings;
+- (BOOL)hasStrings;
+- (UIImage *)image;
+- (void)setImage:(UIImage *)image;
+- (NSArray *)images;
+- (void)setImages:(NSArray *)images;
+- (BOOL)hasImages;
+- (BOOL)hasURLs;
+@end
+
 @interface NSValue (GuestGeometry)
 + (NSValue *)valueWithCGRect:(CGRect)rect;
 + (NSValue *)valueWithCGPoint:(CGPoint)point;

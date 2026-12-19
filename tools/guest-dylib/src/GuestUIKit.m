@@ -14512,3 +14512,342 @@ static void gu_draw_style(NSDictionary *attributes, double *size,
 }
 
 @end
+
+// --- UIPasteboard ---------------------------------------------
+
+UIPasteboardName const UIPasteboardNameGeneral =
+    @"com.apple.UIKit.pboard.general";
+
+static NSString *const GU_PB_STRING_TYPE = @"public.utf8-plain-text";
+static NSString *const GU_PB_IMAGE_TYPE = @"public.png";
+static NSString *const GU_PB_URL_TYPE = @"public.url";
+
+static NSMutableDictionary *gu_pasteboards = (NSMutableDictionary *)0;
+static NSUInteger gu_pasteboard_unique = 0;
+
+static UIPasteboard *gu_pasteboard_make(NSString *name, BOOL persistent) {
+    UIPasteboard *board = [[UIPasteboard alloc] init];
+    board->_name = name;
+    board->_items = [NSMutableArray array];
+    board->_changeCount = 0;
+    board->_persistent = persistent;
+    if (!gu_pasteboards) {
+        gu_pasteboards = [NSMutableDictionary dictionary];
+    }
+    [gu_pasteboards setObject:board forKey:name];
+    return board;
+}
+
+static NSString *gu_pasteboard_string_value(id value) {
+    if ([value isKindOfClass:[NSString class]]) {
+        return (NSString *)value;
+    }
+    if ([value isKindOfClass:[NSData class]]) {
+        NSData *data = (NSData *)value;
+        NSUInteger length = [data length];
+        char *buffer = (char *)gu_alloc(length + 1);
+        if (!buffer) {
+            return (NSString *)0;
+        }
+        const unsigned char *bytes = (const unsigned char *)[data bytes];
+        for (NSUInteger i = 0; i < length; i++) {
+            buffer[i] = (char)bytes[i];
+        }
+        buffer[length] = 0;
+        return [NSString stringWithUTF8String:buffer];
+    }
+    return (NSString *)0;
+}
+
+static NSData *gu_pasteboard_data_value(id value) {
+    if ([value isKindOfClass:[NSData class]]) {
+        return (NSData *)value;
+    }
+    if ([value isKindOfClass:[NSString class]]) {
+        return [(NSString *)value dataUsingEncoding:4];
+    }
+    return (NSData *)0;
+}
+
+@implementation UIPasteboard
+
++ (UIPasteboard *)generalPasteboard {
+    UIPasteboard *board =
+        [UIPasteboard pasteboardWithName:UIPasteboardNameGeneral
+                                  create:NO];
+    if (!board) {
+        board = gu_pasteboard_make(UIPasteboardNameGeneral, YES);
+    }
+    return board;
+}
+
++ (UIPasteboard *)pasteboardWithName:(UIPasteboardName)name
+                              create:(BOOL)create {
+    if (!name) {
+        return (UIPasteboard *)0;
+    }
+    if (gu_pasteboards) {
+        UIPasteboard *board = [gu_pasteboards objectForKey:name];
+        if (board) {
+            return board;
+        }
+    }
+    if (!create) {
+        return (UIPasteboard *)0;
+    }
+    return gu_pasteboard_make(name, NO);
+}
+
++ (UIPasteboard *)pasteboardWithUniqueName {
+    gu_pasteboard_unique++;
+    NSString *name = [NSString stringWithFormat:
+        @"com.example.guest.pboard.%lu",
+        (unsigned long)gu_pasteboard_unique];
+    return gu_pasteboard_make(name, NO);
+}
+
++ (void)removePasteboardWithName:(UIPasteboardName)name {
+    if (name && gu_pasteboards) {
+        [gu_pasteboards removeObjectForKey:name];
+    }
+}
+
+- (UIPasteboardName)name {
+    return _name;
+}
+
+- (NSInteger)changeCount {
+    return _changeCount;
+}
+
+- (BOOL)isPersistent {
+    return _persistent;
+}
+
+- (void)setPersistent:(BOOL)persistent {
+    _persistent = persistent;
+}
+
+- (NSArray *)pasteboardTypes {
+    NSMutableArray *types = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [_items count]; i++) {
+        NSDictionary *item = [_items objectAtIndex:i];
+        NSArray *keys = [item allKeys];
+        for (NSUInteger k = 0; k < [keys count]; k++) {
+            NSString *type = [keys objectAtIndex:k];
+            if (![types containsObject:type]) {
+                [types addObject:type];
+            }
+        }
+    }
+    return types;
+}
+
+- (BOOL)containsPasteboardTypes:(NSArray *)pasteboardTypes {
+    NSArray *have = [self pasteboardTypes];
+    for (NSUInteger i = 0; i < [pasteboardTypes count]; i++) {
+        if ([have containsObject:[pasteboardTypes objectAtIndex:i]]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (id)valueForPasteboardType:(NSString *)pasteboardType {
+    for (NSUInteger i = 0; i < [_items count]; i++) {
+        id value = [[_items objectAtIndex:i] objectForKey:pasteboardType];
+        if (value) {
+            return value;
+        }
+    }
+    return (id)0;
+}
+
+- (NSData *)dataForPasteboardType:(NSString *)pasteboardType {
+    return gu_pasteboard_data_value(
+        [self valueForPasteboardType:pasteboardType]);
+}
+
+- (void)setValue:(id)value forPasteboardType:(NSString *)pasteboardType {
+    if (!value || !pasteboardType) {
+        return;
+    }
+    NSMutableDictionary *item = [NSMutableDictionary dictionary];
+    [item setObject:value forKey:pasteboardType];
+    _items = [NSMutableArray arrayWithArray:
+        [NSArray arrayWithObject:item]];
+    _changeCount++;
+}
+
+- (void)setData:(NSData *)data forPasteboardType:(NSString *)pasteboardType {
+    [self setValue:data forPasteboardType:pasteboardType];
+}
+
+- (NSArray *)items {
+    return [NSArray arrayWithArray:_items];
+}
+
+- (void)setItems:(NSArray *)items {
+    NSMutableArray *copy = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        NSDictionary *item = [items objectAtIndex:i];
+        NSMutableDictionary *mutable = [NSMutableDictionary dictionary];
+        [mutable addEntriesFromDictionary:item];
+        [copy addObject:mutable];
+    }
+    _items = copy;
+    _changeCount++;
+}
+
+- (void)addItems:(NSArray *)items {
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        NSDictionary *item = [items objectAtIndex:i];
+        NSMutableDictionary *mutable = [NSMutableDictionary dictionary];
+        [mutable addEntriesFromDictionary:item];
+        [_items addObject:mutable];
+    }
+    _changeCount++;
+}
+
+- (NSUInteger)numberOfItems {
+    return [_items count];
+}
+
+- (NSIndexSet *)itemSetWithPasteboardTypes:(NSArray *)pasteboardTypes {
+    NSMutableIndexSet *set = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = 0; i < [_items count]; i++) {
+        NSDictionary *item = [_items objectAtIndex:i];
+        for (NSUInteger t = 0; t < [pasteboardTypes count]; t++) {
+            if ([item objectForKey:[pasteboardTypes objectAtIndex:t]]) {
+                [set addIndex:i];
+                break;
+            }
+        }
+    }
+    return set;
+}
+
+- (NSArray *)valuesForPasteboardType:(NSString *)pasteboardType
+                         inItemSet:(NSIndexSet *)itemSet {
+    NSMutableArray *values = [NSMutableArray array];
+    NSUInteger index = [itemSet firstIndex];
+    while (index != NSNotFound) {
+        if (index < [_items count]) {
+            id value =
+                [[_items objectAtIndex:index] objectForKey:pasteboardType];
+            [values addObject:value ? value : [NSNull null]];
+        }
+        index = [itemSet indexGreaterThanIndex:index];
+    }
+    return values;
+}
+
+- (NSArray *)dataForPasteboardType:(NSString *)pasteboardType
+                       inItemSet:(NSIndexSet *)itemSet {
+    NSMutableArray *values = [NSMutableArray array];
+    NSArray *raw = [self valuesForPasteboardType:pasteboardType
+                                     inItemSet:itemSet];
+    for (NSUInteger i = 0; i < [raw count]; i++) {
+        id value = [raw objectAtIndex:i];
+        NSData *data = [value isKindOfClass:[NSNull class]]
+            ? (NSData *)0 : gu_pasteboard_data_value(value);
+        [values addObject:data ? (id)data : (id)[NSNull null]];
+    }
+    return values;
+}
+
+- (NSString *)string {
+    return gu_pasteboard_string_value(
+        [self valueForPasteboardType:GU_PB_STRING_TYPE]);
+}
+
+- (void)setString:(NSString *)string {
+    if (!string) {
+        [self setItems:[NSArray array]];
+        return;
+    }
+    [self setValue:string forPasteboardType:GU_PB_STRING_TYPE];
+}
+
+- (NSArray *)strings {
+    NSMutableArray *strings = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [_items count]; i++) {
+        NSString *string = gu_pasteboard_string_value(
+            [[_items objectAtIndex:i] objectForKey:GU_PB_STRING_TYPE]);
+        if (string) {
+            [strings addObject:string];
+        }
+    }
+    return strings;
+}
+
+- (void)setStrings:(NSArray *)strings {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [strings count]; i++) {
+        [items addObject:[NSDictionary dictionaryWithObject:
+            [strings objectAtIndex:i] forKey:GU_PB_STRING_TYPE]];
+    }
+    [self setItems:items];
+}
+
+- (BOOL)hasStrings {
+    return [self containsPasteboardTypes:
+        [NSArray arrayWithObject:GU_PB_STRING_TYPE]];
+}
+
+- (UIImage *)image {
+    id value = [self valueForPasteboardType:GU_PB_IMAGE_TYPE];
+    if ([value isKindOfClass:[UIImage class]]) {
+        return (UIImage *)value;
+    }
+    if ([value isKindOfClass:[NSData class]]) {
+        return [UIImage imageWithData:(NSData *)value];
+    }
+    return (UIImage *)0;
+}
+
+- (void)setImage:(UIImage *)image {
+    if (!image) {
+        [self setItems:[NSArray array]];
+        return;
+    }
+    [self setValue:image forPasteboardType:GU_PB_IMAGE_TYPE];
+}
+
+- (NSArray *)images {
+    NSMutableArray *images = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [_items count]; i++) {
+        id value = [[_items objectAtIndex:i]
+            objectForKey:GU_PB_IMAGE_TYPE];
+        if ([value isKindOfClass:[UIImage class]]) {
+            [images addObject:value];
+        } else if ([value isKindOfClass:[NSData class]]) {
+            UIImage *image = [UIImage imageWithData:(NSData *)value];
+            if (image) {
+                [images addObject:image];
+            }
+        }
+    }
+    return images;
+}
+
+- (void)setImages:(NSArray *)images {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [images count]; i++) {
+        [items addObject:[NSDictionary dictionaryWithObject:
+            [images objectAtIndex:i] forKey:GU_PB_IMAGE_TYPE]];
+    }
+    [self setItems:items];
+}
+
+- (BOOL)hasImages {
+    return [self containsPasteboardTypes:
+        [NSArray arrayWithObject:GU_PB_IMAGE_TYPE]];
+}
+
+- (BOOL)hasURLs {
+    return [self containsPasteboardTypes:
+        [NSArray arrayWithObject:GU_PB_URL_TYPE]];
+}
+
+@end

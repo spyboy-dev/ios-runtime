@@ -2046,6 +2046,158 @@ fn app_gate() {
         }
     }
 
+    // gate-web: WKWebView back/forward history. Next
+    // loads Beta then Gamma, Back twice returns to Alpha
+    // (repeat Back at history start is a nil no-op),
+    // Fwd returns to Beta, Next loads Delta truncating
+    // Gamma off the forward stack, Fail loads an https
+    // URL that cannot commit (title/URL/history stay on
+    // Delta), Reload replays Delta without growing
+    // history. Guest side checks canGoBack/canGoForward,
+    // backForwardList items, delegate sender/events;
+    // host side checks the exact label plus the page
+    // banner color at (340,130) inside the web view.
+    {
+        let path = fixture("gate-web-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-web SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-web", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) =
+                        s.render_frame(780, 1688).ok_or("web render_frame none")?;
+                    let x = (340.0 * w as f32 / 390.0) as usize;
+                    let y = (130.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 200 && px[0] < 80 && px[2] < 80,
+                        "blue" => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                        _ => px[0] > 200 && px[1] < 80 && px[2] > 200,
+                    };
+                    if !ok {
+                        return Err(format!("banner pixel want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                let step = |s: &mut Session,
+                            tap: Option<&str>,
+                            label: &str,
+                            color: &str|
+                 -> Result<(), String> {
+                    if let Some(title) = tap {
+                        if !tap_button(s, title) {
+                            return Err(format!("tap {title} not delivered"));
+                        }
+                    }
+                    expect(s, label)?;
+                    check_px(s, color)
+                };
+                step(s, None, "Web: Alpha back:0 fwd:0 hist:1 ev:2 F:0@0", "red")?;
+                step(s, Some("Next"), "Web: Beta back:1 fwd:0 hist:2 ev:4 F:0@0", "green")?;
+                step(s, Some("Next"), "Web: Gamma back:1 fwd:0 hist:3 ev:6 F:0@0", "blue")?;
+                step(s, Some("Back"), "Web: Beta back:1 fwd:1 hist:3 ev:8 F:0@0", "green")?;
+                step(s, Some("Back"), "Web: Alpha back:0 fwd:1 hist:3 ev:10 F:0@0", "red")?;
+                step(s, Some("Back"), "Web: Alpha back:0 fwd:1 hist:3 ev:10 F:0@0", "red")?;
+                step(s, Some("Fwd"), "Web: Beta back:1 fwd:1 hist:3 ev:12 F:0@0", "green")?;
+                step(s, Some("Next"), "Web: Delta back:1 fwd:0 hist:3 ev:14 F:0@0", "magenta")?;
+                step(s, Some("Fail"), "Web: Delta back:1 fwd:0 hist:3 ev:16 F:0@0", "magenta")?;
+                step(s, Some("Reload"), "Web: Delta back:1 fwd:0 hist:3 ev:18 F:0@0", "magenta")?;
+                Ok(())
+            });
+        }
+    }
+
+    // Gate-pasteboard: UIPasteboard, the copy/paste surface
+    // real apps touch. Swatch (20,140,350,80) is red while
+    // empty, green after Copy/Paste of "gate-clip", blue
+    // after Multi typed items + addItems, red after Clear
+    // (image round-trip then setString:nil). Guest side
+    // checks singleton identity, named/unique pasteboards,
+    // typed data/value access, item sets, strings/images,
+    // exact changeCount deltas, and sender identity; host
+    // side checks the exact label plus the swatch pixel at
+    // (195,180).
+    {
+        let path = fixture("gate-pasteboard-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-pasteboard SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-pasteboard", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("pasteboard render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (180.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let p = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => p[0] > 200 && p[1] < 80 && p[2] < 80,
+                        "green" => p[1] > 200 && p[0] < 80 && p[2] < 80,
+                        _ => p[2] > 200 && p[0] < 80 && p[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch pixel want {want} got {p:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Paste: empty CC:0 F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Copy") {
+                    return Err("tap Copy not delivered".into());
+                }
+                expect(s, "Paste: copied CC:1 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Paste") {
+                    return Err("tap Paste not delivered".into());
+                }
+                expect(s, "Paste: gate-clip CC:1 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Multi") {
+                    return Err("tap Multi not delivered".into());
+                }
+                expect(s, "Paste: 3 items CC:3 F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "Clear") {
+                    return Err("tap Clear not delivered".into());
+                }
+                expect(s, "Paste: empty CC:5 F:0@0")?;
+                check_px(s, "red")?;
+                Ok(())
+            });
+        }
+    }
+
+    // All rows are hard now. audit was soft for a fixture
+    // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
     // overwritten at dispatch 38); rebuilt with offset-8
