@@ -22188,13 +22188,24 @@ fn bridge_touch(
                     .guest_gestures
                     .iter()
                     .filter(|(_, handle)| {
-                        state
+                        // A deferred tap (waiting on a failure
+                        // requirement) keeps state ended until
+                        // gesture_tick releases it; resetting
+                        // here would cancel the release.
+                        let gid = uikit::GestureId(**handle as u32);
+                        !state
                             .uikit
                             .wave2
-                            .gesture_ext
-                            .get(&uikit::GestureId(**handle as u32))
-                            .map(|ext| matches!(ext.state, 3 | 4 | 5))
-                            .unwrap_or(false)
+                            .pending_tap_failures
+                            .iter()
+                            .any(|(pending, _)| *pending == gid)
+                            && state
+                                .uikit
+                                .wave2
+                                .gesture_ext
+                                .get(&gid)
+                                .map(|ext| matches!(ext.state, 3 | 4 | 5))
+                                .unwrap_or(false)
                     })
                     .map(|(addr, _)| *addr)
                     .collect()
