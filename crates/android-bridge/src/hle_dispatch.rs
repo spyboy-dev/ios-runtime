@@ -12560,7 +12560,7 @@ fn call_c_fn(
 ) -> Result<(), BridgeError> {
     let x = gate.x;
     if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
-        && ((80..=170).contains(&index) || (1200..=1252).contains(&index))
+        && ((80..=170).contains(&index) || (1200..=1253).contains(&index))
     {
         eprintln!(
             "trace: c_fn {index} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x}",
@@ -12585,7 +12585,7 @@ fn call_c_fn(
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
     }
     if (crate::guest_uikit::guest_fn::SEARCHBAR_SET_TEXT
-        ..=crate::guest_uikit::guest_fn::EFFECT_SET_CONTENT_VIEW)
+        ..=crate::guest_uikit::guest_fn::TOOLBAR_SET_ITEM)
         .contains(&index)
     {
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
@@ -20736,15 +20736,35 @@ fn deliver_bar_item(
     bar: uikit::ViewId,
     handle: u64,
 ) -> bool {
-    let (target, action) = {
+    let (target, action, guest_addr) = {
         let state = cell.borrow();
+        // A disabled bar item never fires, matching UIKit.
+        if !state
+            .uikit
+            .bar_button_items
+            .get(&handle)
+            .map(|item| item.enabled)
+            .unwrap_or(true)
+        {
+            return false;
+        }
         match state.uikit.wave2.bar_item_ext.get(&handle) {
-            Some(ext) => (ext.target.id, ext.action.clone()),
-            None => (0, String::new()),
+            Some(ext) => (ext.target.id, ext.action.clone(), ext.guest_addr),
+            None => (0, String::new(), 0),
         }
     };
     if action.is_empty() {
         return false;
+    }
+    // Guest-synced toolbar items pass the item itself as
+    // the sender, as UIKit does; host-made bar items keep
+    // the bar as sender.
+    if guest_addr != 0 && target != 0 {
+        let target_addr = {
+            let state = cell.borrow();
+            raw_ref_addr(&state, core, target)
+        };
+        return deliver_action_to(cell, core, target_addr, &action, guest_addr);
     }
     deliver_action(cell, core, bar, target, &action)
 }

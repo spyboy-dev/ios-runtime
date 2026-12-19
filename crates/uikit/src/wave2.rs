@@ -1748,6 +1748,10 @@ pub struct NavItemState {
 /// Extended UIBarButtonItem properties.
 #[derive(Debug, Clone, Default)]
 pub struct BarItemExt {
+    /// Guest object address for toolbar items synced from
+    /// the guest dylib, so tap delivery can pass the item
+    /// itself as the action sender (0 for host-made items).
+    pub guest_addr: u64,
     pub target: ObjRef,
     pub action: String,
     pub image: u64,

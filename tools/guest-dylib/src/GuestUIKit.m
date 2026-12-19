@@ -4048,6 +4048,14 @@ static UIImage *gu_image_copy(UIImage *source) {
 
 @implementation UIBarItem
 
+- (double)width {
+    return _width;
+}
+
+- (void)setWidth:(double)width {
+    _width = width;
+}
+
 - (NSString *)title {
     return _title;
 }
@@ -4092,6 +4100,30 @@ static UIImage *gu_image_copy(UIImage *source) {
 
 @implementation UIBarButtonItem
 
+- (void)gu_resync_toolbar {
+    if (!_toolbarOwner) {
+        return;
+    }
+    NSArray *items = [_toolbarOwner items];
+    NSInteger packed = _toolbarIndex |
+        ((NSInteger)[items count] << 8) |
+        (_enabled ? (1 << 16) : 0) | (_style << 17) |
+        ((_systemItemSet ? _systemItem + 1 : 0) << 20);
+    IOSGuestToolbarSetItem(
+        _toolbarOwner, packed, _title ? [_title UTF8String] : "",
+        _target, _action ? (const char *)_action : "", self, _width);
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    [self gu_resync_toolbar];
+}
+
+- (void)setWidth:(double)width {
+    [super setWidth:width];
+    [self gu_resync_toolbar];
+}
+
 - (void)gu_resync {
     if (_navOwner) {
         IOSGuestNavItemSetBarItem(
@@ -4110,11 +4142,13 @@ static UIImage *gu_image_copy(UIImage *source) {
 - (void)setTitle:(NSString *)title {
     [super setTitle:title];
     [self gu_resync];
+    [self gu_resync_toolbar];
 }
 
 - (void)setImage:(UIImage *)image {
     [super setImage:image];
     [self gu_resync];
+    [self gu_resync_toolbar];
 }
 
 - (id)initWithTitle:(NSString *)title style:(NSInteger)style
@@ -4180,6 +4214,7 @@ static UIImage *gu_image_copy(UIImage *source) {
 - (void)setTarget:(id)target {
     _target = target;
     [self gu_resync];
+    [self gu_resync_toolbar];
 }
 
 - (SEL)action {
@@ -4189,6 +4224,7 @@ static UIImage *gu_image_copy(UIImage *source) {
 - (void)setAction:(SEL)action {
     _action = action;
     [self gu_resync];
+    [self gu_resync_toolbar];
 }
 
 - (UIView *)customView {
@@ -6298,7 +6334,22 @@ static void gu_bridge_bar_tint(id bar, UIColor *color) {
 }
 
 - (void)setItems:(NSArray *)items animated:(BOOL)animated {
+    for (UIBarButtonItem *old in _items) {
+        if (![items containsObject:old]) {
+            old->_toolbarOwner = nil;
+        }
+    }
     _items = items;
+    if ([items count] == 0) {
+        IOSGuestToolbarSetItem(self, 0, "", nil, "", nil, 0);
+        return;
+    }
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        UIBarButtonItem *item = [items objectAtIndex:i];
+        item->_toolbarOwner = self;
+        item->_toolbarIndex = (NSInteger)i;
+        [item gu_resync_toolbar];
+    }
 }
 
 - (UIColor *)barTintColor {
