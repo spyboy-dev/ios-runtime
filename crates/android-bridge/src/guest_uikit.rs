@@ -3696,6 +3696,11 @@ pub fn call_guest_fn(
                         ext.item_handles[index] = bar_item;
                         ext.item_handles.clone()
                     };
+                    eprintln!(
+                        "trace: toolbar item bar={} index={index} count={count} item={bar_item} items={items:?} action={:?}",
+                        bar.0,
+                        cstr(core, x[4])
+                    );
                     if items.iter().all(|h| *h != 0) {
                         dispatch(
                             &mut state,
