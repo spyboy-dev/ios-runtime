@@ -1049,7 +1049,7 @@ pub fn window_is_guest() -> bool {
 }
 
 /// Why the real launch fell back to the placeholder window;
-/// empty when the guest window is live.
+/// live-window evidence when the guest window is live.
 pub fn load_failure() -> String {
     STATE.lock().unwrap().load_failure.clone()
 }
@@ -1146,7 +1146,7 @@ pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeGuestPressCount
 }
 
 /// Why the real launch fell back to the placeholder window;
-/// empty when the guest window is live.
+/// live-window evidence when the guest window is live.
 #[no_mangle]
 pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeLoadFailure<'local>(
     env: jni::JNIEnv<'local>,

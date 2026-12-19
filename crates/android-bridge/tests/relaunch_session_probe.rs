@@ -47,8 +47,9 @@ fn second_launch_in_same_process_replaces_session() {
                 android_bridge::load_failure()
             );
             assert!(
-                android_bridge::load_failure().is_empty(),
-                "launch {attempt} has no recorded failure"
+                android_bridge::load_failure().starts_with("guest window live:"),
+                "launch {attempt} records live-window diagnostics: {}",
+                android_bridge::load_failure()
             );
         }
         android_bridge::set_guest_system_dir("");
