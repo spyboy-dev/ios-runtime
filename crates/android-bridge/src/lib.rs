@@ -473,6 +473,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
     ) {
         Ok(session) if session.window_is_guest() => {
             let report = session.report();
+            let diagnostics = live_window_diagnostics(report);
             let mut state = STATE.lock().unwrap();
             state.loaded_ipa = Some(LoadedIpa {
                 bundle_id: report.bundle_id.clone(),
@@ -482,7 +483,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
             });
             state.real_session = Some(SendSession(session));
             state.window_is_guest = true;
-            state.load_failure = live_window_diagnostics(&report);
+            state.load_failure = diagnostics;
             state.load_error.clear();
             state.ui = None;
             state.demo_window = None;
