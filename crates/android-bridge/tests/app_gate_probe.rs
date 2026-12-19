@@ -1948,6 +1948,104 @@ fn app_gate() {
         }
     }
 
+    // Paging/zoom delegate gate: pagingEnabled scroll
+    // view, three 350-wide pages at 20,110; Next/Prev turn
+    // pages animated, delegate counts didScroll (D) and
+    // didEndScrollingAnimation (E) and derives the page
+    // from the offset. Zoom scroll view at 20,330: Zoom
+    // goes 1x -> 2x (didZoom Z, red 100x100 square grows
+    // over the 150,150 point), Veto makes
+    // viewForZoomingInScrollView: return nil so Zoom is a
+    // no-op, unvetoed Zoom returns to 1x via zoomToRect:.
+    // Guest side checks defaults, clamping, inset bounds,
+    // scrollRectToVisible:, and sender identity.
+    {
+        let path = fixture("gate-paging-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-paging SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-paging", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let pixel = |s: &mut Session, x_pt: f32, y_pt: f32| -> Result<[i32; 3], String> {
+                    let (w, h, rgba) =
+                        s.render_frame(780, 1688).ok_or("paging render_frame none")?;
+                    let x = (x_pt * w as f32 / 390.0) as usize;
+                    let y = (y_pt * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    Ok([rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32])
+                };
+                let check_px =
+                    |s: &mut Session, x: f32, y: f32, want: &str| -> Result<(), String> {
+                        if !cfg!(target_arch = "aarch64") {
+                            return Ok(());
+                        }
+                        let p = pixel(s, x, y)?;
+                        let ok = match want {
+                            "red" => p[0] > 200 && p[1] < 80 && p[2] < 80,
+                            "green" => p[1] > 200 && p[0] < 80 && p[2] < 80,
+                            "blue" => p[2] > 200 && p[0] < 80 && p[1] < 80,
+                            _ => p[0] > 240 && p[1] > 240 && p[2] > 240,
+                        };
+                        if !ok {
+                            return Err(format!("pixel ({x},{y}) want {want} got {p:?}"));
+                        }
+                        Ok(())
+                    };
+                expect(s, "Page: 0 Zoom: 1.0 D:0 E:0 Z:0 V:0 F:0@0")?;
+                check_px(s, 195.0, 210.0, "red")?;
+                check_px(s, 170.0, 480.0, "white")?;
+                if !tap_button(s, "Next") {
+                    return Err("tap Next not delivered".into());
+                }
+                expect(s, "Page: 1 Zoom: 1.0 D:1 E:1 Z:0 V:0 F:0@0")?;
+                check_px(s, 195.0, 210.0, "green")?;
+                if !tap_button(s, "Next") {
+                    return Err("tap Next again not delivered".into());
+                }
+                expect(s, "Page: 2 Zoom: 1.0 D:2 E:2 Z:0 V:0 F:0@0")?;
+                check_px(s, 195.0, 210.0, "blue")?;
+                if !tap_button(s, "Prev") {
+                    return Err("tap Prev not delivered".into());
+                }
+                expect(s, "Page: 1 Zoom: 1.0 D:3 E:3 Z:0 V:0 F:0@0")?;
+                check_px(s, 195.0, 210.0, "green")?;
+                if !tap_button(s, "Zoom") {
+                    return Err("tap Zoom not delivered".into());
+                }
+                expect(s, "Page: 1 Zoom: 2.0 D:3 E:3 Z:1 V:0 F:0@0")?;
+                check_px(s, 170.0, 480.0, "red")?;
+                if !tap_button(s, "Veto") {
+                    return Err("tap Veto not delivered".into());
+                }
+                expect(s, "Page: 1 Zoom: 2.0 D:3 E:3 Z:1 V:1 F:0@0")?;
+                if !tap_button(s, "Zoom") {
+                    return Err("tap Zoom vetoed not delivered".into());
+                }
+                expect(s, "Page: 1 Zoom: 2.0 D:3 E:3 Z:1 V:1 F:0@0")?;
+                check_px(s, 170.0, 480.0, "red")?;
+                if !tap_button(s, "Veto") {
+                    return Err("tap Veto off not delivered".into());
+                }
+                expect(s, "Page: 1 Zoom: 2.0 D:3 E:3 Z:1 V:0 F:0@0")?;
+                if !tap_button(s, "Zoom") {
+                    return Err("tap Zoom back not delivered".into());
+                }
+                expect(s, "Page: 1 Zoom: 1.0 D:3 E:3 Z:2 V:0 F:0@0")?;
+                check_px(s, 170.0, 480.0, "white")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
     // overwritten at dispatch 38); rebuilt with offset-8

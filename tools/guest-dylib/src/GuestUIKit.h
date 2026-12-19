@@ -545,7 +545,8 @@ void IOSGuestCollectionCellRegister(id cell, id collection, NSInteger section,
                                     NSInteger item);
 void IOSGuestCollectionCellUnregister(id cell);
 void IOSGuestScrollSetContentSize(id view, double width, double height);
-void IOSGuestScrollSetContentOffset(id view, double x, double y);
+void IOSGuestScrollSetContentOffset(id view, double x, double y,
+                                    NSInteger animated);
 CGRect IOSGuestViewSyncFrame(id view);
 void IOSGuestBarSetBarTintColor(id bar, double r, double g, double b,
                                 double a, NSInteger has);
@@ -2715,6 +2716,9 @@ extern NSString *const UICollectionElementKindSectionFooter;
 - (NSInteger)contentInsetAdjustmentBehavior;
 - (void)setContentInsetAdjustmentBehavior:(NSInteger)behavior;
 - (void)scrollRectToVisible:(CGRect)rect animated:(BOOL)animated;
+- (void)zoomToRect:(CGRect)rect animated:(BOOL)animated;
+- (BOOL)isZooming;
+- (BOOL)isZoomBouncing;
 - (void)flashScrollIndicators;
 - (BOOL)isDirectionalLockEnabled;
 - (void)setDirectionalLockEnabled:(BOOL)enabled;

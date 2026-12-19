@@ -5908,7 +5908,8 @@ static void gu_solve_constraints(void) {
     CGPoint clamped = [self gu_clampedOffset:offset];
     _contentOffset = clamped;
     _boundsOrigin = clamped;
-    IOSGuestScrollSetContentOffset(self, clamped.x, clamped.y);
+    IOSGuestScrollSetContentOffset(self, clamped.x, clamped.y,
+                                   animated ? 1 : 0);
 }
 
 - (CGSize)contentSize {
@@ -6081,9 +6082,55 @@ static void gu_solve_constraints(void) {
     [self setZoomScale:scale animated:NO];
 }
 
+// The delegate's zoom view, or nil when zooming is not
+// available: a delegate that implements
+// viewForZoomingInScrollView: and returns nil vetoes
+// programmatic zoom, matching UIKit. No delegate (or a
+// delegate without the method) zooms the first subview
+// host-side, as before.
+- (UIView *)gu_zoomingView {
+    if (_delegate &&
+        [_delegate respondsToSelector:
+            @selector(viewForZoomingInScrollView:)]) {
+        return [_delegate viewForZoomingInScrollView:self];
+    }
+    return nil;
+}
+- (BOOL)gu_zoomVetoed {
+    return _delegate &&
+        [_delegate respondsToSelector:
+            @selector(viewForZoomingInScrollView:)] &&
+        [self gu_zoomingView] == nil;
+}
+
 - (void)setZoomScale:(CGFloat)scale animated:(BOOL)animated {
+    if ([self gu_zoomVetoed]) {
+        return;
+    }
     _zoomScale = gu_clamp(scale, _minimumZoomScale, _maximumZoomScale);
     IOSGuestScrollSetZoom(self, _zoomScale, animated ? 1 : 0);
+}
+
+- (void)zoomToRect:(CGRect)rect animated:(BOOL)animated {
+    if (rect.size.width <= 0 || rect.size.height <= 0 ||
+        [self gu_zoomVetoed]) {
+        return;
+    }
+    CGFloat scaleX = _frame.size.width / rect.size.width;
+    CGFloat scaleY = _frame.size.height / rect.size.height;
+    CGFloat scale = scaleX < scaleY ? scaleX : scaleY;
+    [self setZoomScale:scale animated:animated];
+    [self setContentOffset:CGPointMake(rect.origin.x * _zoomScale,
+                                       rect.origin.y * _zoomScale)
+                  animated:animated];
+}
+
+- (BOOL)isZooming {
+    return NO;
+}
+
+- (BOOL)isZoomBouncing {
+    return NO;
 }
 
 - (BOOL)bouncesZoom {

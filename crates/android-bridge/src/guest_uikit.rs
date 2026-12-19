@@ -2088,12 +2088,15 @@ pub fn call_guest_fn(
                 dispatch(
                     &mut state,
                     "UIScrollView",
-                    "setContentOffset:",
+                    "setContentOffset:animated:",
                     handle,
-                    &[DispatchArg::Point(coregraphics::CGPoint::new(
-                        double_at(gate, 0) as f32,
-                        double_at(gate, 1) as f32,
-                    ))],
+                    &[
+                        DispatchArg::Point(coregraphics::CGPoint::new(
+                            double_at(gate, 0) as f32,
+                            double_at(gate, 1) as f32,
+                        )),
+                        DispatchArg::Bool(x[1] != 0),
+                    ],
                 );
             }
         }

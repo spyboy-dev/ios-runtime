@@ -55,6 +55,7 @@ pub enum Wave2Event {
     ScrollWillBeginDragging { view: ViewId },
     ScrollDidEndDragging { view: ViewId, decelerate: bool },
     ScrollDidEndDecelerating { view: ViewId },
+    ScrollDidEndScrollingAnimation { view: ViewId },
     ScrollDidZoom { view: ViewId },
     ScrollWillBeginZooming { view: ViewId },
     ScrollDidEndZooming { view: ViewId, scale: f64 },

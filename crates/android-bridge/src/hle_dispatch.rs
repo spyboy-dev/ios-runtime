@@ -20654,6 +20654,7 @@ fn event_view(event: &uikit::wave2::Wave2Event) -> Option<uikit::ViewId> {
         | E::ScrollWillBeginDragging { view }
         | E::ScrollDidEndDragging { view, .. }
         | E::ScrollDidEndDecelerating { view }
+        | E::ScrollDidEndScrollingAnimation { view }
         | E::ScrollDidZoom { view }
         | E::ScrollWillBeginZooming { view }
         | E::ScrollDidEndZooming { view, .. }
@@ -24710,6 +24711,9 @@ fn deliver_wave2_event(
         }
         E::ScrollDidEndDecelerating { view } => {
             scroll_delegate_call(cell, core, view, "scrollViewDidEndDecelerating:", &[], &[]);
+        }
+        E::ScrollDidEndScrollingAnimation { view } => {
+            scroll_delegate_call(cell, core, view, "scrollViewDidEndScrollingAnimation:", &[], &[]);
         }
         E::ScrollDidZoom { view } => {
             scroll_delegate_call(cell, core, view, "scrollViewDidZoom:", &[], &[]);

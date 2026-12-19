@@ -77,3 +77,4 @@ build_one collection GateCollectionApp com.example.gate.collection
 build_one toolbar GateToolbarApp com.example.gate.toolbar
 build_one stack GateStackApp com.example.gate.stack
 build_one imageview GateImageViewApp com.example.gate.imageview
+build_one paging GatePagingApp com.example.gate.paging
