@@ -2873,7 +2873,14 @@ fn apply_zoom(rt: &mut UIKitRuntime, id: ViewId) {
     let z = rt.wave2.scroll_ext.get(&id).map(|s| s.zoom).unwrap_or(1.0);
     let child = view_subviews(rt, id).first().copied();
     if let Some(c) = child {
-        rt.view_ext_mut(c).transform = [f64::from(z), 0.0, 0.0, f64::from(z), 0.0, 0.0];
+        // The renderer applies a view transform about the
+        // view center; scroll zoom scales about the content
+        // origin, so translate by (z-1)*size/2 to keep the
+        // zoom view's top-left fixed.
+        let frame = view_frame(rt, c);
+        let tx = f64::from(z - 1.0) * f64::from(frame.width()) / 2.0;
+        let ty = f64::from(z - 1.0) * f64::from(frame.height()) / 2.0;
+        rt.view_ext_mut(c).transform = [f64::from(z), 0.0, 0.0, f64::from(z), tx, ty];
     }
 }
 
