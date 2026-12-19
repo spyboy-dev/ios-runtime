@@ -80,6 +80,7 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;
 - (const char *)UTF8String;
 - (NSData *)dataUsingEncoding:(NSUInteger)encoding;
+- (id)initWithData:(NSData *)data encoding:(NSUInteger)encoding;
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSUInteger)encoding;
 - (BOOL)isEqualToString:(NSString *)string;
 - (NSString *)stringByAppendingString:(NSString *)string;
@@ -140,6 +141,10 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (NSString *)stringValue;
 - (BOOL)isEqualToNumber:(NSNumber *)number;
 - (NSInteger)compare:(NSNumber *)number;
+- (const char *)objCType;
+- (id)initWithBool:(BOOL)value;
+- (id)initWithInt:(int)value;
+- (id)initWithDouble:(double)value;
 @end
 
 @interface NSArray : NSObject
@@ -391,6 +396,26 @@ typedef NSString *NSNotificationName;
                 object:(id)object;
 @end
 
+@interface NSError : NSObject {
+    NSString *_domain;
+    NSInteger _code;
+    NSDictionary *_userInfo;
+}
++ (NSError *)errorWithDomain:(NSString *)domain
+                        code:(NSInteger)code
+                    userInfo:(NSDictionary *)userInfo;
+- (id)initWithDomain:(NSString *)domain
+                code:(NSInteger)code
+            userInfo:(NSDictionary *)userInfo;
+- (NSString *)domain;
+- (NSInteger)code;
+- (NSDictionary *)userInfo;
+- (NSString *)localizedDescription;
+@end
+
+// Reading options: MutableContainers 1, MutableLeaves 2,
+// AllowFragments 4. Writing options: PrettyPrinted 1,
+// SortedKeys 2, FragmentsAllowed 4, WithoutEscapingSlashes 8.
 @interface NSJSONSerialization : NSObject
 + (id)JSONObjectWithData:(NSData *)data options:(NSUInteger)opt error:(id *)error;
 + (NSData *)dataWithJSONObject:(id)obj options:(NSUInteger)opt error:(id *)error;

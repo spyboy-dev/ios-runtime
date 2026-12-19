@@ -17,6 +17,7 @@ extern int gs_off_buf __asm__("_OBJC_IVAR_$_NSMutableString._buf");
 extern int gs_off_cap __asm__("_OBJC_IVAR_$_NSMutableString._cap");
 extern int gs_off_num_d __asm__("_OBJC_IVAR_$_NSNumber._d");
 extern int gs_off_num_i __asm__("_OBJC_IVAR_$_NSNumber._i");
+extern int gs_off_num_bool __asm__("_OBJC_IVAR_$_NSNumber._isBool");
 
 #define GS_ARENA_SIZE (1024 * 1024)
 static unsigned char gs_arena[GS_ARENA_SIZE];
@@ -93,6 +94,23 @@ static char *gs_utf8_copy(id self, NSUInteger *out_len) {
     NSUInteger at = 0;
     for (NSUInteger i = 0; i < len; i++) {
         unichar u = gs_unit(self, i);
+        // A surrogate pair is one code point: encode it as
+        // a single 4-byte UTF-8 sequence, not two 3-byte
+        // halves.
+        if (u >= 0xd800 && u <= 0xdbff && i + 1 < len) {
+            unichar low = gs_unit(self, i + 1);
+            if (low >= 0xdc00 && low <= 0xdfff) {
+                unsigned int cp = 0x10000 +
+                    (((unsigned int)u - 0xd800) << 10) +
+                    ((unsigned int)low - 0xdc00);
+                buf[at++] = (char)(0xf0 | (cp >> 18));
+                buf[at++] = (char)(0x80 | ((cp >> 12) & 0x3f));
+                buf[at++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+                buf[at++] = (char)(0x80 | (cp & 0x3f));
+                i++;
+                continue;
+            }
+        }
         if (u < 0x80) {
             buf[at++] = (char)u;
         } else if (u < 0x800) {
@@ -116,11 +134,12 @@ static NSString *gs_new_with_units(const unichar *units, NSUInteger len) {
     if (!result) {
         return (NSString *)0;
     }
-    // Store as UTF-8 when every unit fits in 8 bits (the
-    // common case); otherwise store UTF-16 units.
+    // 8-bit storage is raw bytes, which UTF8String returns
+    // as-is, so it only holds ASCII. Any non-ASCII unit
+    // stores as UTF-16 so UTF8String encodes it properly.
     BOOL wide = NO;
     for (NSUInteger i = 0; i < len; i++) {
-        if (units[i] > 0xff) {
+        if (units[i] >= 0x80) {
             wide = YES;
             break;
         }
@@ -631,6 +650,89 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
         return (id)0;
     }
     NSUInteger len = gs_strlen(bytes);
+    // Decode UTF-8 into UTF-16 units: a parsed JSON string
+    // ending in U+00E9 must equal the constant string for
+    // the same text (one unit), not hold the two raw UTF-8
+    // bytes as two units. ASCII keeps the 8-bit storage.
+    // Invalid UTF-8 keeps the legacy raw-byte storage;
+    // internal callers pass single bytes and Latin-1-ish
+    // buffers through here.
+    BOOL non_ascii = NO;
+    for (NSUInteger i = 0; i < len; i++) {
+        if ((unsigned char)bytes[i] >= 0x80) {
+            non_ascii = YES;
+            break;
+        }
+    }
+    if (non_ascii) {
+        unichar *units = gs_alloc((len + 1) * sizeof(unichar));
+        if (!units) {
+            return (id)0;
+        }
+        NSUInteger at = 0;
+        BOOL valid = YES;
+        for (NSUInteger i = 0; i < len && valid;) {
+            unsigned char c = (unsigned char)bytes[i];
+            unsigned int cp;
+            NSUInteger extra;
+            if (c < 0x80) {
+                cp = c;
+                extra = 0;
+            } else if ((c & 0xe0) == 0xc0) {
+                cp = c & 0x1f;
+                extra = 1;
+            } else if ((c & 0xf0) == 0xe0) {
+                cp = c & 0x0f;
+                extra = 2;
+            } else if ((c & 0xf8) == 0xf0) {
+                cp = c & 0x07;
+                extra = 3;
+            } else {
+                valid = NO;
+                break;
+            }
+            if (extra && i + extra >= len) {
+                valid = NO;
+                break;
+            }
+            for (NSUInteger k = 1; k <= extra; k++) {
+                unsigned char cont = (unsigned char)bytes[i + k];
+                if ((cont & 0xc0) != 0x80) {
+                    valid = NO;
+                    break;
+                }
+                cp = (cp << 6) | (cont & 0x3f);
+            }
+            if (!valid) {
+                break;
+            }
+            // Reject overlong forms, encoded surrogates,
+            // and code points past U+10FFFF.
+            if ((extra == 1 && cp < 0x80) ||
+                (extra == 2 && cp < 0x800) ||
+                (extra == 3 && cp < 0x10000) ||
+                cp > 0x10ffff ||
+                (cp >= 0xd800 && cp <= 0xdfff)) {
+                valid = NO;
+                break;
+            }
+            i += extra + 1;
+            if (cp >= 0x10000) {
+                cp -= 0x10000;
+                units[at++] = (unichar)(0xd800 + (cp >> 10));
+                units[at++] = (unichar)(0xdc00 + (cp & 0x3ff));
+            } else {
+                units[at++] = (unichar)cp;
+            }
+        }
+        if (valid) {
+            units[at] = 0;
+            *(unsigned long *)((char *)self + gs_off_flags) = 0x7d0;
+            *(const void **)((char *)self + gs_off_cstr) = units;
+            *(NSUInteger *)((char *)self + gs_off_len) = at;
+            return self;
+        }
+    }
     char *copy = gs_alloc(len + 1);
     if (!copy) {
         return (id)0;
@@ -671,6 +773,22 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
     }
     const char *utf8 = [self UTF8String];
     return [NSData dataWithBytes:utf8 length:gs_strlen(utf8)];
+}
+
+- (id)initWithData:(NSData *)data encoding:(NSUInteger)encoding {
+    if (!data || (encoding != 4 && encoding != 1)) {
+        return (id)0;
+    }
+    // Copy into a NUL-terminated buffer; embedded NULs
+    // truncate, matching the guest string storage.
+    NSUInteger length = [data length];
+    char *buf = gs_alloc(length + 1);
+    const unsigned char *src = (const unsigned char *)[data bytes];
+    for (NSUInteger i = 0; i < length; i++) {
+        buf[i] = (char)src[i];
+    }
+    buf[length] = 0;
+    return [self initWithUTF8String:buf];
 }
 
 - (BOOL)isEqualToString:(NSString *)string {
@@ -876,6 +994,38 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
     }
     if (!any) {
         return 0;
+    }
+    // Exponent part (JSON numbers like 1.5e2, NSString
+    // doubleValue semantics): e/E, optional sign, digits.
+    // A bare e with no digits is not part of the number.
+    if (i < len && (gs_unit(self, i) == 'e' || gs_unit(self, i) == 'E')) {
+        NSUInteger j = i + 1;
+        BOOL exp_negative = NO;
+        if (j < len && (gs_unit(self, j) == '-' || gs_unit(self, j) == '+')) {
+            exp_negative = gs_unit(self, j) == '-';
+            j++;
+        }
+        NSInteger exponent = 0;
+        BOOL exp_any = NO;
+        while (j < len) {
+            unichar u = gs_unit(self, j);
+            if (u < '0' || u > '9') {
+                break;
+            }
+            if (exponent < 400) {
+                exponent = exponent * 10 + (u - '0');
+            }
+            exp_any = YES;
+            j++;
+        }
+        if (exp_any) {
+            if (exponent > 400) {
+                exponent = 400;
+            }
+            for (NSInteger k = 0; k < exponent; k++) {
+                value = exp_negative ? value / 10 : value * 10;
+            }
+        }
     }
     return negative ? -value : value;
 }
@@ -1102,13 +1252,35 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
 
 - (void)setString:(NSString *)string {
     NSUInteger len = string ? gs_length(string) : 0;
+    BOOL wide = NO;
+    for (NSUInteger i = 0; i < len; i++) {
+        if (gs_unit(string, i) >= 0x80) {
+            wide = YES;
+            break;
+        }
+    }
+    if (wide) {
+        unichar *buf = gs_alloc((len + 64) * sizeof(unichar));
+        if (!buf) {
+            return;
+        }
+        for (NSUInteger i = 0; i < len; i++) {
+            buf[i] = gs_unit(string, i);
+        }
+        buf[len] = 0;
+        *(unichar **)((char *)self + gs_off_buf) = buf;
+        *(NSUInteger *)((char *)self + gs_off_cap) = len + 64;
+        *(unsigned long *)((char *)self + gs_off_flags) = 0x7d0;
+        *(const void **)((char *)self + gs_off_cstr) = buf;
+        *(NSUInteger *)((char *)self + gs_off_len) = len;
+        return;
+    }
     char *buf = gs_alloc(len + 64);
     if (!buf) {
         return;
     }
     for (NSUInteger i = 0; i < len; i++) {
-        unichar u = gs_unit(string, i);
-        buf[i] = u < 0x80 ? (char)u : '?';
+        buf[i] = (char)gs_unit(string, i);
     }
     buf[len] = 0;
     *(char **)((char *)self + gs_off_buf) = buf;
@@ -1122,6 +1294,44 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
     }
     NSUInteger add = gs_length(string);
     NSUInteger len = gs_length(self);
+    // Wide when either side holds a non-ASCII unit; the
+    // buffer then stores UTF-16 units (cap counts units).
+    // Pure ASCII keeps the 8-bit buffer (cap counts bytes,
+    // which is the same number).
+    BOOL wide = gs_is16(self);
+    for (NSUInteger i = 0; i < add && !wide; i++) {
+        if (gs_unit(string, i) >= 0x80) {
+            wide = YES;
+        }
+    }
+    if (wide) {
+        unichar *buf = gs_is16(self)
+            ? *(unichar **)((char *)self + gs_off_buf) : (unichar *)0;
+        NSUInteger cap = buf
+            ? *(NSUInteger *)((char *)self + gs_off_cap) : 0;
+        if (!buf || len + add + 1 > cap) {
+            NSUInteger new_cap = (len + add + 1) * 2 + 64;
+            unichar *grown = gs_alloc(new_cap * sizeof(unichar));
+            if (!grown) {
+                return;
+            }
+            for (NSUInteger i = 0; i < len; i++) {
+                grown[i] = gs_unit(self, i);
+            }
+            buf = grown;
+            cap = new_cap;
+            *(unichar **)((char *)self + gs_off_buf) = buf;
+            *(NSUInteger *)((char *)self + gs_off_cap) = cap;
+        }
+        for (NSUInteger i = 0; i < add; i++) {
+            buf[len + i] = gs_unit(string, i);
+        }
+        buf[len + add] = 0;
+        *(unsigned long *)((char *)self + gs_off_flags) = 0x7d0;
+        *(const void **)((char *)self + gs_off_cstr) = buf;
+        *(NSUInteger *)((char *)self + gs_off_len) = len + add;
+        return;
+    }
     char *buf = *(char **)((char *)self + gs_off_buf);
     NSUInteger cap = *(NSUInteger *)((char *)self + gs_off_cap);
     if (!buf || len + add + 1 > cap) {
@@ -1139,8 +1349,7 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
         *(NSUInteger *)((char *)self + gs_off_cap) = cap;
     }
     for (NSUInteger i = 0; i < add; i++) {
-        unichar u = gs_unit(string, i);
-        buf[len + i] = u < 0x80 ? (char)u : '?';
+        buf[len + i] = (char)gs_unit(string, i);
     }
     buf[len + add] = 0;
     gs_set(self, buf, len + add);
@@ -1227,6 +1436,10 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
 @implementation NSNumber {
     double _d;
     NSInteger _i;
+    // Bool tag: JSON round-trips true/false only when the
+    // number remembers it was created as a bool, the same
+    // distinction objCType "c" carries on Apple platforms.
+    NSInteger _isBool;
 }
 
 + (NSNumber *)numberWithInt:(int)value {
@@ -1236,6 +1449,7 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
     }
     *(NSInteger *)((char *)result + gs_off_num_i) = value;
     *(double *)((char *)result + gs_off_num_d) = (double)value;
+    *(NSInteger *)((char *)result + gs_off_num_bool) = 0;
     return result;
 }
 
@@ -1246,6 +1460,7 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
     }
     *(double *)((char *)result + gs_off_num_d) = value;
     *(NSInteger *)((char *)result + gs_off_num_i) = (NSInteger)value;
+    *(NSInteger *)((char *)result + gs_off_num_bool) = 0;
     return result;
 }
 
@@ -1339,7 +1554,51 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
 }
 
 + (NSNumber *)numberWithBool:(BOOL)value {
-    return [self numberWithInt:value ? 1 : 0];
+    NSNumber *result = [self numberWithInt:value ? 1 : 0];
+    if (result) {
+        *(NSInteger *)((char *)result + gs_off_num_bool) = 1;
+    }
+    return result;
+}
+
+- (id)initWithBool:(BOOL)value {
+    self = [super init];
+    if (!self) {
+        return (id)0;
+    }
+    *(NSInteger *)((char *)self + gs_off_num_i) = value ? 1 : 0;
+    *(double *)((char *)self + gs_off_num_d) = value ? 1.0 : 0.0;
+    *(NSInteger *)((char *)self + gs_off_num_bool) = 1;
+    return self;
+}
+
+- (id)initWithInt:(int)value {
+    self = [super init];
+    if (!self) {
+        return (id)0;
+    }
+    *(NSInteger *)((char *)self + gs_off_num_i) = value;
+    *(double *)((char *)self + gs_off_num_d) = (double)value;
+    *(NSInteger *)((char *)self + gs_off_num_bool) = 0;
+    return self;
+}
+
+- (id)initWithDouble:(double)value {
+    self = [super init];
+    if (!self) {
+        return (id)0;
+    }
+    *(double *)((char *)self + gs_off_num_d) = value;
+    *(NSInteger *)((char *)self + gs_off_num_i) = (NSInteger)value;
+    *(NSInteger *)((char *)self + gs_off_num_bool) = 0;
+    return self;
+}
+
+- (const char *)objCType {
+    if (*(NSInteger *)((char *)self + gs_off_num_bool)) {
+        return "c";
+    }
+    return [self doubleValue] == (double)[self intValue] ? "q" : "d";
 }
 
 + (NSNumber *)numberWithLong:(long)value {
@@ -2532,8 +2791,11 @@ static long gx_strlen(const char *text) {
 // Real guest implementations: apps fetching JSON over guest
 // sockets parse it here. Parser covers objects, arrays,
 // strings (escapes incl. \u BMP), numbers, true/false/null.
-// Serializer covers the same graph; NSNumber booleans
-// serialize as 1/0 (no bool tag on guest NSNumber).
+// Serializer covers the same graph. NSNumber carries a
+// bool tag so true/false round-trip; reading/writing
+// options (mutable containers/leaves, fragments, pretty,
+// sorted keys, slash escaping) and NSError out-params
+// follow Apple semantics.
 
 @implementation NSData {
     unsigned char *_bytes;
@@ -2572,10 +2834,74 @@ static long gx_strlen(const char *text) {
 
 @end
 
+@implementation NSError
+
++ (NSError *)errorWithDomain:(NSString *)domain
+                        code:(NSInteger)code
+                    userInfo:(NSDictionary *)userInfo {
+    return [[self alloc] initWithDomain:domain code:code userInfo:userInfo];
+}
+
+- (id)initWithDomain:(NSString *)domain
+                code:(NSInteger)code
+            userInfo:(NSDictionary *)userInfo {
+    self = [super init];
+    if (!self) {
+        return (id)0;
+    }
+    _domain = domain ? domain : @"";
+    _code = code;
+    _userInfo = userInfo;
+    return self;
+}
+
+- (NSString *)domain {
+    return _domain;
+}
+
+- (NSInteger)code {
+    return _code;
+}
+
+- (NSDictionary *)userInfo {
+    return _userInfo;
+}
+
+- (NSString *)localizedDescription {
+    NSString *text = _userInfo
+        ? [_userInfo objectForKey:@"NSLocalizedDescription"]
+        : (NSString *)0;
+    if (text) {
+        return text;
+    }
+    return [NSString stringWithFormat:@"%@ error %ld",
+            _domain, (long)_code];
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:@"Error Domain=%@ Code=%ld \"%@\"",
+            _domain, (long)_code, [self localizedDescription]];
+}
+
+@end
+
+static void gs_json_set_error(id *error, NSString *message) {
+    if (!error) {
+        return;
+    }
+    NSDictionary *info = [NSDictionary
+        dictionaryWithObject:message
+                      forKey:@"NSLocalizedDescription"];
+    *error = [NSError errorWithDomain:@"NSCocoaErrorDomain"
+                                 code:3840
+                             userInfo:info];
+}
+
 typedef struct {
     const unsigned char *p;
     const unsigned char *end;
     int failed;
+    NSUInteger options;
 } GSJSONParser;
 
 static void gs_json_skip_ws(GSJSONParser *j) {
@@ -2587,13 +2913,31 @@ static void gs_json_skip_ws(GSJSONParser *j) {
 
 static id gs_json_value(GSJSONParser *j);
 
+static int gs_json_hex4(GSJSONParser *j, unsigned int *out) {
+    unsigned int cp = 0;
+    for (int i = 0; i < 4; i++) {
+        if (j->p >= j->end) {
+            return 0;
+        }
+        unsigned char c = *j->p++;
+        cp <<= 4;
+        if (c >= '0' && c <= '9') cp |= (unsigned int)(c - '0');
+        else if (c >= 'a' && c <= 'f') cp |= (unsigned int)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') cp |= (unsigned int)(c - 'A' + 10);
+        else return 0;
+    }
+    *out = cp;
+    return 1;
+}
+
 static NSString *gs_json_string(GSJSONParser *j) {
     if (j->p >= j->end || *j->p != '"') {
         j->failed = 1;
         return (NSString *)0;
     }
     j->p++;
-    // Decode into UTF-8 bytes; \u escapes encode as UTF-8.
+    // Decode into UTF-8 bytes; \u escapes encode as UTF-8,
+    // surrogate pairs combine into one code point.
     NSUInteger cap = 64, len = 0;
     char *buf = gs_alloc(cap);
     while (j->p < j->end && *j->p != '"') {
@@ -2615,21 +2959,27 @@ static NSString *gs_json_string(GSJSONParser *j) {
             case 'r': cp = '\r'; break;
             case 't': cp = '\t'; break;
             case 'u': {
-                cp = 0;
-                for (int i = 0; i < 4; i++) {
-                    if (j->p >= j->end) {
+                if (!gs_json_hex4(j, &cp)) {
+                    j->failed = 1;
+                    return (NSString *)0;
+                }
+                if (cp >= 0xD800 && cp <= 0xDBFF) {
+                    unsigned int low = 0;
+                    if (j->end - j->p < 6 || j->p[0] != '\\' ||
+                        j->p[1] != 'u') {
                         j->failed = 1;
                         return (NSString *)0;
                     }
-                    unsigned char c = *j->p++;
-                    cp <<= 4;
-                    if (c >= '0' && c <= '9') cp |= (unsigned int)(c - '0');
-                    else if (c >= 'a' && c <= 'f') cp |= (unsigned int)(c - 'a' + 10);
-                    else if (c >= 'A' && c <= 'F') cp |= (unsigned int)(c - 'A' + 10);
-                    else {
+                    j->p += 2;
+                    if (!gs_json_hex4(j, &low) ||
+                        low < 0xDC00 || low > 0xDFFF) {
                         j->failed = 1;
                         return (NSString *)0;
                     }
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                    j->failed = 1;
+                    return (NSString *)0;
                 }
                 break;
             }
@@ -2638,6 +2988,11 @@ static NSString *gs_json_string(GSJSONParser *j) {
                 return (NSString *)0;
             }
         } else {
+            if (*j->p < 0x20) {
+                // Raw control characters are not valid JSON.
+                j->failed = 1;
+                return (NSString *)0;
+            }
             cp = *j->p++;
             // Pass UTF-8 continuation bytes through raw.
             if (len + 4 >= cap) {
@@ -2660,8 +3015,13 @@ static NSString *gs_json_string(GSJSONParser *j) {
         } else if (cp < 0x800) {
             buf[len++] = (char)(0xC0 | (cp >> 6));
             buf[len++] = (char)(0x80 | (cp & 0x3F));
-        } else {
+        } else if (cp < 0x10000) {
             buf[len++] = (char)(0xE0 | (cp >> 12));
+            buf[len++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            buf[len++] = (char)(0x80 | (cp & 0x3F));
+        } else {
+            buf[len++] = (char)(0xF0 | (cp >> 18));
+            buf[len++] = (char)(0x80 | ((cp >> 12) & 0x3F));
             buf[len++] = (char)(0x80 | ((cp >> 6) & 0x3F));
             buf[len++] = (char)(0x80 | (cp & 0x3F));
         }
@@ -2679,6 +3039,12 @@ static id gs_json_number(GSJSONParser *j) {
     const unsigned char *start = j->p;
     int is_double = 0;
     if (j->p < j->end && *j->p == '-') j->p++;
+    // Leading zeros are not valid JSON numbers.
+    if (j->p + 1 < j->end && *j->p == '0' &&
+        j->p[1] >= '0' && j->p[1] <= '9') {
+        j->failed = 1;
+        return (id)0;
+    }
     while (j->p < j->end) {
         unsigned char c = *j->p;
         if (c >= '0' && c <= '9') {
@@ -2690,7 +3056,7 @@ static id gs_json_number(GSJSONParser *j) {
             break;
         }
     }
-    if (j->p == start) {
+    if (j->p == start || j->p[-1] < '0' || j->p[-1] > '9') {
         j->failed = 1;
         return (id)0;
     }
@@ -2716,6 +3082,23 @@ static int gs_json_literal(GSJSONParser *j, const char *word) {
     return 1;
 }
 
+static id gs_json_finish_dict(GSJSONParser *j, NSMutableDictionary *dict) {
+    if (j->options & 1) {
+        return dict;
+    }
+    NSArray *keys = [dict allKeys];
+    NSUInteger count = [keys count];
+    id *objects = gs_alloc(sizeof(id) * (count ? count : 1));
+    id *key_list = gs_alloc(sizeof(id) * (count ? count : 1));
+    for (NSUInteger i = 0; i < count; i++) {
+        key_list[i] = [keys objectAtIndex:i];
+        objects[i] = [dict objectForKey:key_list[i]];
+    }
+    return [[NSDictionary alloc] initWithObjects:objects
+                                         forKeys:key_list
+                                           count:count];
+}
+
 static id gs_json_value(GSJSONParser *j) {
     gs_json_skip_ws(j);
     if (j->p >= j->end) {
@@ -2729,7 +3112,7 @@ static id gs_json_value(GSJSONParser *j) {
         gs_json_skip_ws(j);
         if (j->p < j->end && *j->p == '}') {
             j->p++;
-            return dict;
+            return gs_json_finish_dict(j, dict);
         }
         for (;;) {
             gs_json_skip_ws(j);
@@ -2751,7 +3134,7 @@ static id gs_json_value(GSJSONParser *j) {
             }
             if (j->p < j->end && *j->p == '}') {
                 j->p++;
-                return dict;
+                return gs_json_finish_dict(j, dict);
             }
             j->failed = 1;
             return (id)0;
@@ -2763,7 +3146,8 @@ static id gs_json_value(GSJSONParser *j) {
         gs_json_skip_ws(j);
         if (j->p < j->end && *j->p == ']') {
             j->p++;
-            return array;
+            return (j->options & 1) ? (id)array
+                                    : (id)[NSArray arrayWithArray:array];
         }
         for (;;) {
             id value = gs_json_value(j);
@@ -2776,14 +3160,20 @@ static id gs_json_value(GSJSONParser *j) {
             }
             if (j->p < j->end && *j->p == ']') {
                 j->p++;
-                return array;
+                return (j->options & 1) ? (id)array
+                                        : (id)[NSArray arrayWithArray:array];
             }
             j->failed = 1;
             return (id)0;
         }
     }
     if (c == '"') {
-        return gs_json_string(j);
+        NSString *string = gs_json_string(j);
+        if (j->failed) return (id)0;
+        if (j->options & 2) {
+            return [NSMutableString stringWithString:string];
+        }
+        return string;
     }
     if (gs_json_literal(j, "true")) {
         return [NSNumber numberWithBool:YES];
@@ -2797,59 +3187,178 @@ static id gs_json_value(GSJSONParser *j) {
     return gs_json_number(j);
 }
 
-static void gs_json_write(id obj, NSMutableString *out, int *failed);
+static int gs_json_number_finite(NSNumber *number) {
+    double d = [number doubleValue];
+    unsigned long long bits = *(unsigned long long *)&d;
+    // Exponent all ones means NaN or infinity.
+    return ((bits >> 52) & 0x7FF) != 0x7FF;
+}
 
-static void gs_json_write_string(NSString *string, NSMutableString *out) {
+static int gs_json_valid_value(id obj) {
+    if (!obj || obj == [NSNull null]) {
+        return obj != (id)0;
+    }
+    if ([obj isKindOfClass:[NSString class]]) {
+        return 1;
+    }
+    if ([obj isKindOfClass:[NSNumber class]]) {
+        return gs_json_number_finite((NSNumber *)obj);
+    }
+    if ([obj isKindOfClass:[NSArray class]]) {
+        NSUInteger count = [(NSArray *)obj count];
+        for (NSUInteger i = 0; i < count; i++) {
+            if (!gs_json_valid_value([(NSArray *)obj objectAtIndex:i])) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSArray *keys = [(NSDictionary *)obj allKeys];
+        NSUInteger count = [keys count];
+        for (NSUInteger i = 0; i < count; i++) {
+            id key = [keys objectAtIndex:i];
+            if (![key isKindOfClass:[NSString class]]) {
+                return 0;
+            }
+            if (!gs_json_valid_value(
+                    [(NSDictionary *)obj objectForKey:key])) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static void gs_json_write(id obj, NSMutableString *out, int *failed,
+                          NSUInteger options, NSUInteger depth);
+
+static void gs_json_write_indent(NSMutableString *out, NSUInteger depth) {
+    for (NSUInteger i = 0; i < depth * 2; i++) {
+        [out appendString:@" "];
+    }
+}
+
+static void gs_json_write_string(NSString *string, NSMutableString *out,
+                                 NSUInteger options) {
+    static const char hex[] = "0123456789abcdef";
     [out appendString:@"\""];
-    const char *utf8 = [string UTF8String];
-    for (NSUInteger i = 0; utf8[i]; i++) {
-        char c = utf8[i];
+    NSUInteger len = gs_length(string);
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar c = gs_unit(string, i);
         if (c == '"' || c == '\\') {
-            char esc[3] = {'\\', c, 0};
+            char esc[3] = {'\\', (char)c, 0};
             [out appendString:[NSString stringWithUTF8String:esc]];
+        } else if (c == '/' && !(options & 8)) {
+            [out appendString:@"\\/"];
+        } else if (c == '\b') {
+            [out appendString:@"\\b"];
+        } else if (c == '\f') {
+            [out appendString:@"\\f"];
         } else if (c == '\n') {
             [out appendString:@"\\n"];
         } else if (c == '\r') {
             [out appendString:@"\\r"];
         } else if (c == '\t') {
             [out appendString:@"\\t"];
+        } else if (c < 0x20) {
+            char esc[7] = {'\\', 'u', '0', '0',
+                           hex[(c >> 4) & 0xF], hex[c & 0xF], 0};
+            [out appendString:[NSString stringWithUTF8String:esc]];
         } else {
-            char one[2] = {c, 0};
-            [out appendString:[NSString stringWithUTF8String:one]];
+            [out appendString:
+                [NSString stringWithCharacters:&c length:1]];
         }
     }
     [out appendString:@"\""];
 }
 
-static void gs_json_write(id obj, NSMutableString *out, int *failed) {
+static int gs_json_key_before(NSString *a, NSString *b) {
+    const unsigned char *x = (const unsigned char *)[a UTF8String];
+    const unsigned char *y = (const unsigned char *)[b UTF8String];
+    NSUInteger i = 0;
+    while (x[i] && y[i]) {
+        if (x[i] != y[i]) {
+            return x[i] < y[i];
+        }
+        i++;
+    }
+    return x[i] == 0 && y[i] != 0;
+}
+
+static void gs_json_write(id obj, NSMutableString *out, int *failed,
+                          NSUInteger options, NSUInteger depth) {
+    int pretty = (options & 1) != 0;
     if (!obj || obj == [NSNull null]) {
         [out appendString:@"null"];
     } else if ([obj isKindOfClass:[NSString class]]) {
-        gs_json_write_string((NSString *)obj, out);
+        gs_json_write_string((NSString *)obj, out, options);
     } else if ([obj isKindOfClass:[NSNumber class]]) {
-        [out appendString:[(NSNumber *)obj stringValue]];
+        NSNumber *number = (NSNumber *)obj;
+        const char *type = [number objCType];
+        if (type && type[0] == 'c' && type[1] == 0) {
+            [out appendString:[number boolValue] ? @"true" : @"false"];
+        } else if (!gs_json_number_finite(number)) {
+            *failed = 1;
+        } else {
+            [out appendString:[number stringValue]];
+        }
     } else if ([obj isKindOfClass:[NSArray class]]) {
-        [out appendString:@"["];
         NSUInteger count = [(NSArray *)obj count];
+        [out appendString:@"["];
         for (NSUInteger i = 0; i < count; i++) {
             if (i) [out appendString:@","];
-            gs_json_write([(NSArray *)obj objectAtIndex:i], out, failed);
+            if (pretty) {
+                [out appendString:@"\n"];
+                gs_json_write_indent(out, depth + 1);
+            }
+            gs_json_write([(NSArray *)obj objectAtIndex:i], out, failed,
+                          options, depth + 1);
+        }
+        if (pretty) {
+            [out appendString:count ? @"\n" : @"\n\n"];
+            gs_json_write_indent(out, depth);
         }
         [out appendString:@"]"];
     } else if ([obj isKindOfClass:[NSDictionary class]]) {
-        [out appendString:@"{"];
-        NSArray *keys = [(NSDictionary *)obj allKeys];
-        NSUInteger count = [keys count];
+        NSArray *all = [(NSDictionary *)obj allKeys];
+        NSUInteger count = [all count];
+        id *keys = gs_alloc(sizeof(id) * (count ? count : 1));
         for (NSUInteger i = 0; i < count; i++) {
-            if (i) [out appendString:@","];
-            id key = [keys objectAtIndex:i];
-            if (![key isKindOfClass:[NSString class]]) {
+            keys[i] = [all objectAtIndex:i];
+            if (![keys[i] isKindOfClass:[NSString class]]) {
                 *failed = 1;
                 return;
             }
-            gs_json_write_string((NSString *)key, out);
-            [out appendString:@":"];
-            gs_json_write([(NSDictionary *)obj objectForKey:key], out, failed);
+        }
+        if (options & 2) {
+            for (NSUInteger i = 1; i < count; i++) {
+                id key = keys[i];
+                NSUInteger at = i;
+                while (at > 0 &&
+                       gs_json_key_before(key, keys[at - 1])) {
+                    keys[at] = keys[at - 1];
+                    at--;
+                }
+                keys[at] = key;
+            }
+        }
+        [out appendString:@"{"];
+        for (NSUInteger i = 0; i < count; i++) {
+            if (i) [out appendString:@","];
+            if (pretty) {
+                [out appendString:@"\n"];
+                gs_json_write_indent(out, depth + 1);
+            }
+            gs_json_write_string((NSString *)keys[i], out, options);
+            [out appendString:pretty ? @" : " : @":"];
+            gs_json_write([(NSDictionary *)obj objectForKey:keys[i]],
+                          out, failed, options, depth + 1);
+        }
+        if (pretty) {
+            [out appendString:count ? @"\n" : @"\n\n"];
+            gs_json_write_indent(out, depth);
         }
         [out appendString:@"}"];
     } else {
@@ -2861,16 +3370,25 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed) {
 
 + (id)JSONObjectWithData:(NSData *)data options:(NSUInteger)opt error:(id *)error {
     if (error) *error = (id)0;
-    if (!data) {
+    if (!data || [data length] == 0) {
+        gs_json_set_error(error, @"JSON text did not start with array or object and option to allow fragments not set.");
         return (id)0;
     }
     GSJSONParser parser;
     parser.p = (const unsigned char *)[data bytes];
     parser.end = parser.p + [data length];
     parser.failed = 0;
+    parser.options = opt;
     id value = gs_json_value(&parser);
     gs_json_skip_ws(&parser);
     if (parser.failed || parser.p != parser.end) {
+        gs_json_set_error(error, @"Unable to parse JSON data.");
+        return (id)0;
+    }
+    if (!(opt & 4) &&
+        ![value isKindOfClass:[NSDictionary class]] &&
+        ![value isKindOfClass:[NSArray class]]) {
+        gs_json_set_error(error, @"JSON text did not start with array or object and option to allow fragments not set.");
         return (id)0;
     }
     return value;
@@ -2878,18 +3396,29 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed) {
 
 + (NSData *)dataWithJSONObject:(id)obj options:(NSUInteger)opt error:(id *)error {
     if (error) *error = (id)0;
+    int top_container = [obj isKindOfClass:[NSDictionary class]] ||
+                        [obj isKindOfClass:[NSArray class]];
+    if (!obj || !gs_json_valid_value(obj) ||
+        (!top_container && !(opt & 4))) {
+        gs_json_set_error(error, @"Invalid top-level type in JSON write.");
+        return (NSData *)0;
+    }
     NSMutableString *out = [NSMutableString stringWithCapacity:256];
     int failed = 0;
-    gs_json_write(obj, out, &failed);
+    gs_json_write(obj, out, &failed, opt, 0);
     if (failed) {
+        gs_json_set_error(error, @"Invalid top-level type in JSON write.");
         return (NSData *)0;
     }
     return [out dataUsingEncoding:4];
 }
 
 + (BOOL)isValidJSONObject:(id)obj {
-    return [obj isKindOfClass:[NSDictionary class]] ||
-           [obj isKindOfClass:[NSArray class]];
+    if (![obj isKindOfClass:[NSDictionary class]] &&
+        ![obj isKindOfClass:[NSArray class]]) {
+        return NO;
+    }
+    return gs_json_valid_value(obj) ? YES : NO;
 }
 
 @end
