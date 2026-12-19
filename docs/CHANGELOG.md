@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.190.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 25: NSUserDefaults typed getters, registerDefaults, suites and persistence across relaunch (gate-defaults fixture). Widening 26 (NSTimer/NSRunLoop) failed Verify and is not included.
+
 ## v0.189.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).

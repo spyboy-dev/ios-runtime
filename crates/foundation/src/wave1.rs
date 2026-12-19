@@ -34724,7 +34724,13 @@ impl FoundationRuntime {
             "stringArrayForKey:" => {
                 let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 Ok(match self.defaults_lookup(&suite, &key) {
-                    Some(id) => {
+                    Some(id)
+                        if matches!(
+                            self.objects.get(&id),
+                            Some(FoundationObject::Array(_))
+                                | Some(FoundationObject::MutableArray(_))
+                        ) =>
+                    {
                         let items = self.array_items(id).unwrap_or_default();
                         let all_strings = items.iter().all(|item| {
                             matches!(
@@ -34739,7 +34745,7 @@ impl FoundationRuntime {
                             FoundationValue::Null
                         }
                     }
-                    None => FoundationValue::Null,
+                    _ => FoundationValue::Null,
                 })
             }
             "integerForKey:" => {
