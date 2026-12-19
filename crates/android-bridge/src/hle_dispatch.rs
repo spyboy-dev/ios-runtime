@@ -20187,6 +20187,12 @@ fn deliver_touch_responder(
         // an ancient event and SwiftUI's gesture graph fails the
         // phase on began (setState cancelled, Count stuck at 0).
         let timestamp = state.libsys.clock.media_time_secs();
+        tap_diag(format!(
+            "touch_clocks phase={phase} selector={selector} point=({:.1},{:.1}) hit={:?} chain={:?} touch_ts={timestamp:.3} media={:.3} mach_ticks={} clock_ms={} foundation_now={:.3} foundation_ref={:.3}",
+            point.0, point.1, chain.first().map(|v| v.0), chain.iter().map(|v| v.0).collect::<Vec<_>>(),
+            state.libsys.clock.media_time_secs(), state.libsys.clock.ticks(), state.clock_ms,
+            state.foundation.now(), state.foundation.now_reference()
+        ));
         let hit = chain.first().copied();
         // A began phase starts a new sequence on a possibly
         // recycled identity: never inherit the previous
@@ -20971,7 +20977,7 @@ fn recognizer_diag(cell: &HleCell) -> String {
                         .gesture_ext
                         .get(&uikit::GestureId(*h as u32))
                 })
-                .map(|ext| format!("state={} touches={}", ext.state, ext.touch_count))
+                .map(|ext| format!("state={} touches={} enabled={} delays_began={} delays_ended={} cancels={} fail_req={:?} start_ms={} last_ms={}", ext.state, ext.touch_count, ext.enabled, ext.delays_began, ext.delays_ended, ext.cancels_touches, ext.fail_requirements, ext.start_ms, ext.last_ms))
                 .unwrap_or_else(|| "no-host-mirror".to_string());
             parts.push(format!("rec@{addr:#x} {class} view@{view_addr:#x} {host}"));
         }

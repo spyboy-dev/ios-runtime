@@ -248,6 +248,19 @@ fn run_device_sequence() {
             "square point matches tester screen tap mapping (got {sx:.2},{sy:.2})"
         );
         use android_bridge::touch::TouchPhase;
+        // Emulator first-tap shape: seconds of idle wait
+        // (vsync present polls, no renders, no ticks)
+        // between launch render and the first tap.
+        // SWIFTUI_PROBE_DELAY_SECS reproduces the v0.186.0
+        // tester wait; default keeps the immediate tap.
+        if let Ok(secs) = std::env::var("SWIFTUI_PROBE_DELAY_SECS") {
+            let secs: u64 = secs.parse().unwrap_or(0);
+            eprintln!("delaying first tap {secs}s with present polls");
+            for _ in 0..secs * 10 {
+                let _ = session.present_if_due(1170, 2532);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
         session
             .touch_square(TouchPhase::Down, sx, sy)
             .expect("touch down");
