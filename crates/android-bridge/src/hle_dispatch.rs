@@ -20258,6 +20258,10 @@ fn deliver_touch_responder(
                 .map(|t| t.location)
                 .unwrap_or(point)
         };
+        let gesture_handles: Vec<u64> = chain
+            .iter()
+            .flat_map(|v| state.uikit.view_ext(*v).gestures.clone())
+            .collect();
         state.uikit.wave2.touches.insert(
             touch_handle,
             uikit::wave2::TouchState {
@@ -20274,10 +20278,7 @@ fn deliver_touch_responder(
                 previous_location: previous,
                 touch_type: 0,
                 major_radius: 10.0,
-                gesture_handles: chain
-                    .iter()
-                    .flat_map(|v| state.uikit.view_ext(*v).gestures.clone())
-                    .collect(),
+                gesture_handles,
             },
         );
         let event_handle = state
