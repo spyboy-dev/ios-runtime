@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tap phase 4 with all pre-began calls ok (v0.191.0 tester): touch phase, location, and timestamp read back exact in TAPDIAG (phase 0, guest point on the Increment text center, touch timestamp equal to media time), shouldReceive: and _updateForActiveEvents both ok, failure requirements empty, yet the recognizer drives setState:4 inside touchesBegan. In OpenSwiftUI's nextState mapping, cancelled (4) means the graph phase was failed while the recognizer state was not possible: stale guest recognizer/event-bridge state surviving from the import-load session at the same guest address, against a fresh host mirror. A began phase now starts a clean sequence like UIKit: recognizers with no active mirror touch get reset (clears the SwiftUI event bridge tracked events, last state, and inherited phase) and their guest _state ivar is synced back to possible before shouldReceive:/_updateForActiveEvents. TAPDIAG pre-began lines now carry the mirror state/touch count and the reset/sync results. Regression: `swiftui_device_root_probe` delayed first tap (SWIFTUI_PROBE_DELAY_SECS) under qemu cortex-a57.
+
 ## v0.191.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
