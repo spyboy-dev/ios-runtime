@@ -691,6 +691,16 @@ void IOSGuestRefreshSetTitle(id view, const char *utf8, NSInteger has);
 void IOSGuestToolbarSetItem(id toolbar, NSInteger packed,
                             const char *title, id target,
                             const char *action, id item, double width);
+// Image view slice: contentMode rides its own call (any
+// UIView); the highlighted call carries the highlighted
+// image fields (same layout as IOSGuestImageViewSetImage)
+// plus the highlighted flag, pushed on either mutation.
+void IOSGuestViewSetContentMode(id view, NSInteger mode);
+void IOSGuestImageViewSetHighlighted(id view, const char *name,
+                                     double pointSize, double weight,
+                                     NSInteger scale, NSInteger kind,
+                                     unsigned long token,
+                                     NSInteger highlighted);
 void IOSGuestPickerSetRefs(id view, id dataSource, id delegate);
 // titles points at a guest array of `count` UTF-8 C strings
 // (empty entries mean no title for that row).

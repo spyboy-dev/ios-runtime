@@ -1755,6 +1755,104 @@ fn app_gate() {
         }
     }
 
+    // gate-imageview: UIImageView content modes and the
+    // highlighted swap. A solid red 10x10 PNG in a 350x100
+    // frame at 20,140: aspectFit centers a 100x100 square
+    // (white at x=40, red at center), scaleToFill stretches
+    // red to x=40, center draws natural size (white at
+    // x=170, red at center), High swaps in the blue
+    // highlighted PNG under aspectFit, Fit restores red.
+    // Guest side checks defaults, image identity, intrinsic
+    // size, and animation state; sender identity per tap.
+    {
+        let path = fixture("gate-imageview-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-imageview SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-imageview", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let pixel = |s: &mut Session, px: f32| -> Result<[i32; 3], String> {
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("imageview render_frame none")?;
+                    let x = (px * w as f32 / 390.0) as usize;
+                    let y = (190.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    Ok([rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32])
+                };
+                let red = |p: [i32; 3]| p[0] > 200 && p[1] < 60 && p[2] < 60;
+                let blue = |p: [i32; 3]| p[2] > 200 && p[0] < 60 && p[1] < 60;
+                let white = |p: [i32; 3]| p[0] > 200 && p[1] > 200 && p[2] > 200;
+                expect(s, "Image: fit red F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let center = pixel(s, 195.0)?;
+                    let left = pixel(s, 40.0)?;
+                    if !red(center) || !white(left) {
+                        return Err(format!(
+                            "aspectFit wrong: center={center:?} left={left:?}"
+                        ));
+                    }
+                }
+                if !tap_button(s, "Fill") {
+                    return Err("tap Fill not delivered".into());
+                }
+                expect(s, "Image: fill red F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let left = pixel(s, 40.0)?;
+                    if !red(left) {
+                        return Err(format!("scaleToFill left not red: {left:?}"));
+                    }
+                }
+                if !tap_button(s, "Center") {
+                    return Err("tap Center not delivered".into());
+                }
+                expect(s, "Image: center red F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let center = pixel(s, 195.0)?;
+                    let near = pixel(s, 170.0)?;
+                    if !red(center) || !white(near) {
+                        return Err(format!(
+                            "center mode wrong: center={center:?} near={near:?}"
+                        ));
+                    }
+                }
+                if !tap_button(s, "High") {
+                    return Err("tap High not delivered".into());
+                }
+                expect(s, "Image: fit blue F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let center = pixel(s, 195.0)?;
+                    let left = pixel(s, 40.0)?;
+                    if !blue(center) || !white(left) {
+                        return Err(format!(
+                            "highlighted wrong: center={center:?} left={left:?}"
+                        ));
+                    }
+                }
+                if !tap_button(s, "Fit") {
+                    return Err("tap Fit not delivered".into());
+                }
+                expect(s, "Image: fit red F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let center = pixel(s, 195.0)?;
+                    if !red(center) {
+                        return Err(format!("highlighted clear not red: {center:?}"));
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
     // overwritten at dispatch 38); rebuilt with offset-8

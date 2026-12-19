@@ -1187,6 +1187,7 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
 
 - (void)setContentMode:(UIViewContentMode)mode {
     _contentMode = mode;
+    IOSGuestViewSetContentMode(self, mode);
     [self setNeedsDisplay];
 }
 
@@ -2487,6 +2488,22 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
 
 // --- UIImageView ----------------------------------------------
 
+// Push one image (or nil) to the host mirror. highlighted
+// selects the highlighted slot; the host swaps which slot
+// draws when the highlighted flag flips.
+static void gu_imageViewSyncImage(id view, UIImage *image,
+                                  NSInteger highlighted) {
+    if (!image) {
+        IOSGuestImageViewSetHighlighted(view, "", 17, 0, 2, 0, 0,
+                                       highlighted);
+    } else {
+        IOSGuestImageViewSetHighlighted(view,
+            [image->_name UTF8String], image->_pointSize,
+            image->_weight, image->_symbolScale, image->_kind,
+            image->_hostToken, highlighted);
+    }
+}
+
 @implementation UIImageView
 
 - (id)initWithImage:(UIImage *)image {
@@ -2550,7 +2567,10 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
 
 - (void)setHighlightedImage:(UIImage *)image {
     _highlightedImage = image;
+    gu_imageViewSyncImage(self, _highlightedImage,
+                          _highlighted ? 1 : 0);
     [self setNeedsDisplay];
+    [self invalidateIntrinsicContentSize];
 }
 
 - (BOOL)isHighlighted {
@@ -2559,7 +2579,10 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
 
 - (void)setHighlighted:(BOOL)highlighted {
     _highlighted = highlighted;
+    gu_imageViewSyncImage(self, _highlightedImage,
+                          _highlighted ? 1 : 0);
     [self setNeedsDisplay];
+    [self invalidateIntrinsicContentSize];
 }
 
 - (NSArray *)animationImages {

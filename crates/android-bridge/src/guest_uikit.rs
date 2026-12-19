@@ -178,6 +178,9 @@ pub mod guest_fn {
     pub const EFFECT_SET_CONTENT_VIEW: u32 = 1252;
     // Toolbar slice: takes 1253 past visual effect.
     pub const TOOLBAR_SET_ITEM: u32 = 1253;
+    // Image view slice: takes 1254/1255 past toolbar.
+    pub const VIEW_SET_CONTENT_MODE: u32 = 1254;
+    pub const IMAGE_VIEW_SET_HIGHLIGHTED: u32 = 1255;
     // Slice 4: gestures + text depth ride one multiplexed
     // index (256, the free slot in the host table; the
     // stub table caps at 1024 and 396..=1019 are taken by
@@ -324,6 +327,10 @@ pub fn guest_fn_for_symbol(symbol: &str) -> Option<u32> {
         "_IOSGuestEffectSetEffect" => guest_fn::EFFECT_SET_EFFECT,
         "_IOSGuestEffectSetContentView" => guest_fn::EFFECT_SET_CONTENT_VIEW,
         "_IOSGuestToolbarSetItem" => guest_fn::TOOLBAR_SET_ITEM,
+        "_IOSGuestViewSetContentMode" => guest_fn::VIEW_SET_CONTENT_MODE,
+        "_IOSGuestImageViewSetHighlighted" => {
+            guest_fn::IMAGE_VIEW_SET_HIGHLIGHTED
+        }
         "_IOSGuestGestureBridge" => guest_fn::GESTURE_BRIDGE,
         _ => return None,
     })
@@ -1620,6 +1627,48 @@ pub fn call_guest_fn(
                     "setImage:",
                     handle,
                     &[DispatchArg::Object(image)],
+                );
+            }
+        }
+        guest_fn::VIEW_SET_CONTENT_MODE => {
+            if let Some((handle, class)) = mirror(&mut state, core, x[0]) {
+                dispatch(
+                    &mut state,
+                    class,
+                    "setContentMode:",
+                    handle,
+                    &[DispatchArg::Int(x[1] as i64)],
+                );
+            }
+        }
+        guest_fn::IMAGE_VIEW_SET_HIGHLIGHTED => {
+            // Highlighted image fields ride the setImage:
+            // layout; x[5] is the highlighted flag. Both
+            // host slots update on either guest mutation.
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let name = cstr(core, x[1]);
+                let image = image_handle(
+                    &mut state,
+                    x[3],
+                    &name,
+                    double_at(gate, 0),
+                    double_at(gate, 1),
+                    x[2] as i64,
+                    x[4],
+                );
+                dispatch(
+                    &mut state,
+                    "UIImageView",
+                    "setHighlightedImage:",
+                    handle,
+                    &[DispatchArg::Object(image)],
+                );
+                dispatch(
+                    &mut state,
+                    "UIImageView",
+                    "setHighlighted:",
+                    handle,
+                    &[DispatchArg::Bool(x[5] != 0)],
                 );
             }
         }

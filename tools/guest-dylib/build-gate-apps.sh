@@ -75,3 +75,4 @@ build_one scene GateSceneApp com.example.gate.scene
 build_one effect GateEffectApp com.example.gate.effect
 build_one collection GateCollectionApp com.example.gate.collection
 build_one toolbar GateToolbarApp com.example.gate.toolbar
+build_one imageview GateImageViewApp com.example.gate.imageview
