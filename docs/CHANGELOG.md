@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.184.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 15: gate-config fixture joins the gate, with guest UIButtonConfiguration (style factories, title/subtitle/image, base colors resolving from tint per style, cornerStyle/buttonSize/paddings, NSDirectionalEdgeInsets contentInsets, showsActivityIndicator, UIButton configuration copy semantics and updateConfiguration/configurationUpdateHandler). Host struct-return conversion now covers NSDirectionalEdgeInsets, so contentInsets reads return the four-double value instead of scratch. Guest UIKit regenerated from the unioned sources.
+
 ## v0.183.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
