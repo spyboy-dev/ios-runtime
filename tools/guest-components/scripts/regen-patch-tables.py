@@ -23,7 +23,9 @@ What it emits:
     tbz/tbnz #62/#63 -- earlier in the same function, before that
     register is redefined; a register loaded from the [x19,#0x110]
     frame slot counts as tagged, the ViewUpdater box slot from the
-    v0.170.0 fault, and a callee-saved tagged register restored from
+    v0.170.0 fault, and a register loaded from the [x19,#0xe0]
+    setShadow box slot counts as tagged (v0.183.0 fault at
+    SwiftUI+0x6611e8), and a callee-saved tagged register restored from
     the stack stays tagged), which covers dereferences on paths
     where the extract sat in a caller or a sibling arm; and a CFG
     may-analysis over basic blocks with decoded jump-table edges,
@@ -225,6 +227,12 @@ def sweep(ws, base, starts):
             tagged.add(src)
         if (w & 0xFFFFFC00) == 0xF9408800:  # ldr xRt, [x19, #0x110]
             tagged.add(w & 31)
+        if (w & 0xFFFFFC00) == 0xF9407000 and ((w >> 5) & 31) == 19:
+            # ldr xRt, [x19, #0xe0]: the setShadow box slot; arms
+            # reload the tagged box from it and dereference it
+            # unmasked (v0.183.0 fault SwiftUI+0x6611e8,
+            # ldp x10, x8, [x21, #0x10] with x21 tagged).
+            tagged.add(w & 31)
     return sites
 
 
@@ -390,6 +398,9 @@ def cfg_sweep(ws, base, starts, data):
             if src is not None and src not in dests and src != 31:
                 tagged.add(src)
             if (w & 0xFFFFFC00) == 0xF9408800:  # ldr xRt, [x19, #0x110]
+                tagged.add(w & 31)
+            if (w & 0xFFFFFC00) == 0xF9407000 and ((w >> 5) & 31) == 19:
+                # ldr xRt, [x19, #0xe0] setShadow box slot (above).
                 tagged.add(w & 31)
             if (w & 0xFC000000) == 0x94000000 or \
                     (w >> 24 == 0xD6 and ((w >> 21) & 7) == 1):
