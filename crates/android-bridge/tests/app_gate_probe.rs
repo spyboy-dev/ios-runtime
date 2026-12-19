@@ -1755,6 +1755,101 @@ fn app_gate() {
         }
     }
 
+    // Gate-stack: UIStackView (frame 20,140,350,60,
+    // spacing 10, FillEqually) with red/green/blue
+    // arranged subviews at x centers 75/195/315, y 170.
+    // Hide reflows the visible pair to 170,170 with a
+    // white spacing gap at center, Show restores 110s,
+    // Vertical flips to a 110x200 stack with 60-tall
+    // rows at y centers 170/240/310, Horizontal restores.
+    // Guest side checks defaults, Fill stretch, custom
+    // spacing, insert/remove arranged, exact frames, and
+    // sender identity; host side checks the exact label
+    // plus the child colors in the rendered frame.
+    {
+        let path = fixture("gate-stack-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-stack SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-stack", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let pixel = |s: &mut Session, x_pt: f32, y_pt: f32| -> Result<[i32; 3], String> {
+                    let (w, h, rgba) =
+                        s.render_frame(780, 1688).ok_or("stack render_frame none")?;
+                    let x = (x_pt * w as f32 / 390.0) as usize;
+                    let y = (y_pt * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    Ok([rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32])
+                };
+                let check_px =
+                    |s: &mut Session, x: f32, y: f32, want: &str| -> Result<(), String> {
+                        if !cfg!(target_arch = "aarch64") {
+                            return Ok(());
+                        }
+                        let p = pixel(s, x, y)?;
+                        let ok = match want {
+                            "red" => p[0] > 200 && p[1] < 80 && p[2] < 80,
+                            "green" => p[1] > 200 && p[0] < 80 && p[2] < 80,
+                            "blue" => p[2] > 200 && p[0] < 80 && p[1] < 80,
+                            _ => p[0] > 240 && p[1] > 240 && p[2] > 240,
+                        };
+                        if !ok {
+                            return Err(format!("pixel ({x},{y}) want {want} got {p:?}"));
+                        }
+                        Ok(())
+                    };
+                expect(s, "Stack: H 110,110,110 F:0@0")?;
+                check_px(s, 75.0, 170.0, "red")?;
+                check_px(s, 195.0, 170.0, "green")?;
+                check_px(s, 315.0, 170.0, "blue")?;
+                if !tap_button(s, "Hide") {
+                    return Err("tap Hide not delivered".into());
+                }
+                expect(s, "Stack: H 170,170 F:0@0")?;
+                check_px(s, 105.0, 170.0, "red")?;
+                check_px(s, 195.0, 170.0, "white")?;
+                check_px(s, 285.0, 170.0, "blue")?;
+                if !tap_button(s, "Hide") {
+                    return Err("tap Hide again not delivered".into());
+                }
+                expect(s, "Stack: H 170,170 F:0@0")?;
+                if !tap_button(s, "Show") {
+                    return Err("tap Show not delivered".into());
+                }
+                expect(s, "Stack: H 110,110,110 F:0@0")?;
+                check_px(s, 195.0, 170.0, "green")?;
+                if !tap_button(s, "Show") {
+                    return Err("tap Show again not delivered".into());
+                }
+                expect(s, "Stack: H 110,110,110 F:0@0")?;
+                if !tap_button(s, "Vertical") {
+                    return Err("tap Vertical not delivered".into());
+                }
+                expect(s, "Stack: V 60,60,60 F:0@0")?;
+                check_px(s, 195.0, 170.0, "red")?;
+                check_px(s, 195.0, 240.0, "green")?;
+                check_px(s, 195.0, 310.0, "blue")?;
+                if !tap_button(s, "Horizontal") {
+                    return Err("tap Horizontal not delivered".into());
+                }
+                expect(s, "Stack: H 110,110,110 F:0@0")?;
+                check_px(s, 75.0, 170.0, "red")?;
+                check_px(s, 195.0, 170.0, "green")?;
+                check_px(s, 315.0, 170.0, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
     // overwritten at dispatch 38); rebuilt with offset-8
