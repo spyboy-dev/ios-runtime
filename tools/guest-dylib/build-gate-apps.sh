@@ -73,3 +73,4 @@ build_one progress GateProgressApp com.example.gate.progress
 build_one scene GateSceneApp com.example.gate.scene
 build_one effect GateEffectApp com.example.gate.effect
 build_one collection GateCollectionApp com.example.gate.collection
+build_one stack GateStackApp com.example.gate.stack
