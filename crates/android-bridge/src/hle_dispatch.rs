@@ -19063,9 +19063,30 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
 /// the same guard. Guarded on the exact instruction
 /// word at every site and all seven cave words at every
 /// cave; any mismatch refuses the whole patch.
+///
+/// The v0.179.0 tester launch crash is the descriptor
+/// sibling: `findExtendedTypeContextDescriptor`
+/// (libswiftCore+0x312458, `ldr w8,[x0]`) faults on
+/// x0 = 0x52905a13a, reached by the parent recursion in
+/// `gatherGenericParameterCounts` (return addresses
+/// +0x3129d8/+0x312a1c, then `_gatherGenericParameters`
+/// and `createBoundGenericType`). The top descriptor
+/// dereferences fine in `createBoundGenericType`; the
+/// parent relative pointer (descriptor+4, indirect bit
+/// honoured) resolves to 0x52905a13a, which is not a
+/// context descriptor: descriptors are 4-aligned (the
+/// flags word) and live in mapped images far above
+/// 0xff_0000, and this value is 2 mod 4. The last two
+/// sites guard those two entries with the alignment
+/// check added: a misaligned or small descriptor
+/// returns null from `findExtendedTypeContextDescriptor`
+/// and ends the counts recursion the way a null parent
+/// does, so bound-generic creation proceeds on the
+/// local counts instead of dereferencing the bogus
+/// parent.
 fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave)
-    const SITES: [(usize, u32, usize); 5] = [
+    const SITES: [(usize, u32, usize); 7] = [
         // getSuperclassForMaybeIncompleteMetadata
         (0x32cbd4, 0xa9be_4ff4, 0x4a3000),
         // swift_class_getSuperclass
@@ -19076,10 +19097,19 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         (0x32c240, 0xd101_03ff, 0x4a3060),
         // swift_conformsToProtocol
         (0x32c07c, 0xd101_03ff, 0x4a3080),
+        // findExtendedTypeContextDescriptor
+        (0x31242c, 0xd102_83ff, 0x4a30a0),
+        // gatherGenericParameterCounts
+        (0x312900, 0xa9bc_6ffc, 0x4a30d0),
     ];
     // cmp x0, #0xff0, lsl #12 ; b.hs +0x10 ; mov x0, #0 ;
     // mov x1, #0 ; ret
     const GUARD: [u32; 5] = [0xf17f_c01f, 0x5400_0082, 0xd280_0000, 0xd280_0001, 0xd65f_03c0];
+    // tst x0, #3 ; b.ne +0xc ; cmp x0, #0xff0, lsl #12 ;
+    // b.hs +0x10 ; mov x0, #0 ; mov x1, #0 ; ret
+    const DESCRIPTOR_GUARD: [u32; 7] = [
+        0xf240_041f, 0x5400_0061, 0xf17f_c01f, 0x5400_0082, 0xd280_0000, 0xd280_0001, 0xd65f_03c0,
+    ];
     if !install_name.ends_with("/libswiftCore.dylib") {
         return false;
     }
@@ -19088,11 +19118,12 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
             .get(off..off + 4)
             .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
     };
-    for (site, site_word, cave) in SITES {
-        if word(bytes, site) != Some(site_word) {
+    for (index, (site, site_word, cave)) in SITES.iter().enumerate() {
+        if word(bytes, *site) != Some(*site_word) {
             return false;
         }
-        for i in 0..7 {
+        let cave_words = if index < 5 { 7 } else { 9 };
+        for i in 0..cave_words {
             if word(bytes, cave + i * 4) != Some(0) {
                 return false;
             }
@@ -19102,16 +19133,17 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         let imm = ((to as i64 - from as i64) / 4) as u32;
         0x1400_0000 | (imm & 0x03ff_ffff)
     };
-    for (site, site_word, cave) in SITES {
-        let mut cave_words = [0u32; 7];
-        cave_words[..5].copy_from_slice(&GUARD);
-        cave_words[5] = site_word;
-        cave_words[6] = branch(cave + 24, site + 4);
-        for (i, w) in cave_words.iter().enumerate() {
+    for (index, (site, site_word, cave)) in SITES.iter().enumerate() {
+        let mut cave_words = [0u32; 9];
+        let guard: &[u32] = if index < 5 { &GUARD } else { &DESCRIPTOR_GUARD };
+        cave_words[..guard.len()].copy_from_slice(guard);
+        cave_words[guard.len()] = *site_word;
+        cave_words[guard.len() + 1] = branch(cave + (guard.len() + 1) * 4, *site + 4);
+        for (i, w) in cave_words[..guard.len() + 2].iter().enumerate() {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
-        let to_cave = branch(site, cave);
-        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+        let to_cave = branch(*site, *cave);
+        bytes[*site..*site + 4].copy_from_slice(&to_cave.to_le_bytes());
     }
     true
 }
@@ -27496,13 +27528,15 @@ mod tests {
     }
     #[test]
     fn guest_swiftcore_small_metadata_guard_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x4a30a0];
+        let mut bytes = vec![0u8; 0x4a3100];
         for (site, word) in [
             (0x32cbd4usize, 0xa9be_4ff4u32),
             (0x2d94f0, 0xa9bd_57f6),
             (0x2f357c, 0xd103_43ff),
             (0x32c240, 0xd101_03ff),
             (0x32c07c, 0xd101_03ff),
+            (0x31242c, 0xd102_83ff),
+            (0x312900, 0xa9bc_6ffc),
         ] {
             bytes[site..site + 4].copy_from_slice(&word.to_le_bytes());
         }
@@ -27525,6 +27559,20 @@ mod tests {
         assert_eq!(at(0x4a3010), 0xd65f_03c0);
         assert_eq!(at(0x4a3014), 0xa9be_4ff4);
         assert_eq!(at(0x4a3018), 0x17fa_26f0);
+        // findExtendedTypeContextDescriptor cave: alignment
+        // test first (the v179 parent descriptor 0x52905a13a
+        // is 2 mod 4), then the small-pointer guard, replay,
+        // and branch back.
+        assert_eq!(at(0x4a30a0), 0xf240_041f);
+        assert_eq!(at(0x4a30a4), 0x5400_0061);
+        assert_eq!(at(0x4a30a8), 0xf17f_c01f);
+        assert_eq!(at(0x4a30ac), 0x5400_0082);
+        assert_eq!(at(0x4a30b0), 0xd280_0000);
+        assert_eq!(at(0x4a30b4), 0xd280_0001);
+        assert_eq!(at(0x4a30b8), 0xd65f_03c0);
+        assert_eq!(at(0x4a30bc), 0xd102_83ff);
+        assert_eq!(at(0x31242c), 0x1406_431d);
+        assert_eq!(at(0x312900), 0x1406_41f4);
         // Second application refuses: sites no longer hold
         // the original entry words.
         assert!(!patch_guest_swiftcore_small_metadata_guard(
