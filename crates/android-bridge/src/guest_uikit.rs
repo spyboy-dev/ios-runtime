@@ -3673,7 +3673,7 @@ pub fn call_guest_fn(
                             "UIBarButtonItem",
                             "setWidth:",
                             bar_item,
-                            &[DispatchArg::Double(width)],
+                            &[DispatchArg::Number(width)],
                         );
                     }
                     state
