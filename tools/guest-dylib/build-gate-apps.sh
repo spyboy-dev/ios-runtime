@@ -31,7 +31,10 @@ import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 text = path.read_text()
 extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
-         "_OBJC_CLASS_$_NSError, _OBJC_METACLASS_$_NSError, ")
+         "_OBJC_CLASS_$_NSError, _OBJC_METACLASS_$_NSError, "
+         "_OBJC_CLASS_$_NSDateFormatter, _OBJC_METACLASS_$_NSDateFormatter, "
+         "_OBJC_CLASS_$_NSTimeZone, _OBJC_METACLASS_$_NSTimeZone, "
+         "_OBJC_CLASS_$_NSLocale, _OBJC_METACLASS_$_NSLocale, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
@@ -97,3 +100,4 @@ build_one notify GateNotifyApp com.example.gate.notify
 build_one gesture GateGestureApp com.example.gate.gesture
 build_one defaults GateDefaultsApp com.example.gate.defaults
 build_one timer GateTimerApp com.example.gate.timer
+build_one date GateDateApp com.example.gate.date
