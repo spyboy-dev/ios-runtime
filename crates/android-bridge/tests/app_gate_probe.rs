@@ -2561,6 +2561,80 @@ fn app_gate() {
         }
     }
 
+
+    // Gate-json: NSJSONSerialization, the parse/write shape
+    // nearly every real network app uses. Parse checks the
+    // full object graph guest-side (string/integer/double/
+    // bool/null/array/nested/big/negative/exponent, bool
+    // objCType "c" vs integer "q" vs double "d", immutable
+    // containers/leaves by default, mutable on request,
+    // fragments only with AllowFragments, escape and
+    // surrogate-pair decoding, deep isValidJSONObject);
+    // Write checks exact sorted/pretty/slash-escaped bytes,
+    // bool true/false round-trip, fragment gating, and
+    // invalid-graph errors; Bad checks malformed inputs all
+    // fail nil with NSCocoaErrorDomain 3840. Swatch at
+    // 20,180,350,120 is red ready/bad, green parsed, blue
+    // written.
+    {
+        let path = fixture("gate-json-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-json SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-json", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("json render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Json Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Parse") {
+                    return Err("tap Parse not delivered".into());
+                }
+                expect(s, "Json Ada 41 2.5 On:1 Tags:2 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Write") {
+                    return Err("tap Write not delivered".into());
+                }
+                expect(s, "Write Sorted:13 Pretty:41 F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "Bad") {
+                    return Err("tap Bad not delivered".into());
+                }
+                expect(s, "Bad Err:3840 Dom:NSCocoaErrorDomain F:0@0")?;
+                check_px(s, "red")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

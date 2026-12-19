@@ -96,3 +96,4 @@ build_one pasteboard GatePasteboardApp com.example.gate.pasteboard
 build_one notify GateNotifyApp com.example.gate.notify
 build_one gesture GateGestureApp com.example.gate.gesture
 build_one defaults GateDefaultsApp com.example.gate.defaults
+build_one json GateJsonApp com.example.gate.json

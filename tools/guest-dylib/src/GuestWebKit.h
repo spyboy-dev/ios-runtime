@@ -68,13 +68,7 @@ static inline double gw_call_double(long op, id web) {
 - (NSURL *)URL;
 @end
 
-@interface NSError : NSObject
-+ (NSError *)errorWithDomain:(NSString *)domain
-                        code:(NSInteger)code
-                    userInfo:(NSDictionary *)userInfo;
-- (NSString *)domain;
-- (NSInteger)code;
-@end
+// NSError is declared in GuestFoundation.h.
 
 // --- WKPreferences ----------------------------------------
 
