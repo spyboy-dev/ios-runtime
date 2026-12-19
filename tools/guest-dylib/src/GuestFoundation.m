@@ -94,6 +94,23 @@ static char *gs_utf8_copy(id self, NSUInteger *out_len) {
     NSUInteger at = 0;
     for (NSUInteger i = 0; i < len; i++) {
         unichar u = gs_unit(self, i);
+        // A surrogate pair is one code point: encode it as
+        // a single 4-byte UTF-8 sequence, not two 3-byte
+        // halves.
+        if (u >= 0xd800 && u <= 0xdbff && i + 1 < len) {
+            unichar low = gs_unit(self, i + 1);
+            if (low >= 0xdc00 && low <= 0xdfff) {
+                unsigned int cp = 0x10000 +
+                    (((unsigned int)u - 0xd800) << 10) +
+                    ((unsigned int)low - 0xdc00);
+                buf[at++] = (char)(0xf0 | (cp >> 18));
+                buf[at++] = (char)(0x80 | ((cp >> 12) & 0x3f));
+                buf[at++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+                buf[at++] = (char)(0x80 | (cp & 0x3f));
+                i++;
+                continue;
+            }
+        }
         if (u < 0x80) {
             buf[at++] = (char)u;
         } else if (u < 0x800) {
@@ -117,11 +134,12 @@ static NSString *gs_new_with_units(const unichar *units, NSUInteger len) {
     if (!result) {
         return (NSString *)0;
     }
-    // Store as UTF-8 when every unit fits in 8 bits (the
-    // common case); otherwise store UTF-16 units.
+    // 8-bit storage is raw bytes, which UTF8String returns
+    // as-is, so it only holds ASCII. Any non-ASCII unit
+    // stores as UTF-16 so UTF8String encodes it properly.
     BOOL wide = NO;
     for (NSUInteger i = 0; i < len; i++) {
-        if (units[i] > 0xff) {
+        if (units[i] >= 0x80) {
             wide = YES;
             break;
         }
@@ -632,6 +650,89 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
         return (id)0;
     }
     NSUInteger len = gs_strlen(bytes);
+    // Decode UTF-8 into UTF-16 units: a parsed JSON string
+    // ending in U+00E9 must equal the constant string for
+    // the same text (one unit), not hold the two raw UTF-8
+    // bytes as two units. ASCII keeps the 8-bit storage.
+    // Invalid UTF-8 keeps the legacy raw-byte storage;
+    // internal callers pass single bytes and Latin-1-ish
+    // buffers through here.
+    BOOL non_ascii = NO;
+    for (NSUInteger i = 0; i < len; i++) {
+        if ((unsigned char)bytes[i] >= 0x80) {
+            non_ascii = YES;
+            break;
+        }
+    }
+    if (non_ascii) {
+        unichar *units = gs_alloc((len + 1) * sizeof(unichar));
+        if (!units) {
+            return (id)0;
+        }
+        NSUInteger at = 0;
+        BOOL valid = YES;
+        for (NSUInteger i = 0; i < len && valid;) {
+            unsigned char c = (unsigned char)bytes[i];
+            unsigned int cp;
+            NSUInteger extra;
+            if (c < 0x80) {
+                cp = c;
+                extra = 0;
+            } else if ((c & 0xe0) == 0xc0) {
+                cp = c & 0x1f;
+                extra = 1;
+            } else if ((c & 0xf0) == 0xe0) {
+                cp = c & 0x0f;
+                extra = 2;
+            } else if ((c & 0xf8) == 0xf0) {
+                cp = c & 0x07;
+                extra = 3;
+            } else {
+                valid = NO;
+                break;
+            }
+            if (extra && i + extra >= len) {
+                valid = NO;
+                break;
+            }
+            for (NSUInteger k = 1; k <= extra; k++) {
+                unsigned char cont = (unsigned char)bytes[i + k];
+                if ((cont & 0xc0) != 0x80) {
+                    valid = NO;
+                    break;
+                }
+                cp = (cp << 6) | (cont & 0x3f);
+            }
+            if (!valid) {
+                break;
+            }
+            // Reject overlong forms, encoded surrogates,
+            // and code points past U+10FFFF.
+            if ((extra == 1 && cp < 0x80) ||
+                (extra == 2 && cp < 0x800) ||
+                (extra == 3 && cp < 0x10000) ||
+                cp > 0x10ffff ||
+                (cp >= 0xd800 && cp <= 0xdfff)) {
+                valid = NO;
+                break;
+            }
+            i += extra + 1;
+            if (cp >= 0x10000) {
+                cp -= 0x10000;
+                units[at++] = (unichar)(0xd800 + (cp >> 10));
+                units[at++] = (unichar)(0xdc00 + (cp & 0x3ff));
+            } else {
+                units[at++] = (unichar)cp;
+            }
+        }
+        if (valid) {
+            units[at] = 0;
+            *(unsigned long *)((char *)self + gs_off_flags) = 0x7d0;
+            *(const void **)((char *)self + gs_off_cstr) = units;
+            *(NSUInteger *)((char *)self + gs_off_len) = at;
+            return self;
+        }
+    }
     char *copy = gs_alloc(len + 1);
     if (!copy) {
         return (id)0;
@@ -1151,13 +1252,35 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
 
 - (void)setString:(NSString *)string {
     NSUInteger len = string ? gs_length(string) : 0;
+    BOOL wide = NO;
+    for (NSUInteger i = 0; i < len; i++) {
+        if (gs_unit(string, i) >= 0x80) {
+            wide = YES;
+            break;
+        }
+    }
+    if (wide) {
+        unichar *buf = gs_alloc((len + 64) * sizeof(unichar));
+        if (!buf) {
+            return;
+        }
+        for (NSUInteger i = 0; i < len; i++) {
+            buf[i] = gs_unit(string, i);
+        }
+        buf[len] = 0;
+        *(unichar **)((char *)self + gs_off_buf) = buf;
+        *(NSUInteger *)((char *)self + gs_off_cap) = len + 64;
+        *(unsigned long *)((char *)self + gs_off_flags) = 0x7d0;
+        *(const void **)((char *)self + gs_off_cstr) = buf;
+        *(NSUInteger *)((char *)self + gs_off_len) = len;
+        return;
+    }
     char *buf = gs_alloc(len + 64);
     if (!buf) {
         return;
     }
     for (NSUInteger i = 0; i < len; i++) {
-        unichar u = gs_unit(string, i);
-        buf[i] = u < 0x80 ? (char)u : '?';
+        buf[i] = (char)gs_unit(string, i);
     }
     buf[len] = 0;
     *(char **)((char *)self + gs_off_buf) = buf;
@@ -1171,6 +1294,44 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
     }
     NSUInteger add = gs_length(string);
     NSUInteger len = gs_length(self);
+    // Wide when either side holds a non-ASCII unit; the
+    // buffer then stores UTF-16 units (cap counts units).
+    // Pure ASCII keeps the 8-bit buffer (cap counts bytes,
+    // which is the same number).
+    BOOL wide = gs_is16(self);
+    for (NSUInteger i = 0; i < add && !wide; i++) {
+        if (gs_unit(string, i) >= 0x80) {
+            wide = YES;
+        }
+    }
+    if (wide) {
+        unichar *buf = gs_is16(self)
+            ? *(unichar **)((char *)self + gs_off_buf) : (unichar *)0;
+        NSUInteger cap = buf
+            ? *(NSUInteger *)((char *)self + gs_off_cap) : 0;
+        if (!buf || len + add + 1 > cap) {
+            NSUInteger new_cap = (len + add + 1) * 2 + 64;
+            unichar *grown = gs_alloc(new_cap * sizeof(unichar));
+            if (!grown) {
+                return;
+            }
+            for (NSUInteger i = 0; i < len; i++) {
+                grown[i] = gs_unit(self, i);
+            }
+            buf = grown;
+            cap = new_cap;
+            *(unichar **)((char *)self + gs_off_buf) = buf;
+            *(NSUInteger *)((char *)self + gs_off_cap) = cap;
+        }
+        for (NSUInteger i = 0; i < add; i++) {
+            buf[len + i] = gs_unit(string, i);
+        }
+        buf[len + add] = 0;
+        *(unsigned long *)((char *)self + gs_off_flags) = 0x7d0;
+        *(const void **)((char *)self + gs_off_cstr) = buf;
+        *(NSUInteger *)((char *)self + gs_off_len) = len + add;
+        return;
+    }
     char *buf = *(char **)((char *)self + gs_off_buf);
     NSUInteger cap = *(NSUInteger *)((char *)self + gs_off_cap);
     if (!buf || len + add + 1 > cap) {
@@ -1188,8 +1349,7 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
         *(NSUInteger *)((char *)self + gs_off_cap) = cap;
     }
     for (NSUInteger i = 0; i < add; i++) {
-        unichar u = gs_unit(string, i);
-        buf[len + i] = u < 0x80 ? (char)u : '?';
+        buf[len + i] = (char)gs_unit(string, i);
     }
     buf[len + add] = 0;
     gs_set(self, buf, len + add);
@@ -3084,9 +3244,9 @@ static void gs_json_write_string(NSString *string, NSMutableString *out,
                                  NSUInteger options) {
     static const char hex[] = "0123456789abcdef";
     [out appendString:@"\""];
-    const char *utf8 = [string UTF8String];
-    for (NSUInteger i = 0; utf8[i]; i++) {
-        unsigned char c = (unsigned char)utf8[i];
+    NSUInteger len = gs_length(string);
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar c = gs_unit(string, i);
         if (c == '"' || c == '\\') {
             char esc[3] = {'\\', (char)c, 0};
             [out appendString:[NSString stringWithUTF8String:esc]];
@@ -3107,8 +3267,8 @@ static void gs_json_write_string(NSString *string, NSMutableString *out,
                            hex[(c >> 4) & 0xF], hex[c & 0xF], 0};
             [out appendString:[NSString stringWithUTF8String:esc]];
         } else {
-            char one[2] = {(char)c, 0};
-            [out appendString:[NSString stringWithUTF8String:one]];
+            [out appendString:
+                [NSString stringWithCharacters:&c length:1]];
         }
     }
     [out appendString:@"\""];
