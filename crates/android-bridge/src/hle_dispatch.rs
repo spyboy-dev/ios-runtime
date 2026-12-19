@@ -1658,7 +1658,7 @@ pub(crate) fn dispatch_call(
             ));
             return Ok(MsgSendResult::Value(u64::from(unmet)));
         }
-        "state" if call.class.contains("GestureRecognizer") && !call.is_class_method => {
+        "state" if call.class.contains("SwiftUI") && call.class.contains("GestureRecognizer") && !call.is_class_method => {
             // The guest state getter can return a tagged
             // word (v192 tester: 219043332113 =
             // 0x3300000011) when the recognizer's guest
@@ -1672,8 +1672,11 @@ pub(crate) fn dispatch_call(
             // mirror is the authoritative recognizer
             // state (setState: below records into it), so
             // answer clean 0..=5 from the mirror whenever
-            // one exists; recognizers without a mirror
-            // fall through to the guest IMP.
+            // one exists. Plain recognizers keep the
+            // guest getter: their handlers read the ended
+            // state from the guest ivar after the mirror
+            // has already reset (guest gestures probe,
+            // CI 50541573731).
             let mirror_state = {
                 let state = cell.borrow();
                 state
