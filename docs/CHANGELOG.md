@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Scene-manifest window connection: `connect_scene` only ran when the app delegate implemented `application:configurationForConnectingSceneSession:options:`, so real scene apps whose Info.plist `UIApplicationSceneManifest` names the scene delegate class (the common SwiftUI/UIKit shape) never connected a scene and fell back to the placeholder window. The manifest is now parsed at bundle load (`UISceneConfigurations` role, name, `UISceneDelegateClassName`, `UISceneStoryboardFile`); connection tries the delegate callback first, then the manifest application-role entry, resolves guest-object configurations through their own `delegateClass`, routes storyboard-only scenes into the storyboard launch, runs for existing-delegate and manifest-only launches too, and attaches a delegate-stored window (`window` + root + `makeKeyAndVisible`) when willConnect left none key. Every exit records `scene_connect_reason` on the launch report; the placeholder failure string carries it and the launcher caption shows "Starting app…" for an 8s grace period before naming the exact reason. Proof: `gate-scene-app.ipa` fixture (no window, no configuration callback, manifest-only `GateSceneDelegate`) and `scene_window_probe` in the Verify qemu matrix asserting manifest connection, guest window, and root label.
+
 ## v0.180.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).

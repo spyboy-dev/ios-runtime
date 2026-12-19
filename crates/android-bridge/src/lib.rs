@@ -381,8 +381,14 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
         Ok(session) => {
             let report = session.report();
             format!(
-                "guest launch produced no window (executed {}, fatal {:?})",
-                report.executed, report.fatal
+                "guest launch produced no window (executed {}, fatal {:?}); scene: {}",
+                report.executed,
+                report.fatal,
+                if report.scene_connect_reason.is_empty() {
+                    "not attempted"
+                } else {
+                    &report.scene_connect_reason
+                }
             )
         }
         Err(e) => format!("real launch failed: {e}"),

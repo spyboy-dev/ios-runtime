@@ -2385,6 +2385,15 @@ pub fn scene_configuration_delegate_class(rt: &UIKitRuntime, handle: u64) -> Opt
         .filter(|c| !c.is_empty())
 }
 
+/// The storyboard name a configuration carries, if any.
+pub fn scene_configuration_storyboard(rt: &UIKitRuntime, handle: u64) -> Option<String> {
+    rt.wave2
+        .scene_configurations
+        .get(&handle)
+        .map(|c| c.storyboard.clone())
+        .filter(|c| !c.is_empty())
+}
+
 /// Link a scene to its configuration and delegate.
 pub fn scene_link(rt: &mut UIKitRuntime, scene: u64, configuration: u64, delegate_guest: u64) {
     if let Some(state) = rt.wave2.scenes.get_mut(&scene) {
