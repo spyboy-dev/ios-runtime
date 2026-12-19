@@ -20393,10 +20393,71 @@ fn deliver_touch_responder(
         // inherited phase at its failed default on the
         // emulator's delayed first tap.
         if selector == "touchesBegan:withEvent:" {
+            // A began phase starts a new sequence, so the
+            // recognizer must enter it in the possible
+            // state with a clean event bridge. On the
+            // emulator the SwiftUI recognizer's guest
+            // state/bridge survive from the import-load
+            // session at the same guest address (host
+            // mirror fresh, state=0, pre-began calls ok),
+            // and the graph then computes a failed phase
+            // on began: setState:4 (cancelled, i.e. phase
+            // failed while self was not possible), Count
+            // stuck at 0. Qemu's relaunch sequence has no
+            // prior tap state to inherit and passes.
+            // Real UIKit resets a recognizer between
+            // sequences; do the same before began when
+            // the mirror shows no active touch, and sync
+            // the guest _state ivar back to possible.
+            let mirror = {
+                let state = cell.borrow();
+                state
+                    .guest_gestures
+                    .iter()
+                    .find(|(a, _)| **a == addr)
+                    .and_then(|(_, h)| {
+                        state
+                            .uikit
+                            .wave2
+                            .gesture_ext
+                            .get(&uikit::GestureId(*h as u32))
+                            .map(|ext| (ext.state, ext.touch_count))
+                    })
+            };
+            let mut reset_note = "skipped".to_string();
+            if mirror.map(|(_, touches)| touches).unwrap_or(0) == 0 {
+                let r = guest_call_full(cell, core, addr, "reset", &[], &[]);
+                let s = guest_call_full(
+                    cell,
+                    core,
+                    addr,
+                    "gu_syncGestureState:locationX:locationY:translationX:translationY:velocityX:velocityY:scale:rotation:touchCount:",
+                    &[0, 0],
+                    &[point.0 as f64, point.1 as f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                );
+                if let Some(handle) = cell
+                    .borrow()
+                    .guest_gestures
+                    .iter()
+                    .find(|(a, _)| **a == addr)
+                    .map(|(_, h)| *h)
+                {
+                    let mut state = cell.borrow_mut();
+                    if let Some(ext) = state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get_mut(&uikit::GestureId(handle as u32))
+                    {
+                        ext.state = 0;
+                    }
+                }
+                reset_note = format!("reset={r:?} sync={s:?}");
+            }
             let sr = guest_call_full(cell, core, addr, "shouldReceive:", &[event_addr], &[]);
             let ua = guest_call_full(cell, core, addr, "_updateForActiveEvents", &[], &[]);
             tap_diag(format!(
-                "recognizer pre-began addr={addr:#x} shouldReceive={sr:?} _updateForActiveEvents={ua:?}"
+                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} shouldReceive={sr:?} _updateForActiveEvents={ua:?}"
             ));
         }
         TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
