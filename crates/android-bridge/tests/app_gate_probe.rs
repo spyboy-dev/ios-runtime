@@ -2247,10 +2247,10 @@ fn app_gate() {
                     }
                     Ok(())
                 };
+                expect(s, "Ticks:0 Once:1 Blocks:1 Late:1 Valid:1 F:0@0")?;
                 if cfg!(target_arch = "aarch64") && s.report().main_return != Some(42) {
                     return Err(format!("main_return {:?}", s.report().main_return));
                 }
-                expect(s, "Ticks:0 Once:1 Blocks:1 Late:1 Valid:1 F:0@0")?;
                 check_px(s, "red")?;
                 if !tap_button(s, "Tick") {
                     return Err("tap Tick not delivered".into());
@@ -2322,10 +2322,10 @@ fn app_gate() {
                     }
                     Ok(())
                 };
+                expect(s, "Hits:4 Wild:8 Blocks:1 Other:4 F:0@0")?;
                 if cfg!(target_arch = "aarch64") && s.report().main_return != Some(42) {
                     return Err(format!("main_return {:?}", s.report().main_return));
                 }
-                expect(s, "Hits:4 Wild:8 Blocks:1 Other:4 F:0@0")?;
                 check_px(s, "red")?;
                 if !tap_button(s, "Post") {
                     return Err("tap Post not delivered".into());
