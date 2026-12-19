@@ -3134,8 +3134,15 @@ fn small_control_dispatch(
                     pe.current_page = n - 1;
                 }
             }
+            let current = rt
+                .wave2
+                .page_ext
+                .get(&id)
+                .map(|pe| pe.current_page.max(0) as u32)
+                .unwrap_or(0);
             if let Some(pc) = rt.page_controls.get_mut(&id) {
                 pc.number_of_pages = n as u32;
+                pc.current_page = current;
             }
             DispatchValue::Void
         }
@@ -3143,8 +3150,11 @@ fn small_control_dispatch(
             rt.wave2.page_ext.get(&id).map(|p| p.number_of_pages).unwrap_or(0),
         ),
         "setCurrentPage:" => {
-            let n = carg::int(args, 0).max(0);
+            let mut n = carg::int(args, 0).max(0);
             if let Some(pe) = rt.wave2.page_ext.get_mut(&id) {
+                if pe.number_of_pages > 0 && n >= pe.number_of_pages {
+                    n = pe.number_of_pages - 1;
+                }
                 pe.current_page = n;
             }
             if let Some(pc) = rt.page_controls.get_mut(&id) {

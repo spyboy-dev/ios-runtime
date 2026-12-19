@@ -563,6 +563,17 @@ typedef enum {
 - (CGFloat)widthForSegmentAtIndex:(NSUInteger)segment;
 @end
 
+@interface UIPageControl : UIControl
+@property (nonatomic) NSInteger numberOfPages;
+@property (nonatomic) NSInteger currentPage;
+@property (nonatomic) BOOL hidesForSinglePage;
+@property (nonatomic) BOOL defersCurrentPageDisplay;
+- (void)updateCurrentPageDisplay;
+@property (nonatomic, strong) UIColor *pageIndicatorTintColor;
+@property (nonatomic, strong) UIColor *currentPageIndicatorTintColor;
+- (CGSize)sizeForNumberOfPages:(NSInteger)pageCount;
+@end
+
 typedef enum {
     UIProgressViewStyleDefault = 0,
     UIProgressViewStyleBar = 1

@@ -484,6 +484,9 @@ static NSInteger gu_view_kind(UIView *view) {
     if ([view isKindOfClass:[UIDatePicker class]]) {
         return 27;
     }
+    if ([view isKindOfClass:[UIPageControl class]]) {
+        return 28;
+    }
     if ([view isKindOfClass:[UIControl class]]) {
         return 5;
     }
@@ -10120,6 +10123,147 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 
 - (void)gu_syncSelected:(NSInteger)index {
     _selectedSegmentIndex = index;
+}
+
+@end
+
+// --- UIPageControl --------------------------------------------
+
+@implementation UIPageControl
+
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) {
+        return nil;
+    }
+    _numberOfPages = 0;
+    _currentPage = 0;
+    _hidesForSinglePage = NO;
+    _defersCurrentPageDisplay = NO;
+    _backgroundStyle = 0;
+    _allowsContinuousInteraction = YES;
+    return self;
+}
+
+- (void)gu_bridgeProps {
+    IOSGuestPageSetProps(self, _numberOfPages, _currentPage,
+                         _hidesForSinglePage ? 1 : 0,
+                         _defersCurrentPageDisplay ? 1 : 0);
+}
+
+- (NSInteger)numberOfPages {
+    return _numberOfPages;
+}
+
+- (void)setNumberOfPages:(NSInteger)numberOfPages {
+    _numberOfPages = numberOfPages < 0 ? 0 : numberOfPages;
+    if (_numberOfPages == 0) {
+        _currentPage = 0;
+    } else if (_currentPage >= _numberOfPages) {
+        _currentPage = _numberOfPages - 1;
+    }
+    [self gu_bridgeProps];
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay];
+}
+
+- (NSInteger)currentPage {
+    return _currentPage;
+}
+
+// Programmatic sets clamp into range and stay silent:
+// valueChanged fires only for user taps (host touch path).
+- (void)setCurrentPage:(NSInteger)currentPage {
+    if (currentPage < 0) {
+        currentPage = 0;
+    }
+    if (_numberOfPages > 0 && currentPage >= _numberOfPages) {
+        currentPage = _numberOfPages - 1;
+    }
+    _currentPage = currentPage;
+    [self gu_bridgeProps];
+    [self setNeedsDisplay];
+}
+
+- (BOOL)hidesForSinglePage {
+    return _hidesForSinglePage;
+}
+
+- (void)setHidesForSinglePage:(BOOL)hides {
+    _hidesForSinglePage = hides;
+    [self gu_bridgeProps];
+    [self setNeedsDisplay];
+}
+
+- (BOOL)defersCurrentPageDisplay {
+    return _defersCurrentPageDisplay;
+}
+
+- (void)setDefersCurrentPageDisplay:(BOOL)defers {
+    _defersCurrentPageDisplay = defers;
+    [self gu_bridgeProps];
+}
+
+- (void)updateCurrentPageDisplay {
+    [self setNeedsDisplay];
+}
+
+- (UIColor *)pageIndicatorTintColor {
+    return _pageIndicatorTintColor;
+}
+
+- (void)setPageIndicatorTintColor:(UIColor *)color {
+    _pageIndicatorTintColor = color;
+    double r, g, b, a;
+    NSInteger has;
+    gu_color_parts(color, &r, &g, &b, &a, &has);
+    IOSGuestPageSetTint(self, 0, r, g, b, a, has);
+    [self setNeedsDisplay];
+}
+
+- (UIColor *)currentPageIndicatorTintColor {
+    return _currentPageIndicatorTintColor;
+}
+
+- (void)setCurrentPageIndicatorTintColor:(UIColor *)color {
+    _currentPageIndicatorTintColor = color;
+    double r, g, b, a;
+    NSInteger has;
+    gu_color_parts(color, &r, &g, &b, &a, &has);
+    IOSGuestPageSetTint(self, 1, r, g, b, a, has);
+    [self setNeedsDisplay];
+}
+
+- (CGSize)sizeForNumberOfPages:(NSInteger)pageCount {
+    if (pageCount < 0) {
+        pageCount = 0;
+    }
+    return CGSizeMake(pageCount * 16, 7);
+}
+
+- (NSInteger)backgroundStyle {
+    return _backgroundStyle;
+}
+
+- (void)setBackgroundStyle:(NSInteger)style {
+    _backgroundStyle = style;
+    [self setNeedsDisplay];
+}
+
+- (BOOL)allowsContinuousInteraction {
+    return _allowsContinuousInteraction;
+}
+
+- (void)setAllowsContinuousInteraction:(BOOL)allows {
+    _allowsContinuousInteraction = allows;
+}
+
+- (CGSize)intrinsicContentSize {
+    return CGSizeMake(_numberOfPages * 16, 36);
+}
+
+- (void)gu_syncCurrentPage:(NSInteger)page {
+    _currentPage = page;
 }
 
 @end
