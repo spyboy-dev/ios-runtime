@@ -1113,6 +1113,100 @@ fn app_gate() {
         }
     }
 
+
+    // Gate-toolbar: standalone UIToolbar at 0,700,390,44,
+    // red bar tint, items Edit (width 80, center 40,722),
+    // flexible space, Add (system, width 60, center
+    // 260,722), fixed space 20, Done (done style, width
+    // 80, center 350,722). Taps fire each item action with
+    // the item as sender; Toggle disables Done through
+    // setEnabled: so its tap is silent, re-enabling fires
+    // again; Swap replaces the items (Trash center 40,722,
+    // Save center 350,722) through setItems:animated:.
+    // The flexible-space area keeps the red bar tint
+    // (2x pixel 390,1444). Guest side checks item order,
+    // titles, style, width, enabled, translucent default.
+    {
+        let path = fixture("gate-toolbar-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-toolbar SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-toolbar", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let tap = |s: &mut Session, x: f32, y: f32| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, x, y)
+                        .map_err(|e| format!("toolbar tap down {x},{y}: {e}"))?;
+                    s.touch_window(TouchPhase::Up, x, y)
+                        .map_err(|e| format!("toolbar tap up {x},{y}: {e}"))?;
+                    Ok(())
+                };
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let bar_red = |s: &mut Session| -> bool {
+                    let Some((w, h, rgba)) = s.render_frame(780, 1688) else {
+                        return false;
+                    };
+                    let (x, y) = (390usize, 1444usize);
+                    if x >= w as usize || y >= h as usize {
+                        return false;
+                    }
+                    let i = (y * w as usize + x) * 4;
+                    rgba[i] > 150 && rgba[i] > rgba[i + 2].saturating_add(60)
+                };
+                expect(s, "Status: none")?;
+                expect(s, "Events: edit0 add0 done0 trash0 save0")?;
+                expect(s, "Mode: main")?;
+                if cfg!(target_arch = "aarch64") && !bar_red(s) {
+                    return Err("toolbar red bar tint missing".into());
+                }
+                tap(s, 40.0, 722.0)?;
+                expect(s, "Status: Edit tapped")?;
+                expect(s, "Events: edit1 add0 done0 trash0 save0")?;
+                tap(s, 260.0, 722.0)?;
+                expect(s, "Status: Add tapped")?;
+                expect(s, "Events: edit1 add1 done0 trash0 save0")?;
+                tap(s, 350.0, 722.0)?;
+                expect(s, "Status: Done tapped")?;
+                expect(s, "Events: edit1 add1 done1 trash0 save0")?;
+                if !tap_button(s, "Toggle") {
+                    return Err("tap Toggle not delivered".into());
+                }
+                expect(s, "Mode: done-off")?;
+                tap(s, 350.0, 722.0)?;
+                expect(s, "Status: Done tapped")?;
+                expect(s, "Events: edit1 add1 done1 trash0 save0")?;
+                if !tap_button(s, "Toggle") {
+                    return Err("tap Toggle on not delivered".into());
+                }
+                expect(s, "Mode: main")?;
+                tap(s, 350.0, 722.0)?;
+                expect(s, "Events: edit1 add1 done2 trash0 save0")?;
+                if !tap_button(s, "Swap") {
+                    return Err("tap Swap not delivered".into());
+                }
+                expect(s, "Mode: swapped")?;
+                tap(s, 40.0, 722.0)?;
+                expect(s, "Status: Trash tapped")?;
+                expect(s, "Events: edit1 add1 done2 trash1 save0")?;
+                tap(s, 350.0, 722.0)?;
+                expect(s, "Status: Save tapped")?;
+                expect(s, "Events: edit1 add1 done2 trash1 save1")?;
+                if cfg!(target_arch = "aarch64") && !bar_red(s) {
+                    return Err("toolbar red bar tint missing after swap".into());
+                }
+                Ok(())
+            });
+        }
+    }
+
     // Gate-text: UITextField editing through its
     // delegate. Field frame 20,120,350,44. Tap begins
     // editing (didBeginEditing flips the state label),

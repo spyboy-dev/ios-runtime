@@ -170,6 +170,10 @@ pub mod guest_fn {
         // Refresh slice: renumbered past page control at fold.
     pub const REFRESH_SET_STATE: u32 = 1249;
     pub const REFRESH_SET_TITLE: u32 = 1250;
+    // Toolbar slice: 1251/1252 are UIVisualEffectView
+    // (widen13, not on this base), so this takes 1253 and
+    // folds without renumbering.
+    pub const TOOLBAR_SET_ITEM: u32 = 1253;
     // Slice 4: gestures + text depth ride one multiplexed
     // index (256, the free slot in the host table; the
     // stub table caps at 1024 and 396..=1019 are taken by
@@ -313,6 +317,7 @@ pub fn guest_fn_for_symbol(symbol: &str) -> Option<u32> {
         "_IOSGuestPageSetTint" => guest_fn::PAGE_SET_TINT,
         "_IOSGuestRefreshSetState" => guest_fn::REFRESH_SET_STATE,
         "_IOSGuestRefreshSetTitle" => guest_fn::REFRESH_SET_TITLE,
+        "_IOSGuestToolbarSetItem" => guest_fn::TOOLBAR_SET_ITEM,
         "_IOSGuestGestureBridge" => guest_fn::GESTURE_BRIDGE,
         _ => return None,
     })
@@ -3600,6 +3605,107 @@ pub fn call_guest_fn(
                     handle,
                     &[DispatchArg::Text(text)],
                 );
+            }
+        }
+        guest_fn::TOOLBAR_SET_ITEM => {
+            // Guest UIToolbar items, one call per item (see
+            // GuestUIKit.h for the packed layout). Each call
+            // rebuilds the host bar item at that index; once
+            // every slot is filled the full list is pushed
+            // through the host setItems: so layout, drawing
+            // and tap delivery see the same items. A count
+            // of 0 clears the bar.
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let bar = uikit::ViewId(handle as u32);
+                let packed = x[1];
+                let index = (packed & 0xff) as usize;
+                let count = ((packed >> 8) & 0xff) as usize;
+                if count == 0 {
+                    dispatch(
+                        &mut state,
+                        "UIToolbar",
+                        "setItems:",
+                        handle,
+                        &[DispatchArg::Objects(Vec::new())],
+                    );
+                } else if index < count {
+                    let enabled = packed & (1 << 16) != 0;
+                    let style = ((packed >> 17) & 0x7) as i64;
+                    let system_item = ((packed >> 20) & 0x3f) as i64 - 1;
+                    let alloc = object_of(
+                        state.uikit.dispatch_class("UIBarButtonItem", "alloc", &[]),
+                    );
+                    let bar_item = if system_item >= 0 {
+                        object_of(state.uikit.dispatch_value(
+                            "UIBarButtonItem",
+                            "initWithBarButtonSystemItem:target:action:",
+                            alloc,
+                            &[
+                                DispatchArg::Int(system_item),
+                                DispatchArg::Object(x[3]),
+                                DispatchArg::Text(cstr(core, x[4])),
+                            ],
+                        ))
+                    } else {
+                        object_of(state.uikit.dispatch_value(
+                            "UIBarButtonItem",
+                            "initWithTitle:style:target:action:",
+                            alloc,
+                            &[
+                                DispatchArg::Text(cstr(core, x[2])),
+                                DispatchArg::Int(style),
+                                DispatchArg::Object(x[3]),
+                                DispatchArg::Text(cstr(core, x[4])),
+                            ],
+                        ))
+                    };
+                    dispatch(
+                        &mut state,
+                        "UIBarButtonItem",
+                        "setEnabled:",
+                        bar_item,
+                        &[DispatchArg::Bool(enabled)],
+                    );
+                    let width = double_at(gate, 0);
+                    if width > 0.0 {
+                        dispatch(
+                            &mut state,
+                            "UIBarButtonItem",
+                            "setWidth:",
+                            bar_item,
+                            &[DispatchArg::Double(width)],
+                        );
+                    }
+                    state
+                        .uikit
+                        .wave2
+                        .bar_item_ext
+                        .entry(bar_item)
+                        .or_default()
+                        .guest_addr = x[5];
+                    let items = {
+                        let ext = state
+                            .uikit
+                            .wave2
+                            .toolbar_ext
+                            .entry(bar)
+                            .or_default();
+                        if ext.item_handles.len() != count {
+                            ext.item_handles = vec![0; count];
+                        }
+                        ext.item_handles[index] = bar_item;
+                        ext.item_handles.clone()
+                    };
+                    if items.iter().all(|h| *h != 0) {
+                        dispatch(
+                            &mut state,
+                            "UIToolbar",
+                            "setItems:",
+                            handle,
+                            &[DispatchArg::Objects(items)],
+                        );
+                    }
+                }
             }
         }
         guest_fn::GESTURE_BRIDGE => {

@@ -650,6 +650,15 @@ void IOSGuestScrollSetZoomRange(id view, double minimum, double maximum,
 void IOSGuestScrollSetRefresh(id view, id refreshControl);
 void IOSGuestRefreshSetState(id view, NSInteger refreshing);
 void IOSGuestRefreshSetTitle(id view, const char *utf8, NSInteger has);
+// One call per toolbar item on setItems: (and on title /
+// enabled / width / target / action mutation of an item
+// already in a toolbar). packed: index | count<<8 |
+// enabled<<16 | style<<17 | (systemItem+1)<<20; count 0
+// clears the bar. width is the fixed-space / explicit
+// item width (0 = measured from the title).
+void IOSGuestToolbarSetItem(id toolbar, NSInteger packed,
+                            const char *title, id target,
+                            const char *action, id item, double width);
 void IOSGuestPickerSetRefs(id view, id dataSource, id delegate);
 // titles points at a guest array of `count` UTF-8 C strings
 // (empty entries mean no title for that row).
@@ -2126,7 +2135,10 @@ typedef enum {
     BOOL _enabled;
     NSInteger _tag;
     UIEdgeInsets _imageInsets;
+    double _width;
 }
+- (double)width;
+- (void)setWidth:(double)width;
 - (NSString *)title;
 - (void)setTitle:(NSString *)title;
 - (UIImage *)image;
@@ -2149,6 +2161,8 @@ typedef enum {
     BOOL _systemItemSet;
     UIViewController *_navOwner;
     NSInteger _navSide;
+    id _toolbarOwner;
+    NSInteger _toolbarIndex;
 }
 - (id)initWithTitle:(NSString *)title style:(NSInteger)style
              target:(id)target action:(SEL)action;
@@ -2164,6 +2178,7 @@ typedef enum {
 - (void)setAction:(SEL)action;
 - (UIView *)customView;
 - (void)setCustomView:(UIView *)view;
+- (void)gu_resync_toolbar;
 @end
 
 @interface UINavigationItem : NSObject {
