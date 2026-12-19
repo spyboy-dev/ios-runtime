@@ -82,6 +82,15 @@ public final class CrashRecords {
             record = readNewestRecord(context);
         }
         appendSection(out, "Latest crash record", record);
+        String launchDiagnostics = null;
+        if (bridge != null) {
+            try {
+                launchDiagnostics = bridge.nativeLoadFailure();
+            } catch (UnsatisfiedLinkError | RuntimeException ignored) {
+                launchDiagnostics = null;
+            }
+        }
+        appendSection(out, "Launch diagnostics", launchDiagnostics);
         return out.toString();
     }
 

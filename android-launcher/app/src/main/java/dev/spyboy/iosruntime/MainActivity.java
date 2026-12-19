@@ -160,6 +160,11 @@ public class MainActivity extends AppCompatActivity {
     /** Bundle id from a home-screen shortcut tapped before prepare finished. */
     private volatile String pendingShortcutBundleId;
     private volatile String runtimeStatus = "Runtime starting";
+    /** Entry behind the current runner, for placeholder retry. */
+    private volatile AppLibrary.Entry currentEntry;
+    /** Exact native launch diagnostics for the last load. */
+    private volatile String lastLaunchDiagnostics = "";
+    private volatile String lastLaunchName = "";
     private volatile GpuCheck.Result gpuResult = GpuCheck.parse(null);
 
     // Frame loop state. The worker renders into
@@ -1155,6 +1160,19 @@ public class MainActivity extends AppCompatActivity {
             hintParams.bottomMargin = dp(16);
             pane.addView(hint, hintParams);
 
+            if (LaunchDiagnostics.isPlaceholder(lastLaunchDiagnostics)) {
+                if (currentEntry != null) {
+                    pane.addView(alertButtonRow(
+                            new String[]{"Retry launch", "Share diagnostics"},
+                            new boolean[]{false, false},
+                            new Runnable[]{this::retryLaunch, this::shareLaunchDiagnostics}));
+                } else {
+                    pane.addView(alertButtonRow(
+                            new String[]{"Share diagnostics"},
+                            new boolean[]{false},
+                            new Runnable[]{this::shareLaunchDiagnostics}));
+                }
+            }
             pane.addView(alertButtonRow(new String[]{"Done"},
                     new boolean[]{false}, new Runnable[]{null}));
             presentAlertPane(pane);
@@ -1429,6 +1447,7 @@ public class MainActivity extends AppCompatActivity {
         captionParams.bottomMargin = dp(24);
         captionParams.leftMargin = dp(24);
         captionParams.rightMargin = dp(24);
+        placeholderCaption.setOnClickListener(v -> retryLaunch());
         screen.addView(placeholderCaption, captionParams);
 
         tapChip = new TextView(this);
@@ -1936,6 +1955,7 @@ public class MainActivity extends AppCompatActivity {
     // ------------------------------------------------------------ Runtime flow
 
     private void launchEntry(AppLibrary.Entry entry) {
+        currentEntry = entry;
         worker.execute(() -> {
             if (!entry.ipaFile().isFile()) {
                 showError("Could not read " + entry.name,
@@ -2012,6 +2032,38 @@ public class MainActivity extends AppCompatActivity {
                 buttons, destructive, actions);
     }
 
+
+    /** Relaunch the current app from the placeholder/settings. */
+    private void retryLaunch() {
+        AppLibrary.Entry entry = currentEntry;
+        if (entry == null) {
+            homeView.showNotice("Open the app again to retry its launch.");
+            return;
+        }
+        homeView.showNotice("Retrying " + entry.name + " launch.");
+        launchEntry(entry);
+    }
+
+    /** Share the exact launch diagnostics plus crash evidence. */
+    private void shareLaunchDiagnostics() {
+        String diagnostics = lastLaunchDiagnostics;
+        try {
+            String nativeDiagnostics = bridge.nativeLoadFailure();
+            if (nativeDiagnostics != null && !nativeDiagnostics.isEmpty()) {
+                diagnostics = nativeDiagnostics;
+            }
+        } catch (UnsatisfiedLinkError | RuntimeException ignored) {
+            // Last recorded diagnostics still share.
+        }
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType("text/plain");
+        share.putExtra(Intent.EXTRA_SUBJECT, "iOS Runtime launch diagnostics");
+        share.putExtra(Intent.EXTRA_TEXT,
+                LaunchDiagnostics.shareText(lastLaunchName, runtimeStatus, diagnostics)
+                        + "\n" + CrashRecords.exportText(this, bridge));
+        startActivity(Intent.createChooser(share, "Share launch diagnostics"));
+    }
+
     private void loadAndShow(File ipaFile, String fallbackName) {
         int loaded = bridge.nativeLoadIpaFile(ipaFile.getAbsolutePath());
         if (loaded != 0) {
@@ -2030,9 +2082,13 @@ public class MainActivity extends AppCompatActivity {
         guestFrameMode = guestWindow;
         guestBounds = null;
         String failure = bridge.nativeLoadFailure();
+        lastLaunchDiagnostics = failure == null ? "" : failure;
+        lastLaunchName = name;
+        StartupTrail.note("LAUNCHDIAG guestWindow=" + guestWindow + " " + lastLaunchDiagnostics);
         runOnUiThread(() -> {
             frameView.requestLayout();
             showRunner(name);
+            placeholderCaption.setText(LaunchDiagnostics.caption(lastLaunchDiagnostics));
             placeholderCaption.setVisibility(guestWindow ? View.GONE : View.VISIBLE);
             if (guestWindow) {
                 startFrameLoop();
@@ -2365,7 +2421,14 @@ public class MainActivity extends AppCompatActivity {
                         ? "App installed. Metal apps use CPU rendering on this GPU."
                         : "App installed.");
             });
-            runtimeStatus = "Runtime ready. Guest proof program returned 42.";
+            String importDiagnostics = bridge.nativeLoadFailure();
+            lastLaunchDiagnostics = importDiagnostics == null ? "" : importDiagnostics;
+            lastLaunchName = info[0];
+            currentEntry = added;
+            runtimeStatus = bridge.nativeWindowIsGuest() != 0
+                    ? "Runtime ready. Guest proof program returned 42."
+                    : added.name + " is loaded. The frame shows a runtime "
+                            + "placeholder window. " + lastLaunchDiagnostics;
         } finally {
             //noinspection ResultOfMethodCallIgnored
             copied.delete();

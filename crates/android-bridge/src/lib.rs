@@ -124,8 +124,10 @@ struct BridgeState {
     real_session: Option<SendSession>,
     /// The current window is the guest app's own window.
     window_is_guest: bool,
-    /// Why the real launch fell back to the placeholder
-    /// window; empty when the guest window is live.
+    /// Exact launch diagnostics for the last load: why the
+    /// real launch fell back to the placeholder window, or
+    /// the window evidence when the guest window is live.
+    /// Settings and the share export surface this verbatim.
     load_failure: String,
     /// User-facing reason the last IPA load failed (typed:
     /// unreadable file, parse failure, encrypted executable,
@@ -314,6 +316,116 @@ pub extern "C" fn ios_runtime_setup_demo_window() -> c_int {
     0
 }
 
+/// Exact placeholder reason from a launch report: the stage
+/// that stopped short of a guest window, plus the evidence
+/// (delegate, scene, window/root addresses, fatal, unknown
+/// dispatches, traps, system images) a bug report needs.
+/// The placeholder caption shows the first line; Settings
+/// and the share export carry the whole text.
+fn placeholder_diagnostics(report: &crate::hle_dispatch::RealLaunchReport) -> String {
+    let stage = if let Some(fatal) = &report.fatal {
+        format!("guest launch stopped: {fatal}")
+    } else if !report.executed {
+        "guest code did not execute on this host".to_string()
+    } else if !report.guest_delegate_instantiated {
+        "guest app delegate was not instantiated".to_string()
+    } else if report.window_handle == 0
+        && report.app_window_addr == 0
+        && report.guest_window_addr == 0
+    {
+        if report.scene_delegate_instantiated {
+            "scene connected but no window was created".to_string()
+        } else {
+            "no guest window was created (scene delegate never connected)".to_string()
+        }
+    } else if report.window_handle == 0 {
+        "guest window has no host mirror to render".to_string()
+    } else if report.root_controller_addr == 0 && !report.host_root_present {
+        "guest window has no root view controller".to_string()
+    } else {
+        "guest launch produced no window".to_string()
+    };
+    let mut out = format!(
+        "{stage} (executed {}, fatal {:?}, main_return {:?})",
+        report.executed, report.fatal, report.main_return
+    );
+    out.push_str(&format!(
+        "\ndelegate: {} instantiated={} scene_delegate={}",
+        report.delegate_class_name.as_deref().unwrap_or("(none)"),
+        report.guest_delegate_instantiated,
+        report.scene_delegate_instantiated
+    ));
+    out.push_str(&format!(
+        "\nwindow: handle={:#x} app_addr={:#x} guest_addr={:#x} host_root={}",
+        report.window_handle,
+        report.app_window_addr,
+        report.guest_window_addr,
+        report.host_root_present
+    ));
+    out.push_str(&format!(
+        "\nroot controller: addr={:#x} class={}",
+        report.root_controller_addr,
+        report.root_controller_class.as_deref().unwrap_or("(unknown)")
+    ));
+    let has_image = |needle: &str| report.system_images.iter().any(|name| name.contains(needle));
+    out.push_str(&format!(
+        "\nsystem images: {} loaded (UIKit={}, SwiftUI={}), {} skipped",
+        report.system_images.len(),
+        has_image("UIKit"),
+        has_image("SwiftUI"),
+        report.system_skipped_images.len()
+    ));
+    if !report.shipped_skipped_images.is_empty() {
+        out.push_str(&format!(
+            "\nshipped images skipped (encrypted): {}",
+            report.shipped_skipped_images.join(", ")
+        ));
+    }
+    out.push_str(&format!(
+        "\ndispatches: {} (guest IMP {}), unresolved symbols: {}",
+        report.dispatch_count,
+        report.guest_imp_calls,
+        report.unresolved_symbols.len()
+    ));
+    if !report.unknown_dispatches.is_empty() {
+        let top: Vec<String> = report
+            .unknown_dispatches
+            .iter()
+            .take(5)
+            .map(|(class, selector)| format!("{class} {selector}"))
+            .collect();
+        out.push_str(&format!(
+            "\nunknown dispatches ({}): {}",
+            report.unknown_dispatches.len(),
+            top.join("; ")
+        ));
+    }
+    if !report.traps.is_empty() {
+        out.push_str(&format!(
+            "\ntraps ({}): {}",
+            report.traps.len(),
+            report.traps.iter().take(5).cloned().collect::<Vec<_>>().join("; ")
+        ));
+    }
+    if !report.lifecycle_log.is_empty() {
+        out.push_str(&format!("\nlifecycle: {}", report.lifecycle_log.join(" -> ")));
+    }
+    out
+}
+
+/// Window evidence for a live guest window, same shape as
+/// the placeholder diagnostics so one share export covers
+/// both outcomes.
+fn live_window_diagnostics(report: &crate::hle_dispatch::RealLaunchReport) -> String {
+    format!(
+        "guest window live: handle={:#x} root={} ({:#x}) scene_delegate={}",
+        report.window_handle,
+        report.root_controller_class.as_deref().unwrap_or("(unknown)"),
+        report.root_controller_addr,
+        report.scene_delegate_instantiated
+    )
+}
+
 /// Load an .ipa from its bytes: run the real launch (bind,
 /// guest main, guest delegate, guest window) and keep the
 /// session so the frame calls render the app's own window.
@@ -370,7 +482,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
             });
             state.real_session = Some(SendSession(session));
             state.window_is_guest = true;
-            state.load_failure.clear();
+            state.load_failure = live_window_diagnostics(&report);
             state.load_error.clear();
             state.ui = None;
             state.demo_window = None;
@@ -378,13 +490,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
             state.touch = TouchInjector::new();
             return 0;
         }
-        Ok(session) => {
-            let report = session.report();
-            format!(
-                "guest launch produced no window (executed {}, fatal {:?})",
-                report.executed, report.fatal
-            )
-        }
+        Ok(session) => placeholder_diagnostics(session.report()),
         Err(e) => format!("real launch failed: {e}"),
     };
     // Staging lives under the guest sandbox base (the
@@ -1851,7 +1957,9 @@ mod tests {
         // No guest app runs, so no guest press count exists.
         assert_eq!(ios_runtime_guest_press_count(), ERR_NO_WINDOW);
         assert!(
-            load_failure().contains("no window") || load_failure().contains("real launch"),
+            load_failure().contains("window")
+                && load_failure().contains("root controller:")
+                && load_failure().contains("system images:"),
             "fallback reason recorded: {}",
             load_failure()
         );

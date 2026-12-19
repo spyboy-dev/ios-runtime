@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Placeholder launch diagnostics: an app that falls back to the placeholder window now names the exact stage that stopped short of a guest window (delegate not instantiated, scene connected with no window, window without a host mirror, window without a root controller, or the fatal that stopped launch) with delegate, scene, window/root addresses and class, system-image, dispatch, unknown-selector, trap, and lifecycle evidence. The placeholder caption shows that stage and retries the launch on tap; Settings offers Retry launch and Share diagnostics, and the crash-log export carries the same launch diagnostics section. Guest-window detection widens for SwiftUI apps: the window handle falls back to a guest-view mirror for either recorded window address, and a recorded root controller counts as rooted even when a hosting controller does not resolve as a plain guest object. Regression: `LaunchDiagnosticsTest` caption, placeholder, and share cases; the bridge placeholder test asserts the exact diagnostics lines.
+
 ## v0.180.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).

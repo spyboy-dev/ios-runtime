@@ -232,6 +232,17 @@ pub struct RealLaunchReport {
     /// The guest app made a window key and visible with a
     /// guest root view controller (R3).
     pub guest_window_present: bool,
+    /// Window-detection evidence for placeholder diagnostics:
+    /// mirror handle, guest/app window addresses, recorded
+    /// root controller and its class, host root presence,
+    /// and whether a scene delegate was instantiated.
+    pub window_handle: u64,
+    pub app_window_addr: u64,
+    pub guest_window_addr: u64,
+    pub root_controller_addr: u64,
+    pub root_controller_class: Option<String>,
+    pub host_root_present: bool,
+    pub scene_delegate_instantiated: bool,
     /// Install names of shipped images (embedded frameworks
     /// and dylibs) loaded beside the main executable, in
     /// load order.
@@ -23427,11 +23438,20 @@ pub fn launch_real_ipa_session_with_system(
         .collect();
     let (selector_census, bulk_trap_hits) = crate::audit::census_from_core(&bridge.core);
     bulk_bound_symbols.sort();
+    // Window handle evidence, widest first: the guest UIKit
+    // mirror recorded at makeKeyAndVisible, a guest-view
+    // mirror for either recorded window address (SwiftUI
+    // creates its window inside scene connection, where the
+    // mirror can predate the make-key bridge op), then a
+    // host bridge-object window.
     let window_handle = if state_ref.guest_window_handle != 0 {
-        // Guest UIKit dylib window: the mirror handle is the
-        // session window (guest addresses do not resolve
-        // through lookup_object).
         state_ref.guest_window_handle
+    } else if let Some(handle) = [state_ref.guest_window_addr, state_ref.app_window_addr]
+        .into_iter()
+        .filter(|addr| *addr != 0)
+        .find_map(|addr| state_ref.guest_views.get(&addr).copied())
+    {
+        handle
     } else if state_ref.app_window_addr != 0 {
         bridge
             .core
@@ -23452,13 +23472,36 @@ pub fn launch_real_ipa_session_with_system(
             .get(&uikit::WindowId(window_handle as u32))
             .map(|w| w.root_view_controller.is_some())
             .unwrap_or(false);
+    // A recorded root controller is itself evidence the app
+    // rooted its window: setRootViewController: records it
+    // before routing, and a SwiftUI hosting controller may
+    // not resolve as a plain guest object (its class lives
+    // in the guest SwiftUI image behind a host mirror).
+    // Requiring guest-object resolution sent those apps to
+    // the placeholder with a live window behind it.
+    let root_controller_class = if state_ref.root_controller_addr == 0 {
+        None
+    } else {
+        state_ref
+            .guest_object_classes
+            .get(&state_ref.root_controller_addr)
+            .cloned()
+            .or_else(|| {
+                bridge
+                    .core
+                    .lookup_object(state_ref.root_controller_addr)
+                    .map(|(class, _)| class)
+            })
+            .or_else(|| match bridge.core.resolve_receiver(state_ref.root_controller_addr) {
+                Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
+                    Some(class)
+                }
+                Ok(objc_runtime::direct::ResolvedReceiver::Class { name, .. }) => Some(name),
+                _ => None,
+            })
+    };
     let guest_window_present = window_handle != 0
-        && (host_root_present
-            || (state_ref.root_controller_addr != 0
-                && matches!(
-                    bridge.core.resolve_receiver(state_ref.root_controller_addr),
-                    Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { .. })
-                )));
+        && (host_root_present || state_ref.root_controller_addr != 0);
     let report = RealLaunchReport {
         bundle_id: parsed.bundle_id.clone(),
         delegate_class_name: main_record
@@ -23498,6 +23541,13 @@ pub fn launch_real_ipa_session_with_system(
         guest_imp_calls: bridge.core.guest_imp_calls,
         guest_delegate_instantiated: state_ref.app_delegate_addr != 0,
         guest_window_present,
+        window_handle,
+        app_window_addr: state_ref.app_window_addr,
+        guest_window_addr: state_ref.guest_window_addr,
+        root_controller_addr: state_ref.root_controller_addr,
+        root_controller_class,
+        host_root_present,
+        scene_delegate_instantiated: state_ref.scene_delegate_addr != 0,
         shipped_images: shipped_image_names,
         shipped_bound_symbols: {
             let mut bound: Vec<String> = shipped_bound.into_iter().collect();
