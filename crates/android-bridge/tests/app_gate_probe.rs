@@ -2196,8 +2196,101 @@ fn app_gate() {
         }
     }
 
-    // All rows are hard now. audit was soft for a fixture
-    // All rows are hard now. audit was soft for a fixture
+    // Gate-notify: NSNotificationCenter, the decoupling
+    // shape nearly every real utility app uses. Selector
+    // observer (GatePing, any sender), selector observer
+    // filtered to one sender object, wildcard observer
+    // (nil name), block observer with a removal token,
+    // and a self-removing one-shot observer. Post x2
+    // delivers to all four GatePing registrations with
+    // the userInfo count; Other posts from a different
+    // sender so the filtered observer stays silent; Once
+    // x2 proves remove-inside-handler (second post only
+    // reaches the wildcard); Remove drops the GatePing
+    // registrations plus the block token so a final Post
+    // reaches only the wildcard. Guest side checks the
+    // defaultCenter singleton, independent-center
+    // isolation, duplicate registration, token removal,
+    // and NSNotification getters. Swatch at 20,180,350,120
+    // is red idle, green after own-sender post, blue
+    // after other-sender post.
+    {
+        let path = fixture("gate-notify-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-notify SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-notify", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let pixel = |s: &mut Session| -> Result<[i32; 3], String> {
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("notify render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    Ok([rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32])
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let p = pixel(s)?;
+                    let ok = match want {
+                        "red" => p[0] > 200 && p[1] < 80 && p[2] < 80,
+                        "green" => p[1] > 150 && p[0] < 100 && p[2] < 100,
+                        _ => p[2] > 200 && p[0] < 80 && p[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {p:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Sel:0 Fil:0 Wild:0 Block:0 Once:0 Last:0 F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Post") {
+                    return Err("tap Post not delivered".into());
+                }
+                expect(s, "Sel:1 Fil:1 Wild:1 Block:1 Once:0 Last:1 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Post") {
+                    return Err("tap Post again not delivered".into());
+                }
+                expect(s, "Sel:2 Fil:2 Wild:2 Block:2 Once:0 Last:2 F:0@0")?;
+                if !tap_button(s, "Other") {
+                    return Err("tap Other not delivered".into());
+                }
+                expect(s, "Sel:3 Fil:2 Wild:3 Block:3 Once:0 Last:99 F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "Once") {
+                    return Err("tap Once not delivered".into());
+                }
+                expect(s, "Sel:3 Fil:2 Wild:4 Block:3 Once:1 Last:99 F:0@0")?;
+                if !tap_button(s, "Once") {
+                    return Err("tap Once again not delivered".into());
+                }
+                expect(s, "Sel:3 Fil:2 Wild:5 Block:3 Once:1 Last:99 F:0@0")?;
+                if !tap_button(s, "Remove") {
+                    return Err("tap Remove not delivered".into());
+                }
+                expect(s, "Sel:3 Fil:2 Wild:5 Block:3 Once:1 Last:99 F:0@0")?;
+                if !tap_button(s, "Post") {
+                    return Err("tap Post after remove not delivered".into());
+                }
+                expect(s, "Sel:3 Fil:2 Wild:6 Block:3 Once:1 Last:99 F:0@0")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
     // overwritten at dispatch 38); rebuilt with offset-8
