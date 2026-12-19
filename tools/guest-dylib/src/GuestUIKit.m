@@ -7970,7 +7970,23 @@ static void gu_sync_view_frame(UIView *view) {
         }
         indexPath = allowed;
     }
+    // Single selection: tapping another row deselects the
+    // previous one, reported to the delegate first.
+    NSArray *previous = (_allowsMultipleSelection ||
+                         _allowsMultipleSelectionDuringEditing)
+        ? nil
+        : [NSArray arrayWithArray:_selectedIndexPaths];
     [self gu_applySelection:indexPath selected:YES animated:NO];
+    if (delegate &&
+        [delegate respondsToSelector:
+            @selector(tableView:didDeselectRowAtIndexPath:)]) {
+        for (NSUInteger i = 0; i < [previous count]; i++) {
+            NSIndexPath *old = [previous objectAtIndex:i];
+            if (![old isEqual:indexPath]) {
+                [delegate tableView:self didDeselectRowAtIndexPath:old];
+            }
+        }
+    }
     if (delegate &&
         [delegate respondsToSelector:
             @selector(tableView:didSelectRowAtIndexPath:)]) {
@@ -9107,7 +9123,24 @@ NSString *const UICollectionElementKindSectionFooter =
             return;
         }
     }
+    // Single selection: tapping another item deselects the
+    // previous one, and UIKit reports that deselection to
+    // the delegate before the new selection.
+    NSArray *previous = _allowsMultipleSelection
+        ? nil
+        : [NSArray arrayWithArray:_selectedIndexPaths];
     [self gu_applySelection:indexPath selected:YES];
+    if (delegate &&
+        [delegate respondsToSelector:
+            @selector(collectionView:didDeselectItemAtIndexPath:)]) {
+        for (NSUInteger i = 0; i < [previous count]; i++) {
+            NSIndexPath *old = [previous objectAtIndex:i];
+            if (![old isEqual:indexPath]) {
+                [delegate collectionView:self
+                    didDeselectItemAtIndexPath:old];
+            }
+        }
+    }
     if (delegate &&
         [delegate respondsToSelector:
             @selector(collectionView:didSelectItemAtIndexPath:)]) {
