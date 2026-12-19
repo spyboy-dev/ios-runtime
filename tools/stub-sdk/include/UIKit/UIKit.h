@@ -593,6 +593,8 @@ typedef enum {
 - (instancetype)initWithProgressViewStyle:(UIProgressViewStyle)style;
 @property (nonatomic) float progress;
 @property (nonatomic) UIProgressViewStyle progressViewStyle;
+@property (nonatomic, strong) UIColor *progressTintColor;
+@property (nonatomic, strong) UIColor *trackTintColor;
 - (void)setProgress:(float)progress animated:(BOOL)animated;
 @end
 
@@ -603,11 +605,14 @@ typedef enum {
 
 @interface UIActivityIndicatorView : UIView
 - (instancetype)initWithActivityIndicatorStyle:(UIActivityIndicatorViewStyle)style;
+- (instancetype)initWithStyle:(UIActivityIndicatorViewStyle)style;
 - (void)startAnimating;
 - (void)stopAnimating;
 @property (nonatomic, readonly, getter=isAnimating) BOOL animating;
 @property (nonatomic) BOOL hidesWhenStopped;
 @property (nonatomic) UIActivityIndicatorViewStyle activityIndicatorViewStyle;
+@property (nonatomic) UIActivityIndicatorViewStyle style;
+@property (nonatomic, strong) UIColor *color;
 @end
 
 @protocol UIPickerViewDataSource <NSObject>

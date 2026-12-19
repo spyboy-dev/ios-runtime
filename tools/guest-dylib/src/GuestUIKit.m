@@ -10480,7 +10480,14 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
     _activityIndicatorViewStyle = UIActivityIndicatorViewStyleMedium;
     _animating = NO;
     _hidesWhenStopped = YES;
+    // hidesWhenStopped defaults YES and the spinner starts
+    // stopped, so it starts hidden like real UIKit.
+    [self setHidden:YES];
     return self;
+}
+
+- (id)initWithStyle:(NSInteger)style {
+    return [self initWithActivityIndicatorStyle:style];
 }
 
 - (id)initWithActivityIndicatorStyle:(NSInteger)style {
@@ -10503,12 +10510,14 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 - (void)startAnimating {
     _animating = YES;
     [self gu_bridgeState];
+    [self setHidden:NO];
     [self setNeedsDisplay];
 }
 
 - (void)stopAnimating {
     _animating = NO;
     [self gu_bridgeState];
+    [self setHidden:_hidesWhenStopped];
     [self setNeedsDisplay];
 }
 
@@ -10516,9 +10525,24 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
     return _animating;
 }
 
+- (BOOL)animating {
+    return _animating;
+}
+
+- (void)setAnimating:(BOOL)animating {
+    if (animating) {
+        [self startAnimating];
+    } else {
+        [self stopAnimating];
+    }
+}
+
 - (void)setHidesWhenStopped:(BOOL)hides {
     _hidesWhenStopped = hides;
     [self gu_bridgeState];
+    if (!_animating) {
+        [self setHidden:hides];
+    }
 }
 
 - (BOOL)hidesWhenStopped {
@@ -10533,6 +10557,14 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 }
 
 - (NSInteger)activityIndicatorViewStyle {
+    return _activityIndicatorViewStyle;
+}
+
+- (void)setStyle:(NSInteger)style {
+    [self setActivityIndicatorViewStyle:style];
+}
+
+- (NSInteger)style {
     return _activityIndicatorViewStyle;
 }
 
@@ -10561,6 +10593,9 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 
 - (void)gu_syncAnimating:(NSInteger)animating {
     _animating = animating != 0;
+    // Host already toggled the mirror; keep the guest flag
+    // in step without bridging back.
+    _hidden = _hidesWhenStopped && !_animating;
 }
 
 @end

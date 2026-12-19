@@ -944,6 +944,124 @@ fn app_gate() {
     }
 
 
+    // Gate-progress: UIProgressView (frame 20,180,350,12,
+    // red fill on a light track) plus UIActivityIndicatorView
+    // (frame 175,240,40,40, blue). Programmatic setup clamps
+    // progress and round-trips style/tint, and the spinner
+    // starts stopped and hidden; Advance steps 25% and
+    // clamps at 100%, Start/Stop are idempotent. Guest side
+    // checks sender identity, exact progress, the modern
+    // initWithStyle:/style/animating API, and hidden state;
+    // host side checks the exact label plus red fill and
+    // blue spokes in the rendered frame (2x: progress center
+    // y 372, spinner region x 340..440, y 470..570).
+    {
+        let path = fixture("gate-progress-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-progress SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-progress", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                // (red fill at x, blue spoke pixels) from one frame.
+                let pixels = |s: &mut Session, x: usize| -> (bool, usize) {
+                    let Some((w, h, rgba)) = s.render_frame(780, 1688) else {
+                        return (false, 0);
+                    };
+                    let px = |x: usize, y: usize| -> [u8; 3] {
+                        if x >= w as usize || y >= h as usize {
+                            return [0, 0, 0];
+                        }
+                        let i = (y * w as usize + x) * 4;
+                        [rgba[i], rgba[i + 1], rgba[i + 2]]
+                    };
+                    let p = px(x, 372);
+                    let red = p[0] > 200 && p[1] < 80 && p[2] < 80;
+                    let mut blue = 0usize;
+                    for y in 470..570 {
+                        for x in 340..440 {
+                            let p = px(x, y);
+                            if p[2] > p[0].saturating_add(20) && p[2] > 100 {
+                                blue += 1;
+                            }
+                        }
+                    }
+                    (red, blue)
+                };
+                expect(s, "Progress: 25% Animating: NO F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let (red_left, blue) = pixels(s, 80);
+                    let (red_right, _) = pixels(s, 680);
+                    if !red_left || red_right || blue != 0 {
+                        return Err(format!(
+                            "initial pixels red_left={red_left} red_right={red_right} blue={blue}"
+                        ));
+                    }
+                }
+                for label in [
+                    "Progress: 50% Animating: NO F:0@0",
+                    "Progress: 75% Animating: NO F:0@0",
+                    "Progress: 100% Animating: NO F:0@0",
+                    "Progress: 100% Animating: NO F:0@0",
+                ] {
+                    if !tap_button(s, "Advance") {
+                        return Err("tap Advance not delivered".into());
+                    }
+                    expect(s, label)?;
+                }
+                if cfg!(target_arch = "aarch64") {
+                    let (red_right, blue) = pixels(s, 680);
+                    if !red_right || blue != 0 {
+                        return Err(format!(
+                            "full pixels red_right={red_right} blue={blue}"
+                        ));
+                    }
+                }
+                if !tap_button(s, "Start") {
+                    return Err("tap Start not delivered".into());
+                }
+                expect(s, "Progress: 100% Animating: YES F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let (_, blue) = pixels(s, 80);
+                    if blue < 20 {
+                        return Err(format!("spinning blue pixels {blue}"));
+                    }
+                }
+                if !tap_button(s, "Start") {
+                    return Err("tap Start again not delivered".into());
+                }
+                expect(s, "Progress: 100% Animating: YES F:0@0")?;
+                if !tap_button(s, "Stop") {
+                    return Err("tap Stop not delivered".into());
+                }
+                expect(s, "Progress: 100% Animating: NO F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let (_, blue) = pixels(s, 80);
+                    if blue != 0 {
+                        return Err(format!("stopped blue pixels {blue}"));
+                    }
+                }
+                if !tap_button(s, "Stop") {
+                    return Err("tap Stop again not delivered".into());
+                }
+                expect(s, "Progress: 100% Animating: NO F:0@0")?;
+                if !tap_button(s, "Start") {
+                    return Err("tap Start final not delivered".into());
+                }
+                expect(s, "Progress: 100% Animating: YES F:0@0")?;
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // Gate-picker: the wheel shape settings screens use.
     // Two components (color x size), frame 20,260,350,216,
