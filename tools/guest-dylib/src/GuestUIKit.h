@@ -30,6 +30,19 @@ static inline UIEdgeInsets UIEdgeInsetsMake(CGFloat top, CGFloat left,
     return insets;
 }
 
+typedef struct NSDirectionalEdgeInsets {
+    CGFloat top;
+    CGFloat leading;
+    CGFloat bottom;
+    CGFloat trailing;
+} NSDirectionalEdgeInsets;
+
+static inline NSDirectionalEdgeInsets NSDirectionalEdgeInsetsMake(
+    CGFloat top, CGFloat leading, CGFloat bottom, CGFloat trailing) {
+    NSDirectionalEdgeInsets insets = {top, leading, bottom, trailing};
+    return insets;
+}
+
 typedef struct CGAffineTransform {
     CGFloat a;
     CGFloat b;
@@ -124,6 +137,24 @@ enum {
     UIButtonTypeInfoDark = 4,
     UIButtonTypeContactAdd = 5,
     UIButtonTypeRoundedRect = 1,
+};
+
+typedef NSInteger UIButtonConfigurationCornerStyle;
+enum {
+    UIButtonConfigurationCornerStyleDynamic = 0,
+    UIButtonConfigurationCornerStyleFixed = 1,
+    UIButtonConfigurationCornerStyleSmall = 2,
+    UIButtonConfigurationCornerStyleMedium = 3,
+    UIButtonConfigurationCornerStyleLarge = 4,
+    UIButtonConfigurationCornerStyleCapsule = 5,
+};
+
+typedef NSInteger UIButtonConfigurationSize;
+enum {
+    UIButtonConfigurationSizeMini = 0,
+    UIButtonConfigurationSizeSmall = 1,
+    UIButtonConfigurationSizeMedium = 2,
+    UIButtonConfigurationSizeLarge = 3,
 };
 
 typedef NSInteger UIViewContentMode;
@@ -363,6 +394,7 @@ enum {
 @class UILabel;
 @class UIControl;
 @class UIButton;
+@class UIButtonConfiguration;
 @class UIImageView;
 @class UIScreen;
 @class UIDevice;
@@ -1082,6 +1114,8 @@ int UIApplicationMain(int argc, char **argv, NSString *principalClassName,
     BOOL _adjustsImageWhenDisabled;
     BOOL _showsTouchWhenHighlighted;
     BOOL _reversesTitleShadowWhenHighlighted;
+    UIButtonConfiguration *_configuration;
+    void *_configurationUpdateHandler;
 }
 + (UIButton *)buttonWithType:(UIButtonType)type;
 - (UIButtonType)buttonType;
@@ -1116,7 +1150,70 @@ int UIApplicationMain(int argc, char **argv, NSString *principalClassName,
 - (void)setShowsTouchWhenHighlighted:(BOOL)shows;
 - (BOOL)reversesTitleShadowWhenHighlighted;
 - (void)setReversesTitleShadowWhenHighlighted:(BOOL)reverses;
+- (UIButtonConfiguration *)configuration;
+- (void)setConfiguration:(UIButtonConfiguration *)configuration;
+- (void)updateConfiguration;
+- (void (^)(UIButton *button))configurationUpdateHandler;
+- (void)setConfigurationUpdateHandler:(void (^)(UIButton *button))handler;
 - (void)press;
+@end
+
+// --- UIButtonConfiguration ------------------------------------
+// The iOS 15 button shape: a style factory (plain, gray,
+// tinted, filled, bordered, borderedTinted,
+// borderedProminent, borderless) plus title/subtitle/image
+// and base colors. Applying a configuration drives the
+// button's title, title color, background, image, and
+// content insets through the existing bridges; reading
+// -configuration returns a copy, so mutating it does not
+// change the button until it is set back.
+
+@interface UIButtonConfiguration : NSObject {
+@public
+    NSInteger _style;
+    NSString *_title;
+    NSString *_subtitle;
+    UIImage *_image;
+    UIColor *_baseBackgroundColor;
+    UIColor *_baseForegroundColor;
+    NSInteger _cornerStyle;
+    NSInteger _buttonSize;
+    CGFloat _imagePadding;
+    CGFloat _titlePadding;
+    NSDirectionalEdgeInsets _contentInsets;
+    BOOL _showsActivityIndicator;
+}
++ (UIButtonConfiguration *)plainButtonConfiguration;
++ (UIButtonConfiguration *)grayButtonConfiguration;
++ (UIButtonConfiguration *)tintedButtonConfiguration;
++ (UIButtonConfiguration *)filledButtonConfiguration;
++ (UIButtonConfiguration *)borderedButtonConfiguration;
++ (UIButtonConfiguration *)borderedTintedButtonConfiguration;
++ (UIButtonConfiguration *)borderedProminentButtonConfiguration;
++ (UIButtonConfiguration *)borderlessButtonConfiguration;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (NSString *)subtitle;
+- (void)setSubtitle:(NSString *)subtitle;
+- (UIImage *)image;
+- (void)setImage:(UIImage *)image;
+- (UIColor *)baseBackgroundColor;
+- (void)setBaseBackgroundColor:(UIColor *)color;
+- (UIColor *)baseForegroundColor;
+- (void)setBaseForegroundColor:(UIColor *)color;
+- (NSInteger)cornerStyle;
+- (void)setCornerStyle:(NSInteger)style;
+- (NSInteger)buttonSize;
+- (void)setButtonSize:(NSInteger)size;
+- (CGFloat)imagePadding;
+- (void)setImagePadding:(CGFloat)padding;
+- (CGFloat)titlePadding;
+- (void)setTitlePadding:(CGFloat)padding;
+- (NSDirectionalEdgeInsets)contentInsets;
+- (void)setContentInsets:(NSDirectionalEdgeInsets)insets;
+- (BOOL)showsActivityIndicator;
+- (void)setShowsActivityIndicator:(BOOL)shows;
+- (UIButtonConfiguration *)gu_copy;
 @end
 
 // --- UISwitch -------------------------------------------------

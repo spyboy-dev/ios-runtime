@@ -2300,8 +2300,187 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
     return [self intrinsicContentSize];
 }
 
+- (UIButtonConfiguration *)configuration {
+    return _configuration ? [_configuration gu_copy] : nil;
+}
+
+- (void)gu_applyConfiguration {
+    UIButtonConfiguration *config = _configuration;
+    if (!config) {
+        [self setBackgroundColor:[UIColor clearColor]];
+        return;
+    }
+    if (config->_title) {
+        [self setTitle:config->_title forState:UIControlStateNormal];
+    }
+    if (config->_image) {
+        [self setImage:config->_image forState:UIControlStateNormal];
+    }
+    UIColor *tint = [self tintColor];
+    if (!tint) {
+        tint = [UIColor systemBlueColor];
+    }
+    UIColor *background = config->_baseBackgroundColor;
+    UIColor *foreground = config->_baseForegroundColor;
+    // Style factories resolve nil base colors from the tint:
+    // filled/prominent fill with the tint and white text,
+    // tinted washes the tint at 15%, gray/bordered sit on
+    // systemGray5 with label text, plain/borderless are
+    // transparent with tint text.
+    switch (config->_style) {
+    case 3: // filled
+    case 6: // borderedProminent
+        if (!background) background = tint;
+        if (!foreground) foreground = [UIColor whiteColor];
+        break;
+    case 2: // tinted
+    case 5: // borderedTinted
+        if (!background) background = [tint colorWithAlphaComponent:0.15];
+        if (!foreground) foreground = tint;
+        break;
+    case 1: // gray
+    case 4: // bordered
+        if (!background) background = [UIColor systemGray5Color];
+        if (!foreground) foreground = [UIColor labelColor];
+        break;
+    default: // plain, borderless
+        if (!background) background = [UIColor clearColor];
+        if (!foreground) foreground = tint;
+        break;
+    }
+    [self setBackgroundColor:background];
+    [self setTitleColor:foreground forState:UIControlStateNormal];
+    NSDirectionalEdgeInsets insets = config->_contentInsets;
+    [self setContentEdgeInsets:UIEdgeInsetsMake(
+        insets.top, insets.leading, insets.bottom, insets.trailing)];
+    [self setNeedsDisplay];
+    [self invalidateIntrinsicContentSize];
+}
+
+- (void)setConfiguration:(UIButtonConfiguration *)configuration {
+    _configuration = configuration ? [configuration gu_copy] : nil;
+    [self gu_applyConfiguration];
+}
+
+- (void)updateConfiguration {
+    if (_configurationUpdateHandler) {
+        void (^handler)(UIButton *) = _configurationUpdateHandler;
+        handler(self);
+    }
+    [self gu_applyConfiguration];
+}
+
+- (void (^)(UIButton *button))configurationUpdateHandler {
+    return _configurationUpdateHandler;
+}
+
+- (void)setConfigurationUpdateHandler:(void (^)(UIButton *button))handler {
+    extern void *_Block_copy(const void *block);
+    _configurationUpdateHandler = handler ? _Block_copy(handler) : 0;
+}
+
 - (void)press {
     [self sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+
+@end
+
+// --- UIButtonConfiguration ------------------------------------
+// Style ids: 0 plain, 1 gray, 2 tinted, 3 filled,
+// 4 bordered, 5 borderedTinted, 6 borderedProminent,
+// 7 borderless. Base colors stay nil until set; applying
+// resolves them from the button tint (see
+// -[UIButton gu_applyConfiguration]).
+
+@implementation UIButtonConfiguration
+
++ (UIButtonConfiguration *)gu_configurationWithStyle:(NSInteger)style {
+    UIButtonConfiguration *config = [[UIButtonConfiguration alloc] init];
+    config->_style = style;
+    config->_cornerStyle = UIButtonConfigurationCornerStyleDynamic;
+    config->_buttonSize = UIButtonConfigurationSizeMedium;
+    config->_imagePadding = 0;
+    config->_titlePadding = 0;
+    config->_showsActivityIndicator = NO;
+    if (style == 0 || style == 7) {
+        config->_contentInsets = NSDirectionalEdgeInsetsMake(0, 0, 0, 0);
+    } else {
+        config->_contentInsets = NSDirectionalEdgeInsetsMake(6, 12, 6, 12);
+    }
+    return config;
+}
+
++ (UIButtonConfiguration *)plainButtonConfiguration {
+    return [self gu_configurationWithStyle:0];
+}
++ (UIButtonConfiguration *)grayButtonConfiguration {
+    return [self gu_configurationWithStyle:1];
+}
++ (UIButtonConfiguration *)tintedButtonConfiguration {
+    return [self gu_configurationWithStyle:2];
+}
++ (UIButtonConfiguration *)filledButtonConfiguration {
+    return [self gu_configurationWithStyle:3];
+}
++ (UIButtonConfiguration *)borderedButtonConfiguration {
+    return [self gu_configurationWithStyle:4];
+}
++ (UIButtonConfiguration *)borderedTintedButtonConfiguration {
+    return [self gu_configurationWithStyle:5];
+}
++ (UIButtonConfiguration *)borderedProminentButtonConfiguration {
+    return [self gu_configurationWithStyle:6];
+}
++ (UIButtonConfiguration *)borderlessButtonConfiguration {
+    return [self gu_configurationWithStyle:7];
+}
+
+- (UIButtonConfiguration *)gu_copy {
+    UIButtonConfiguration *copy = [[UIButtonConfiguration alloc] init];
+    copy->_style = _style;
+    copy->_title = _title;
+    copy->_subtitle = _subtitle;
+    copy->_image = _image;
+    copy->_baseBackgroundColor = _baseBackgroundColor;
+    copy->_baseForegroundColor = _baseForegroundColor;
+    copy->_cornerStyle = _cornerStyle;
+    copy->_buttonSize = _buttonSize;
+    copy->_imagePadding = _imagePadding;
+    copy->_titlePadding = _titlePadding;
+    copy->_contentInsets = _contentInsets;
+    copy->_showsActivityIndicator = _showsActivityIndicator;
+    return copy;
+}
+
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title { _title = title; }
+- (NSString *)subtitle { return _subtitle; }
+- (void)setSubtitle:(NSString *)subtitle { _subtitle = subtitle; }
+- (UIImage *)image { return _image; }
+- (void)setImage:(UIImage *)image { _image = image; }
+- (UIColor *)baseBackgroundColor { return _baseBackgroundColor; }
+- (void)setBaseBackgroundColor:(UIColor *)color {
+    _baseBackgroundColor = color;
+}
+- (UIColor *)baseForegroundColor { return _baseForegroundColor; }
+- (void)setBaseForegroundColor:(UIColor *)color {
+    _baseForegroundColor = color;
+}
+- (NSInteger)cornerStyle { return _cornerStyle; }
+- (void)setCornerStyle:(NSInteger)style { _cornerStyle = style; }
+- (NSInteger)buttonSize { return _buttonSize; }
+- (void)setButtonSize:(NSInteger)size { _buttonSize = size; }
+- (CGFloat)imagePadding { return _imagePadding; }
+- (void)setImagePadding:(CGFloat)padding { _imagePadding = padding; }
+- (CGFloat)titlePadding { return _titlePadding; }
+- (void)setTitlePadding:(CGFloat)padding { _titlePadding = padding; }
+- (NSDirectionalEdgeInsets)contentInsets { return _contentInsets; }
+- (void)setContentInsets:(NSDirectionalEdgeInsets)insets {
+    _contentInsets = insets;
+}
+- (BOOL)showsActivityIndicator { return _showsActivityIndicator; }
+- (void)setShowsActivityIndicator:(BOOL)shows {
+    _showsActivityIndicator = shows;
 }
 
 @end

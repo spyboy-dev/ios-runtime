@@ -1503,6 +1503,83 @@ fn app_gate() {
         }
     }
 
+    // Gate-config: UIButtonConfiguration, the iOS 15 button
+    // shape. Continue (frame 20,180,350,50) starts filled
+    // red with white text; Swap re-applies a borderedTinted
+    // configuration (light blue wash, blue text) and fires
+    // the configurationUpdateHandler; Reset restores filled.
+    // Guest side checks factory defaults, copy semantics on
+    // -configuration, sender identity, and exact colors;
+    // host side checks the exact label plus the fill color
+    // at the button's left edge (2x: x 60, y 410, clear of
+    // the centered title).
+    {
+        let path = fixture("gate-config-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-config SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-config", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let fill = |s: &mut Session| -> [u8; 3] {
+                    let Some((w, h, rgba)) = s.render_frame(780, 1688) else {
+                        return [0, 0, 0];
+                    };
+                    let (x, y) = (60usize, 410usize);
+                    if x >= w as usize || y >= h as usize {
+                        return [0, 0, 0];
+                    }
+                    let i = (y * w as usize + x) * 4;
+                    [rgba[i], rgba[i + 1], rgba[i + 2]]
+                };
+                expect(s, "Taps: 0 Style: Filled F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let p = fill(s);
+                    if !(p[0] > 200 && p[1] < 80 && p[2] < 80) {
+                        return Err(format!("filled pixel {p:?} not red"));
+                    }
+                }
+                if !tap_button(s, "Continue") {
+                    return Err("tap Continue not delivered".into());
+                }
+                expect(s, "Taps: 1 Style: Filled F:0@0")?;
+                if !tap_button(s, "Swap") {
+                    return Err("tap Swap not delivered".into());
+                }
+                expect(s, "Taps: 1 Style: Tinted F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let p = fill(s);
+                    if !(p[2] > 200 && p[0] > 150 && p[0] < 250) {
+                        return Err(format!("tinted pixel {p:?} not light blue"));
+                    }
+                }
+                if !tap_button(s, "Continue") {
+                    return Err("tap Continue tinted not delivered".into());
+                }
+                expect(s, "Taps: 2 Style: Tinted F:0@0")?;
+                if !tap_button(s, "Reset") {
+                    return Err("tap Reset not delivered".into());
+                }
+                expect(s, "Taps: 2 Style: Filled F:0@0")?;
+                if cfg!(target_arch = "aarch64") {
+                    let p = fill(s);
+                    if !(p[0] > 200 && p[1] < 80 && p[2] < 80) {
+                        return Err(format!("reset pixel {p:?} not red"));
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
     // Gate-effect: UIVisualEffectView material card over a
     // blue backdrop (effect frame 45,210,300,170 after a
     // resize from 140 tall). Guest side checks contentView

@@ -2100,7 +2100,7 @@ fn call_guest_imp(
     let indirect = return_enc.starts_with('{')
         && !matches!(
             struct_name(&return_enc).as_deref(),
-            Some("CGRect" | "CGPoint" | "CGSize" | "UIEdgeInsets" | "CGAffineTransform" | "NSRange" | "_NSRange")
+            Some("CGRect" | "CGPoint" | "CGSize" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" | "CGAffineTransform" | "NSRange" | "_NSRange")
         )
         && type_size(&return_enc) > 16;
     let stret_dest = if indirect { call.stret_dest } else { 0 };
@@ -2141,7 +2141,7 @@ fn convert_guest_return(
                 .take_while(|c| *c != '=' && *c != '}')
                 .collect();
             match name.as_str() {
-                "CGRect" | "UIEdgeInsets" => {
+                "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(double_at(0), double_at(1), double_at(2), double_at(3))
                 }
                 "CGPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
@@ -5403,7 +5403,9 @@ fn zero_result(core: &mut BridgeCore, types: Option<&str>, call: &MsgCall) -> Ms
                 "_NSRange" | "NSRange" => MsgSendResult::Pair(u64::MAX, 0),
                 "CGPoint" => MsgSendResult::Point(0.0, 0.0),
                 "CGSize" => MsgSendResult::Size(0.0, 0.0),
-                "CGRect" | "UIEdgeInsets" => MsgSendResult::Rect(0.0, 0.0, 0.0, 0.0),
+                "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
+                    MsgSendResult::Rect(0.0, 0.0, 0.0, 0.0)
+                }
                 "CGAffineTransform" => {
                     MsgSendResult::AffineTransform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
                 }
@@ -28112,6 +28114,10 @@ mod tests {
         assert!(matches!(
             convert_guest_return(core, "{_NSRange=QQ}@:", &ret, 0),
             MsgSendResult::Pair(7, 9)
+        ));
+        assert!(matches!(
+            convert_guest_return(core, "{NSDirectionalEdgeInsets=dddd}@:", &ret, 0),
+            MsgSendResult::Rect(a, b, c, d) if (a, b, c, d) == (1.5, 2.5, 3.5, 4.5)
         ));
         assert!(matches!(
             convert_guest_return(core, "@@:", &ret, 0),
