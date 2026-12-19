@@ -1119,7 +1119,7 @@ fn app_gate() {
     // 0,110,390,360: section 0 centers x 65/185/305 at
     // y 190/280, section 1 at y 410, each section headed
     // by a supplementary label. Tap Red selects s0i0 (blue
-    // selected background in the frame, 2x pixel 40,280);
+    // selected background in the frame, 2x pixel 40,320);
     // tap Locked is vetoed by shouldSelect; tap Blue
     // switches selection and fires didDeselect for Red;
     // tap Pink selects across sections; Clear deselects
@@ -1158,7 +1158,7 @@ fn app_gate() {
                     let Some((w, h, rgba)) = s.render_frame(780, 1688) else {
                         return false;
                     };
-                    let (x, y) = (40usize, 280usize);
+                    let (x, y) = (40usize, 320usize);
                     if x >= w as usize || y >= h as usize {
                         return false;
                     }
