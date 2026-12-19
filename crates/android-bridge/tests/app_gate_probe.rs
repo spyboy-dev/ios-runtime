@@ -752,6 +752,71 @@ fn app_gate() {
         }
     }
 
+    // Gate-refresh: UIRefreshControl on a scroll view
+    // (frame 0,110,390,400, content 390x1200). Programmatic
+    // Begin/End stay silent, a 100pt pull past the 60pt
+    // threshold fires valueChanged once, a pull while
+    // refreshing fires nothing, a 40pt pull stays below the
+    // threshold. Guest side checks sender identity and
+    // isRefreshing inside the handler.
+    {
+        let path = fixture("gate-refresh-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-refresh SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-refresh", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let pull = |s: &mut Session, dy: f32| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, 195.0, 300.0)
+                        .map_err(|e| format!("refresh pull down: {e}"))?;
+                    s.touch_window(TouchPhase::Move, 195.0, 300.0 + dy)
+                        .map_err(|e| format!("refresh pull move: {e}"))?;
+                    s.touch_window(TouchPhase::Up, 195.0, 300.0 + dy)
+                        .map_err(|e| format!("refresh pull up: {e}"))?;
+                    Ok(())
+                };
+                expect(s, "Refreshing: NO Events: 0")?;
+                if !tap_button(s, "Begin") {
+                    return Err("tap Begin not delivered".into());
+                }
+                expect(s, "Refreshing: YES Events: 0")?;
+                pull(s, 100.0)?;
+                expect(s, "Refreshing: YES Events: 0")?;
+                if !tap_button(s, "End") {
+                    return Err("tap End not delivered".into());
+                }
+                expect(s, "Refreshing: NO Events: 0")?;
+                pull(s, 100.0)?;
+                expect(s, "Refreshing: YES Events: 1")?;
+                pull(s, 100.0)?;
+                expect(s, "Refreshing: YES Events: 1")?;
+                if !tap_button(s, "End") {
+                    return Err("tap End not delivered".into());
+                }
+                expect(s, "Refreshing: NO Events: 1")?;
+                pull(s, 40.0)?;
+                expect(s, "Refreshing: NO Events: 1")?;
+                pull(s, 100.0)?;
+                expect(s, "Refreshing: YES Events: 2")?;
+                if !tap_button(s, "End") {
+                    return Err("tap End not delivered".into());
+                }
+                expect(s, "Refreshing: NO Events: 2")?;
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

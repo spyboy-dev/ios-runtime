@@ -1089,6 +1089,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "UISlider" => "UIControl",
         "UISegmentedControl" => "UIControl",
         "UIPageControl" => "UIControl",
+        "UIRefreshControl" => "UIControl",
         "UIStepper" => "UIControl",
         "UIDatePicker" => "UIControl",
         "UIStackView" => "UIView",
@@ -12386,7 +12387,7 @@ fn call_c_fn(
 ) -> Result<(), BridgeError> {
     let x = gate.x;
     if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
-        && ((80..=170).contains(&index) || (1200..=1245).contains(&index))
+        && ((80..=170).contains(&index) || (1200..=1249).contains(&index))
     {
         eprintln!(
             "trace: c_fn {index} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x}",
@@ -12411,7 +12412,7 @@ fn call_c_fn(
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
     }
     if (crate::guest_uikit::guest_fn::SEARCHBAR_SET_TEXT
-        ..=crate::guest_uikit::guest_fn::SEARCHBAR_SET_SELECTED_SCOPE)
+        ..=crate::guest_uikit::guest_fn::REFRESH_SET_TITLE)
         .contains(&index)
     {
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
@@ -20104,6 +20105,13 @@ fn sync_guest_view_state(cell: &HleCell, core: &mut BridgeCore, view: uikit::Vie
                 Vec::new(),
             ));
         }
+        if let Some(ext) = wave2.refresh_ext.get(&view) {
+            calls.push((
+                "gu_syncRefreshing:",
+                vec![u64::from(ext.refreshing)],
+                Vec::new(),
+            ));
+        }
         if let Some(ext) = wave2.search_bar_ext.get(&view) {
             calls.push((
                 "gu_syncSelectedScope:",
@@ -21035,8 +21043,15 @@ fn bridge_touch(
                         .scroll_ext
                         .get(&scroll_view)
                         .and_then(|e| e.refresh_control);
+                    let insets = state
+                        .uikit
+                        .wave2
+                        .scroll_ext
+                        .get(&scroll_view)
+                        .map(|e| e.content_inset)
+                        .unwrap_or((0.0, 0.0, 0.0, 0.0));
                     if let Some(rc) = refresh {
-                        if offset.1 < -60.0 && !cancelled {
+                        if offset.1 < -insets.0 - 60.0 && !cancelled {
                             let was = state
                                 .uikit
                                 .wave2
@@ -21048,9 +21063,37 @@ fn bridge_touch(
                                 if let Some(ext) = state.uikit.wave2.refresh_ext.get_mut(&rc) {
                                     ext.refreshing = true;
                                 }
+                                if let Some(rc_model) = state
+                                    .uikit
+                                    .refresh_controls
+                                    .get_mut(&uikit::RefreshControlId(rc.0))
+                                {
+                                    rc_model.refreshing = true;
+                                }
                                 state.uikit.fire_control_events(rc, 1 << 12);
                             }
                         }
+                    }
+                    // Bounce snap-back: an offset dragged past
+                    // its bounds returns to the bound on
+                    // release, held at the refresh inset
+                    // while refreshing.
+                    let refreshing = refresh
+                        .and_then(|rc| state.uikit.wave2.refresh_ext.get(&rc))
+                        .map(|r| r.refreshing)
+                        .unwrap_or(false);
+                    let content = scroll_content_size(&state, scroll_view);
+                    let min_x = -insets.1;
+                    let min_y = -insets.0 - if refreshing { 60.0 } else { 0.0 };
+                    let max_x = ((content.width - viewport.0).max(0.0) + insets.3).max(min_x);
+                    let max_y = ((content.height - viewport.1).max(0.0) + insets.2).max(min_y);
+                    let snapped = (
+                        offset.0.clamp(min_x, max_x),
+                        offset.1.clamp(min_y, max_y),
+                    );
+                    let snapped_back = snapped != offset;
+                    if snapped_back && !paging {
+                        set_scroll_offset(&mut state, scroll_view, snapped);
                     }
                     let mut decelerate = false;
                     if paging && !cancelled {
@@ -21066,6 +21109,7 @@ fn bridge_touch(
                         };
                         set_scroll_offset(&mut state, scroll_view, (page_x, page_y));
                     } else if !cancelled
+                        && !snapped_back
                         && (velocity.0.abs() > 50.0 || velocity.1.abs() > 50.0)
                     {
                         decelerate = true;
