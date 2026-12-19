@@ -39,6 +39,14 @@ public class RuntimeBridge {
      */
     public native String nativeLoadError();
 
+    /**
+     * Tab-separated import report for the last load:
+     * dependencies, unresolved and bulk-trap imports,
+     * placeholder ObjC classes, unknown selectors.
+     * Empty before a load reaches binding.
+     */
+    public native String nativeImportReport();
+
     public native int nativeShutdown();
 
     public native int nativeSetupDemoWindow();

@@ -46,6 +46,19 @@ public final class LaunchDiagnostics {
         return out.toString();
     }
 
+    /**
+     * Import report section for the share export: the
+     * native tab-separated report verbatim under a header,
+     * or empty when no load reached binding.
+     */
+    public static String importReportSection(String report) {
+        if (report == null || report.trim().isEmpty()) {
+            return "";
+        }
+        String body = report.endsWith("\n") ? report : report + "\n";
+        return "\nImport report\n" + body;
+    }
+
     /** TAPDIAG/LAUNCHDIAG lines extracted from the startup trail. */
     public static String tapDiagSection(String trail) {
         if (trail == null || trail.isEmpty()) {

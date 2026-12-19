@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.189.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+Import report in launcher diagnostics, after a study of MillerTechnologyPeru/Perry (MIT, feature reference only, no code copied; `docs/reference/perry-study-2026-12-19.md`). Perry's `--report` loads and binds without running, then prints dependencies, unresolved and weak-missing imports by library, and the Objective-C classes, protocols and selectors the program refers to, one tab-separated fact per line. The launcher now records the same shape of report for the last load: `nativeImportReport()` returns bundle, dependency images by origin (guest-system, shipped, skipped-encrypted, skipped-arch), import counts (resolved, unresolved, bulk-trap), unresolved imports grouped by symbol kind, bulk-trap imports, placeholder ObjC classes, and unknown selectors dispatch actually hit, each list sorted, deduped and capped with a truncation line. Share logs carries the report verbatim under an Import report header. Gaps against Perry: unresolved imports group by symbol kind, not dependency library, until two-level namespace data reaches the launch report; the report describes the last real launch, there is no bind-without-running mode.
+
 ## v0.188.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
