@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.191.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+SwiftUI import recursion fix (v0.189.0 tester, crash on import before render, guest entries alternating SwiftUI and guest UIKit `-[UIGestureRecognizer initWithTarget:action:]` to depth 65): app gate widening 24 routed `initWithTarget:action:` through `[self init]` for subclass defaults, which reintroduced the v0.156.0 cycle for subclasses whose init calls `[super initWithTarget:nil action:nil]` (SwiftUI's UIKitGestureRecognizer). Guest UIKit now guards reentry per receiver: a reentered `initWithTarget:action:` runs the base init and common init directly, the subclass init then sets its defaults, and the outer call adds its target. Guest UIKit regenerated. Regression: `swiftui_device_root_probe` under qemu cortex-a57 (import load plus tap). Widening 26 (NSTimer/NSRunLoop) failed Verify and is not included.
+
 ## v0.190.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
