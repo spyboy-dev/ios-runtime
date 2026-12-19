@@ -2,7 +2,9 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.182.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
 
 SwiftUI launch crash at libswiftCore+0x31a48c: with the v0.181.0 parent-count guard in place, the tester dies at the next parent walk, `getLocalGenericParams` (`ldr w12,[x10]`), resolving the same bogus parent descriptor 0x52905a13a from the descriptor+4 relative pointer indirect slot and dereferencing it for the parent flags. The libswiftCore guard now also covers that load: a misaligned or small parent branches to the existing null-parent path so the local generic-parameter offset comes from the top descriptor alone, a real parent replays the load. The bogus parent value itself (a parent relative-pointer fixup resolving 2 mod 4) is guarded at every known caller, not repaired in the fixup layer. `verify-pinned-image.py` passes on the pinned 7929474c image with the guard at 9 sites. Regression: the guarded-patch unit test carries the new site and asserts the cave words. Settings: the Done row now sits below Share logs with a 10dp gap instead of touching it.
 
