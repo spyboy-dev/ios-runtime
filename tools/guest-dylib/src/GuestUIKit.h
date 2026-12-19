@@ -670,6 +670,10 @@ void IOSGuestDatePickerSetProps(id view, NSInteger mode,
                                 NSInteger style, double date,
                                 double minimum, double maximum,
                                 double countDownDuration);
+// Visual effect slice: kind 0 none, 1 blur, 2 vibrancy;
+// style is the UIBlurEffectStyle under the effect.
+void IOSGuestEffectSetEffect(id view, NSInteger kind, NSInteger style);
+void IOSGuestEffectSetContentView(id view, id contentView);
 // Gestures + text depth slice. Gesture kinds: 0 tap,
 // 1 longPress, 2 pan, 3 swipe, 4 pinch, 5 rotation,
 // 6 screenEdgePan, 7 hover.
@@ -1267,6 +1271,65 @@ int UIApplicationMain(int argc, char **argv, NSString *principalClassName,
 - (UIImage *)dividerImageForLeftSegmentState:(UIControlState)leftState rightSegmentState:(UIControlState)rightState barMetrics:(NSInteger)metrics;
 - (void)setTitleTextAttributes:(NSDictionary *)attributes forState:(UIControlState)state;
 - (NSDictionary *)titleTextAttributesForState:(UIControlState)state;
+@end
+
+// --- UIVisualEffectView ---------------------------------------
+
+typedef NSInteger UIBlurEffectStyle;
+enum {
+    UIBlurEffectStyleExtraLight = 0,
+    UIBlurEffectStyleLight = 1,
+    UIBlurEffectStyleDark = 2,
+    UIBlurEffectStyleRegular = 3,
+    UIBlurEffectStyleProminent = 4,
+    UIBlurEffectStyleSystemUltraThinMaterial = 5,
+    UIBlurEffectStyleSystemThinMaterial = 6,
+    UIBlurEffectStyleSystemMaterial = 7,
+    UIBlurEffectStyleSystemThickMaterial = 8,
+    UIBlurEffectStyleSystemChromeMaterial = 9
+};
+
+typedef NSInteger UIVibrancyEffectStyle;
+enum {
+    UIVibrancyEffectStyleLabel = 0,
+    UIVibrancyEffectStyleSecondaryLabel = 1,
+    UIVibrancyEffectStyleTertiaryLabel = 2,
+    UIVibrancyEffectStyleQuaternaryLabel = 3,
+    UIVibrancyEffectStyleFill = 4,
+    UIVibrancyEffectStyleSecondaryFill = 5,
+    UIVibrancyEffectStyleTertiaryFill = 6,
+    UIVibrancyEffectStyleSeparator = 7
+};
+
+@interface UIVisualEffect : NSObject
+@end
+
+@interface UIBlurEffect : UIVisualEffect {
+@public
+    NSInteger _style;
+}
++ (UIBlurEffect *)effectWithStyle:(UIBlurEffectStyle)style;
+@end
+
+@interface UIVibrancyEffect : UIVisualEffect {
+@public
+    UIBlurEffect *_blurEffect;
+    NSInteger _vibrancyStyle;
+}
++ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect;
++ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect
+                                    style:(UIVibrancyEffectStyle)style;
+@end
+
+@interface UIVisualEffectView : UIView {
+@public
+    UIVisualEffect *_effect;
+    UIView *_contentView;
+}
+- (id)initWithEffect:(UIVisualEffect *)effect;
+- (UIVisualEffect *)effect;
+- (void)setEffect:(UIVisualEffect *)effect;
+- (UIView *)contentView;
 @end
 
 // --- UIProgressView -------------------------------------------

@@ -1645,18 +1645,32 @@ fn draw_visual_effect(rt: &UIKitRuntime, view: ViewId, ctx: &mut CGContext, abs:
     let Some(effect) = &effect_view.effect else {
         return;
     };
-    let (radius, tint) = match effect {
-        UIVisualEffect::Blur(blur) => (blur.style.radius(), None),
-        UIVisualEffect::Vibrancy(vibrancy) => (vibrancy.blur_effect.style.radius(), None),
+    let (style, vibrancy) = match effect {
+        UIVisualEffect::Blur(blur) => (blur.style, false),
+        UIVisualEffect::Vibrancy(vibrancy) => (vibrancy.blur_effect.style, true),
     };
-    blur_region(ctx, abs, radius as i32);
-    // Material tint over the blur.
-    let dark = rt.effective_traits(view).style == 2;
-    let material = tint.unwrap_or(if dark {
-        CGColor::new(0.11, 0.11, 0.12, 0.35)
-    } else {
-        CGColor::new(1.0, 1.0, 1.0, 0.35)
-    });
+    blur_region(ctx, abs, style.radius() as i32);
+    // Material tint over the blur, by style: dark styles
+    // darken what is behind, light and system materials
+    // lighten it, thicker materials cover more. Regular
+    // follows the trait style. Vibrancy sits over the same
+    // blur at half strength so content stays vivid.
+    use crate::UIBlurEffectStyle as Style;
+    let dark_trait = rt.effective_traits(view).style == 2;
+    let (r, g, b, a) = match style {
+        Style::ExtraLight => (1.0, 1.0, 1.0, 0.55),
+        Style::Light => (1.0, 1.0, 1.0, 0.40),
+        Style::Dark => (0.0, 0.0, 0.0, 0.45),
+        Style::Regular if dark_trait => (0.11, 0.11, 0.12, 0.35),
+        Style::Regular => (1.0, 1.0, 1.0, 0.35),
+        Style::Prominent => (1.0, 1.0, 1.0, 0.50),
+        Style::SystemUltraThinMaterial => (1.0, 1.0, 1.0, 0.25),
+        Style::SystemThinMaterial => (1.0, 1.0, 1.0, 0.35),
+        Style::SystemMaterial => (1.0, 1.0, 1.0, 0.45),
+        Style::SystemThickMaterial => (1.0, 1.0, 1.0, 0.60),
+        Style::SystemChromeMaterial => (1.0, 1.0, 1.0, 0.50),
+    };
+    let material = CGColor::new(r, g, b, if vibrancy { a * 0.5 } else { a });
     fill_rect(ctx, abs, with_alpha(material, alpha), 0.0);
 }
 

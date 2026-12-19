@@ -484,6 +484,11 @@ static NSInteger gu_view_kind(UIView *view) {
     if ([view isKindOfClass:[UIDatePicker class]]) {
         return 27;
     }
+    // 28 is UIPageControl (widen10) and 29 UIRefreshControl
+    // (widen12), neither on this base.
+    if ([view isKindOfClass:[UIVisualEffectView class]]) {
+        return 30;
+    }
     if ([view isKindOfClass:[UIControl class]]) {
         return 5;
     }
@@ -10120,6 +10125,99 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 
 - (void)gu_syncSelected:(NSInteger)index {
     _selectedSegmentIndex = index;
+}
+
+@end
+
+// --- UIVisualEffectView ---------------------------------------
+
+@implementation UIVisualEffect
+@end
+
+@implementation UIBlurEffect
+
++ (UIBlurEffect *)effectWithStyle:(UIBlurEffectStyle)style {
+    UIBlurEffect *effect = [[UIBlurEffect alloc] init];
+    effect->_style = style;
+    return effect;
+}
+
+@end
+
+@implementation UIVibrancyEffect
+
++ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect {
+    return [self effectForBlurEffect:blurEffect
+                                style:UIVibrancyEffectStyleLabel];
+}
+
++ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect
+                                    style:(UIVibrancyEffectStyle)style {
+    UIVibrancyEffect *effect = [[UIVibrancyEffect alloc] init];
+    effect->_blurEffect = blurEffect;
+    effect->_vibrancyStyle = style;
+    return effect;
+}
+
+@end
+
+@implementation UIVisualEffectView
+
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) {
+        return nil;
+    }
+    // The content view exists from the start and is the only
+    // direct subview: apps add their views to it, never to
+    // the effect view itself, so they sit over the material
+    // instead of being blurred with it.
+    _contentView = [[UIView alloc] initWithFrame:[self bounds]];
+    [_contentView setAutoresizingMask:UIViewAutoresizingFlexibleWidth |
+                                      UIViewAutoresizingFlexibleHeight];
+    [self addSubview:_contentView];
+    IOSGuestEffectSetContentView(self, _contentView);
+    return self;
+}
+
+- (id)initWithEffect:(UIVisualEffect *)effect {
+    self = [self initWithFrame:CGRectMake(0, 0, 0, 0)];
+    if (!self) {
+        return nil;
+    }
+    [self setEffect:effect];
+    return self;
+}
+
+- (UIVisualEffect *)effect {
+    return _effect;
+}
+
+- (void)setEffect:(UIVisualEffect *)effect {
+    _effect = effect;
+    NSInteger kind = 0;
+    NSInteger style = UIBlurEffectStyleRegular;
+    if ([effect isKindOfClass:[UIVibrancyEffect class]]) {
+        kind = 2;
+        UIBlurEffect *blur = ((UIVibrancyEffect *)effect)->_blurEffect;
+        if (blur) {
+            style = blur->_style;
+        }
+    } else if ([effect isKindOfClass:[UIBlurEffect class]]) {
+        kind = 1;
+        style = ((UIBlurEffect *)effect)->_style;
+    }
+    IOSGuestEffectSetEffect(self, kind, style);
+    [self setNeedsDisplay];
+}
+
+- (UIView *)contentView {
+    return _contentView;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [_contentView setFrame:[self bounds]];
 }
 
 @end

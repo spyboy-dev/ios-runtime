@@ -564,6 +564,49 @@ typedef enum {
 @end
 
 typedef enum {
+    UIBlurEffectStyleExtraLight = 0,
+    UIBlurEffectStyleLight = 1,
+    UIBlurEffectStyleDark = 2,
+    UIBlurEffectStyleRegular = 3,
+    UIBlurEffectStyleProminent = 4,
+    UIBlurEffectStyleSystemUltraThinMaterial = 5,
+    UIBlurEffectStyleSystemThinMaterial = 6,
+    UIBlurEffectStyleSystemMaterial = 7,
+    UIBlurEffectStyleSystemThickMaterial = 8,
+    UIBlurEffectStyleSystemChromeMaterial = 9
+} UIBlurEffectStyle;
+
+typedef enum {
+    UIVibrancyEffectStyleLabel = 0,
+    UIVibrancyEffectStyleSecondaryLabel = 1,
+    UIVibrancyEffectStyleTertiaryLabel = 2,
+    UIVibrancyEffectStyleQuaternaryLabel = 3,
+    UIVibrancyEffectStyleFill = 4,
+    UIVibrancyEffectStyleSecondaryFill = 5,
+    UIVibrancyEffectStyleTertiaryFill = 6,
+    UIVibrancyEffectStyleSeparator = 7
+} UIVibrancyEffectStyle;
+
+@interface UIVisualEffect : NSObject
+@end
+
+@interface UIBlurEffect : UIVisualEffect
++ (UIBlurEffect *)effectWithStyle:(UIBlurEffectStyle)style;
+@end
+
+@interface UIVibrancyEffect : UIVisualEffect
++ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect;
++ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect
+                                    style:(UIVibrancyEffectStyle)style;
+@end
+
+@interface UIVisualEffectView : UIView
+- (instancetype)initWithEffect:(UIVisualEffect *)effect;
+@property (nonatomic, strong) UIVisualEffect *effect;
+@property (nonatomic, readonly, strong) UIView *contentView;
+@end
+
+typedef enum {
     UIProgressViewStyleDefault = 0,
     UIProgressViewStyleBar = 1
 } UIProgressViewStyle;
