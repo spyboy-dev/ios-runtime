@@ -232,6 +232,9 @@ pub struct RealLaunchReport {
     /// The guest app made a window key and visible with a
     /// guest root view controller (R3).
     pub guest_window_present: bool,
+    /// Why scene connection did or did not attach a window
+    /// (manifest, delegate callback, delegate class, attach).
+    pub scene_connect_reason: String,
     /// Install names of shipped images (embedded frameworks
     /// and dylibs) loaded beside the main executable, in
     /// load order.
@@ -292,6 +295,15 @@ pub struct RealLaunchReport {
 pub(crate) struct GroupState {
     pub(crate) count: i64,
     pub(crate) pending_blocks: Vec<u64>,
+}
+
+/// One UIApplicationSceneManifest configuration entry.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SceneManifestConfig {
+    pub(crate) role: String,
+    pub(crate) name: String,
+    pub(crate) delegate_class: String,
+    pub(crate) storyboard: String,
 }
 
 /// Shared runtime state behind the dispatcher and the C-function
@@ -506,6 +518,11 @@ pub struct HleState {
     app_object_addr: u64,
     /// NSPrincipalClass from the bundle Info.plist.
     principal_class_name: Option<String>,
+    /// UIApplicationSceneManifest configurations from the
+    /// bundle Info.plist, application role first.
+    scene_manifest: Vec<SceneManifestConfig>,
+    /// Last scene-connection outcome, for placeholder reason.
+    scene_connect_reason: String,
     /// Reentrancy guard for the UIKit event drain.
     uikit_draining: bool,
     /// Logical touch clock in milliseconds.
@@ -665,6 +682,8 @@ impl HleState {
             pdf_data_target: 0,
             app_object_addr: 0,
             principal_class_name: None,
+            scene_manifest: Vec::new(),
+            scene_connect_reason: String::new(),
             uikit_draining: false,
             clock_ms: 0,
             touch_state: None,
@@ -12099,11 +12118,25 @@ fn call_delegate_method_ret(
     Ok(Some(ret.x0))
 }
 
-/// Scene-based launch: ask the app delegate for a scene
-/// configuration, instantiate its scene delegate, and
-/// connect the default window scene (willConnect, then
-/// foreground/active). SwiftUI's AppDelegate only builds
-/// its window through this path.
+fn set_scene_reason(cell: &HleCell, reason: String) {
+    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+        eprintln!("trace: scene {reason}");
+    }
+    cell.borrow_mut().scene_connect_reason = reason;
+}
+
+/// Scene-based launch: connect the default window scene so
+/// the scene delegate builds its window (willConnect, then
+/// foreground/active). Configuration sources, in order:
+/// the app delegate's
+/// `application:configurationForConnectingSceneSession:options:`
+/// (SwiftUI's AppDelegate only builds its window through
+/// this path), then the Info.plist
+/// UIApplicationSceneManifest entry for the application
+/// role (the common real-app shape: manifest names the
+/// scene delegate class or storyboard and the app delegate
+/// implements no configuration callback). Every early exit
+/// records its reason for the placeholder caption.
 fn connect_scene(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -12111,14 +12144,20 @@ fn connect_scene(
     delegate: u64,
     app_addr: u64,
 ) -> Result<(), BridgeError> {
-    if core
-        .guest_imp(
-            delegate_class,
-            "application:configurationForConnectingSceneSession:options:",
-            false,
-        )
-        .is_none()
-    {
+    let manifest = cell.borrow().scene_manifest.clone();
+    let has_callback = delegate != 0
+        && core
+            .guest_imp(
+                delegate_class,
+                "application:configurationForConnectingSceneSession:options:",
+                false,
+            )
+            .is_some();
+    if !has_callback && manifest.is_empty() {
+        set_scene_reason(
+            cell,
+            "no scene configuration callback and no UIApplicationSceneManifest".into(),
+        );
         return Ok(());
     }
     let (scene_h, session_h, options_h) = {
@@ -12128,36 +12167,112 @@ fn connect_scene(
     let scene_addr = core.object_addr_for("UIWindowScene", scene_h);
     let session_addr = core.object_addr_for("UISceneSession", session_h);
     let options_addr = core.object_addr_for("UISceneConnectionOptions", options_h);
-    let Some(config_addr) = call_delegate_method_ret(
-        core,
-        delegate_class,
-        delegate,
-        "application:configurationForConnectingSceneSession:options:",
-        &[app_addr, session_addr, options_addr],
-    )?
-    else {
-        return Ok(());
-    };
-    if config_addr == 0 {
-        return Ok(());
+
+    // Resolve (delegate class, storyboard, config handle,
+    // source) from the callback first, manifest second.
+    let mut resolved: Option<(String, String, u64, &'static str)> = None;
+    if has_callback {
+        let config_addr = call_delegate_method_ret(
+            core,
+            delegate_class,
+            delegate,
+            "application:configurationForConnectingSceneSession:options:",
+            &[app_addr, session_addr, options_addr],
+        )?;
+        match config_addr {
+            Some(0) | None => set_scene_reason(
+                cell,
+                "configuration callback returned no configuration; trying manifest".into(),
+            ),
+            Some(config_addr) => {
+                if let Some((_, config_h)) = core.lookup_object(config_addr) {
+                    let (dc, sb) = {
+                        let state = cell.borrow();
+                        (
+                            uikit::wave2::misc::scene_configuration_delegate_class(
+                                &state.uikit,
+                                config_h,
+                            )
+                            .unwrap_or_default(),
+                            uikit::wave2::misc::scene_configuration_storyboard(
+                                &state.uikit,
+                                config_h,
+                            )
+                            .unwrap_or_default(),
+                        )
+                    };
+                    resolved = Some((dc, sb, config_h, "delegate callback"));
+                } else if let Some(class) = core.class_name(config_addr).map(|c| c.to_string()) {
+                    // Guest UISceneConfiguration object: read
+                    // its delegateClass through its own IMP.
+                    let dc = call_delegate_method_ret(
+                        core,
+                        &class,
+                        config_addr,
+                        "delegateClass",
+                        &[],
+                    )?
+                    .filter(|a| *a != 0)
+                    .and_then(|a| core.class_name(a).map(|c| c.to_string()))
+                    .unwrap_or_default();
+                    resolved = Some((dc, String::new(), 0, "delegate callback (guest config)"));
+                } else {
+                    set_scene_reason(
+                        cell,
+                        format!(
+                            "configuration callback returned unresolvable object {config_addr:#x}; trying manifest"
+                        ),
+                    );
+                }
+            }
+        }
     }
-    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-        eprintln!("trace: scene config addr={config_addr:#x}");
+    if resolved
+        .as_ref()
+        .map(|(dc, sb, _, _)| dc.is_empty() && sb.is_empty())
+        .unwrap_or(true)
+    {
+        if let Some(entry) = manifest
+            .iter()
+            .find(|e| e.role == "UIWindowSceneSessionRoleApplication")
+            .or_else(|| manifest.first())
+        {
+            resolved = Some((
+                entry.delegate_class.clone(),
+                entry.storyboard.clone(),
+                0,
+                "UIApplicationSceneManifest",
+            ));
+        }
     }
-    let Some((_, config_h)) = core.lookup_object(config_addr) else {
+    let Some((scene_delegate_class, storyboard, config_h, source)) = resolved else {
+        set_scene_reason(cell, "scene configuration resolved to nothing".into());
         return Ok(());
     };
-    let delegate_class_found = {
-        let state = cell.borrow();
-        uikit::wave2::misc::scene_configuration_delegate_class(&state.uikit, config_h)
-    };
-    let Some(scene_delegate_class) = delegate_class_found else {
+    if scene_delegate_class.is_empty() {
+        if !storyboard.is_empty() {
+            // Storyboard-only scene: the storyboard launch
+            // builds the window around its initial controller.
+            cell.borrow_mut().nib.main_storyboard = Some(storyboard.clone());
+            set_scene_reason(
+                cell,
+                format!("scene storyboard {storyboard} via {source}; window from storyboard launch"),
+            );
+        } else {
+            set_scene_reason(
+                cell,
+                format!("scene configuration via {source} names no delegate class or storyboard"),
+            );
+        }
         return Ok(());
-    };
-    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-        eprintln!("trace: scene delegate class {scene_delegate_class}");
     }
     if !core.is_guest_class(&scene_delegate_class) {
+        set_scene_reason(
+            cell,
+            format!(
+                "scene delegate class {scene_delegate_class} via {source} is not a loaded guest class"
+            ),
+        );
         return Ok(());
     }
     let scene_delegate = core.alloc_guest_object(&scene_delegate_class)?;
@@ -12183,9 +12298,6 @@ fn connect_scene(
         state.scene_delegate_addr = scene_delegate;
         uikit::wave2::misc::scene_link(&mut state.uikit, scene_h, config_h, scene_delegate);
     }
-    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
-        eprintln!("trace: scene willConnect delegate={scene_delegate:#x}");
-    }
     call_delegate_method(
         core,
         &scene_delegate_class,
@@ -12193,11 +12305,53 @@ fn connect_scene(
         "scene:willConnectToSession:options:",
         &[scene_addr, session_addr, options_addr],
     )?;
-    if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
+    // Window attach fallback: a delegate that stored its
+    // window without making it key (or rooted a controller
+    // on a window we never saw) still gets its window live.
+    {
+        let (has_window, root) = {
+            let state = cell.borrow();
+            (
+                state.app_window_addr != 0 || state.guest_window_handle != 0,
+                state.root_controller_addr,
+            )
+        };
+        if !has_window {
+            let window = call_delegate_method_ret(
+                core,
+                &scene_delegate_class,
+                scene_delegate,
+                "window",
+                &[],
+            )?
+            .unwrap_or(0);
+            if window != 0 {
+                if root == 0 {
+                    if let Some(wclass) = core.class_name(window).map(|c| c.to_string()) {
+                        if let Some(r) =
+                            call_delegate_method_ret(core, &wclass, window, "rootViewController", &[])?
+                        {
+                            if r != 0 {
+                                cell.borrow_mut().root_controller_addr = r;
+                            }
+                        }
+                    }
+                }
+                cell.borrow_mut().app_window_addr = window;
+                if let Some(wclass) = core.class_name(window).map(|c| c.to_string()) {
+                    let _ = call_delegate_method(core, &wclass, window, "makeKeyAndVisible", &[]);
+                }
+            }
+        }
+    }
+    {
         let state = cell.borrow();
-        eprintln!(
-            "trace: scene willConnect done app_window={:#x} root_controller={:#x} guest_window_handle={:#x}",
-            state.app_window_addr, state.root_controller_addr, state.guest_window_handle
+        set_scene_reason(
+            cell,
+            format!(
+                "scene connected via {source}: delegate {scene_delegate_class} window={:#x} root={:#x} guest_window_handle={:#x}",
+                state.app_window_addr, state.root_controller_addr, state.guest_window_handle
+            ),
         );
     }
     call_delegate_method(
@@ -12359,6 +12513,7 @@ fn ui_application_main(
                     "application:didFinishLaunchingWithOptions:",
                     &[app_addr, options],
                 )?;
+                connect_scene(cell, core, &class, existing, app_addr)?;
                 cell.borrow_mut().app.launch();
                 crate::guest_nib::storyboard_launch_if_needed(cell, core)?;
                 call_delegate_method(
@@ -12372,6 +12527,9 @@ fn ui_application_main(
         }
     }
     if !launched_guest {
+        // Manifest-only scene apps (no guest app delegate):
+        // the scene manifest alone names the delegate.
+        connect_scene(cell, core, "", 0, app_addr)?;
         cell.borrow_mut().app.launch();
         crate::guest_nib::storyboard_launch_if_needed(cell, core)?;
     }
@@ -22377,7 +22535,10 @@ fn prepare_guest_draw(
 
 /// URL schemes and the principal class from an Info.plist,
 /// read through Foundation's plist serialization.
-fn bundle_info_facts(state: &mut HleState, info: &[u8]) -> (Vec<String>, Option<String>, Option<String>) {
+fn bundle_info_facts(
+    state: &mut HleState,
+    info: &[u8],
+) -> (Vec<String>, Option<String>, Option<String>, Vec<SceneManifestConfig>) {
     let data = state.foundation.nsdata(info);
     let root = match state.foundation.send_class_message(
         "NSPropertyListSerialization",
@@ -22390,11 +22551,12 @@ fn bundle_info_facts(state: &mut HleState, info: &[u8]) -> (Vec<String>, Option<
         ],
     ) {
         Ok(FoundationValue::Object(id)) => id,
-        _ => return (Vec::new(), None, None),
+        _ => return (Vec::new(), None, None, Vec::new()),
     };
     let mut schemes = Vec::new();
     let mut principal = None;
     let mut storyboard = None;
+    let mut scene_manifest: Vec<SceneManifestConfig> = Vec::new();
     for (key, value) in state.foundation.nsdictionary_entries(root).unwrap_or_default() {
         match state.foundation.nsstring_value(key).as_deref() {
             Some("NSPrincipalClass") => {
@@ -22402,6 +22564,57 @@ fn bundle_info_facts(state: &mut HleState, info: &[u8]) -> (Vec<String>, Option<
             }
             Some("UIMainStoryboardFile") => {
                 storyboard = state.foundation.nsstring_value(value);
+            }
+            Some("UIApplicationSceneManifest") => {
+                // UISceneConfigurations: role -> [ {name,
+                // delegate class, storyboard} ]. Application
+                // role sorts first at connect time.
+                for (k2, v2) in state.foundation.nsdictionary_entries(value).unwrap_or_default() {
+                    if state.foundation.nsstring_value(k2).as_deref()
+                        != Some("UISceneConfigurations")
+                    {
+                        continue;
+                    }
+                    for (role_key, configs) in
+                        state.foundation.nsdictionary_entries(v2).unwrap_or_default()
+                    {
+                        let role = state
+                            .foundation
+                            .nsstring_value(role_key)
+                            .unwrap_or_default();
+                        let count = state.foundation.nsarray_count(configs).unwrap_or(0);
+                        for i in 0..count {
+                            let Ok(dict) = state.foundation.nsarray_object_at(configs, i)
+                            else {
+                                continue;
+                            };
+                            let mut entry = SceneManifestConfig {
+                                role: role.clone(),
+                                ..Default::default()
+                            };
+                            for (k3, v3) in
+                                state.foundation.nsdictionary_entries(dict).unwrap_or_default()
+                            {
+                                match state.foundation.nsstring_value(k3).as_deref() {
+                                    Some("UISceneConfigurationName") => {
+                                        entry.name =
+                                            state.foundation.nsstring_value(v3).unwrap_or_default();
+                                    }
+                                    Some("UISceneDelegateClassName") => {
+                                        entry.delegate_class =
+                                            state.foundation.nsstring_value(v3).unwrap_or_default();
+                                    }
+                                    Some("UISceneStoryboardFile") => {
+                                        entry.storyboard =
+                                            state.foundation.nsstring_value(v3).unwrap_or_default();
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            scene_manifest.push(entry);
+                        }
+                    }
+                }
             }
             Some("CFBundleURLTypes") => {
                 let count = state.foundation.nsarray_count(value).unwrap_or(0);
@@ -22433,7 +22646,7 @@ fn bundle_info_facts(state: &mut HleState, info: &[u8]) -> (Vec<String>, Option<
             _ => {}
         }
     }
-    (schemes, principal, storyboard)
+    (schemes, principal, storyboard, scene_manifest)
 }
 
 /// A stable identifierForVendor for a bundle id: an FNV-1a
@@ -22549,10 +22762,12 @@ pub fn launch_real_ipa_session_with_system(
         }
         let mut state_ref = state.borrow_mut();
         if let Some(info) = files.get("Info.plist").cloned() {
-            let (schemes, principal, storyboard) = bundle_info_facts(&mut state_ref, &info);
+            let (schemes, principal, storyboard, scene_manifest) =
+                bundle_info_facts(&mut state_ref, &info);
             state_ref.uikit.wave2.app.bundle_schemes = schemes;
             state_ref.principal_class_name = principal;
             state_ref.nib.main_storyboard = storyboard;
+            state_ref.scene_manifest = scene_manifest;
         }
         state_ref.uikit.wave2.app.vendor_identifier = vendor_uuid(&parsed.bundle_id);
         state_ref
@@ -23590,6 +23805,7 @@ pub fn launch_real_ipa_session_with_system(
         guest_imp_calls: bridge.core.guest_imp_calls,
         guest_delegate_instantiated: state_ref.app_delegate_addr != 0,
         guest_window_present,
+        scene_connect_reason: state_ref.scene_connect_reason.clone(),
         shipped_images: shipped_image_names,
         shipped_bound_symbols: {
             let mut bound: Vec<String> = shipped_bound.into_iter().collect();

@@ -123,6 +123,7 @@ jobs:
           - sample_suite_probe
           - app_gate_probe
           - storyboard_probe
+          - scene_window_probe
           - nib_probe
           - guest_player_probe
           - mp4_playback_probe

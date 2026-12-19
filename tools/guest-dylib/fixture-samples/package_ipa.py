@@ -64,10 +64,26 @@ def main() -> None:
         zi = zipfile.ZipInfo(f"Payload/{exe_name}.app/{exe_name}")
         zi.external_attr = 0o755 << 16
         z.writestr(zi, exe)
-        z.writestr(
-            f"Payload/{exe_name}.app/Info.plist",
-            INFO.format(exe=exe_name, bundle=bundle),
-        )
+        info = INFO.format(exe=exe_name, bundle=bundle)
+        if sample == "scene":
+            manifest = (
+                "\t<key>UIApplicationSceneManifest</key>\n"
+                "\t<dict>\n"
+                "\t\t<key>UIApplicationSupportsMultipleScenes</key><false/>\n"
+                "\t\t<key>UISceneConfigurations</key>\n"
+                "\t\t<dict>\n"
+                "\t\t\t<key>UIWindowSceneSessionRoleApplication</key>\n"
+                "\t\t\t<array><dict>\n"
+                "\t\t\t\t<key>UISceneConfigurationName</key>"
+                "<string>Default Configuration</string>\n"
+                "\t\t\t\t<key>UISceneDelegateClassName</key>"
+                "<string>GateSceneDelegate</string>\n"
+                "\t\t\t</dict></array>\n"
+                "\t\t</dict>\n"
+                "\t</dict>\n"
+            )
+            info = info.replace("</dict>\n</plist>", manifest + "</dict>\n</plist>")
+        z.writestr(f"Payload/{exe_name}.app/Info.plist", info)
         z.writestr(f"Payload/{exe_name}.app/PkgInfo", b"APPL????")
         if sample == "photogrid":
             for i, rgb in enumerate(COLORS):

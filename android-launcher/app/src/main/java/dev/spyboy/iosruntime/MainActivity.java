@@ -2036,6 +2036,19 @@ public class MainActivity extends AppCompatActivity {
             placeholderCaption.setVisibility(guestWindow ? View.GONE : View.VISIBLE);
             if (guestWindow) {
                 startFrameLoop();
+            } else {
+                // Placeholder is a fallback, not a verdict:
+                // give the guest a grace period first, then
+                // name the exact launch reason on the caption.
+                placeholderCaption.setText("Starting app\u2026");
+                String reason = failure == null ? "" : failure;
+                placeholderCaption.postDelayed(() -> {
+                    if (placeholderCaption.getVisibility() == View.VISIBLE) {
+                        placeholderCaption.setText(reason.isEmpty()
+                                ? "App UI not running yet"
+                                : "App UI not running yet\n" + reason);
+                    }
+                }, 8000);
             }
         });
         renderAndShow();
