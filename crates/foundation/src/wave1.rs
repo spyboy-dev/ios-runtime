@@ -2769,7 +2769,7 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSNotificationCenter", &[
             ("defaultCenter", "@@:"),
             ("addObserver:selector:name:object:", "v@:@:@ @"),
-            ("addObserverForName:object:queue:usingBlock:", "@@:@ @@"),
+            ("addObserverForName:object:queue:usingBlock:", "@@:@@@@?"),
             ("removeObserver:", "v@:@"),
             ("removeObserver:name:object:", "v@:@ @@"),
             ("postNotification:", "v@:@"),
@@ -20203,10 +20203,10 @@ impl FoundationRuntime {
                 let object = a_opt_obj(args, 1);
                 let queue_addr = a_addr(args, 2);
                 let block = a_addr(args, 3);
-                let token = self.alloc(FoundationObject::External {
-                    addr: 0,
-                    class: "NSNotificationObserverToken".to_string(),
-                });
+                // PlainObject, not External addr 0: the guest
+                // token must keep its identity so a later
+                // removeObserver: matches this entry.
+                let token = self.alloc(FoundationObject::PlainObject);
                 self.add_observer(receiver, ObserverEntry {
                     token: Some(token),
                     observer: None,

@@ -31,7 +31,9 @@ import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 text = path.read_text()
 extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
-         "_OBJC_CLASS_$_NSError, _OBJC_METACLASS_$_NSError, ")
+         "_OBJC_CLASS_$_NSError, _OBJC_METACLASS_$_NSError, "
+         "_OBJC_CLASS_$_NSNotificationCenter, _OBJC_METACLASS_$_NSNotificationCenter, "
+         "_OBJC_CLASS_$_NSNotification, _OBJC_METACLASS_$_NSNotification, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
