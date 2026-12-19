@@ -1658,6 +1658,45 @@ pub(crate) fn dispatch_call(
             ));
             return Ok(MsgSendResult::Value(u64::from(unmet)));
         }
+        "state" if call.class.contains("GestureRecognizer") && !call.is_class_method => {
+            // The guest state getter can return a tagged
+            // word (v192 tester: 219043332113 =
+            // 0x3300000011) when the recognizer's guest
+            // _state slot overlaps Swift object header
+            // bits after an import-load session reused the
+            // same guest address. SwiftUI compares that
+            // raw value against .possible/.failed in
+            // nextState(for:), both comparisons miss, and
+            // a failed graph phase becomes setState:4
+            // (cancelled) instead of advancing. The host
+            // mirror is the authoritative recognizer
+            // state (setState: below records into it), so
+            // answer clean 0..=5 from the mirror whenever
+            // one exists; recognizers without a mirror
+            // fall through to the guest IMP.
+            let mirror_state = {
+                let state = cell.borrow();
+                state
+                    .guest_gestures
+                    .get(&call.object_addr)
+                    .and_then(|h| {
+                        state
+                            .uikit
+                            .wave2
+                            .gesture_ext
+                            .get(&uikit::GestureId(*h as u32))
+                            .map(|ext| ext.state)
+                    })
+            };
+            if let Some(mirror_state) = mirror_state {
+                let clean = if (0..=5).contains(&mirror_state) {
+                    mirror_state
+                } else {
+                    mirror_state & 7
+                };
+                return Ok(MsgSendResult::Value(clean as u64));
+            }
+        }
         "setState:" if call.class.contains("GestureRecognizer") => {
             // Subclass-driven recognizers (SwiftUI's event
             // bridge) drive state through super.setState:;
