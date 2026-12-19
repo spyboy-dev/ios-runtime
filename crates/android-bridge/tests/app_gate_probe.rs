@@ -2713,6 +2713,82 @@ fn app_gate() {
         }
     }
 
+    // Gate-date: NSDate/NSDateFormatter/NSTimeZone/NSLocale,
+    // the timestamp shape nearly every real app uses. Fresh
+    // launch guest-side: fixed epoch instant arithmetic
+    // (reference interval, adding, compare, earlier/later,
+    // distant bounds), named zones UTC and Asia/Kolkata
+    // (secondsFromGMT 0/19800, unknown zone nil, fixed
+    // offset), locale identifier/language/country, and a
+    // UTC formatter formatting 2023-11-14 22:13:20, parsing
+    // it back to the exact epoch, rejecting garbage and a
+    // non-leap Feb 29, and rolling past midnight in
+    // Kolkata. Format switches to a named pattern
+    // (Tue, Nov 14, 2023, weekday Tuesday), Parse reads
+    // leap day 2024-02-29 12:00:00 back to epoch
+    // 1709208000. Swatch at 20,180,350,120 is red fresh,
+    // green after Format, blue after Parse.
+    {
+        let path = fixture("gate-date-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-date SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-date", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("date render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                if cfg!(target_arch = "aarch64") && s.report().main_return != Some(42) {
+                    return Err(format!(
+                        "main_return {:?} labels {:?}",
+                        s.report().main_return,
+                        s.ui_stats().label_texts
+                    ));
+                }
+                expect(s, "UTC:2023-11-14 22:13:20 F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Format") {
+                    return Err("tap Format not delivered".into());
+                }
+                expect(s, "Fmt:Tue, Nov 14, 2023 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Parse") {
+                    return Err("tap Parse not delivered".into());
+                }
+                expect(s, "Parse:1709208000 F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

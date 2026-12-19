@@ -31172,7 +31172,21 @@ pub(crate) fn parse_date_pattern(pattern: &str, text: &str) -> Option<f64> {
             None => {}
         }
     }
-    if !(1..=12).contains(&month) || day < 1 || day > 31 {
+    // Non-lenient, like NSDateFormatter: an out-of-range field
+    // (Feb 29 in a common year, Apr 31, 24:00, :60) fails the
+    // parse instead of rolling over into the next unit.
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day
+            > crate::calendars::days_in_month(
+                crate::calendars::CalendarKind::Gregorian,
+                year,
+                month as u32,
+            ) as i64
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=59).contains(&second)
+    {
         return None;
     }
     let days = days_from_civil(year, month as u32, day as u32);

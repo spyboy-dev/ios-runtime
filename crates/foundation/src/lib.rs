@@ -4769,6 +4769,16 @@ mod tests {
         let date = obj(send(&mut rt, "NSDateFormatter", "dateFromString:", formatter, &[FoundationValue::Object(date_text)]));
         let rendered = obj(send(&mut rt, "NSDateFormatter", "stringFromDate:", formatter, &[FoundationValue::Object(date)]));
         assert_eq!(text(&rt, rendered), "2024-01-15 12:30");
+        // Non-lenient: Feb 29 in a common year and Apr 31 fail
+        // instead of rolling over; Feb 29 in a leap year parses.
+        for invalid in ["2023-02-29 00:00", "2024-04-31 00:00", "2024-01-15 24:00"] {
+            let bad = rt.nsstring(invalid);
+            let parsed = send(&mut rt, "NSDateFormatter", "dateFromString:", formatter, &[FoundationValue::Object(bad)]);
+            assert!(matches!(parsed, FoundationValue::Null), "{invalid}");
+        }
+        let leap = rt.nsstring("2024-02-29 00:00");
+        let parsed = send(&mut rt, "NSDateFormatter", "dateFromString:", formatter, &[FoundationValue::Object(leap)]);
+        assert!(matches!(parsed, FoundationValue::Object(_)));
         let number_formatter = rt.alloc_default("NSNumberFormatter").unwrap();
         let _ = send(&mut rt, "NSNumberFormatter", "setNumberStyle:", number_formatter, &[FoundationValue::Int(2)]);
         let amount = rt.nsnumber_double(1234.5);
