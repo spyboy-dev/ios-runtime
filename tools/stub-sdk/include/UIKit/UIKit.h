@@ -99,10 +99,63 @@ int UIApplicationMain(int argc, char *argv[], NSString *principalClassName, NSSt
 - (void)setFont:(id)font;
 @end
 
+typedef struct NSDirectionalEdgeInsets {
+    CGFloat top, leading, bottom, trailing;
+} NSDirectionalEdgeInsets;
+
+static inline NSDirectionalEdgeInsets NSDirectionalEdgeInsetsMake(
+    CGFloat top, CGFloat leading, CGFloat bottom, CGFloat trailing) {
+    NSDirectionalEdgeInsets insets = {top, leading, bottom, trailing};
+    return insets;
+}
+
+typedef enum {
+    UIButtonConfigurationCornerStyleDynamic = 0,
+    UIButtonConfigurationCornerStyleFixed = 1,
+    UIButtonConfigurationCornerStyleSmall = 2,
+    UIButtonConfigurationCornerStyleMedium = 3,
+    UIButtonConfigurationCornerStyleLarge = 4,
+    UIButtonConfigurationCornerStyleCapsule = 5
+} UIButtonConfigurationCornerStyle;
+
+typedef enum {
+    UIButtonConfigurationSizeMini = 0,
+    UIButtonConfigurationSizeSmall = 1,
+    UIButtonConfigurationSizeMedium = 2,
+    UIButtonConfigurationSizeLarge = 3
+} UIButtonConfigurationSize;
+
+@class UIButton;
+
+@interface UIButtonConfiguration : NSObject
++ (instancetype)plainButtonConfiguration;
++ (instancetype)grayButtonConfiguration;
++ (instancetype)tintedButtonConfiguration;
++ (instancetype)filledButtonConfiguration;
++ (instancetype)borderedButtonConfiguration;
++ (instancetype)borderedTintedButtonConfiguration;
++ (instancetype)borderedProminentButtonConfiguration;
++ (instancetype)borderlessButtonConfiguration;
+@property (nonatomic, strong) NSString *title;
+@property (nonatomic, strong) NSString *subtitle;
+@property (nonatomic, strong) id image;
+@property (nonatomic, strong) id baseBackgroundColor;
+@property (nonatomic, strong) id baseForegroundColor;
+@property (nonatomic) UIButtonConfigurationCornerStyle cornerStyle;
+@property (nonatomic) UIButtonConfigurationSize buttonSize;
+@property (nonatomic) CGFloat imagePadding;
+@property (nonatomic) CGFloat titlePadding;
+@property (nonatomic) NSDirectionalEdgeInsets contentInsets;
+@property (nonatomic) BOOL showsActivityIndicator;
+@end
+
 @interface UIButton : UIView
 + (instancetype)buttonWithType:(UIButtonType)buttonType;
 - (void)setTitle:(NSString *)title forState:(UIControlState)state;
 - (void)addTarget:(id)target action:(SEL)action forControlEvents:(UIControlEvents)controlEvents;
+@property (nonatomic, strong) UIButtonConfiguration *configuration;
+- (void)updateConfiguration;
+@property (nonatomic, strong) void (^configurationUpdateHandler)(UIButton *button);
 - (void)press;
 @end
 
