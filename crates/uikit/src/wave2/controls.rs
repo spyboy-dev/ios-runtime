@@ -2461,6 +2461,11 @@ fn scroll_dispatch(
             let p = carg::point(args, 0);
             set_scroll_offset(rt, id, p);
             rt.wave2.pending_events.push(Wave2Event::ScrollDidScroll { view: id });
+            if carg::bool(args, 1) {
+                rt.wave2.pending_events.push(
+                    Wave2Event::ScrollDidEndScrollingAnimation { view: id },
+                );
+            }
             DispatchValue::Void
         }
         "contentOffset" => DispatchValue::Point(scroll_offset(rt, id)),
@@ -2672,10 +2677,14 @@ fn scroll_dispatch(
             let z = carg::float(args, 0) as f32;
             let se = rt.wave2.scroll_ext.get(&id).cloned().unwrap_or_default();
             let z = z.clamp(se.minimum_zoom.max(0.01), se.maximum_zoom.max(se.minimum_zoom));
+            let changed = (z - se.zoom).abs() > f32::EPSILON;
             if let Some(se2) = rt.wave2.scroll_ext.get_mut(&id) {
                 se2.zoom = z;
             }
             apply_zoom(rt, id);
+            if changed {
+                rt.wave2.pending_events.push(Wave2Event::ScrollDidZoom { view: id });
+            }
             DispatchValue::Void
         }
         "zoomScale" => DispatchValue::Double(
@@ -2717,12 +2726,19 @@ fn scroll_dispatch(
             }
             set_scroll_offset(rt, id, r.origin);
             apply_zoom(rt, id);
+            rt.wave2.pending_events.push(Wave2Event::ScrollDidZoom { view: id });
+            rt.wave2.pending_events.push(Wave2Event::ScrollDidScroll { view: id });
             DispatchValue::Void
         }
         "scrollRectToVisible:animated:" => {
             let r = carg::rect(args, 0);
             scroll_rect_visible(rt, id, r);
             rt.wave2.pending_events.push(Wave2Event::ScrollDidScroll { view: id });
+            if carg::bool(args, 1) {
+                rt.wave2.pending_events.push(
+                    Wave2Event::ScrollDidEndScrollingAnimation { view: id },
+                );
+            }
             DispatchValue::Void
         }
         "scrollsToTop" => dv_int(
