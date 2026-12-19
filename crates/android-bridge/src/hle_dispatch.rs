@@ -20467,7 +20467,13 @@ fn deliver_touch_responder(
             // The mirror touch count already includes this
             // sequence's touch (host touch machine ran
             // first), so 1 means no prior active touch.
-            if mirror.map(|(_, touches)| touches).unwrap_or(0) <= 1 {
+            // Only sync when the mirror itself is still
+            // possible: plain recognizers reach delivery
+            // with the host machine's ended state already
+            // recorded, and overwriting it with possible
+            // made tap handlers read state 0 (guest
+            // gestures probe, CI 50535803297).
+            if mirror.map(|(state, touches)| state == 0 && touches <= 1).unwrap_or(false) {
                 let s = guest_call_full(
                     cell,
                     core,
