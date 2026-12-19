@@ -103,6 +103,18 @@ pub struct LoadedImage {
     pub entry: GuestAddr,
     pub segments: Vec<MappedSegment>,
     pub guard_pages: Vec<GuestAddr>,
+    /// Guest address ranges of sections flagged as holding
+    /// instructions. Materialize-time instruction rewrites
+    /// (svc trap, PAC/RCpc plain forms) apply only inside
+    /// these ranges: an executable segment also carries data
+    /// sections (`__swift5_typeref`, `__const`, field
+    /// metadata) whose bytes can match an instruction
+    /// pattern, and rewriting them corrupts the data. A
+    /// Swift symbolic reference whose relative offset word
+    /// matches the ldapur encoding had its offset raised by
+    /// 0x1f00, pointing the demangler at an accessor
+    /// function instead of the descriptor slot.
+    pub instruction_ranges: Vec<(u64, u64)>,
 }
 
 /// One segment materialized into real host memory. `host_ptr` points
@@ -157,6 +169,40 @@ impl RealImage {
     }
 }
 
+/// Apply the materialize-time instruction rewrites to one
+/// segment's bytes, restricted to the image's instruction
+/// section ranges. Returns (svc rewrites, isa rewrites).
+fn rewrite_segment_instructions(
+    loaded: &LoadedImage,
+    seg: &MappedSegment,
+    bytes: &mut [u8],
+    isa_options: guest_memory::isa::IsaRewriteOptions,
+) -> (usize, usize) {
+    if seg.prot & guest_memory::PROT_EXEC == 0 {
+        return (0, 0);
+    }
+    let seg_start = seg.addr.0;
+    let seg_end = seg_start.saturating_add(seg.size);
+    let mut svc_rewrites = 0usize;
+    let mut isa_rewrites = 0usize;
+    for &(start, end) in &loaded.instruction_ranges {
+        let start = start.max(seg_start);
+        let end = end.min(seg_end);
+        if start >= end {
+            continue;
+        }
+        let lo = (start - seg_start) as usize;
+        let hi = ((end - seg_start) as usize).min(bytes.len());
+        if lo >= hi {
+            continue;
+        }
+        svc_rewrites += guest_memory::svc::rewrite_svc_instructions(&mut bytes[lo..hi]);
+        isa_rewrites +=
+            guest_memory::isa::rewrite_isa_instructions(&mut bytes[lo..hi], isa_options).0;
+    }
+    (svc_rewrites, isa_rewrites)
+}
+
 /// Copy a `LoadedImage` out of the modelled `GuestMemory` backing store
 /// into real host memory. Segment bytes come from the model, so the
 /// mapping the loader validated is the mapping that executes.
@@ -171,11 +217,9 @@ pub fn materialize(
     let isa_options = guest_memory::isa::IsaRewriteOptions::for_host();
     for seg in &loaded.segments {
         let mut bytes = memory.read_bytes(seg.addr.0, seg.size as usize)?;
-        if seg.prot & guest_memory::PROT_EXEC != 0 {
-            svc_rewrites += guest_memory::svc::rewrite_svc_instructions(&mut bytes);
-            isa_rewrites +=
-                guest_memory::isa::rewrite_isa_instructions(&mut bytes, isa_options).0;
-        }
+        let (svc, isa) = rewrite_segment_instructions(loaded, seg, &mut bytes, isa_options);
+        svc_rewrites += svc;
+        isa_rewrites += isa;
         let mapping = RealMapping::new_with_prot(&bytes, seg.prot)?;
         let host_ptr = mapping.as_ptr();
         segments.push(RealSegment {
@@ -228,11 +272,9 @@ pub fn materialize_fixed(
     let isa_options = guest_memory::isa::IsaRewriteOptions::for_host();
     for seg in &loaded.segments {
         let mut bytes = memory.read_bytes(seg.addr.0, seg.size as usize)?;
-        if seg.prot & guest_memory::PROT_EXEC != 0 {
-            svc_rewrites += guest_memory::svc::rewrite_svc_instructions(&mut bytes);
-            isa_rewrites +=
-                guest_memory::isa::rewrite_isa_instructions(&mut bytes, isa_options).0;
-        }
+        let (svc, isa) = rewrite_segment_instructions(loaded, seg, &mut bytes, isa_options);
+        svc_rewrites += svc;
+        isa_rewrites += isa;
         let mapping = RealMapping::new_fixed(&bytes, seg.addr.0, seg.prot)?;
         let host_ptr = mapping.as_ptr();
         segments.push(RealSegment {
@@ -495,12 +537,26 @@ impl ImageLoader for MachOLoader {
             ));
         }
 
+        let instruction_ranges = image
+            .segments
+            .iter()
+            .flat_map(|segment| segment.sections.iter())
+            .filter(|section| {
+                macho_parser::decode_section_attributes(section.flags).has_instructions()
+                    && section.size > 0
+            })
+            .map(|section| {
+                let start = section.addr.wrapping_add(self.slide);
+                (start, start.saturating_add(section.size))
+            })
+            .collect();
         Ok(LoadedImage {
             base: GuestAddr(base),
             slide: self.slide,
             entry,
             segments: mapped_segments,
             guard_pages,
+            instruction_ranges,
         })
     }
 }
@@ -597,6 +653,47 @@ mod tests {
         // First byte of the code is `mov x0, #42`: the immediate 42 is
         // encoded in the instruction, verified byte for byte above.
         assert_eq!(code[0], 0x40);
+    }
+
+    #[test]
+    fn instruction_rewrite_skips_data_sections_in_text_segment() {
+        // A Swift symbolic reference in __swift5_typeref:
+        // kind byte 0x02 plus a relative offset whose word
+        // matches the ldapur encoding. Rewriting the whole
+        // __TEXT segment raised the offset by 0x1f00 and
+        // pointed the demangler at an accessor function
+        // instead of the descriptor slot (v0.182.0 SwiftUI
+        // launch crash, pc 0x52907913e).
+        let symbolic_ref_word: u32 = 0x59ce_0268;
+        let ldapur_word: u32 = 0x59c0_0000;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&ldapur_word.to_le_bytes());
+        bytes.extend_from_slice(&symbolic_ref_word.to_le_bytes());
+        let loaded = LoadedImage {
+            base: GuestAddr(0x1_0000_0000),
+            slide: 0,
+            entry: GuestAddr(0x1_0000_0000),
+            segments: Vec::new(),
+            guard_pages: Vec::new(),
+            instruction_ranges: vec![(0x1_0000_0000, 0x1_0000_0004)],
+        };
+        let seg = MappedSegment {
+            name: "__TEXT".to_string(),
+            addr: GuestAddr(0x1_0000_0000),
+            size: 8,
+            prot: 5,
+        };
+        let (_, isa) = rewrite_segment_instructions(
+            &loaded,
+            &seg,
+            &mut bytes,
+            guest_memory::isa::IsaRewriteOptions::ALL,
+        );
+        assert_eq!(isa, 1);
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+            symbolic_ref_word
+        );
     }
 
     #[test]

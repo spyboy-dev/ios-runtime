@@ -323,11 +323,14 @@ pub fn rewrite_image_nopauth_lenient_with(
             report.merge(sub);
         }
     }
-    // Stub-pair pass over executable segment file bytes. The
-    // pair inside an instruction section was already handled
-    // by the branch rewrite (its `braa` is now `br`), so the
-    // pair no longer matches there; the scan is safe over the
-    // whole segment range and only fires outside sections.
+    // Stub-pair pass over executable segment file bytes
+    // outside every section. The pair inside an instruction
+    // section was already handled by the branch rewrite
+    // (its `braa` is now `br`), so the pair no longer
+    // matches there. Data sections in the segment
+    // (`__swift5_typeref`, `__const`, field metadata) are
+    // excluded: their bytes are not instructions, and a
+    // pattern match there would corrupt the data.
     const PROT_EXEC: u32 = 0x4;
     for segment in &image.segments {
         if !options.pac {
@@ -342,8 +345,29 @@ pub fn rewrite_image_nopauth_lenient_with(
             segment.filesize,
             "executable segment",
         )?;
-        let sub = rewrite_headerless_region(&mut bytes[start..end]);
-        report.stub_pairs += sub.stub_pairs;
+        let mut covered: Vec<(usize, usize)> = segment
+            .sections
+            .iter()
+            .filter(|section| section.size > 0)
+            .filter_map(|section| {
+                section_range(bytes.len(), section.offset, section.size, "section").ok()
+            })
+            .map(|(lo, hi)| (lo.max(start), hi.min(end)))
+            .filter(|(lo, hi)| lo < hi)
+            .collect();
+        covered.sort_unstable();
+        let mut cursor = start;
+        for (lo, hi) in covered {
+            if cursor < lo {
+                let sub = rewrite_headerless_region(&mut bytes[cursor..lo]);
+                report.stub_pairs += sub.stub_pairs;
+            }
+            cursor = cursor.max(hi);
+        }
+        if cursor < end {
+            let sub = rewrite_headerless_region(&mut bytes[cursor..end]);
+            report.stub_pairs += sub.stub_pairs;
+        }
     }
     Ok(report)
 }
