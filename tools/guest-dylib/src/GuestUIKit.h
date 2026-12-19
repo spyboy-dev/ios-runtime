@@ -386,6 +386,7 @@ typedef double NSTimeInterval;
 @class UITraitCollection;
 @class UIWindowScene;
 @class UIScrollView;
+@class UIRefreshControl;
 @class UINavigationBar;
 @class UIToolbar;
 @class UITabBar;
@@ -647,6 +648,8 @@ void IOSGuestScrollSetZoom(id view, double scale, NSInteger animated);
 void IOSGuestScrollSetZoomRange(id view, double minimum, double maximum,
                                 NSInteger bouncesZoom);
 void IOSGuestScrollSetRefresh(id view, id refreshControl);
+void IOSGuestRefreshSetState(id view, NSInteger refreshing);
+void IOSGuestRefreshSetTitle(id view, const char *utf8, NSInteger has);
 void IOSGuestPickerSetRefs(id view, id dataSource, id delegate);
 // titles points at a guest array of `count` UTF-8 C strings
 // (empty entries mean no title for that row).
@@ -1307,6 +1310,22 @@ int UIApplicationMain(int argc, char **argv, NSString *principalClassName,
 - (void)setAllowsContinuousInteraction:(BOOL)allows;
 - (void)gu_syncCurrentPage:(NSInteger)page;
 @end
+
+// --- UIRefreshControl -----------------------------------------
+
+@interface UIRefreshControl : UIControl {
+@public
+    BOOL _refreshing;
+    NSAttributedString *_attributedTitle;
+}
+- (void)beginRefreshing;
+- (void)endRefreshing;
+- (BOOL)isRefreshing;
+- (NSAttributedString *)attributedTitle;
+- (void)setAttributedTitle:(NSAttributedString *)title;
+- (void)gu_syncRefreshing:(NSInteger)refreshing;
+@end
+
 
 // --- UIProgressView -------------------------------------------
 
@@ -2456,7 +2475,7 @@ extern NSString *const UICollectionElementKindSectionFooter;
     BOOL _directionalLockEnabled;
     BOOL _scrollsToTop;
     BOOL _explicitContentSize;
-    UIView *_refreshControl;
+    UIRefreshControl *_refreshControl;
 }
 - (CGPoint)contentOffset;
 - (void)setContentOffset:(CGPoint)offset;
@@ -2512,8 +2531,8 @@ extern NSString *const UICollectionElementKindSectionFooter;
 - (void)setDirectionalLockEnabled:(BOOL)enabled;
 - (BOOL)scrollsToTop;
 - (void)setScrollsToTop:(BOOL)scrolls;
-- (UIView *)refreshControl;
-- (void)setRefreshControl:(UIView *)control;
+- (UIRefreshControl *)refreshControl;
+- (void)setRefreshControl:(UIRefreshControl *)control;
 - (id)panGestureRecognizer;
 - (id)pinchGestureRecognizer;
 @end
@@ -3418,15 +3437,15 @@ typedef enum {
     NSInteger _tableStyle;
     BOOL _clearsSelectionOnViewWillAppear;
     BOOL _refreshControlSet;
-    id _refreshControl;
+    UIRefreshControl *_refreshControl;
 }
 - (id)initWithStyle:(UITableViewStyle)style;
 - (UITableView *)tableView;
 - (void)setTableView:(UITableView *)tableView;
 - (BOOL)clearsSelectionOnViewWillAppear;
 - (void)setClearsSelectionOnViewWillAppear:(BOOL)clears;
-- (id)refreshControl;
-- (void)setRefreshControl:(id)control;
+- (UIRefreshControl *)refreshControl;
+- (void)setRefreshControl:(UIRefreshControl *)control;
 @end
 
 @interface UICollectionViewController : UIViewController {

@@ -167,6 +167,9 @@ pub mod guest_fn {
     // Page control slice: renumbered past date picker at fold.
     pub const PAGE_SET_PROPS: u32 = 1247;
     pub const PAGE_SET_TINT: u32 = 1248;
+        // Refresh slice: renumbered past page control at fold.
+    pub const REFRESH_SET_STATE: u32 = 1249;
+    pub const REFRESH_SET_TITLE: u32 = 1250;
     // Slice 4: gestures + text depth ride one multiplexed
     // index (256, the free slot in the host table; the
     // stub table caps at 1024 and 396..=1019 are taken by
@@ -308,6 +311,8 @@ pub fn guest_fn_for_symbol(symbol: &str) -> Option<u32> {
         "_IOSGuestDatePickerSetProps" => guest_fn::DATEPICKER_SET_PROPS,
         "_IOSGuestPageSetProps" => guest_fn::PAGE_SET_PROPS,
         "_IOSGuestPageSetTint" => guest_fn::PAGE_SET_TINT,
+        "_IOSGuestRefreshSetState" => guest_fn::REFRESH_SET_STATE,
+        "_IOSGuestRefreshSetTitle" => guest_fn::REFRESH_SET_TITLE,
         "_IOSGuestGestureBridge" => guest_fn::GESTURE_BRIDGE,
         _ => return None,
     })
@@ -346,6 +351,7 @@ fn kind_class(kind: u64) -> &'static str {
         26 => "UISearchBar",
         27 => "UIDatePicker",
         28 => "UIPageControl",
+        29 => "UIRefreshControl",
         _ => "UIView",
     }
 }
@@ -682,6 +688,7 @@ fn mirror(state: &mut HleState, core: &mut BridgeCore, addr: u64) -> Option<(u64
             Some("UIPickerView") => "UIPickerView",
             Some("UISearchBar") => "UISearchBar",
             Some("UIDatePicker") => "UIDatePicker",
+            Some("UIRefreshControl") => "UIRefreshControl",
             Some("UINavigationBar") => "UINavigationBar",
             Some("UITabBar") => "UITabBar",
             Some("UIToolbar") => "UIToolbar",
@@ -3547,6 +3554,52 @@ pub fn call_guest_fn(
                     picker.minimum_date = minimum;
                     picker.maximum_date = maximum;
                 }
+            }
+        }
+        guest_fn::REFRESH_SET_STATE => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                // Programmatic begin/end: dispatch only, no
+                // valueChanged. A user pull fires it in the
+                // host touch path.
+                let selector = if x[1] != 0 {
+                    "beginRefreshing"
+                } else {
+                    "endRefreshing"
+                };
+                dispatch(&mut state, "UIRefreshControl", selector, handle, &[]);
+                if x[1] == 0 {
+                    // Ending returns a scroll view held at
+                    // the refresh inset to its top inset.
+                    let scrolls: Vec<(uikit::ViewId, f32)> = state
+                        .uikit
+                        .wave2
+                        .scroll_ext
+                        .iter()
+                        .filter(|(_, e)| {
+                            e.refresh_control == Some(uikit::ViewId(handle as u32))
+                        })
+                        .map(|(view, e)| (*view, -e.content_inset.0))
+                        .collect();
+                    for (view, top) in scrolls {
+                        if let Some(scroll) = state.uikit.scroll_views.get_mut(&view) {
+                            if scroll.content_offset.y < top {
+                                scroll.content_offset.y = top;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        guest_fn::REFRESH_SET_TITLE => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let text = if x[2] != 0 { cstr(core, x[1]) } else { String::new() };
+                dispatch(
+                    &mut state,
+                    "UIRefreshControl",
+                    "setAttributedTitle:",
+                    handle,
+                    &[DispatchArg::Text(text)],
+                );
             }
         }
         guest_fn::GESTURE_BRIDGE => {

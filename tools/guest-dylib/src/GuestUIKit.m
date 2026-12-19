@@ -487,6 +487,9 @@ static NSInteger gu_view_kind(UIView *view) {
     if ([view isKindOfClass:[UIPageControl class]]) {
         return 28;
     }
+    if ([view isKindOfClass:[UIRefreshControl class]]) {
+        return 29;
+    }
     if ([view isKindOfClass:[UIControl class]]) {
         return 5;
     }
@@ -5904,11 +5907,11 @@ static void gu_solve_constraints(void) {
     _scrollsToTop = scrolls;
 }
 
-- (UIView *)refreshControl {
+- (UIRefreshControl *)refreshControl {
     return _refreshControl;
 }
 
-- (void)setRefreshControl:(UIView *)control {
+- (void)setRefreshControl:(UIRefreshControl *)control {
     _refreshControl = control;
     IOSGuestScrollSetRefresh(self, control);
 }
@@ -8114,12 +8117,15 @@ static void gu_sync_view_frame(UIView *view) {
     _clearsSelectionOnViewWillAppear = clears;
 }
 
-- (id)refreshControl {
+- (UIRefreshControl *)refreshControl {
     return _refreshControl;
 }
 
-- (void)setRefreshControl:(id)control {
+- (void)setRefreshControl:(UIRefreshControl *)control {
     _refreshControl = control;
+    if (_tableView) {
+        [_tableView setRefreshControl:control];
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -10264,6 +10270,72 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 
 - (void)gu_syncCurrentPage:(NSInteger)page {
     _currentPage = page;
+}
+
+@end
+
+// --- UIRefreshControl -----------------------------------------
+
+@implementation UIRefreshControl
+
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) {
+        return nil;
+    }
+    _refreshing = NO;
+    return self;
+}
+
+// Programmatic begin/end stay silent: valueChanged fires
+// only for a user pull past the threshold (host touch path).
+- (void)beginRefreshing {
+    if (_refreshing) {
+        return;
+    }
+    _refreshing = YES;
+    IOSGuestRefreshSetState(self, 1);
+    [self setNeedsDisplay];
+}
+
+- (void)endRefreshing {
+    if (!_refreshing) {
+        return;
+    }
+    _refreshing = NO;
+    IOSGuestRefreshSetState(self, 0);
+    [self setNeedsDisplay];
+}
+
+- (BOOL)isRefreshing {
+    return _refreshing;
+}
+
+- (NSAttributedString *)attributedTitle {
+    return _attributedTitle;
+}
+
+- (void)setAttributedTitle:(NSAttributedString *)title {
+    _attributedTitle = title;
+    const char *utf8 = "";
+    NSInteger has = 0;
+    if (title && [title respondsToSelector:@selector(string)]) {
+        NSString *plain = [(id)title string];
+        if (plain) {
+            utf8 = [plain UTF8String];
+            has = 1;
+        }
+    }
+    IOSGuestRefreshSetTitle(self, utf8, has);
+    [self setNeedsDisplay];
+}
+
+- (CGSize)intrinsicContentSize {
+    return CGSizeMake(60, 60);
+}
+
+- (void)gu_syncRefreshing:(NSInteger)refreshing {
+    _refreshing = refreshing != 0;
 }
 
 @end

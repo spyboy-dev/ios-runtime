@@ -53,6 +53,8 @@ int UIApplicationMain(int argc, char *argv[], NSString *principalClassName, NSSt
 @class UITextView;
 @class UIPickerView;
 @class UIScrollView;
+@class UIRefreshControl;
+@class NSAttributedString;
 
 @interface UIResponder : NSObject
 - (BOOL)becomeFirstResponder;
@@ -165,6 +167,7 @@ static inline UIEdgeInsets UIEdgeInsetsMake(CGFloat top, CGFloat left,
 @property (nonatomic) BOOL bounces;
 @property (nonatomic, getter=isScrollEnabled) BOOL scrollEnabled;
 @property (nonatomic) UIEdgeInsets contentInset;
+@property (nonatomic, strong) UIRefreshControl *refreshControl;
 - (void)scrollRectToVisible:(CGRect)rect animated:(BOOL)animated;
 @end
 
@@ -572,6 +575,13 @@ typedef enum {
 @property (nonatomic, strong) UIColor *pageIndicatorTintColor;
 @property (nonatomic, strong) UIColor *currentPageIndicatorTintColor;
 - (CGSize)sizeForNumberOfPages:(NSInteger)pageCount;
+@end
+
+@interface UIRefreshControl : UIControl
+- (void)beginRefreshing;
+- (void)endRefreshing;
+@property (nonatomic, readonly, getter=isRefreshing) BOOL refreshing;
+@property (nonatomic, strong) NSAttributedString *attributedTitle;
 @end
 
 typedef enum {

@@ -68,3 +68,4 @@ build_one value GateValueApp com.example.gate.value
 build_one searchscope GateSearchScopeApp com.example.gate.searchscope
 build_one pagecontrol GatePageControlApp com.example.gate.pagecontrol
 build_one textview GateTextViewApp com.example.gate.textview
+build_one refresh GateRefreshApp com.example.gate.refresh
