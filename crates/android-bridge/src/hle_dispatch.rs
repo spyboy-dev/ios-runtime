@@ -19084,9 +19084,19 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
 /// does, so bound-generic creation proceeds on the
 /// local counts instead of dereferencing the bogus
 /// parent.
+///
+/// The v0.180.0 tester then dies one frame up at
+/// libswiftCore+0x312a1c (`ldr w9,[x20]`): the entry
+/// guard ends the recursion, but the caller still
+/// dereferences the bogus parent in x20 to read its
+/// generic-parameter count. The last site guards that
+/// load: a misaligned or small parent sets the parent
+/// count to zero and skips to the local-count path at
+/// +0x312a90; a real parent replays the load and
+/// continues at +0x312a20.
 fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave)
-    const SITES: [(usize, u32, usize); 7] = [
+    const SITES: [(usize, u32, usize); 8] = [
         // getSuperclassForMaybeIncompleteMetadata
         (0x32cbd4, 0xa9be_4ff4, 0x4a3000),
         // swift_class_getSuperclass
@@ -19101,6 +19111,8 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         (0x31242c, 0xd102_83ff, 0x4a30a0),
         // gatherGenericParameterCounts
         (0x312900, 0xa9bc_6ffc, 0x4a30d0),
+        // gatherGenericParameterCounts parent-count load
+        (0x312a1c, 0xb940_0289, 0x4a3100),
     ];
     // cmp x0, #0xff0, lsl #12 ; b.hs +0x10 ; mov x0, #0 ;
     // mov x1, #0 ; ret
@@ -19122,7 +19134,7 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         if word(bytes, *site) != Some(*site_word) {
             return false;
         }
-        let cave_words = if index < 5 { 7 } else { 9 };
+        let cave_words = if index < 5 { 7 } else if index < 7 { 9 } else { 8 };
         for i in 0..cave_words {
             if word(bytes, cave + i * 4) != Some(0) {
                 return false;
@@ -19134,6 +19146,27 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         0x1400_0000 | (imm & 0x03ff_ffff)
     };
     for (index, (site, site_word, cave)) in SITES.iter().enumerate() {
+        if index == 7 {
+            // tst x20, #3 ; b.ne bad ; cmp x20, #0xff0, lsl #12 ;
+            // b.hs good ; bad: mov w8, #0 ; b +0x312a90 ;
+            // good: ldr w9, [x20] ; b +0x312a20
+            let words = [
+                0xf240_069f,
+                0x5400_0061,
+                0xf17f_c29f,
+                0x5400_0062,
+                0x5280_0008,
+                branch(cave + 0x14, 0x312a90),
+                *site_word,
+                branch(cave + 0x1c, 0x312a20),
+            ];
+            for (i, w) in words.iter().enumerate() {
+                bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            }
+            let to_cave = branch(*site, *cave);
+            bytes[*site..*site + 4].copy_from_slice(&to_cave.to_le_bytes());
+            continue;
+        }
         let mut cave_words = [0u32; 9];
         let guard: &[u32] = if index < 5 { &GUARD } else { &DESCRIPTOR_GUARD };
         cave_words[..guard.len()].copy_from_slice(guard);
@@ -27608,7 +27641,7 @@ mod tests {
     }
     #[test]
     fn guest_swiftcore_small_metadata_guard_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x4a3100];
+        let mut bytes = vec![0u8; 0x4a3120];
         for (site, word) in [
             (0x32cbd4usize, 0xa9be_4ff4u32),
             (0x2d94f0, 0xa9bd_57f6),
@@ -27617,6 +27650,7 @@ mod tests {
             (0x32c07c, 0xd101_03ff),
             (0x31242c, 0xd102_83ff),
             (0x312900, 0xa9bc_6ffc),
+            (0x312a1c, 0xb940_0289),
         ] {
             bytes[site..site + 4].copy_from_slice(&word.to_le_bytes());
         }
@@ -27653,6 +27687,18 @@ mod tests {
         assert_eq!(at(0x4a30bc), 0xd102_83ff);
         assert_eq!(at(0x31242c), 0x1406_431d);
         assert_eq!(at(0x312900), 0x1406_41f4);
+        // Parent-count load cave: misaligned/small x20 zeroes
+        // the parent count and skips to +0x312a90; a real
+        // parent replays the load and continues at +0x312a20.
+        assert_eq!(at(0x312a1c), 0x1406_41b9);
+        assert_eq!(at(0x4a3100), 0xf240_069f);
+        assert_eq!(at(0x4a3104), 0x5400_0061);
+        assert_eq!(at(0x4a3108), 0xf17f_c29f);
+        assert_eq!(at(0x4a310c), 0x5400_0062);
+        assert_eq!(at(0x4a3110), 0x5280_0008);
+        assert_eq!(at(0x4a3114), 0x17f9_be5f);
+        assert_eq!(at(0x4a3118), 0xb940_0289);
+        assert_eq!(at(0x4a311c), 0x17f9_be41);
         // Second application refuses: sites no longer hold
         // the original entry words.
         assert!(!patch_guest_swiftcore_small_metadata_guard(
