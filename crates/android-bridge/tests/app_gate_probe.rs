@@ -809,6 +809,75 @@ fn app_gate() {
         }
     }
 
+    // Gate-textview: UITextView delegate/editing. Frame
+    // 20,120,350,160, programmatic text "Note" with the
+    // delegate already set, so setup stays silent. Tap to
+    // begin, type "s" (Notes), type "!" which
+    // shouldChange rejects with no didChange, delete back
+    // to Note, tap Done to resign; repeat begin/type/end
+    // once. Labels mirror exact text plus begin/change/end
+    // counts; guest side checks sender identity and the
+    // synced text/range in every delegate method.
+    {
+        let path = fixture("gate-textview-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-textview SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-textview", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let tap_text = |s: &mut Session| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, 195.0, 200.0)
+                        .map_err(|e| format!("textview tap down: {e}"))?;
+                    s.touch_window(TouchPhase::Up, 195.0, 200.0)
+                        .map_err(|e| format!("textview tap up: {e}"))?;
+                    Ok(())
+                };
+                expect(s, "State: idle (0/0/0)")?;
+                expect(s, "Text: Note")?;
+                tap_text(s)?;
+                expect(s, "State: editing (1/0/0)")?;
+                s.keyboard_input("s")
+                    .map_err(|e| format!("keyboard s: {e}"))?;
+                expect(s, "Text: Notes")?;
+                expect(s, "State: editing (1/1/0)")?;
+                s.keyboard_input("!")
+                    .map_err(|e| format!("keyboard bang: {e}"))?;
+                expect(s, "Text: Notes")?;
+                expect(s, "State: editing (1/1/0)")?;
+                s.keyboard_delete()
+                    .map_err(|e| format!("keyboard delete: {e}"))?;
+                expect(s, "Text: Note")?;
+                expect(s, "State: editing (1/2/0)")?;
+                if !tap_button(s, "Done") {
+                    return Err("tap Done not delivered".into());
+                }
+                expect(s, "State: idle (1/2/1)")?;
+                tap_text(s)?;
+                expect(s, "State: editing (2/2/1)")?;
+                s.keyboard_input("s")
+                    .map_err(|e| format!("keyboard s again: {e}"))?;
+                expect(s, "Text: Notes")?;
+                expect(s, "State: editing (2/3/1)")?;
+                if !tap_button(s, "Done") {
+                    return Err("tap Done again not delivered".into());
+                }
+                expect(s, "State: idle (2/3/2)")?;
+                Ok(())
+            });
+        }
+    }
+
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // Gate-picker: the wheel shape settings screens use.
     // Two components (color x size), frame 20,260,350,216,
