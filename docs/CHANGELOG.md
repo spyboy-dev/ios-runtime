@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.185.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 18: gate-stack fixture joins the gate (UIStackView arranged layout, Fill and FillEqually distribution, custom spacing, insert/remove arranged subviews, hide/show reflow, vertical axis), fixture-only with no new bridge or kind ids.
+
 ## v0.184.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
