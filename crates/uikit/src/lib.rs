@@ -3519,6 +3519,11 @@ fn base_hle_methods(class: &str) -> Vec<(&'static str, &'static str)> {
             ("startAnimating", "v@:"),
             ("stopAnimating", "v@:"),
             ("isAnimating", "B@:"),
+            ("animating", "B@:"),
+            ("setAnimating:", "v@:B"),
+            ("initWithStyle:", "@@:q"),
+            ("style", "q@:"),
+            ("setStyle:", "v@:q"),
         ],
         "UIProgressView" => vec![
             ("setProgress:animated:", "v@:fB"),
@@ -6564,12 +6569,25 @@ impl UIKitRuntime {
                 indicator.stop_animating();
                 Ok(DispatchValue::Void)
             }
-            "isAnimating" => {
+            "isAnimating" | "animating" => {
                 let indicator = self
                     .activity_indicators
                     .get(&view)
                     .ok_or(UIKitError::UnknownActivityIndicator(view.0))?;
                 Ok(DispatchValue::Int(indicator.animating as u64))
+            }
+            "setAnimating:" => {
+                let animating = Self::bool_arg(args, selector)?;
+                let indicator = self
+                    .activity_indicators
+                    .get_mut(&view)
+                    .ok_or(UIKitError::UnknownActivityIndicator(view.0))?;
+                if animating {
+                    indicator.start_animating();
+                } else {
+                    indicator.stop_animating();
+                }
+                Ok(DispatchValue::Void)
             }
             "setProgress:animated:" => {
                 // Arg helpers read args[0] only, like the existing

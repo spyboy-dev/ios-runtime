@@ -1189,12 +1189,17 @@ pub fn declared_methods(class: &str) -> Vec<(&'static str, &'static str)> {
         ],
         "UIActivityIndicatorView" => vec![
             ("initWithActivityIndicatorStyle:", "@@:q"),
+            ("initWithStyle:", "@@:q"),
             ("initWithFrame:", "@@:{CGRect}"),
             ("startAnimating", "v@:"),
             ("stopAnimating", "v@:"),
             ("isAnimating", "B@:"),
+            ("animating", "B@:"),
+            ("setAnimating:", "v@:B"),
             ("setActivityIndicatorViewStyle:", "v@:q"),
             ("activityIndicatorViewStyle", "q@:"),
+            ("setStyle:", "v@:q"),
+            ("style", "q@:"),
             ("setHidesWhenStopped:", "v@:B"),
             ("hidesWhenStopped", "B@:"),
             ("setColor:", "v@:@"),
@@ -2951,7 +2956,7 @@ fn small_control_dispatch(
     let class = view_class(rt, id);
     let v = match selector {
         // UIActivityIndicatorView
-        "initWithActivityIndicatorStyle:" => {
+        "initWithActivityIndicatorStyle:" | "initWithStyle:" => {
             let style = carg::int(args, 0);
             let size = if style == 101 || style == 0 { 37.0 } else { 20.0 };
             set_view_frame(rt, id, CGRect::new(0.0, 0.0, size, size));
@@ -2981,15 +2986,25 @@ fn small_control_dispatch(
                 ai.animating = false;
             }
             let hides = rt.wave2.indicator_ext.get(&id).map(|i| i.hides_when_stopped).unwrap_or(true);
-            if hides {
-                set_view_hidden(rt, id, true);
-            }
+            set_view_hidden(rt, id, hides);
             DispatchValue::Void
         }
-        "isAnimating" => dv_int(
+        "isAnimating" | "animating" => dv_int(
             rt.wave2.indicator_ext.get(&id).map(|i| i64::from(i.animating)).unwrap_or(0),
         ),
-        "setActivityIndicatorViewStyle:" => {
+        "setAnimating:" => {
+            let animating = carg::bool(args, 0);
+            if let Some(ie) = rt.wave2.indicator_ext.get_mut(&id) {
+                ie.animating = animating;
+            }
+            if let Some(ai) = rt.activity_indicators.get_mut(&id) {
+                ai.animating = animating;
+            }
+            let hides = rt.wave2.indicator_ext.get(&id).map(|i| i.hides_when_stopped).unwrap_or(true);
+            set_view_hidden(rt, id, !animating && hides);
+            DispatchValue::Void
+        }
+        "setActivityIndicatorViewStyle:" | "setStyle:" => {
             let style = carg::int(args, 0);
             if let Some(ie) = rt.wave2.indicator_ext.get_mut(&id) {
                 ie.style = style;
@@ -2999,12 +3014,17 @@ fn small_control_dispatch(
             }
             DispatchValue::Void
         }
-        "activityIndicatorViewStyle" => dv_int(
+        "activityIndicatorViewStyle" | "style" => dv_int(
             rt.wave2.indicator_ext.get(&id).map(|i| i.style).unwrap_or(2),
         ),
         "setHidesWhenStopped:" => {
+            let hides = carg::bool(args, 0);
+            let animating = rt.wave2.indicator_ext.get(&id).map(|i| i.animating).unwrap_or(false);
             if let Some(ie) = rt.wave2.indicator_ext.get_mut(&id) {
-                ie.hides_when_stopped = carg::bool(args, 0);
+                ie.hides_when_stopped = hides;
+            }
+            if !animating {
+                set_view_hidden(rt, id, hides);
             }
             DispatchValue::Void
         }

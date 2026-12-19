@@ -1429,13 +1429,18 @@ enum {
     UIColor *_color;
 }
 - (id)initWithActivityIndicatorStyle:(NSInteger)style;
+- (id)initWithStyle:(NSInteger)style;
 - (void)startAnimating;
 - (void)stopAnimating;
 - (BOOL)isAnimating;
+- (BOOL)animating;
+- (void)setAnimating:(BOOL)animating;
 - (void)setHidesWhenStopped:(BOOL)hides;
 - (BOOL)hidesWhenStopped;
 - (void)setActivityIndicatorViewStyle:(NSInteger)style;
 - (NSInteger)activityIndicatorViewStyle;
+- (void)setStyle:(NSInteger)style;
+- (NSInteger)style;
 - (void)setColor:(UIColor *)color;
 - (UIColor *)color;
 @end
