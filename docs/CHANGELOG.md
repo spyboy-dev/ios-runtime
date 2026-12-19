@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.192.0 (2026-12-20)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 26: NSTimer/NSRunLoop scheduled, block and one-shot timers, addTimer coalesced repeats, guest block timers deliver with block arg encoding `@?` (gate-timer fixture). Widening 27 (NSNotificationCenter successor) failed Verify and is not included. SwiftUI tap Count 0->1 still not proven.
+
 ## v0.191.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
