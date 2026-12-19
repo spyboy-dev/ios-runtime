@@ -1658,6 +1658,48 @@ pub(crate) fn dispatch_call(
             ));
             return Ok(MsgSendResult::Value(u64::from(unmet)));
         }
+        "state" if call.class.contains("SwiftUI") && call.class.contains("GestureRecognizer") && !call.is_class_method => {
+            // The guest state getter can return a tagged
+            // word (v192 tester: 219043332113 =
+            // 0x3300000011) when the recognizer's guest
+            // _state slot overlaps Swift object header
+            // bits after an import-load session reused the
+            // same guest address. SwiftUI compares that
+            // raw value against .possible/.failed in
+            // nextState(for:), both comparisons miss, and
+            // a failed graph phase becomes setState:4
+            // (cancelled) instead of advancing. The host
+            // mirror is the authoritative recognizer
+            // state (setState: below records into it), so
+            // answer clean 0..=5 from the mirror whenever
+            // one exists. Plain recognizers keep the
+            // guest getter: their handlers read the ended
+            // state from the guest ivar after the mirror
+            // has already reset (guest gestures probe,
+            // CI 50541573731).
+            let mirror_state = {
+                let state = cell.borrow();
+                state
+                    .guest_gestures
+                    .get(&call.object_addr)
+                    .and_then(|h| {
+                        state
+                            .uikit
+                            .wave2
+                            .gesture_ext
+                            .get(&uikit::GestureId(*h as u32))
+                            .map(|ext| ext.state)
+                    })
+            };
+            if let Some(mirror_state) = mirror_state {
+                let clean = if (0..=5).contains(&mirror_state) {
+                    mirror_state
+                } else {
+                    mirror_state & 7
+                };
+                return Ok(MsgSendResult::Value(clean as u64));
+            }
+        }
         "setState:" if call.class.contains("GestureRecognizer") => {
             // Subclass-driven recognizers (SwiftUI's event
             // bridge) drive state through super.setState:;
@@ -20425,8 +20467,16 @@ fn deliver_touch_responder(
                     })
             };
             let mut reset_note = "skipped".to_string();
-            if mirror.map(|(_, touches)| touches).unwrap_or(0) == 0 {
-                let r = guest_call_full(cell, core, addr, "reset", &[], &[]);
+            // The mirror touch count already includes this
+            // sequence's touch (host touch machine ran
+            // first), so 1 means no prior active touch.
+            // Only sync when the mirror itself is still
+            // possible: plain recognizers reach delivery
+            // with the host machine's ended state already
+            // recorded, and overwriting it with possible
+            // made tap handlers read state 0 (guest
+            // gestures probe, CI 50535803297).
+            if mirror.map(|(state, touches)| state == 0 && touches <= 1).unwrap_or(false) {
                 let s = guest_call_full(
                     cell,
                     core,
@@ -20452,7 +20502,7 @@ fn deliver_touch_responder(
                         ext.state = 0;
                     }
                 }
-                reset_note = format!("reset={r:?} sync={s:?}");
+                reset_note = format!("sync={s:?}");
             }
             let sr = guest_call_full(cell, core, addr, "shouldReceive:", &[event_addr], &[]);
             let ua = guest_call_full(cell, core, addr, "_updateForActiveEvents", &[], &[]);
