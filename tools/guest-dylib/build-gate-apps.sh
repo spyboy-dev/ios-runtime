@@ -15,19 +15,32 @@ trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/stub-libs/GuestFoundation.framework" \
   "$WORK/stub-libs/UIKit.framework" \
+  "$WORK/stub-libs/WebKit.framework" \
   "$WORK/stub-libs/QuartzCore.framework" \
   "$WORK/stub-libs/CoreFoundation.framework" \
   "$WORK/stub-libs/Foundation.framework"
 cp "$DIR/stub-libs/GuestFoundation.tbd" "$WORK/stub-libs/GuestFoundation.framework/GuestFoundation.tbd"
 cp "$DIR/stub-libs/UIKit.tbd" "$WORK/stub-libs/UIKit.framework/UIKit.tbd"
+cp "$DIR/stub-libs/WebKit.tbd" "$WORK/stub-libs/WebKit.framework/WebKit.tbd"
 cp "$DIR/stub-libs/QuartzCore.tbd" "$WORK/stub-libs/QuartzCore.framework/QuartzCore.tbd"
 cp "$DIR/../build-calculator/stub-libs/CoreFoundation.tbd" "$WORK/stub-libs/CoreFoundation.framework/CoreFoundation.tbd"
 cp "$DIR/../build-calculator/stub-libs/Foundation.tbd" "$WORK/stub-libs/Foundation.framework/Foundation.tbd"
+if ! grep -q "OBJC_CLASS_\$_NSURLRequest," "$WORK/stub-libs/Foundation.framework/Foundation.tbd"; then
+  python3 - "$WORK/stub-libs/Foundation.framework/Foundation.tbd" <<'PYEOF'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
+         "_OBJC_CLASS_$_NSError, _OBJC_METACLASS_$_NSError, ")
+text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
+path.write_text(text)
+PYEOF
+fi
 cp "$DIR/stub-libs/libobjc.tbd" "$WORK/stub-libs/libobjc.tbd"
 cp "$DIR/stub-libs/libSystem-bridge.tbd" "$WORK/stub-libs/libSystem.tbd"
 
 build_one() {
-  name="$1"; exe="$2"; bundle="$3"; arch="${4:-arm64}"
+  name="$1"; exe="$2"; bundle="$3"; arch="${4:-arm64}"; extra="${5:-}"
   "$NDK/clang" -target "$arch-apple-ios" -nostdlib -ffreestanding \
     -fno-stack-protector -fno-objc-arc \
     -I "$SDK" -I "$DIR/src" \
@@ -35,7 +48,7 @@ build_one() {
   "$NDK/ld64.lld" -arch "$arch" -platform_version ios 15.0 18.0 \
     -F "$WORK/stub-libs" -L "$WORK/stub-libs" \
     "$WORK/$name.o" \
-    -framework UIKit -framework QuartzCore -framework GuestFoundation \
+    -framework UIKit -framework QuartzCore -framework GuestFoundation $extra \
     -framework Foundation -framework CoreFoundation -lobjc -lSystem \
     -o "$WORK/$exe"
   if [ "$arch" = arm64e ]; then
@@ -76,3 +89,4 @@ build_one effect GateEffectApp com.example.gate.effect
 build_one collection GateCollectionApp com.example.gate.collection
 build_one toolbar GateToolbarApp com.example.gate.toolbar
 build_one stack GateStackApp com.example.gate.stack
+build_one web GateWebApp com.example.gate.web arm64 "-framework WebKit"

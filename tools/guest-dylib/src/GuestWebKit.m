@@ -252,6 +252,66 @@ static char gw_string_buffer[1024];
 @implementation WKNavigation
 @end
 
+// --- WKBackForwardList ------------------------------------
+
+@implementation WKBackForwardListItem
+
+- (NSURL *)URL {
+    return _urlString ? [NSURL URLWithString:_urlString] : nil;
+}
+
+- (NSURL *)initialURL {
+    return _initialURLString ? [NSURL URLWithString:_initialURLString]
+                              : nil;
+}
+
+- (NSString *)title {
+    return _title ? _title : @"";
+}
+
+@end
+
+@implementation WKBackForwardList
+
+- (WKBackForwardListItem *)itemAtIndex:(NSInteger)index {
+    NSInteger at = _webView->_historyIndex + index;
+    if (at < 0 || at >= (NSInteger)[_webView->_history count]) {
+        return nil;
+    }
+    return [_webView->_history objectAtIndex:(NSUInteger)at];
+}
+
+- (WKBackForwardListItem *)currentItem {
+    return [self itemAtIndex:0];
+}
+
+- (WKBackForwardListItem *)backItem {
+    return [self itemAtIndex:-1];
+}
+
+- (WKBackForwardListItem *)forwardItem {
+    return [self itemAtIndex:1];
+}
+
+- (NSArray *)backList {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSInteger i = 0; i < _webView->_historyIndex; i++) {
+        [items addObject:[_webView->_history objectAtIndex:(NSUInteger)i]];
+    }
+    return items;
+}
+
+- (NSArray *)forwardList {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSInteger i = _webView->_historyIndex + 1;
+         i < (NSInteger)[_webView->_history count]; i++) {
+        [items addObject:[_webView->_history objectAtIndex:(NSUInteger)i]];
+    }
+    return items;
+}
+
+@end
+
 // --- WKScrollView (internal) ------------------------------
 //
 // The web view's scroll view: a guest UIScrollView that
@@ -305,6 +365,10 @@ static char gw_string_buffer[1024];
     [_scrollView setShowsVerticalScrollIndicator:NO];
     [_scrollView setShowsHorizontalScrollIndicator:NO];
     [self addSubview:_scrollView];
+    _history = [NSMutableArray array];
+    _historyIndex = -1;
+    _backForwardList = [[WKBackForwardList alloc] init];
+    _backForwardList->_webView = self;
     IOSGuestMediaBridge(1, self, (long)_scrollView, 0, 0, 0, 0.0);
     return self;
 }
@@ -359,6 +423,9 @@ static char gw_string_buffer[1024];
         if (event == 0) {
             break;
         }
+        if (event == 3) {
+            _loadFailed = YES;
+        }
         if (!_navigationDelegate) {
             continue;
         }
@@ -393,28 +460,79 @@ static char gw_string_buffer[1024];
     WKNavigation *navigation = [[WKNavigation alloc] init];
     navigation->_navId = navId;
     _currentNavigation = navigation;
+    _loadFailed = NO;
     [self gw_syncScrollContentSize];
     [self gw_pollEvents];
     return navigation;
 }
 
+// Replay one history item through the host load ops
+// without touching the history stack. On commit the
+// item title refreshes from the loaded page.
+- (WKNavigation *)gw_loadItem:(WKBackForwardListItem *)item {
+    _urlString = item->_urlString;
+    _lastWasHTML = item->_wasHTML;
+    long navId;
+    if (item->_wasHTML) {
+        _lastHTML = item->_html;
+        const char *utf8 = item->_html ? [item->_html UTF8String] : "";
+        navId = IOSGuestMediaBridge(2, self, (long)utf8,
+                                    gw_strlen(utf8), 0, 0, 0.0);
+    } else {
+        _lastURL = item->_urlString;
+        const char *utf8 = item->_urlString
+                               ? [item->_urlString UTF8String]
+                               : "";
+        navId = IOSGuestMediaBridge(3, self, (long)utf8,
+                                    gw_strlen(utf8), 0, 0, 0.0);
+    }
+    WKNavigation *navigation = [self gw_finishLoad:navId];
+    if (!_loadFailed) {
+        item->_title = [self title];
+        item->_urlString = _urlString;
+    }
+    return navigation;
+}
+
+// A fresh navigation: truncate the forward stack, append
+// the item, load it. A failed provisional load commits
+// nothing, so its item comes back off the stack.
+- (WKNavigation *)gw_pushItem:(WKBackForwardListItem *)item {
+    while ((NSInteger)[_history count] > _historyIndex + 1) {
+        [_history removeLastObject];
+    }
+    [_history addObject:item];
+    _historyIndex++;
+    WKNavigation *navigation = [self gw_loadItem:item];
+    if (_loadFailed) {
+        [_history removeLastObject];
+        _historyIndex--;
+        // The committed page never changed: URL and the
+        // reload payload still describe the current item.
+        WKBackForwardListItem *current = [_backForwardList currentItem];
+        _urlString = current ? current->_urlString : nil;
+        _lastWasHTML = current ? current->_wasHTML : NO;
+        _lastHTML = current ? current->_html : nil;
+        _lastURL = current ? current->_urlString : nil;
+    }
+    return navigation;
+}
+
 - (WKNavigation *)loadHTMLString:(NSString *)string baseURL:(NSURL *)baseURL {
-    _lastHTML = string;
-    _lastWasHTML = YES;
-    _urlString = baseURL ? [baseURL absoluteString] : @"about:blank";
-    const char *utf8 = string ? [string UTF8String] : "";
-    long navId = IOSGuestMediaBridge(2, self, (long)utf8, gw_strlen(utf8), 0, 0, 0.0);
-    return [self gw_finishLoad:navId];
+    WKBackForwardListItem *item = [[WKBackForwardListItem alloc] init];
+    item->_urlString = baseURL ? [baseURL absoluteString] : @"about:blank";
+    item->_initialURLString = item->_urlString;
+    item->_html = string;
+    item->_wasHTML = YES;
+    return [self gw_pushItem:item];
 }
 
 - (WKNavigation *)loadRequest:(NSURLRequest *)request {
-    NSString *urlString = [[request URL] absoluteString];
-    _lastURL = urlString;
-    _lastWasHTML = NO;
-    _urlString = urlString;
-    const char *utf8 = urlString ? [urlString UTF8String] : "";
-    long navId = IOSGuestMediaBridge(3, self, (long)utf8, gw_strlen(utf8), 0, 0, 0.0);
-    return [self gw_finishLoad:navId];
+    WKBackForwardListItem *item = [[WKBackForwardListItem alloc] init];
+    item->_urlString = [[request URL] absoluteString];
+    item->_initialURLString = item->_urlString;
+    item->_wasHTML = NO;
+    return [self gw_pushItem:item];
 }
 
 - (void)evaluateJavaScript:(NSString *)javaScriptString
@@ -488,31 +606,39 @@ static char gw_string_buffer[1024];
 }
 
 - (WKNavigation *)reload {
-    if (_lastWasHTML && _lastHTML) {
-        NSURL *base = _urlString ? [NSURL URLWithString:_urlString] : nil;
-        return [self loadHTMLString:_lastHTML baseURL:base];
+    WKBackForwardListItem *item = [_backForwardList currentItem];
+    if (!item) {
+        return nil;
     }
-    if (_lastURL) {
-        return [self loadRequest:[NSURLRequest
-                                     requestWithURL:[NSURL URLWithString:_lastURL]]];
-    }
-    return nil;
+    return [self gw_loadItem:item];
 }
 
 - (BOOL)canGoBack {
-    return NO;
+    return _historyIndex > 0;
 }
 
 - (BOOL)canGoForward {
-    return NO;
+    return _historyIndex + 1 < (NSInteger)[_history count];
 }
 
 - (WKNavigation *)goBack {
-    return nil;
+    if (![self canGoBack]) {
+        return nil;
+    }
+    _historyIndex--;
+    return [self gw_loadItem:[_backForwardList currentItem]];
 }
 
 - (WKNavigation *)goForward {
-    return nil;
+    if (![self canGoForward]) {
+        return nil;
+    }
+    _historyIndex++;
+    return [self gw_loadItem:[_backForwardList currentItem]];
+}
+
+- (WKBackForwardList *)backForwardList {
+    return _backForwardList;
 }
 
 @end

@@ -188,6 +188,43 @@ enum {
                        withError:(NSError *)error;
 @end
 
+// --- WKBackForwardList ------------------------------------
+//
+// History lives guest-side: every committed load appends
+// an item (truncating the forward stack first), a failed
+// provisional load appends nothing, and goBack/goForward
+// replay the stored payload through the same host load
+// ops. Items are live: title fills in after the load
+// commits.
+
+@interface WKBackForwardListItem : NSObject {
+@public
+    NSString *_urlString;
+    NSString *_initialURLString;
+    NSString *_title;
+    // Internal replay payload, not public API.
+    NSString *_html;
+    BOOL _wasHTML;
+}
+- (NSURL *)URL;
+- (NSURL *)initialURL;
+- (NSString *)title;
+@end
+
+@class WKWebView;
+
+@interface WKBackForwardList : NSObject {
+@public
+    WKWebView *_webView;
+}
+- (WKBackForwardListItem *)currentItem;
+- (WKBackForwardListItem *)backItem;
+- (WKBackForwardListItem *)forwardItem;
+- (NSArray *)backList;
+- (NSArray *)forwardList;
+- (WKBackForwardListItem *)itemAtIndex:(NSInteger)index;
+@end
+
 // --- WKWebView --------------------------------------------
 
 @interface WKWebView : UIView {
@@ -200,6 +237,11 @@ enum {
     NSString *_lastHTML;
     NSString *_lastURL;
     BOOL _lastWasHTML;
+    // Internal history state, read by WKBackForwardList.
+    NSMutableArray *_history;
+    NSInteger _historyIndex;
+    WKBackForwardList *_backForwardList;
+    BOOL _loadFailed;
 }
 - (id)initWithFrame:(CGRect)frame
       configuration:(WKWebViewConfiguration *)configuration;
@@ -221,6 +263,7 @@ enum {
 - (BOOL)canGoForward;
 - (WKNavigation *)goBack;
 - (WKNavigation *)goForward;
+- (WKBackForwardList *)backForwardList;
 @end
 
 #endif
