@@ -894,6 +894,38 @@ static NSString *gs_formatted_string(NSString *format, va_list ap) {
     if (!any) {
         return 0;
     }
+    // Exponent part (JSON numbers like 1.5e2, NSString
+    // doubleValue semantics): e/E, optional sign, digits.
+    // A bare e with no digits is not part of the number.
+    if (i < len && (gs_unit(self, i) == 'e' || gs_unit(self, i) == 'E')) {
+        NSUInteger j = i + 1;
+        BOOL exp_negative = NO;
+        if (j < len && (gs_unit(self, j) == '-' || gs_unit(self, j) == '+')) {
+            exp_negative = gs_unit(self, j) == '-';
+            j++;
+        }
+        NSInteger exponent = 0;
+        BOOL exp_any = NO;
+        while (j < len) {
+            unichar u = gs_unit(self, j);
+            if (u < '0' || u > '9') {
+                break;
+            }
+            if (exponent < 400) {
+                exponent = exponent * 10 + (u - '0');
+            }
+            exp_any = YES;
+            j++;
+        }
+        if (exp_any) {
+            if (exponent > 400) {
+                exponent = 400;
+            }
+            for (NSInteger k = 0; k < exponent; k++) {
+                value = exp_negative ? value / 10 : value * 10;
+            }
+        }
+    }
     return negative ? -value : value;
 }
 
