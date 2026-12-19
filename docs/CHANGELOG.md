@@ -2,7 +2,11 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.183.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 13, 14, and 16: gate-effect (UIVisualEffectView contentView tracks bounds on resize), gate-progress (UIProgressView/UIActivityIndicatorView), and gate-collection (didDeselect on selection switch, selected background sampled inside the cell) fixtures join the gate, with guest UIVisualEffectView/UIBlurEffect/UIVibrancyEffect classes. Guest bridge ids continue past UIRefreshControl: effect 1251-1252 kind 30; guest UIKit regenerated from the unioned sources.
 
 SwiftUI descriptor crash root repair: the v0.182.0 tester dies at pc 0x52907913e, a metadata accessor function pointer reached through `createBoundGenericType` treating SwiftUI+0x2393c (code) as a context descriptor, and the bogus parent 0x52905a13a guarded in v0.180.0-v0.182.0 is that function's instruction bytes read as a parent relative pointer. The descriptor came from a symbolic reference in `__swift5_typeref` whose relative offset had been raised by 0x1f00 in guest memory, pointing the demangler at an accessor-table slot instead of the descriptor GOT slot. Materialize-time instruction rewrites (svc trap, PAC/RCpc plain forms) scanned the whole executable segment, and the symbolic-reference word matches the ldapur encoding, so the RCpc rewrite corrupted it; 25 such bytes in the SwiftUI typeref alone. Rewrites now apply only inside instruction-flagged section ranges (`LoadedImage::instruction_ranges`), and the dyld stub-pair scan skips data sections in the segment. Regression: macho-loader unit test with the exact symbolic-reference word; qemu `swiftui_device_root_probe` on the exact v0.182.0 guest image passes launch, launcher-sequence tap (1065 changed bytes) and emulator-timing tap (705 changed bytes), where it segfaulted before.
 

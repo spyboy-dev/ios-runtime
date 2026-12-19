@@ -489,6 +489,7 @@ static NSInteger gu_view_kind(UIView *view) {
     }
     if ([view isKindOfClass:[UIRefreshControl class]]) {
         return 29;
+    }
     // 28 is UIPageControl (widen10) and 29 UIRefreshControl
     // (widen12), neither on this base.
     if ([view isKindOfClass:[UIVisualEffectView class]]) {
@@ -10307,17 +10308,6 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 
 - (void)gu_syncCurrentPage:(NSInteger)page {
     _currentPage = page;
-// --- UIVisualEffectView ---------------------------------------
-
-@implementation UIVisualEffect
-@end
-
-@implementation UIBlurEffect
-
-+ (UIBlurEffect *)effectWithStyle:(UIBlurEffectStyle)style {
-    UIBlurEffect *effect = [[UIBlurEffect alloc] init];
-    effect->_style = style;
-    return effect;
 }
 
 @end
@@ -10325,24 +10315,6 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 // --- UIRefreshControl -----------------------------------------
 
 @implementation UIRefreshControl
-@implementation UIVibrancyEffect
-
-+ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect {
-    return [self effectForBlurEffect:blurEffect
-                                style:UIVibrancyEffectStyleLabel];
-}
-
-+ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect
-                                    style:(UIVibrancyEffectStyle)style {
-    UIVibrancyEffect *effect = [[UIVibrancyEffect alloc] init];
-    effect->_blurEffect = blurEffect;
-    effect->_vibrancyStyle = style;
-    return effect;
-}
-
-@end
-
-@implementation UIVisualEffectView
 
 - (id)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -10402,6 +10374,50 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 
 - (void)gu_syncRefreshing:(NSInteger)refreshing {
     _refreshing = refreshing != 0;
+}
+
+@end
+
+
+// --- UIVisualEffectView ---------------------------------------
+
+@implementation UIVisualEffect
+@end
+
+@implementation UIBlurEffect
+
++ (UIBlurEffect *)effectWithStyle:(UIBlurEffectStyle)style {
+    UIBlurEffect *effect = [[UIBlurEffect alloc] init];
+    effect->_style = style;
+    return effect;
+}
+
+@end
+
+@implementation UIVibrancyEffect
+
++ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect {
+    return [self effectForBlurEffect:blurEffect
+                                style:UIVibrancyEffectStyleLabel];
+}
+
++ (UIVibrancyEffect *)effectForBlurEffect:(UIBlurEffect *)blurEffect
+                                    style:(UIVibrancyEffectStyle)style {
+    UIVibrancyEffect *effect = [[UIVibrancyEffect alloc] init];
+    effect->_blurEffect = blurEffect;
+    effect->_vibrancyStyle = style;
+    return effect;
+}
+
+@end
+
+@implementation UIVisualEffectView
+
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) {
+        return nil;
+    }
     // The content view exists from the start and is the only
     // direct subview: apps add their views to it, never to
     // the effect view itself, so they sit over the material
@@ -10472,6 +10488,8 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 }
 
 @end
+
+// --- UIProgressView -------------------------------------------
 
 // --- UIProgressView -------------------------------------------
 
