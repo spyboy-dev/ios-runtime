@@ -2,7 +2,11 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.181.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 10-12: gate-pagecontrol, gate-textview, and gate-refresh fixtures join the gate (UIPageControl valueChanged with clamp, UITextView delegate editing with shouldChange veto, UIRefreshControl pull-to-refresh), with guest UIPageControl and UIRefreshControl classes. Guest bridge ids renumber at fold past UIDatePicker: page 1247-1248 kind 28, refresh 1249-1250 kind 29; guest UIKit regenerated.
 
 SwiftUI launch crash at libswiftCore+0x312a1c: with the v0.180.0 descriptor entry guard in place, the tester dies one frame up in `gatherGenericParameterCounts` at `ldr w9,[x20]`, dereferencing the same bogus parent descriptor 0x52905a13a to read its generic-parameter count after the guarded recursion returns. The libswiftCore guard now also covers that parent-count load: a misaligned or small parent zeroes the parent count and skips to the local-count path, a real parent replays the load. `verify-pinned-image.py` passes on the pinned 7929474c image with 855 patch sites matching. Regression: the guarded-patch unit test carries the new site and asserts the cave words.
 
