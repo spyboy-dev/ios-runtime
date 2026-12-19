@@ -12386,7 +12386,7 @@ fn call_c_fn(
 ) -> Result<(), BridgeError> {
     let x = gate.x;
     if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
-        && ((80..=170).contains(&index) || (1200..=1245).contains(&index))
+        && ((80..=170).contains(&index) || (1200..=1247).contains(&index))
     {
         eprintln!(
             "trace: c_fn {index} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x}",
@@ -12411,7 +12411,7 @@ fn call_c_fn(
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
     }
     if (crate::guest_uikit::guest_fn::SEARCHBAR_SET_TEXT
-        ..=crate::guest_uikit::guest_fn::SEARCHBAR_SET_SELECTED_SCOPE)
+        ..=crate::guest_uikit::guest_fn::PAGE_SET_TINT)
         .contains(&index)
     {
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
@@ -20104,6 +20104,13 @@ fn sync_guest_view_state(cell: &HleCell, core: &mut BridgeCore, view: uikit::Vie
                 Vec::new(),
             ));
         }
+        if let Some(page) = wave2.page_ext.get(&view) {
+            calls.push((
+                "gu_syncCurrentPage:",
+                vec![page.current_page as u64],
+                Vec::new(),
+            ));
+        }
         if let Some(ext) = wave2.search_bar_ext.get(&view) {
             calls.push((
                 "gu_syncSelectedScope:",
@@ -21308,8 +21315,16 @@ fn bridge_touch(
                                     .get(&control_view)
                                     .map(|p| (p.number_of_pages, p.current_page))
                                     .unwrap_or((0, 0));
-                                let center_x = frame.origin.x + frame.size.width / 2.0;
-                                let next = if x < center_x {
+                                // Split on the current dot, not
+                                // the frame center: dots are
+                                // 16pt apart, centered as a
+                                // group (draw_page_control).
+                                let total = pages.max(0) as f32 * 16.0;
+                                let dot_x = frame.origin.x
+                                    + (frame.size.width - total) / 2.0
+                                    + current.max(0) as f32 * 16.0
+                                    + 8.0;
+                                let next = if x < dot_x {
                                     current - 1
                                 } else {
                                     current + 1

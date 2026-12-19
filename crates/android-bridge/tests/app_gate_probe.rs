@@ -752,6 +752,63 @@ fn app_gate() {
         }
     }
 
+    // Gate-pagecontrol: UIPageControl valueChanged (frame
+    // 20,170,300,44; five dots 16pt apart centered, dot
+    // centers 138..202; starts page 1, dot center 154,
+    // frame center 170). Tap 162 is right of the current
+    // dot but left of frame center, so it must increment;
+    // the same tap then sits left of the page-2 dot and
+    // decrements. End taps clamp with no extra event.
+    // Guest side checks sender identity and synced page;
+    // programmatic setup stays silent.
+    {
+        let path = fixture("gate-pagecontrol-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-pagecontrol SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-pagecontrol", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let tap = |s: &mut Session, x: f32| {
+                    s.touch_window(TouchPhase::Down, x, 192.0)
+                        .map_err(|e| format!("pagecontrol tap down: {e}"))?;
+                    s.touch_window(TouchPhase::Up, x, 192.0)
+                        .map_err(|e| format!("pagecontrol tap up: {e}"))
+                };
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                expect(s, "Page: 1 Events: 0")?;
+                tap(s, 162.0)?;
+                expect(s, "Page: 2 Events: 1")?;
+                tap(s, 162.0)?;
+                expect(s, "Page: 1 Events: 2")?;
+                tap(s, 100.0)?;
+                expect(s, "Page: 0 Events: 3")?;
+                tap(s, 100.0)?;
+                expect(s, "Page: 0 Events: 3")?;
+                for label in [
+                    "Page: 1 Events: 4",
+                    "Page: 2 Events: 5",
+                    "Page: 3 Events: 6",
+                    "Page: 4 Events: 7",
+                ] {
+                    tap(s, 300.0)?;
+                    expect(s, label)?;
+                }
+                tap(s, 300.0)?;
+                expect(s, "Page: 4 Events: 7")?;
+                Ok(())
+            });
+        }
+    }
+
     // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

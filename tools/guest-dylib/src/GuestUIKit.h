@@ -566,6 +566,11 @@ void IOSGuestSegmentedSetProps(id view, NSInteger momentary,
                                NSInteger apportions);
 void IOSGuestSegmentedSetTint(id view, NSInteger which, double r, double g,
                               double b, double a, NSInteger has);
+void IOSGuestPageSetProps(id view, NSInteger numberOfPages,
+                          NSInteger currentPage, NSInteger hidesForSingle,
+                          NSInteger defers);
+void IOSGuestPageSetTint(id view, NSInteger which, double r, double g,
+                         double b, double a, NSInteger has);
 void IOSGuestProgressSet(id view, double progress);
 void IOSGuestProgressSetStyle(id view, NSInteger style);
 void IOSGuestProgressSetTint(id view, NSInteger which, double r, double g,
@@ -1256,6 +1261,40 @@ int UIApplicationMain(int argc, char **argv, NSString *principalClassName,
 - (UIImage *)dividerImageForLeftSegmentState:(UIControlState)leftState rightSegmentState:(UIControlState)rightState barMetrics:(NSInteger)metrics;
 - (void)setTitleTextAttributes:(NSDictionary *)attributes forState:(UIControlState)state;
 - (NSDictionary *)titleTextAttributesForState:(UIControlState)state;
+@end
+
+// --- UIPageControl --------------------------------------------
+
+@interface UIPageControl : UIControl {
+@public
+    NSInteger _numberOfPages;
+    NSInteger _currentPage;
+    BOOL _hidesForSinglePage;
+    BOOL _defersCurrentPageDisplay;
+    UIColor *_pageIndicatorTintColor;
+    UIColor *_currentPageIndicatorTintColor;
+    NSInteger _backgroundStyle;
+    BOOL _allowsContinuousInteraction;
+}
+- (NSInteger)numberOfPages;
+- (void)setNumberOfPages:(NSInteger)numberOfPages;
+- (NSInteger)currentPage;
+- (void)setCurrentPage:(NSInteger)currentPage;
+- (BOOL)hidesForSinglePage;
+- (void)setHidesForSinglePage:(BOOL)hides;
+- (BOOL)defersCurrentPageDisplay;
+- (void)setDefersCurrentPageDisplay:(BOOL)defers;
+- (void)updateCurrentPageDisplay;
+- (UIColor *)pageIndicatorTintColor;
+- (void)setPageIndicatorTintColor:(UIColor *)color;
+- (UIColor *)currentPageIndicatorTintColor;
+- (void)setCurrentPageIndicatorTintColor:(UIColor *)color;
+- (CGSize)sizeForNumberOfPages:(NSInteger)pageCount;
+- (NSInteger)backgroundStyle;
+- (void)setBackgroundStyle:(NSInteger)style;
+- (BOOL)allowsContinuousInteraction;
+- (void)setAllowsContinuousInteraction:(BOOL)allows;
+- (void)gu_syncCurrentPage:(NSInteger)page;
 @end
 
 // --- UIProgressView -------------------------------------------

@@ -161,6 +161,9 @@ pub mod guest_fn {
     pub const SEARCHBAR_SET_PROPS: u32 = 1243;
     pub const SEARCHBAR_SET_SCOPE_TITLES: u32 = 1244;
     pub const SEARCHBAR_SET_SELECTED_SCOPE: u32 = 1245;
+    // Page control slice: ids continue past search bar.
+    pub const PAGE_SET_PROPS: u32 = 1246;
+    pub const PAGE_SET_TINT: u32 = 1247;
     // Slice 4: gestures + text depth ride one multiplexed
     // index (256, the free slot in the host table; the
     // stub table caps at 1024 and 396..=1019 are taken by
@@ -299,6 +302,8 @@ pub fn guest_fn_for_symbol(symbol: &str) -> Option<u32> {
         "_IOSGuestSearchBarSetProps" => guest_fn::SEARCHBAR_SET_PROPS,
         "_IOSGuestSearchBarSetScopeTitles" => guest_fn::SEARCHBAR_SET_SCOPE_TITLES,
         "_IOSGuestSearchBarSetSelectedScope" => guest_fn::SEARCHBAR_SET_SELECTED_SCOPE,
+        "_IOSGuestPageSetProps" => guest_fn::PAGE_SET_PROPS,
+        "_IOSGuestPageSetTint" => guest_fn::PAGE_SET_TINT,
         "_IOSGuestGestureBridge" => guest_fn::GESTURE_BRIDGE,
         _ => return None,
     })
@@ -335,6 +340,7 @@ fn kind_class(kind: u64) -> &'static str {
         // contents (guest_media.rs render_web).
         25 => "UIView",
         26 => "UISearchBar",
+        27 => "UIPageControl",
         _ => "UIView",
     }
 }
@@ -3357,6 +3363,55 @@ pub fn call_guest_fn(
                     "setShowsSelectionIndicator:",
                     handle,
                     &[DispatchArg::Bool(x[1] != 0)],
+                );
+            }
+        }
+        guest_fn::PAGE_SET_PROPS => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                dispatch(
+                    &mut state,
+                    "UIPageControl",
+                    "setNumberOfPages:",
+                    handle,
+                    &[DispatchArg::Int(x[1] as i64)],
+                );
+                dispatch(
+                    &mut state,
+                    "UIPageControl",
+                    "setCurrentPage:",
+                    handle,
+                    &[DispatchArg::Int(x[2] as i64)],
+                );
+                dispatch(
+                    &mut state,
+                    "UIPageControl",
+                    "setHidesForSinglePage:",
+                    handle,
+                    &[DispatchArg::Bool(x[3] != 0)],
+                );
+                dispatch(
+                    &mut state,
+                    "UIPageControl",
+                    "setDefersCurrentPageDisplay:",
+                    handle,
+                    &[DispatchArg::Bool(x[4] != 0)],
+                );
+            }
+        }
+        guest_fn::PAGE_SET_TINT => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let color = color_handle(&mut state, gate, x[2]);
+                let selector = if x[1] == 0 {
+                    "setPageIndicatorTintColor:"
+                } else {
+                    "setCurrentPageIndicatorTintColor:"
+                };
+                dispatch(
+                    &mut state,
+                    "UIPageControl",
+                    selector,
+                    handle,
+                    &[DispatchArg::Object(color)],
                 );
             }
         }
