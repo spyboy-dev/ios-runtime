@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI crash at SwiftUI+0x6611e8: the v0.183.0 tester dies in `DisplayList.ViewUpdater.Platform.setShadow` at `ldp x10, x8, [x21, #0x10]` with x21 tagged and fault address 0. That arm reloads the tagged enum box from the `[x19, #0xe0]` frame slot (`ldr x21, [x19, #0xe0]`) and dereferences it unmasked; sibling arms do the same into x22/x24, while other arms mask the same slot load with `and #0x0fffffffffffffff`. The 838-site tagged-box sweep knew the `[x19, #0x110]` ViewUpdater box slot but not this one, so no site in the function was patched. `regen-patch-tables.py` now treats a load from `[x19, #0xe0]` as a tagged source in both the linear scan and the CFG may-analysis; the sweep regenerates to 913 sites (+75, including 0x6611e8) on the pinned 7929474c image, caves ending 0xaf3b3c of 0xaf4000. `verify-pinned-image.py` passes with 931 patch sites matching. Regression: the guarded sweep unit test carries the new table including the 0x6611e8 site.
+
 ## v0.183.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
