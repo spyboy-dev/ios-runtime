@@ -67,7 +67,9 @@ public final class CrashRecords {
     public static String exportText(Context context, RuntimeBridge bridge) {
         StringBuilder out = new StringBuilder();
         out.append("iOS Runtime diagnostics export\n\n");
-        appendSection(out, "Startup trail", readFile(StartupTrail.file(context)));
+        String trail = readFile(StartupTrail.file(context));
+        appendSection(out, "Startup trail", trail);
+        appendSection(out, "TAPDIAG", LaunchDiagnostics.tapDiagSection(trail));
         appendSection(out, "Previous launch notes",
                 readFile(new File(dir(context), "previous.txt")));
         String record = null;
@@ -82,6 +84,15 @@ public final class CrashRecords {
             record = readNewestRecord(context);
         }
         appendSection(out, "Latest crash record", record);
+        String launchDiagnostics = null;
+        if (bridge != null) {
+            try {
+                launchDiagnostics = bridge.nativeLoadFailure();
+            } catch (UnsatisfiedLinkError | RuntimeException ignored) {
+                launchDiagnostics = null;
+            }
+        }
+        appendSection(out, "Launch diagnostics", launchDiagnostics);
         return out.toString();
     }
 
