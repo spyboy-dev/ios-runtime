@@ -21526,6 +21526,83 @@ fn bridge_touch(
                                     .get(&control_view)
                                     .map(|sb| (sb.text_field, sb.cancel_button, sb.delegate))
                                     .unwrap_or((control_view, control_view, 0));
+                                // Scope and cancel zones, matching
+                                // draw_search_bar geometry: scope
+                                // strip is the bottom 32pt, cancel
+                                // is the rightmost 64pt above it.
+                                // The backing subviews are not in
+                                // the hierarchy, so hit_view is
+                                // the bar itself; zone-test here.
+                                let frame = window_frame_of(&*state, control_view);
+                                let (shows_cancel, shows_scope, scope_count, scope_now, seg) =
+                                    state
+                                        .uikit
+                                        .wave2
+                                        .search_bar_ext
+                                        .get(&control_view)
+                                        .map(|sb| {
+                                            (
+                                                sb.shows_cancel,
+                                                sb.shows_scope_bar,
+                                                sb.scope_titles.len(),
+                                                sb.selected_scope,
+                                                sb.segmented,
+                                            )
+                                        })
+                                        .unwrap_or((false, false, 0, 0, control_view));
+                                // A bar too short for its own scope
+                                // strip (intrinsic 88pt with scope)
+                                // keeps the whole frame as field:
+                                // the drawn strip would overlap it.
+                                let scope_height =
+                                    if shows_scope && scope_count > 0 && frame.size.height >= 72.0
+                                    {
+                                        32.0
+                                    } else {
+                                        0.0
+                                    };
+                                let in_scope = scope_height > 0.0
+                                    && y >= frame.max_y() - scope_height
+                                    && x >= frame.origin.x + 8.0
+                                    && x < frame.max_x() - 8.0;
+                                let in_cancel = shows_cancel
+                                    && !in_scope
+                                    && x >= frame.max_x() - 64.0
+                                    && y < frame.max_y() - scope_height;
+                                let mut scope_tapped = false;
+                                if in_scope {
+                                    scope_tapped = true;
+                                    let strip_width = (frame.size.width - 16.0).max(1.0);
+                                    let seg_width = strip_width / scope_count as f32;
+                                    let index = (((x - frame.origin.x - 8.0) / seg_width)
+                                        as usize)
+                                        .min(scope_count - 1) as i64;
+                                    if index != scope_now {
+                                        if let Some(sb) = state
+                                            .uikit
+                                            .wave2
+                                            .search_bar_ext
+                                            .get_mut(&control_view)
+                                        {
+                                            sb.selected_scope = index;
+                                        }
+                                        if let Some(bar) =
+                                            state.uikit.search_bars.get_mut(&control_view)
+                                        {
+                                            bar.selected_scope = index.max(0) as usize;
+                                        }
+                                        if let Some(se) =
+                                            state.uikit.wave2.segmented_ext.get_mut(&seg)
+                                        {
+                                            se.selected = index;
+                                        }
+                                        state.uikit.wave2.pending_events.push(
+                                            uikit::wave2::Wave2Event::SearchScopeChanged {
+                                                bar: control_view,
+                                            },
+                                        );
+                                    }
+                                }
                                 drop(state);
                                 if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
                                     eprintln!(
@@ -21533,7 +21610,10 @@ fn bridge_touch(
                                         touch.hit_view
                                     );
                                 }
-                                if touch.hit_view == cancel {
+                                if scope_tapped {
+                                    // Scope selection handled above;
+                                    // it neither focuses nor resigns.
+                                } else if touch.hit_view == cancel || in_cancel {
                                     resign_text_input(cell, core, field);
                                     cell.borrow_mut().uikit.wave2.pending_events.push(
                                         uikit::wave2::Wave2Event::SearchCancelClicked {
