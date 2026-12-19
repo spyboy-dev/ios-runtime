@@ -20513,7 +20513,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(receiver))
             }
             "fire" => {
-                self.fire_timer(receiver);
+                self.fire_timer(receiver, None);
                 Ok(FoundationValue::Void)
             }
             "invalidate" => {
@@ -20565,7 +20565,14 @@ impl FoundationRuntime {
         }
     }
 
-    fn fire_timer(&mut self, timer: ObjectId) {
+    /// Fire one timer now. `coalesce_to` is the run-loop
+    /// limit when the loop itself fires the timer: a
+    /// repeating timer whose fire date fell far behind the
+    /// limit fires once and reschedules past the limit,
+    /// matching iOS, instead of bursting once per missed
+    /// interval. Manual `fire` passes None and advances by
+    /// a single interval.
+    fn fire_timer(&mut self, timer: ObjectId, coalesce_to: Option<f64>) {
         let state = match self.objects.get(&timer) {
             Some(FoundationObject::Timer(state)) => state.clone(),
             _ => return,
@@ -20599,6 +20606,13 @@ impl FoundationRuntime {
         if state.repeats && state.interval > 0.0 {
             if let Some(FoundationObject::Timer(state)) = self.objects.get_mut(&timer) {
                 state.fire_date += state.interval;
+                if let Some(limit) = coalesce_to {
+                    if state.fire_date <= limit {
+                        let missed =
+                            ((limit - state.fire_date) / state.interval).floor() + 1.0;
+                        state.fire_date += missed * state.interval;
+                    }
+                }
             }
         } else if let Some(FoundationObject::Timer(state)) = self.objects.get_mut(&timer) {
             state.valid = false;
@@ -20627,7 +20641,7 @@ impl FoundationRuntime {
                     _ => false,
                 };
                 if due {
-                    self.fire_timer(timer);
+                    self.fire_timer(timer, Some(limit));
                     fired = true;
                     progressed = true;
                 }

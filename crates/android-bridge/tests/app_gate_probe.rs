@@ -2197,6 +2197,80 @@ fn app_gate() {
     }
 
 
+    // Gate-timer: NSTimer/NSRunLoop, the clock/polling
+    // shape real utility apps use. Fresh launch guest-side:
+    // scheduled repeating timer (userInfo, tolerance,
+    // fireDate, setFireDate), one-shot and block timers
+    // fired by hand (invalid after, second fire a no-op),
+    // unscheduled repeating timer a day past its fire date
+    // silent until addTimer:forMode:, then exactly one
+    // coalesced firing on runUntilDate (missed repeats do
+    // not burst) rescheduled into the future, invalidate
+    // stops it. Tick fires the repeating timer by hand,
+    // Stop invalidates it and a later fire is a no-op.
+    // Swatch at 20,180,350,120 is red fresh, green after
+    // Tick, blue after Stop. No wall-clock waiting.
+    {
+        let path = fixture("gate-timer-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-timer SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-timer", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("timer render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let p = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => p[0] > 200 && p[1] < 80 && p[2] < 80,
+                        "green" => p[1] > 150 && p[0] < 100 && p[2] < 100,
+                        _ => p[2] > 200 && p[0] < 80 && p[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch pixel want {want} got {p:?}"));
+                    }
+                    Ok(())
+                };
+                if cfg!(target_arch = "aarch64") && s.report().main_return != Some(42) {
+                    return Err(format!("main_return {:?}", s.report().main_return));
+                }
+                expect(s, "Ticks:0 Once:1 Blocks:1 Late:1 Valid:1 F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Tick") {
+                    return Err("tap Tick not delivered".into());
+                }
+                expect(s, "Ticks:1 Once:1 Blocks:1 Late:1 Valid:1 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Tick") {
+                    return Err("tap Tick not delivered".into());
+                }
+                expect(s, "Ticks:2 Once:1 Blocks:1 Late:1 Valid:1 F:0@0")?;
+                if !tap_button(s, "Stop") {
+                    return Err("tap Stop not delivered".into());
+                }
+                expect(s, "Ticks:2 Once:1 Blocks:1 Late:1 Valid:0 F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
     // Gate-defaults: NSUserDefaults, the settings shape
     // nearly every real utility app uses. Fresh launch:
     // registerDefaults fallbacks, missing-key zeros, suite
