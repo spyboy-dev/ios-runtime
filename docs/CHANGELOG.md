@@ -2,6 +2,16 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.193.0 (2026-12-20)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 27 host fix: NSNotificationCenter block-observer token keeps identity for removeObserver: (PlainObject instead of External addr 0) and block arg encodings `@?` for addObserverForName:object:queue:usingBlock: and NSTimer block timers. The gate-notify fixture and probe row already shipped via widening 23, so the duplicate fixture/row from the widen27 branch were dropped in the fold.
+
+App gate widening 28: NSJSONSerialization options, bool round-trip and NSError handling with gate-json fixture; NSString doubleValue parses exponents (JSON 1.5e2); NSString UTF-8 decode so JSON non-ASCII equals constant strings.
+
+SwiftUI tap phase 4 successor (recognizer state mirror sync) and widening 29 (NSDate gate) were not Verify-green at fold time and are not included; SwiftUI Count 0->1 remains unproven.
+
 ## v0.192.0 (2026-12-20)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
