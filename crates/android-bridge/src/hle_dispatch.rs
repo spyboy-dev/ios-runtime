@@ -20425,7 +20425,10 @@ fn deliver_touch_responder(
                     })
             };
             let mut reset_note = "skipped".to_string();
-            if mirror.map(|(_, touches)| touches).unwrap_or(0) == 0 {
+            // The mirror touch count already includes this
+            // sequence's touch (host touch machine ran
+            // first), so 1 means no prior active touch.
+            if mirror.map(|(_, touches)| touches).unwrap_or(0) <= 1 {
                 let r = guest_call_full(cell, core, addr, "reset", &[], &[]);
                 let s = guest_call_full(
                     cell,
