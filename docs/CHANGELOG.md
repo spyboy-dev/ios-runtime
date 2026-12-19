@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.187.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 21: WKWebView back/forward history (gate-web fixture, delegate events, forward-stack truncation, failed-load and reload history rules). App gate widening 22: UIPasteboard general/named/unique pasteboards, typed items, changeCount (gate-pasteboard fixture).
+
 ## v0.186.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
