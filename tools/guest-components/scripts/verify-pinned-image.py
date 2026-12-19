@@ -125,6 +125,11 @@ def main():
         ("patch_guest_swiftui_box_deref_x21", swiftui, 4, 0),
         ("patch_guest_swiftui_tagged_deref_sweep", swiftui, 3, 0),
         ("patch_guest_swiftcore_small_metadata_guard", swiftcore, 7, 0),
+        ("patch_guest_swiftcore_descriptor_guard", swiftcore, 19, 0),
+        ("patch_guest_swiftcore_descriptor_parent_guard", swiftcore, 20, 0),
+        ("patch_guest_swiftcore_descriptor_parent2_guard", swiftcore, 20, 0),
+        ("patch_guest_swiftcore_accessor_call_guard", swiftcore, 20, 0),
+        ("patch_guest_swiftui_null_metadata_guard", swiftui, 4, 0),
     ):
         sites = tuple_sites(fn_segment(src, name))
         checked, bad = check_sites(name, data, sites, cave_words, cave_word)

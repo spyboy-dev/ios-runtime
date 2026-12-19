@@ -19071,6 +19071,269 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
     true
 }
 
+/// Descriptor guard for `swift::_gatherGenericParameterCounts`
+/// in the shipped libswiftCore image. The OpenSwiftUI 0.26.0
+/// guest SwiftUI (stamp 7929474c) layout reaches a conformance
+/// lookup whose type context descriptor is 0x52905a13a: not in
+/// the main executable (near 0x1_0000_0000), not in a system
+/// image (slides from 0x5_0000_0000 in 0x1000_0000 steps, so a
+/// descriptor offset stays under 0x400_0000), and not on the
+/// guest heap. `_findExtendedTypeContextDescriptor` dereferences
+/// it at libswiftCore+0x312458 and the process dies before the
+/// fixture frame renders. The cave returns early (no generic
+/// parameter counts gathered) for a descriptor outside those
+/// ranges and otherwise replays the entry instruction, so the
+/// conformance lookup proceeds the way a descriptor with no
+/// generic context does. Guarded on the exact entry word and
+/// all nineteen cave words.
+fn patch_guest_swiftcore_descriptor_guard(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 2] = [
+        // swift::_gatherGenericParameterCounts
+        (0x312900, 0xa9bc_6ffc, 0x4a30a0),
+        // _gatherGenericParameters (dereferences the same
+        // descriptor after the counts call returns)
+        (0x315c04, 0xd106_03ff, 0x4a3100),
+    ];
+    // movz x16,#1,lsl#32; cmp x0,x16; b.lo ret;
+    // movz x16,#2,lsl#32; cmp x0,x16; b.lo proceed;
+    // movz x16,#5,lsl#32; cmp x0,x16; b.lo ret;
+    // movz x16,#9,lsl#32; cmp x0,x16; b.hs proceed;
+    // and x16,x0,#0xfffffff; movz x17,#0x400,lsl#16;
+    // cmp x16,x17; b.lo proceed; ret; proceed: replay; b back
+    const GUARD: [u32; 18] = [
+        0xd2c0_0030, 0xeb10_001f, 0x5400_01c3, 0xd2c0_0050, 0xeb10_001f, 0x5400_0183,
+        0xd2c0_00b0, 0xeb10_001f, 0x5400_0103, 0xd2c0_0130, 0xeb10_001f, 0x5400_00c2,
+        0x9240_6c10, 0xd2a0_8011, 0xeb11_021f, 0x5400_0043, 0xd65f_03c0, 0xa9bc_6ffc,
+    ];
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..19 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave) in SITES {
+        let mut cave_words = [0u32; 19];
+        cave_words[..18].copy_from_slice(&GUARD);
+        cave_words[17] = site_word;
+        cave_words[18] = branch(cave + 72, site + 4);
+        for (i, w) in cave_words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
+/// Parent-descriptor guard for the same lookup: after the
+/// recursive `_gatherGenericParameterCounts` call returns,
+/// the caller dereferences the parent descriptor at
+/// libswiftCore+0x312a1c (`ldr w9,[x20]`). That parent is
+/// the bogus 0x52905a13a above, resolved through an indirect
+/// relative pointer. The cave substitutes a zero flags word
+/// (no generic context) for an implausible parent and
+/// otherwise replays the load. Guarded on the exact load
+/// word and all twenty cave words.
+fn patch_guest_swiftcore_descriptor_parent_guard(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 1] = [(0x312a1c, 0xb940_0289, 0x4a3200)];
+    const GUARD: [u32; 17] = [0xd2c00030, 0xeb10029f, 0x540001c3, 0xd2c00050, 0xeb10029f, 0x540001a3, 0xd2c000b0, 0xeb10029f, 0x54000103, 0xd2c00130, 0xeb10029f, 0x540000e2, 0x92406e90, 0xd2a08011, 0xeb11021f, 0x54000063, 0x52800009];
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..20 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave) in SITES {
+        let mut cave_words = [0u32; 20];
+        cave_words[..17].copy_from_slice(&GUARD);
+        cave_words[17] = branch(cave + 68, site + 4);
+        cave_words[18] = site_word;
+        cave_words[19] = branch(cave + 76, site + 4);
+        for (i, w) in cave_words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
+fn patch_guest_swiftcore_descriptor_parent2_guard(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 1] = [(0x31a48c, 0xb940_014c, 0x4a3300)];
+    const GUARD: [u32; 17] = [0xd2c00030, 0xeb10015f, 0x540001c3, 0xd2c00050, 0xeb10015f, 0x540001a3, 0xd2c000b0, 0xeb10015f, 0x54000103, 0xd2c00130, 0xeb10015f, 0x540000e2, 0x92406d50, 0xd2a08011, 0xeb11021f, 0x54000063, 0x5280000c];
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..20 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave) in SITES {
+        let mut cave_words = [0u32; 20];
+        cave_words[..17].copy_from_slice(&GUARD);
+        cave_words[17] = branch(cave + 68, site + 4);
+        cave_words[18] = site_word;
+        cave_words[19] = branch(cave + 76, site + 4);
+        for (i, w) in cave_words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
+fn patch_guest_swiftcore_accessor_call_guard(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 4] = [
+        (0x321274, 0xd63f_0120, 0x4a3400),
+        (0x321280, 0xd63f_0120, 0x4a3450),
+        (0x32128c, 0xd63f_0120, 0x4a34a0),
+        (0x3212a0, 0xd63f_0120, 0x4a34f0),
+    ];
+    const GUARD: [u32; 17] = [0xd2c00030, 0xeb10013f, 0x540001c3, 0xd2c00050, 0xeb10013f, 0x540001a3, 0xd2c000b0, 0xeb10013f, 0x54000103, 0xd2c00130, 0xeb10013f, 0x540000e2, 0x92406d30, 0xd2a08011, 0xeb11021f, 0x54000063, 0x0];
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..20 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave) in SITES {
+        let mut cave_words = [0u32; 20];
+        cave_words[..17].copy_from_slice(&GUARD);
+        cave_words[16] = branch(cave + 64, site + 4);
+        cave_words[17] = branch(cave + 68, site + 4);
+        cave_words[18] = site_word;
+        cave_words[19] = branch(cave + 76, site + 4);
+        for (i, w) in cave_words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
+/// Null-metadata guard for a SwiftUI value-witness destroy
+/// path: the type metadata cache lookup for a Dictionary
+/// value type returns null under this runtime (the generic
+/// descriptor chain behind it is the bogus descriptor the
+/// libswiftCore guards above skip), and the destroy path
+/// dereferences it at SwiftUI+0x82748c (`ldur x8,[x0,#-8]`).
+/// The cave skips the destroy when the metadata is null and
+/// otherwise replays the load. Guarded on the exact load
+/// word and all four cave words.
+fn patch_guest_swiftui_null_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 2] = [
+        (0x82748c, 0xf85f_8008, 0xaf3800),
+        (0x56b2bc, 0xf85f_8008, 0xaf3810),
+    ];
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..4 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave) in SITES {
+        // cbz x0, +3 ; replay ; b site+4 ; b site+16
+        let cave_words = [
+            0xb400_0060,
+            site_word,
+            branch(cave + 8, site + 4),
+            branch(cave + 12, site + 16),
+        ];
+        for (i, w) in cave_words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -22529,6 +22792,11 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftui_box_deref_x21(&shipped.install_name, &mut patched);
         patch_guest_swiftui_tagged_deref_sweep(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_small_metadata_guard(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_descriptor_guard(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_descriptor_parent_guard(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_descriptor_parent2_guard(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_accessor_call_guard(&shipped.install_name, &mut patched);
+        patch_guest_swiftui_null_metadata_guard(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -27405,6 +27673,51 @@ mod tests {
         // Second application refuses: sites no longer hold
         // the original entry words.
         assert!(!patch_guest_swiftcore_small_metadata_guard(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+    }
+
+    #[test]
+    fn guest_swiftcore_descriptor_guard_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x4a3200];
+        bytes[0x312900..0x312904].copy_from_slice(&0xa9bc_6ffcu32.to_le_bytes());
+        bytes[0x315c04..0x315c08].copy_from_slice(&0xd106_03ffu32.to_le_bytes());
+        assert!(!patch_guest_swiftcore_descriptor_guard(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftcore_descriptor_guard(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+        let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        assert_eq!(at(0x312900), 0x1406_41e8);
+        assert_eq!(at(0x4a30a0), 0xd2c0_0030);
+        assert_eq!(at(0x4a30e0), 0xd65f_03c0);
+        assert_eq!(at(0x4a30e4), 0xa9bc_6ffc);
+        assert!(!patch_guest_swiftcore_descriptor_guard(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+    }
+
+    #[test]
+    fn guest_swiftcore_descriptor_parent_guard_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x4a3300];
+        bytes[0x312a1c..0x312a20].copy_from_slice(&0xb940_0289u32.to_le_bytes());
+        assert!(!patch_guest_swiftcore_descriptor_parent_guard(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftcore_descriptor_parent_guard(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+        let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+        assert_eq!(at(0x4a3240), 0x5280_0009);
+        assert_eq!(at(0x4a3248), 0xb940_0289);
+        assert!(!patch_guest_swiftcore_descriptor_parent_guard(
             "/usr/lib/swift/libswiftCore.dylib",
             &mut bytes
         ));
