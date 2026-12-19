@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.186.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 19: gate-imageview fixture joins the gate (UIImageView content modes aspectFit/scaleToFill/center, highlighted image swap, guest setContentMode:/setHighlighted: sync via bridge 1254/1255, guest NSData materialization for imageWithData:).
+
 ## v0.185.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
