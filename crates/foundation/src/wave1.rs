@@ -2769,7 +2769,7 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSNotificationCenter", &[
             ("defaultCenter", "@@:"),
             ("addObserver:selector:name:object:", "v@:@:@ @"),
-            ("addObserverForName:object:queue:usingBlock:", "@@:@ @@"),
+            ("addObserverForName:object:queue:usingBlock:", "@@:@@@@?"),
             ("removeObserver:", "v@:@"),
             ("removeObserver:name:object:", "v@:@ @@"),
             ("postNotification:", "v@:@"),
@@ -2787,11 +2787,11 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSTimer", &[
             ("timerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
             ("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
-            ("timerWithTimeInterval:repeats:block:", "@@:dc@"),
-            ("scheduledTimerWithTimeInterval:repeats:block:", "@@:dc@"),
+            ("timerWithTimeInterval:repeats:block:", "@@:dc@?"),
+            ("scheduledTimerWithTimeInterval:repeats:block:", "@@:dc@?"),
             ("timerWithFireDate:interval:target:selector:userInfo:repeats:", "@@:@d@:@c"),
             ("initWithFireDate:interval:target:selector:userInfo:repeats:", "@@:@d@:@c"),
-            ("initWithFireDate:interval:repeats:block:", "@@:@dc@"),
+            ("initWithFireDate:interval:repeats:block:", "@@:@dc@?"),
             ("fire", "v@:"),
             ("invalidate", "v@:"),
             ("isValid", "c@:"),
