@@ -1231,6 +1231,113 @@ fn app_gate() {
         }
     }
 
+    // Gate-collection: UICollectionView flow layout, the
+    // grid nearly every real app is built on. Item 110x80,
+    // spacing 10, inset 10, header 370x30, frame
+    // 0,110,390,360: section 0 centers x 65/185/305 at
+    // y 190/280, section 1 at y 410, each section headed
+    // by a supplementary label. Tap Red selects s0i0 (blue
+    // selected background in the frame, 2x pixel 40,320);
+    // tap Locked is vetoed by shouldSelect; tap Blue
+    // switches selection and fires didDeselect for Red;
+    // tap Pink selects across sections; Clear deselects
+    // programmatically with no delegate calls; Multi
+    // allows two selections at once and tapping a selected
+    // item deselects it; Multi off restores single
+    // selection. Guest side checks sender identity,
+    // indexPathsForSelectedItems, cell selected state,
+    // layout frames, and content size.
+    {
+        let path = fixture("gate-collection-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-collection SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-collection", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let tap = |s: &mut Session, x: f32, y: f32| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, x, y)
+                        .map_err(|e| format!("collection tap down {x},{y}: {e}"))?;
+                    s.touch_window(TouchPhase::Up, x, y)
+                        .map_err(|e| format!("collection tap up {x},{y}: {e}"))?;
+                    Ok(())
+                };
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                // Blue selected background at Red's corner.
+                let red_selected = |s: &mut Session| -> bool {
+                    let Some((w, h, rgba)) = s.render_frame(780, 1688) else {
+                        return false;
+                    };
+                    let (x, y) = (40usize, 320usize);
+                    if x >= w as usize || y >= h as usize {
+                        return false;
+                    }
+                    let i = (y * w as usize + x) * 4;
+                    rgba[i + 2] > rgba[i].saturating_add(40) && rgba[i + 2] > 120
+                };
+                expect(s, "Section 0")?;
+                expect(s, "Section 1")?;
+                expect(s, "Picked: none")?;
+                expect(s, "Events: sel0 desel0 veto0")?;
+                expect(s, "Mode: single")?;
+                if cfg!(target_arch = "aarch64") && red_selected(s) {
+                    return Err("Red selected background before any tap".into());
+                }
+                tap(s, 65.0, 190.0)?;
+                expect(s, "Picked: Red s0i0")?;
+                expect(s, "Events: sel1 desel0 veto0")?;
+                if cfg!(target_arch = "aarch64") && !red_selected(s) {
+                    return Err("Red selected background missing after tap".into());
+                }
+                tap(s, 305.0, 280.0)?;
+                expect(s, "Picked: Red s0i0")?;
+                expect(s, "Events: sel1 desel0 veto1")?;
+                tap(s, 185.0, 280.0)?;
+                expect(s, "Picked: Blue s0i4")?;
+                expect(s, "Events: sel2 desel1 veto1")?;
+                if cfg!(target_arch = "aarch64") && red_selected(s) {
+                    return Err("Red still selected after switching to Blue".into());
+                }
+                tap(s, 65.0, 410.0)?;
+                expect(s, "Picked: Pink s1i0")?;
+                expect(s, "Events: sel3 desel2 veto1")?;
+                if !tap_button(s, "Clear") {
+                    return Err("tap Clear not delivered".into());
+                }
+                expect(s, "Picked: none")?;
+                expect(s, "Events: sel3 desel2 veto1")?;
+                if !tap_button(s, "Multi") {
+                    return Err("tap Multi not delivered".into());
+                }
+                expect(s, "Mode: multi")?;
+                tap(s, 65.0, 190.0)?;
+                expect(s, "Picked: Red s0i0")?;
+                tap(s, 65.0, 280.0)?;
+                expect(s, "Picked: Red s0i0+Green s0i3")?;
+                expect(s, "Events: sel5 desel2 veto1")?;
+                tap(s, 65.0, 190.0)?;
+                expect(s, "Picked: Green s0i3")?;
+                expect(s, "Events: sel5 desel3 veto1")?;
+                if !tap_button(s, "Multi") {
+                    return Err("tap Multi off not delivered".into());
+                }
+                expect(s, "Mode: single")?;
+                tap(s, 185.0, 410.0)?;
+                expect(s, "Picked: Teal s1i1")?;
+                expect(s, "Events: sel6 desel4 veto1")?;
+                Ok(())
+            });
+        }
+    }
+
     // Gate-text: UITextField editing through its
     // delegate. Field frame 20,120,350,44. Tap begins
     // editing (didBeginEditing flips the state label),
