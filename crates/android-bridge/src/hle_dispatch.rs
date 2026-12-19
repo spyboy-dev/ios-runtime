@@ -17983,7 +17983,7 @@ fn patch_guest_swiftui_box_deref(install_name: &str, bytes: &mut [u8]) -> bool {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
         let to_cave = branch(site, cave);
-        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+        bytes[*site..*site + 4].copy_from_slice(&to_cave.to_le_bytes());
     }
     true
 }
@@ -19138,7 +19138,7 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         let guard: &[u32] = if index < 5 { &GUARD } else { &DESCRIPTOR_GUARD };
         cave_words[..guard.len()].copy_from_slice(guard);
         cave_words[guard.len()] = *site_word;
-        cave_words[guard.len() + 1] = branch(cave + (guard.len() + 1) * 4, site + 4);
+        cave_words[guard.len() + 1] = branch(cave + (guard.len() + 1) * 4, *site + 4);
         for (i, w) in cave_words[..guard.len() + 2].iter().enumerate() {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
