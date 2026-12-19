@@ -2062,11 +2062,19 @@ public class MainActivity extends AppCompatActivity {
         } catch (UnsatisfiedLinkError | RuntimeException ignored) {
             // Last recorded diagnostics still share.
         }
+        String importReport = "";
+        try {
+            importReport = LaunchDiagnostics.importReportSection(
+                    bridge.nativeImportReport());
+        } catch (UnsatisfiedLinkError | RuntimeException ignored) {
+            // Older native library: diagnostics still share.
+        }
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setType("text/plain");
         share.putExtra(Intent.EXTRA_SUBJECT, "iOS Runtime logs");
         share.putExtra(Intent.EXTRA_TEXT,
                 LaunchDiagnostics.shareText(lastLaunchName, runtimeStatus, diagnostics)
+                        + importReport
                         + "\n" + CrashRecords.exportText(this, bridge));
         startActivity(Intent.createChooser(share, "Share logs"));
     }

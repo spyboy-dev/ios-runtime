@@ -44,6 +44,18 @@ public class LaunchDiagnosticsTest {
     }
 
     @Test
+    public void importReportSectionWrapsNativeReport() {
+        String report = "bundle\tcom.example.app\tExample\t1.0\n"
+                + "imports\t10 resolved\t2 unresolved\t1 bulk-trap\n"
+                + "unresolved\tobjc-class\t_OBJC_CLASS_$_Foo\n";
+        String section = LaunchDiagnostics.importReportSection(report);
+        assertTrue(section.startsWith("\nImport report\nbundle\t"));
+        assertTrue(section.contains("unresolved\tobjc-class\t_OBJC_CLASS_$_Foo\n"));
+        assertEquals("", LaunchDiagnostics.importReportSection(""));
+        assertEquals("", LaunchDiagnostics.importReportSection(null));
+    }
+
+    @Test
     public void shareTextCarriesFullEvidence() {
         String text = LaunchDiagnostics.shareText(
                 "Example", "Placeholder", "stage line\nwindow: handle=0x0");

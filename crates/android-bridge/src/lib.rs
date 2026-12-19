@@ -135,6 +135,12 @@ struct BridgeState {
     /// launcher's failure dialog shows this instead of a
     /// bare error code.
     load_error: String,
+    /// Tab-separated import report for the last load:
+    /// dependencies, unresolved and bulk-trap imports,
+    /// placeholder/guest ObjC classes, unknown selectors.
+    /// The share export carries it verbatim; empty before
+    /// the first load that reached binding.
+    import_report: String,
 }
 
 static STATE: Mutex<BridgeState> = Mutex::new(BridgeState {
@@ -150,6 +156,7 @@ static STATE: Mutex<BridgeState> = Mutex::new(BridgeState {
     window_is_guest: false,
     load_failure: String::new(),
     load_error: String::new(),
+    import_report: String::new(),
 });
 
 /// Negative return codes. Positive values from `launch` are the
@@ -429,6 +436,113 @@ fn live_window_diagnostics(report: &crate::hle_dispatch::RealLaunchReport) -> St
     )
 }
 
+/// Per-list cap in the import report; the count line above
+/// each list keeps the true total when a list truncates.
+const IMPORT_REPORT_LIST_CAP: usize = 300;
+
+/// Symbol-kind group for an unresolved import. The bind
+/// report does not yet carry the dependency library each
+/// import came from, so grouping is by symbol kind until
+/// two-level namespace data reaches the launch report.
+fn unresolved_group(symbol: &str) -> &'static str {
+    if symbol.contains("OBJC_CLASS_$_") || symbol.contains("OBJC_METACLASS_$_") {
+        "objc-class"
+    } else if symbol.starts_with("_$s") || symbol.starts_with("$s") {
+        "swift"
+    } else {
+        "c"
+    }
+}
+
+fn report_list(out: &mut String, keyword: &str, items: &[String]) {
+    let mut sorted: Vec<&String> = items.iter().collect();
+    sorted.sort();
+    sorted.dedup();
+    for item in sorted.iter().take(IMPORT_REPORT_LIST_CAP) {
+        out.push_str(&format!("{keyword}\t{item}\n"));
+    }
+    if sorted.len() > IMPORT_REPORT_LIST_CAP {
+        out.push_str(&format!(
+            "{keyword}-truncated\t{} more\n",
+            sorted.len() - IMPORT_REPORT_LIST_CAP
+        ));
+    }
+}
+
+/// Import report for one launch, one fact per tab-separated
+/// line so it greps and diffs between builds: bundle,
+/// dependency images by origin, import counts, unresolved
+/// imports grouped by symbol kind, bulk-trap imports,
+/// placeholder and guest ObjC classes, and the unknown
+/// selectors dispatch actually hit. This is the API
+/// to-do list for the loaded app.
+fn import_report(report: &crate::hle_dispatch::RealLaunchReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "bundle\t{}\t{}\t{}\n",
+        report.bundle_id, report.bundle_name, report.version
+    ));
+    for image in &report.system_images {
+        out.push_str(&format!("dependency\t{image}\tguest-system\n"));
+    }
+    for image in &report.shipped_images {
+        out.push_str(&format!("dependency\t{image}\tshipped\n"));
+    }
+    for image in &report.shipped_skipped_images {
+        out.push_str(&format!("dependency\t{image}\tskipped-encrypted\n"));
+    }
+    for image in &report.system_skipped_images {
+        out.push_str(&format!("dependency\t{image}\tskipped-arch\n"));
+    }
+    out.push_str(&format!(
+        "imports\t{} resolved\t{} unresolved\t{} bulk-trap\n",
+        report.bound_symbols,
+        report.unresolved_symbols.len(),
+        report.bulk_bound_symbols.len()
+    ));
+    let mut unresolved: Vec<String> = report
+        .unresolved_symbols
+        .iter()
+        .map(|symbol| format!("{}\t{symbol}", unresolved_group(symbol)))
+        .collect();
+    unresolved.sort();
+    unresolved.dedup();
+    for line in unresolved.iter().take(IMPORT_REPORT_LIST_CAP) {
+        out.push_str(&format!("unresolved\t{line}\n"));
+    }
+    if unresolved.len() > IMPORT_REPORT_LIST_CAP {
+        out.push_str(&format!(
+            "unresolved-truncated\t{} more\n",
+            unresolved.len() - IMPORT_REPORT_LIST_CAP
+        ));
+    }
+    report_list(&mut out, "bulk-trap", &report.bulk_bound_symbols);
+    out.push_str(&format!(
+        "objc-classes\t{} guest\t{} placeholder\n",
+        report.guest_classes.len(),
+        report.placeholder_classes.len()
+    ));
+    report_list(&mut out, "objc-class-placeholder", &report.placeholder_classes);
+    let mut unknown: Vec<String> = report
+        .unknown_dispatches
+        .iter()
+        .map(|(class, selector)| format!("{class}\t{selector}"))
+        .collect();
+    unknown.sort();
+    unknown.dedup();
+    out.push_str(&format!("unknown-selectors\t{}\n", unknown.len()));
+    for line in unknown.iter().take(IMPORT_REPORT_LIST_CAP) {
+        out.push_str(&format!("unknown-selector\t{line}\n"));
+    }
+    if unknown.len() > IMPORT_REPORT_LIST_CAP {
+        out.push_str(&format!(
+            "unknown-selector-truncated\t{} more\n",
+            unknown.len() - IMPORT_REPORT_LIST_CAP
+        ));
+    }
+    out
+}
+
 /// Load an .ipa from its bytes: run the real launch (bind,
 /// guest main, guest delegate, guest window) and keep the
 /// session so the frame calls render the app's own window.
@@ -448,6 +562,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
     if let Err(e) = ipa_loader::parse_ipa(bytes) {
         let mut state = STATE.lock().unwrap();
         state.load_error = e.user_facing();
+        state.import_report.clear();
         state.load_failure = format!("ipa parse failed: {e}");
         log_load(&format!("load failed: {}", state.load_failure));
         return ERR_IPA_FAILED;
@@ -477,6 +592,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
         Ok(session) if session.window_is_guest() => {
             let report = session.report();
             let diagnostics = live_window_diagnostics(report);
+            let imports = import_report(report);
             let mut state = STATE.lock().unwrap();
             state.loaded_ipa = Some(LoadedIpa {
                 bundle_id: report.bundle_id.clone(),
@@ -487,6 +603,7 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
             state.real_session = Some(SendSession(session));
             state.window_is_guest = true;
             state.load_failure = diagnostics;
+            state.import_report = imports;
             state.load_error.clear();
             state.ui = None;
             state.demo_window = None;
@@ -494,8 +611,15 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
             state.touch = TouchInjector::new();
             return 0;
         }
-        Ok(session) => placeholder_diagnostics(session.report()),
-        Err(e) => format!("real launch failed: {e}"),
+        Ok(session) => {
+            let report = session.report();
+            STATE.lock().unwrap().import_report = import_report(report);
+            placeholder_diagnostics(report)
+        }
+        Err(e) => {
+            STATE.lock().unwrap().import_report.clear();
+            format!("real launch failed: {e}")
+        }
     };
     // Staging lives under the guest sandbox base (the
     // launcher points it at an app-owned directory before
@@ -1063,6 +1187,13 @@ pub fn load_error() -> String {
     STATE.lock().unwrap().load_error.clone()
 }
 
+/// Tab-separated import report for the last load that
+/// reached binding; empty before that. The launcher's
+/// share export carries it verbatim.
+pub fn import_report_text() -> String {
+    STATE.lock().unwrap().import_report.clone()
+}
+
 /// 1 when the current window is the guest app's own window,
 /// 0 for the runtime placeholder.
 #[no_mangle]
@@ -1156,6 +1287,18 @@ pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeLoadFailure<'lo
     _class: jni::objects::JObject<'local>,
 ) -> jni::objects::JString<'local> {
     env.new_string(load_failure())
+        .unwrap_or_else(|_| jni::objects::JString::from(jni::objects::JObject::null()))
+}
+
+/// Tab-separated import report for the last load:
+/// dependencies, unresolved and bulk-trap imports,
+/// placeholder ObjC classes, unknown selectors.
+#[no_mangle]
+pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeImportReport<'local>(
+    env: jni::JNIEnv<'local>,
+    _class: jni::objects::JObject<'local>,
+) -> jni::objects::JString<'local> {
+    env.new_string(import_report_text())
         .unwrap_or_else(|_| jni::objects::JString::from(jni::objects::JObject::null()))
 }
 
@@ -1966,6 +2109,14 @@ mod tests {
                 && load_failure().contains("system images:"),
             "fallback reason recorded: {}",
             load_failure()
+        );
+        let imports = import_report_text();
+        assert!(
+            imports.contains("bundle\tcom.spyboy.testapp\tTestApp\t1.0\n")
+                && imports.contains("imports\t")
+                && imports.contains(" resolved\t")
+                && imports.contains("unknown-selectors\t"),
+            "import report recorded: {imports}"
         );
         assert_eq!(
             last_app_info(),
