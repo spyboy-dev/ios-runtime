@@ -10220,6 +10220,23 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
     [_contentView setFrame:[self bounds]];
 }
 
+// The contentView tracks bounds immediately on resize, not
+// only at the next layout pass: it starts at the init frame
+// (zero for initWithEffect:), and proportional autoresizing
+// gives a zero-extent flexible dimension no share of the
+// delta, so without this it stays zero-sized until
+// layoutIfNeeded and content added to it neither lays out
+// nor hit-tests where the material is.
+- (void)setFrame:(CGRect)frame {
+    [super setFrame:frame];
+    [_contentView setFrame:[self bounds]];
+}
+
+- (void)setBounds:(CGRect)bounds {
+    [super setBounds:bounds];
+    [_contentView setFrame:[self bounds]];
+}
+
 @end
 
 // --- UIProgressView -------------------------------------------
