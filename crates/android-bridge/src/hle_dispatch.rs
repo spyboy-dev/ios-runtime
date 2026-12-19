@@ -27206,7 +27206,7 @@ mod tests {
     }
     #[test]
     fn guest_swiftui_tagged_deref_sweep_patch_is_guarded() {
-        let mut bytes = vec![0u8; 11483064];
+        let mut bytes = vec![0u8; 0xaf4000];
         let sites: [(usize, u32, usize, u32); 913] = [
             (0x160f0, 0xf9401313, 0xaf1070, 19),
             (0x161cc, 0xf9401313, 0xaf107c, 19),
@@ -28139,14 +28139,20 @@ mod tests {
         assert_eq!(at(0xaf1070), 0xd340_f713);
         assert_eq!(at(0xaf1074), 0xf940_1273);
         assert_eq!(at(0xaf1078), 0x17d4_941f);
-        assert_eq!(at(0x64ce70), 0x1412_9569);
-        assert_eq!(at(0xaf2414), 0xd340_f6c8);
-        assert_eq!(at(0xaf2418), 0xf940_0908);
-        assert_eq!(at(0xaf241c), 0x17ed_6a96);
-        assert_eq!(at(0x9158c4), 0x1407_77ba);
-        assert_eq!(at(0xaf37ac), 0xd340_f410);
-        assert_eq!(at(0xaf37b0), 0xf900_121f);
-        assert_eq!(at(0xaf37b4), 0x17f8_8845);
+        assert_eq!(at(0x64ce70), 0x1412_9590);
+        assert_eq!(at(0xaf24b0), 0xd340_f6c8);
+        assert_eq!(at(0xaf24b4), 0xf940_0908);
+        assert_eq!(at(0xaf24b8), 0x17ed_6a6f);
+        // v0.183.0 setShadow fault site: ldp x10, x8,
+        // [x21, #0x10] replays through masked x10.
+        assert_eq!(at(0x6611e8), 0x1412_464a);
+        assert_eq!(at(0xaf2b10), 0xd340_f6aa);
+        assert_eq!(at(0xaf2b14), 0xa941_214a);
+        assert_eq!(at(0xaf2b18), 0x17ed_b9b5);
+        assert_eq!(at(0x9158c4), 0x1407_789b);
+        assert_eq!(at(0xaf3b30), 0xd340_f410);
+        assert_eq!(at(0xaf3b34), 0xf900_121f);
+        assert_eq!(at(0xaf3b38), 0x17f8_8764);
         // Second application refuses: sites no longer hold the
         // original load/store words.
         assert!(!patch_guest_swiftui_tagged_deref_sweep(
