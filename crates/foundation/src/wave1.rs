@@ -2334,6 +2334,10 @@ fn value_classes() -> Vec<ObjCClass> {
             ("setFragment:", "v@:@"),
             ("queryItems", "@@:"),
             ("setQueryItems:", "v@:@"),
+            ("percentEncodedQueryItems", "@@:"),
+            ("setPercentEncodedQueryItems:", "v@:@"),
+            ("encodedHost", "@@:"),
+            ("setEncodedHost:", "v@:@"),
             ("percentEncodedScheme", "@@:"),
             ("setPercentEncodedScheme:", "v@:@"),
             ("percentEncodedUser", "@@:"),
@@ -2363,8 +2367,10 @@ fn value_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
             ("initWithString:", "@@:@"),
+            ("initWithString:encodingInvalidCharacters:", "@@:@c"),
             ("initWithURL:resolvingAgainstBaseURL:", "@@:@c"),
             ("componentsWithString:", "@@:@"),
+            ("componentsWithString:encodingInvalidCharacters:", "@@:@c"),
             ("componentsWithURL:resolvingAgainstBaseURL:", "@@:@c"),
         ]),
         cls("NSURLQueryItem", &[
@@ -13159,13 +13165,17 @@ impl FoundationRuntime {
         match selector {
             "percentEncodedScheme" => Ok(opt_string_value(self, state.scheme.clone())),
             "setPercentEncodedScheme:" => {
-                state.scheme = a_opt_obj(args, 0).and_then(|id| self.string_of(id, selector).ok());
+                state.scheme = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_of(id, selector).ok())
+                    .map(|s| s.to_lowercase());
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
             "scheme" => Ok(opt_string_value(self, state.scheme.clone())),
             "setScheme:" => {
-                state.scheme = a_opt_obj(args, 0).and_then(|id| self.string_of(id, selector).ok());
+                state.scheme = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_of(id, selector).ok())
+                    .map(|s| s.to_lowercase());
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
@@ -13211,9 +13221,14 @@ impl FoundationRuntime {
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
-            "query" => Ok(opt_string_value(self, state.query.clone())),
+            "query" => Ok(opt_string_value(
+                self,
+                state.query.clone().map(|q| percent_decode(&q)),
+            )),
             "setQuery:" => {
-                state.query = a_opt_obj(args, 0).and_then(|id| self.string_of(id, selector).ok());
+                state.query = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_of(id, selector).ok())
+                    .map(|q| percent_encode_query_string(&q));
                 state.query_items = parse_query_items(state.query.as_deref());
                 set_state(self, state);
                 Ok(FoundationValue::Void)
@@ -13224,21 +13239,47 @@ impl FoundationRuntime {
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
-            "percentEncodedUser" => Ok(opt_string_value(self, state.user.clone())),
+            "percentEncodedUser" => Ok(opt_string_value(
+                self,
+                state.user.clone().map(|u| percent_encode_userinfo(&u, false)),
+            )),
             "setPercentEncodedUser:" => {
-                state.user = a_opt_obj(args, 0).and_then(|id| self.string_of(id, selector).ok());
+                state.user = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_of(id, selector).ok())
+                    .map(|u| percent_decode(&u));
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
-            "percentEncodedPassword" => Ok(opt_string_value(self, state.password.clone())),
+            "percentEncodedPassword" => Ok(opt_string_value(
+                self,
+                state.password.clone().map(|u| percent_encode_userinfo(&u, true)),
+            )),
             "setPercentEncodedPassword:" => {
-                state.password = a_opt_obj(args, 0).and_then(|id| self.string_of(id, selector).ok());
+                state.password = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_of(id, selector).ok())
+                    .map(|u| percent_decode(&u));
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
-            "percentEncodedHost" => Ok(opt_string_value(self, state.host.clone())),
+            "encodedHost" => Ok(opt_string_value(
+                self,
+                state.host.clone().map(|h| percent_encode_host(&h)),
+            )),
+            "setEncodedHost:" => {
+                state.host = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_of(id, selector).ok())
+                    .map(|h| percent_decode(&h));
+                set_state(self, state);
+                Ok(FoundationValue::Void)
+            }
+            "percentEncodedHost" => Ok(opt_string_value(
+                self,
+                state.host.clone().map(|h| percent_encode_host(&h)),
+            )),
             "setPercentEncodedHost:" => {
-                state.host = a_opt_obj(args, 0).and_then(|id| self.string_of(id, selector).ok());
+                state.host = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_of(id, selector).ok())
+                    .map(|h| percent_decode(&h));
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
@@ -13258,13 +13299,21 @@ impl FoundationRuntime {
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
-            "percentEncodedFragment" => Ok(opt_string_value(self, state.fragment.clone())),
+            "percentEncodedFragment" => Ok(opt_string_value(
+                self,
+                state.fragment.clone().map(|f| percent_encode_fragment(&f)),
+            )),
             "setPercentEncodedFragment:" => {
-                state.fragment = a_opt_obj(args, 0).and_then(|id| self.string_of(id, selector).ok());
+                state.fragment = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_of(id, selector).ok())
+                    .map(|f| percent_decode(&f));
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
             "queryItems" => {
+                if state.query.is_none() {
+                    return Ok(FoundationValue::Null);
+                }
                 let mut ids = Vec::new();
                 for (name, value) in &state.query_items {
                     ids.push(self.alloc(FoundationObject::QueryItem {
@@ -13308,15 +13357,59 @@ impl FoundationRuntime {
                 set_state(self, state);
                 Ok(FoundationValue::Void)
             }
+            "percentEncodedQueryItems" => {
+                if state.query.is_none() {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut ids = Vec::new();
+                for (name, value) in &state.query_items {
+                    ids.push(self.alloc(FoundationObject::QueryItem {
+                        name: name.clone(),
+                        value: value.clone(),
+                    }));
+                }
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(ids))))
+            }
+            "setPercentEncodedQueryItems:" => {
+                match a_opt_obj(args, 0) {
+                    Some(array_id) => {
+                        let mut items = Vec::new();
+                        for item in self.array_items(array_id)? {
+                            if let Some(FoundationObject::QueryItem { name, value }) =
+                                self.objects.get(&item)
+                            {
+                                items.push((name.clone(), value.clone()));
+                            }
+                        }
+                        state.query = Some(join_query_items(&items));
+                        state.query_items = items;
+                    }
+                    None => {
+                        state.query = None;
+                        state.query_items = Vec::new();
+                    }
+                }
+                set_state(self, state);
+                Ok(FoundationValue::Void)
+            }
             "string" => {
+                if !components_valid(&state) {
+                    return Ok(FoundationValue::Null);
+                }
                 let url = components_to_url(&state);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(url_string_of(&url)))))
             }
             "URL" => {
+                if !components_valid(&state) {
+                    return Ok(FoundationValue::Null);
+                }
                 let url = components_to_url(&state);
                 Ok(FoundationValue::Object(self.make_url(&url)))
             }
             "URLRelativeToURL:" => {
+                if !components_valid(&state) {
+                    return Ok(FoundationValue::Null);
+                }
                 let url = components_to_url(&state);
                 let resolved = match a_opt_obj(args, 0) {
                     Some(base_id) => {
@@ -13359,6 +13452,18 @@ impl FoundationRuntime {
                     None => Ok(FoundationValue::Null),
                 }
             }
+            "initWithString:encodingInvalidCharacters:" => {
+                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let encode = a_bool(args, 1, selector)?;
+                let s = if encode { encode_invalid_url_chars(&s) } else { s };
+                match parse_url_full(&s) {
+                    Some(parsed) => {
+                        set_state(self, url_to_components(&parsed));
+                        Ok(FoundationValue::Object(receiver))
+                    }
+                    None => Ok(FoundationValue::Null),
+                }
+            }
             _ => Err(no_method("NSURLComponents", selector)),
         }
     }
@@ -13381,6 +13486,17 @@ impl FoundationRuntime {
             }
             "componentsWithString:" => {
                 let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                match parse_url_full(&s) {
+                    Some(parsed) => Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::UrlComponents(url_to_components(&parsed)),
+                    ))),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "componentsWithString:encodingInvalidCharacters:" => {
+                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let encode = a_bool(args, 1, selector)?;
+                let s = if encode { encode_invalid_url_chars(&s) } else { s };
                 match parse_url_full(&s) {
                     Some(parsed) => Ok(FoundationValue::Object(self.alloc(
                         FoundationObject::UrlComponents(url_to_components(&parsed)),
@@ -13461,6 +13577,23 @@ fn parse_query_items(query: Option<&str>) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// componentsWithString:encodingInvalidCharacters:YES
+/// percent-encodes the characters a URL string may not
+/// carry (space, quotes, angle brackets, backslash,
+/// controls, non-ASCII) and leaves the structure alone.
+fn encode_invalid_url_chars(s: &str) -> String {
+    let mut out = String::new();
+    for byte in s.bytes() {
+        let ch = byte as char;
+        if ch.is_ascii_graphic() && !"\"<>\\^`{|}".contains(ch) {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 fn percent_encode_query(s: &str) -> String {
     let mut out = String::new();
     for byte in s.bytes() {
@@ -13474,16 +13607,79 @@ fn percent_encode_query(s: &str) -> String {
     out
 }
 
+pub fn components_description(state: &UrlComponentsState) -> String {
+    url_string_of(&components_to_url(state))
+}
+
+fn components_valid(state: &UrlComponentsState) -> bool {
+    // NSURLComponents: with a host the path must be empty
+    // or begin with "/"; user/password/port need a host.
+    if state.host.is_some() {
+        state.path.is_empty() || state.path.starts_with('/')
+    } else {
+        state.user.is_none() && state.password.is_none() && state.port.is_none()
+    }
+}
+
+fn join_query_items(items: &[(String, Option<String>)]) -> String {
+    items
+        .iter()
+        .map(|(n, v)| match v {
+            Some(v) => format!("{n}={v}"),
+            None => n.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn percent_encode_with(s: &str, allowed: &str) -> String {
+    let mut out = String::new();
+    for byte in s.bytes() {
+        let ch = byte as char;
+        if ch.is_ascii_alphanumeric() || allowed.contains(ch) {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// URLQueryAllowedCharacterSet for the query setter: the
+/// separators stay, everything else (space, %, non-ASCII)
+/// percent-encodes.
+fn percent_encode_query_string(s: &str) -> String {
+    percent_encode_with(s, "-._~!$&'()*+,;=:@/?")
+}
+
+fn percent_encode_fragment(s: &str) -> String {
+    percent_encode_with(s, "-._~!$&'()*+,;=:@/?")
+}
+
+fn percent_encode_userinfo(s: &str, password: bool) -> String {
+    if password {
+        percent_encode_with(s, "-._~!$&'()*+,;=:")
+    } else {
+        percent_encode_with(s, "-._~!$&'()*+,;=")
+    }
+}
+
+fn percent_encode_host(s: &str) -> String {
+    // IPv6 literals keep their colons; url_string_of adds
+    // the brackets.
+    percent_encode_with(s, "-._~!$&'()*+,;=:[]")
+}
+
 fn components_to_url(state: &UrlComponentsState) -> ParsedUrl {
     ParsedUrl {
         scheme: state.scheme.clone(),
-        user: state.user.clone(),
-        password: state.password.clone(),
-        host: state.host.clone(),
+        user: state.user.clone().map(|u| percent_encode_userinfo(&u, false)),
+        password: state.password.clone().map(|u| percent_encode_userinfo(&u, true)),
+        host: state.host.clone().map(|h| percent_encode_host(&h)),
         port: state.port,
         path: percent_encode_path(&state.path),
         query: state.query.clone(),
-        fragment: state.fragment.clone(),
+        fragment: state.fragment.clone().map(|f| percent_encode_fragment(&f)),
         base: None,
     }
 }
@@ -13508,32 +13704,37 @@ fn components_range(state: &UrlComponentsState, part: &str) -> FoundationValue {
         location: crate::NS_NOT_FOUND,
         length: 0,
     };
-    let find = |needle: &str| -> FoundationValue {
-        match text.find(needle) {
-            Some(at) => FoundationValue::Range {
-                location: byte_to_utf16(&text, at),
-                length: units(needle).len() as u64,
-            },
-            None => not_found.clone(),
-        }
-    };
-    match part {
-        "scheme" => state.scheme.as_deref().map(find).unwrap_or(not_found),
-        "user" => state.user.as_deref().map(find).unwrap_or(not_found),
-        "password" => state.password.as_deref().map(find).unwrap_or(not_found),
-        "host" => state.host.as_deref().map(find).unwrap_or(not_found),
-        "port" => state.port.map(|p| find(&p.to_string())).unwrap_or(not_found),
+    // Ranges are into the percent-encoded string form.
+    let needle: Option<String> = match part {
+        "scheme" => state.scheme.clone(),
+        "user" => state.user.as_ref().map(|u| percent_encode_userinfo(u, false)),
+        "password" => state
+            .password
+            .as_ref()
+            .map(|u| percent_encode_userinfo(u, true)),
+        "host" => state.host.as_ref().map(|h| percent_encode_host(h)),
+        "port" => state.port.map(|p| p.to_string()),
         "path" => {
             let path = percent_encode_path(&state.path);
             if path.is_empty() {
-                not_found
+                None
             } else {
-                find(&path)
+                Some(path)
             }
         }
-        "query" => state.query.as_deref().map(find).unwrap_or(not_found),
-        "fragment" => state.fragment.as_deref().map(find).unwrap_or(not_found),
-        _ => not_found,
+        "query" => state.query.clone(),
+        "fragment" => state.fragment.as_ref().map(|f| percent_encode_fragment(f)),
+        _ => None,
+    };
+    match needle {
+        Some(needle) => match text.find(&needle) {
+            Some(at) => FoundationValue::Range {
+                location: byte_to_utf16(&text, at),
+                length: units(&needle).len() as u64,
+            },
+            None => not_found,
+        },
+        None => not_found,
     }
 }
 

@@ -2546,6 +2546,11 @@ impl FoundationRuntime {
                         .all(|(p, q)| self.objects_equal_depth(*p, *q, depth + 1))
             }
             (O::Uuid(s), O::Uuid(t)) => s == t,
+            (
+                O::QueryItem { name: n, value: v },
+                O::QueryItem { name: m, value: w },
+            ) => n == m && v == w,
+            (O::UrlComponents(s), O::UrlComponents(u)) => s == u,
             (O::Value(p), O::Value(q)) => p == q,
             (O::Null, O::Null) => true,
             (O::IndexPath(v), O::IndexPath(w)) => v == w,
@@ -2639,6 +2644,16 @@ impl FoundationRuntime {
             Some(O::Date(t)) => fnv(&t.to_bits().to_le_bytes()),
             Some(O::Url(p)) => fnv(p.string.as_bytes()),
             Some(O::Uuid(s)) => fnv(s.as_bytes()),
+            Some(O::QueryItem { name, value }) => {
+                let mut bytes = name.as_bytes().to_vec();
+                bytes.push(0);
+                if let Some(value) = value {
+                    bytes.push(1);
+                    bytes.extend_from_slice(value.as_bytes());
+                }
+                fnv(&bytes)
+            }
+            Some(O::UrlComponents(s)) => fnv(format!("{s:?}").as_bytes()),
             Some(O::IndexPath(v)) => {
                 let mut bytes = Vec::new();
                 for index in v {
@@ -2738,6 +2753,11 @@ impl FoundationRuntime {
                 out
             }
             O::Uuid(s) => s.clone(),
+            O::QueryItem { name, value } => match value {
+                Some(value) => format!("{name}={value}"),
+                None => name.clone(),
+            },
+            O::UrlComponents(s) => crate::wave1::components_description(s),
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
                 format!("Error Domain={domain} Code={code}")
@@ -2837,6 +2857,8 @@ impl FoundationRuntime {
                 fields,
                 mutable,
             }),
+            O::QueryItem { name, value } => self.alloc(O::QueryItem { name, value }),
+            O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
             O::Number(_) | O::DecimalNumber(_) | O::Date(_) | O::Url(_) | O::Uuid(_)
             | O::Value(_) | O::Null | O::IndexPath(_) | O::Error { .. } => id,
             _ => id,
@@ -4359,6 +4381,282 @@ mod tests {
         let components = obj(send_class(&mut rt, "NSURLComponents", "componentsWithString:", &[FoundationValue::Object(components_text)]));
         let items = obj(send(&mut rt, "NSURLComponents", "queryItems", components, &[]));
         assert_eq!(rt.bridge_array_items(items).len(), 2);
+    }
+
+    #[test]
+    fn wave1_url_components_percent_encoding() {
+        let mut rt = FoundationRuntime::new();
+        let get = |rt: &mut FoundationRuntime, id: ObjectId, sel: &str| {
+            send(rt, "NSURLComponents", sel, id, &[])
+        };
+        let get_str = |rt: &mut FoundationRuntime, id: ObjectId, sel: &str| {
+            let value = send(rt, "NSURLComponents", sel, id, &[]);
+            strval(rt, value)
+        };
+        // Parse: decoded getters, encoded percentEncoded*
+        // getters, exact string round-trip, plus stays plus.
+        let src = rt.nsstring(
+            "https://user:p%40ss@example.com:8443/a%20b/c?q=hello%20world&flag&empty=&plus=a+b#sec%20tion",
+        );
+        let c = obj(send_class(
+            &mut rt,
+            "NSURLComponents",
+            "componentsWithString:",
+            &[FoundationValue::Object(src)],
+        ));
+        assert_eq!(get_str(&mut rt, c, "scheme"), "https");
+        assert_eq!(get_str(&mut rt, c, "user"), "user");
+        assert_eq!(get_str(&mut rt, c, "password"), "p@ss");
+        assert_eq!(get_str(&mut rt, c, "percentEncodedPassword"), "p%40ss");
+        assert_eq!(get_str(&mut rt, c, "host"), "example.com");
+        let port = obj(get(&mut rt, c, "port"));
+        assert_eq!(rt.nsnumber_int_value(port).unwrap(), 8443);
+        assert_eq!(get_str(&mut rt, c, "path"), "/a b/c");
+        assert_eq!(get_str(&mut rt, c, "percentEncodedPath"), "/a%20b/c");
+        assert_eq!(
+            get_str(&mut rt, c, "query"),
+            "q=hello world&flag&empty=&plus=a+b"
+        );
+        assert_eq!(
+            get_str(&mut rt, c, "percentEncodedQuery"),
+            "q=hello%20world&flag&empty=&plus=a+b"
+        );
+        assert_eq!(get_str(&mut rt, c, "fragment"), "sec tion");
+        assert_eq!(get_str(&mut rt, c, "percentEncodedFragment"), "sec%20tion");
+        assert_eq!(
+            get_str(&mut rt, c, "string"),
+            "https://user:p%40ss@example.com:8443/a%20b/c?q=hello%20world&flag&empty=&plus=a+b#sec%20tion"
+        );
+        let items = obj(get(&mut rt, c, "queryItems"));
+        let ids = rt.bridge_array_items(items);
+        assert_eq!(ids.len(), 4);
+        let name0 = send(&mut rt, "NSURLQueryItem", "name", ids[0], &[]);
+        assert_eq!(strval(&rt, name0), "q");
+        let val0 = send(&mut rt, "NSURLQueryItem", "value", ids[0], &[]);
+        assert_eq!(strval(&rt, val0), "hello world");
+        assert!(matches!(
+            send(&mut rt, "NSURLQueryItem", "value", ids[1], &[]),
+            FoundationValue::Null
+        ));
+        let val2 = send(&mut rt, "NSURLQueryItem", "value", ids[2], &[]);
+        assert_eq!(strval(&rt, val2), "");
+        let val3 = send(&mut rt, "NSURLQueryItem", "value", ids[3], &[]);
+        assert_eq!(strval(&rt, val3), "a+b");
+        // percentEncodedQueryItems keeps the encoded forms.
+        let enc_items = obj(get(&mut rt, c, "percentEncodedQueryItems"));
+        let enc_ids = rt.bridge_array_items(enc_items);
+        let enc_val = send(&mut rt, "NSURLQueryItem", "value", enc_ids[0], &[]);
+        assert_eq!(strval(&rt, enc_val), "hello%20world");
+        // Ranges into the encoded string.
+        assert!(matches!(
+            get(&mut rt, c, "rangeOfScheme"),
+            FoundationValue::Range { location: 0, length: 5 }
+        ));
+        assert!(matches!(
+            get(&mut rt, c, "rangeOfHost"),
+            FoundationValue::Range { location: 20, length: 11 }
+        ));
+        // Equality/hash/description/copy by value.
+        let src2 = rt.nsstring(
+            "https://user:p%40ss@example.com:8443/a%20b/c?q=hello%20world&flag&empty=&plus=a+b#sec%20tion",
+        );
+        let c2 = obj(send_class(
+            &mut rt,
+            "NSURLComponents",
+            "componentsWithString:",
+            &[FoundationValue::Object(src2)],
+        ));
+        assert!(rt.objects_equal(c, c2));
+        assert_eq!(rt.object_hash(c), rt.object_hash(c2));
+        assert_eq!(
+            rt.object_description(c),
+            "https://user:p%40ss@example.com:8443/a%20b/c?q=hello%20world&flag&empty=&plus=a+b#sec%20tion"
+        );
+        let copied = rt.copy_object(c, false).unwrap();
+        assert_ne!(copied, c);
+        assert!(rt.objects_equal(c, copied));
+
+        // Build from scratch: setters encode, queryItems
+        // encode & and = but leave + alone.
+        let built = rt.alloc_default("NSURLComponents").unwrap();
+        for (sel, value) in [
+            ("setScheme:", "HTTPS"),
+            ("setHost:", "api.example.com"),
+            ("setPath:", "/v1/search items"),
+            ("setFragment:", "sec tion"),
+        ] {
+            let v = rt.nsstring(value);
+            let _ = send(&mut rt, "NSURLComponents", sel, built, &[FoundationValue::Object(v)]);
+        }
+        assert_eq!(get_str(&mut rt, built, "scheme"), "https");
+        let mk_item = |rt: &mut FoundationRuntime, name: &str, value: Option<&str>| {
+            let n = rt.nsstring(name);
+            let v = match value {
+                Some(value) => FoundationValue::Object(rt.nsstring(value)),
+                None => FoundationValue::Null,
+            };
+            obj(send_class(
+                rt,
+                "NSURLQueryItem",
+                "queryItemWithName:value:",
+                &[FoundationValue::Object(n), v],
+            ))
+        };
+        let q1 = mk_item(&mut rt, "q", Some("a&b=c"));
+        let q2 = mk_item(&mut rt, "page", Some("2"));
+        let q3 = mk_item(&mut rt, "flag", None);
+        let q4 = mk_item(&mut rt, "sym", Some("a+b"));
+        let arr = rt.nsarray(&[q1, q2, q3, q4]);
+        let _ = send(
+            &mut rt,
+            "NSURLComponents",
+            "setQueryItems:",
+            built,
+            &[FoundationValue::Object(arr)],
+        );
+        assert_eq!(
+            get_str(&mut rt, built, "string"),
+            "https://api.example.com/v1/search%20items?q=a%26b%3Dc&page=2&flag&sym=a+b#sec%20tion"
+        );
+        assert_eq!(
+            get_str(&mut rt, built, "query"),
+            "q=a&b=c&page=2&flag&sym=a+b"
+        );
+        let url = obj(get(&mut rt, built, "URL"));
+        let absolute = send(&mut rt, "NSURL", "absoluteString", url, &[]);
+        assert_eq!(
+            strval(&rt, absolute),
+            "https://api.example.com/v1/search%20items?q=a%26b%3Dc&page=2&flag&sym=a+b#sec%20tion"
+        );
+        // Query item equality/hash/description.
+        let q1b = mk_item(&mut rt, "q", Some("a&b=c"));
+        assert!(rt.objects_equal(q1, q1b));
+        assert_eq!(rt.object_hash(q1), rt.object_hash(q1b));
+        assert_eq!(rt.object_description(q1), "q=a&b=c");
+        assert_eq!(rt.object_description(q3), "flag");
+
+        // setQuery encodes spaces; percentEncoded setters
+        // decode without double-encoding.
+        let q = rt.nsstring("a=hello world&b=2");
+        let _ = send(&mut rt, "NSURLComponents", "setQuery:", built, &[FoundationValue::Object(q)]);
+        assert_eq!(get_str(&mut rt, built, "percentEncodedQuery"), "a=hello%20world&b=2");
+        let pq = rt.nsstring("q=a%26b");
+        let _ = send(
+            &mut rt,
+            "NSURLComponents",
+            "setPercentEncodedQuery:",
+            built,
+            &[FoundationValue::Object(pq)],
+        );
+        assert_eq!(get_str(&mut rt, built, "query"), "q=a&b");
+        let items = obj(get(&mut rt, built, "queryItems"));
+        assert_eq!(rt.bridge_array_items(items).len(), 1);
+
+        // No query: query/queryItems nil. Empty items:
+        // empty query string. Nil items: back to nil.
+        let plain_src = rt.nsstring("https://example.com/p");
+        let plain = obj(send_class(
+            &mut rt,
+            "NSURLComponents",
+            "componentsWithString:",
+            &[FoundationValue::Object(plain_src)],
+        ));
+        assert!(matches!(get(&mut rt, plain, "query"), FoundationValue::Null));
+        assert!(matches!(get(&mut rt, plain, "queryItems"), FoundationValue::Null));
+        assert!(matches!(
+            get(&mut rt, plain, "percentEncodedQueryItems"),
+            FoundationValue::Null
+        ));
+        assert!(matches!(get(&mut rt, plain, "port"), FoundationValue::Null));
+        assert!(matches!(get(&mut rt, plain, "fragment"), FoundationValue::Null));
+        let empty = rt.nsarray(&[]);
+        let _ = send(
+            &mut rt,
+            "NSURLComponents",
+            "setQueryItems:",
+            plain,
+            &[FoundationValue::Object(empty)],
+        );
+        assert_eq!(get_str(&mut rt, plain, "query"), "");
+        assert_eq!(get_str(&mut rt, plain, "string"), "https://example.com/p?");
+        let _ = send(
+            &mut rt,
+            "NSURLComponents",
+            "setQueryItems:",
+            plain,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(get(&mut rt, plain, "query"), FoundationValue::Null));
+        assert_eq!(get_str(&mut rt, plain, "string"), "https://example.com/p");
+
+        // Invalid inputs and invalid component shapes.
+        let bad = rt.nsstring("http://exa mple.com/");
+        assert!(matches!(
+            send_class(
+                &mut rt,
+                "NSURLComponents",
+                "componentsWithString:",
+                &[FoundationValue::Object(bad)]
+            ),
+            FoundationValue::Null
+        ));
+        let relpath = rt.alloc_default("NSURLComponents").unwrap();
+        for (sel, value) in [("setScheme:", "https"), ("setHost:", "example.com"), ("setPath:", "relative")] {
+            let v = rt.nsstring(value);
+            let _ = send(&mut rt, "NSURLComponents", sel, relpath, &[FoundationValue::Object(v)]);
+        }
+        assert!(matches!(get(&mut rt, relpath, "string"), FoundationValue::Null));
+        assert!(matches!(get(&mut rt, relpath, "URL"), FoundationValue::Null));
+        let nohost = rt.alloc_default("NSURLComponents").unwrap();
+        let scheme = rt.nsstring("https");
+        let _ = send(&mut rt, "NSURLComponents", "setScheme:", nohost, &[FoundationValue::Object(scheme)]);
+        let port_num = rt.nsnumber_int(8080);
+        let _ = send(
+            &mut rt,
+            "NSURLComponents",
+            "setPort:",
+            nohost,
+            &[FoundationValue::Object(port_num)],
+        );
+        assert!(matches!(get(&mut rt, nohost, "string"), FoundationValue::Null));
+
+        // encodingInvalidCharacters encodes spaces instead
+        // of failing; without it the same string is nil.
+        let loose = rt.nsstring("https://example.com/a b?q=hello world");
+        let loose_c = obj(send_class(
+            &mut rt,
+            "NSURLComponents",
+            "componentsWithString:encodingInvalidCharacters:",
+            &[FoundationValue::Object(loose), FoundationValue::Bool(true)],
+        ));
+        assert_eq!(get_str(&mut rt, loose_c, "path"), "/a b");
+        assert_eq!(get_str(&mut rt, loose_c, "query"), "q=hello world");
+        assert_eq!(
+            get_str(&mut rt, loose_c, "string"),
+            "https://example.com/a%20b?q=hello%20world"
+        );
+        assert_eq!(get_str(&mut rt, loose_c, "encodedHost"), "example.com");
+        let loose2 = rt.nsstring("https://example.com/a b");
+        assert!(matches!(
+            send_class(
+                &mut rt,
+                "NSURLComponents",
+                "componentsWithString:encodingInvalidCharacters:",
+                &[FoundationValue::Object(loose2), FoundationValue::Bool(false)]
+            ),
+            FoundationValue::Null
+        ));
+
+        // IPv6 literal round-trips.
+        let v6_src = rt.nsstring("http://[::1]:8080/p");
+        let v6 = obj(send_class(
+            &mut rt,
+            "NSURLComponents",
+            "componentsWithString:",
+            &[FoundationValue::Object(v6_src)],
+        ));
+        assert_eq!(get_str(&mut rt, v6, "host"), "::1");
+        assert_eq!(get_str(&mut rt, v6, "string"), "http://[::1]:8080/p");
     }
 
     #[test]
