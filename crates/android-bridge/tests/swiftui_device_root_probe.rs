@@ -272,6 +272,14 @@ fn run_device_sequence() {
         for _ in 0..30 {
             let _ = session.present_if_due(1170, 2532);
         }
+        // Emulator wait shape (v0.184.0 tester): seconds of
+        // real time pass between launch render and the tap
+        // while the synthetic frame clock barely advances.
+        // The touch timestamp must still share the guest
+        // CACurrentMediaTime epoch, or SwiftUI's gesture
+        // graph fails the phase on began (setState
+        // cancelled) and Count stays put.
+        std::thread::sleep(std::time::Duration::from_secs(3));
         let (_w3, _h3, frame3) = session.render_frame(1170, 2532).expect("pre second tap");
         session
             .touch_square(TouchPhase::Down, sx, sy)

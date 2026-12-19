@@ -1647,7 +1647,7 @@ pub(crate) fn dispatch_call(
                 })
             };
             tap_diag(format!(
-                "recognizer setState:{new_state} addr={:#x} class={}",
+                "recognizer setState:{new_state} raw={raw_state:#x} addr={:#x} class={}",
                 call.object_addr, call.class
             ));
             if let Some((location, translation, velocity, scale, rotation, touch_count)) = snap {
@@ -1668,6 +1668,51 @@ pub(crate) fn dispatch_call(
                         rotation,
                     ],
                 );
+            }
+            // UIKit fires target-actions on subclass-driven
+            // began/changed/ended transitions. The plain
+            // SwiftUI recognizer has no targets (its graph
+            // runs inside touchesBegan/Ended), but the
+            // responder subclass registers flushActions in
+            // didAttach and only runs when this fires. Skip
+            // when the host touch machine already fired this
+            // recognizer for the current touch (tap ended),
+            // or flushActions would deliver twice.
+            if matches!(new_state, 1 | 2 | 3) {
+                let mut state = cell.borrow_mut();
+                let already = state
+                    .gesture_fired_this_touch
+                    .contains(&call.object_addr);
+                let has_targets = state
+                    .guest_gesture_targets
+                    .get(&call.object_addr)
+                    .map(|t| !t.is_empty())
+                    .unwrap_or(false);
+                if !already && has_targets {
+                    if let Some(handle) =
+                        state.guest_gestures.get(&call.object_addr).copied()
+                    {
+                        let gid = uikit::GestureId(handle as u32);
+                        if let Some(ext) =
+                            state.uikit.wave2.gesture_ext.get_mut(&gid)
+                        {
+                            ext.fired_state = new_state;
+                            ext.fired_location = ext.location;
+                            ext.fired_translation = ext.translation;
+                            ext.fired_velocity = ext.velocity;
+                            ext.fired_scale = ext.scale;
+                            ext.fired_rotation = ext.rotation;
+                            ext.fired_touch_count = ext.touch_count;
+                        }
+                        state
+                            .uikit
+                            .wave2
+                            .pending_events
+                            .push(uikit::wave2::Wave2Event::GestureFired {
+                                gesture: gid,
+                            });
+                    }
+                }
             }
             return Ok(MsgSendResult::Void);
         }
@@ -20135,7 +20180,13 @@ fn deliver_touch_responder(
 ) {
     let (set_addr, event_addr) = {
         let mut state = cell.borrow_mut();
-        let now_ms = state.clock_ms;
+        // UITouch/UIEvent timestamps share the CACurrentMediaTime
+        // epoch (session mach clock), not the synthetic frame
+        // clock: clock_ms only advances on render/tick, so after
+        // seconds of emulator wait a tap stamped 0.016 s reads as
+        // an ancient event and SwiftUI's gesture graph fails the
+        // phase on began (setState cancelled, Count stuck at 0).
+        let timestamp = state.libsys.clock.media_time_secs();
         let hit = chain.first().copied();
         // A began phase starts a new sequence on a possibly
         // recycled identity: never inherit the previous
@@ -20156,7 +20207,7 @@ fn deliver_touch_responder(
             uikit::wave2::TouchState {
                 phase,
                 tap_count: 1,
-                timestamp: now_ms as f64 / 1000.0,
+                timestamp,
                 view: hit,
                 window: hit,
                 location: point,
@@ -20179,7 +20230,7 @@ fn deliver_touch_responder(
             uikit::wave2::EventState {
                 event_type: 0,
                 subtype: 0,
-                timestamp: now_ms as f64 / 1000.0,
+                timestamp,
                 touch_handles: vec![touch_handle],
                 press_handles: Vec::new(),
                 button_mask: 0,
@@ -22167,6 +22218,57 @@ fn bridge_touch(
                 touch.touch_handle,
             );
             presses += drain_uikit_pending(cell, core);
+            // UIKit resets recognizers after a terminal state
+            // is delivered; without it a cancelled/failed
+            // recognizer (state 4/5) stays terminal and the
+            // next touch's phase logic reads a dead state.
+            // OpenSwiftUI's reset also clears its event
+            // bridge, so call the guest reset, then mirror.
+            let terminal: Vec<u64> = {
+                let state = cell.borrow();
+                state
+                    .guest_gestures
+                    .iter()
+                    .filter(|(_, handle)| {
+                        // A deferred tap (waiting on a failure
+                        // requirement) keeps state ended until
+                        // gesture_tick releases it; resetting
+                        // here would cancel the release.
+                        let gid = uikit::GestureId(**handle as u32);
+                        !state
+                            .uikit
+                            .wave2
+                            .pending_tap_failures
+                            .iter()
+                            .any(|(pending, _)| *pending == gid)
+                            && state
+                                .uikit
+                                .wave2
+                                .gesture_ext
+                                .get(&gid)
+                                .map(|ext| matches!(ext.state, 3 | 4 | 5))
+                                .unwrap_or(false)
+                    })
+                    .map(|(addr, _)| *addr)
+                    .collect()
+            };
+            for addr in terminal {
+                let _ = guest_call_full(cell, core, addr, "reset", &[], &[]);
+                let mut state = cell.borrow_mut();
+                if let Some(handle) = state.guest_gestures.get(&addr).copied() {
+                    if let Some(ext) = state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get_mut(&uikit::GestureId(handle as u32))
+                    {
+                        ext.state = 0;
+                        ext.begun_fired = false;
+                        ext.touch_count = 0;
+                    }
+                }
+                tap_diag(format!("recognizer reset addr={addr:#x}"));
+            }
             cell.borrow_mut().touch_ids.release(touch.touch_handle);
         }
     }

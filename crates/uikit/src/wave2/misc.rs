@@ -1185,6 +1185,10 @@ pub fn gesture_touch_moved(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, 
 }
 
 /// Touch ended: taps, swipes, long presses resolve.
+/// State cases are UIGestureRecognizerState raw values:
+/// possible 0, began 1, changed 2, ended 3, cancelled 4,
+/// failed 5. A cancelled touch cancels a begun recognizer;
+/// a recognizer that never recognized fails.
 pub fn gesture_touch_ended(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, ms: u64, cancelled: bool) {
     let gestures = rt.view_ext(view).gestures.clone();
     for handle in gestures {
@@ -1219,15 +1223,15 @@ pub fn gesture_touch_ended(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, 
                 }
                 "UILongPressGestureRecognizer" => {
                     if ext.state == 2 {
-                        ext.state = if cancelled { 5 } else { 3 };
+                        ext.state = if cancelled { 4 } else { 3 };
                         fire = true;
                     } else if ext.state == 1 {
-                        ext.state = if cancelled { 5 } else { 4 };
+                        ext.state = 5;
                     }
                 }
                 "UIPanGestureRecognizer" | "UIScreenEdgePanGestureRecognizer" => {
                     if ext.state == 2 {
-                        ext.state = if cancelled { 5 } else { 3 };
+                        ext.state = if cancelled { 4 } else { 3 };
                         fire = true;
                     } else {
                         ext.state = 0;
@@ -1253,7 +1257,7 @@ pub fn gesture_touch_ended(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, 
                 }
                 "UIPinchGestureRecognizer" | "UIRotationGestureRecognizer" => {
                     if ext.state == 2 {
-                        ext.state = if cancelled { 5 } else { 3 };
+                        ext.state = if cancelled { 4 } else { 3 };
                         fire = true;
                     }
                 }
