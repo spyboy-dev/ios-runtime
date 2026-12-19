@@ -461,6 +461,17 @@ def find_unique(ws, base, word, label):
     return hits[0]
 
 
+def find_unique_any(ws, base, words, label):
+    # Same site, register allocation differs between compiler
+    # versions (box x4 tag2: ldp x0, x26/x25, [x4, #16]).
+    hits = [base + i * 4 for i, w in enumerate(ws) if w in words]
+    if len(hits) != 1:
+        sys.exit(f"{label}: expected 1 hit for "
+                 f"{[hex(w) for w in words]}, got "
+                 f"{[hex(h) for h in hits]}")
+    return hits[0]
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -539,25 +550,34 @@ def main():
     box_x8 = [find_unique(ws, base, 0xA9415100, "box x8 tag1"),
               find_unique(ws, base, 0xA9412900, "box x8 tag2")]
     box_x4 = [find_unique(ws, base, 0xA9416080, "box x4 tag1"),
-              find_unique(ws, base, 0xA9416880, "box x4 tag2")]
+              find_unique_any(ws, base, (0xA9416880, 0xA9416480), "box x4 tag2")]
     # x23 second-box loads inside the x8 helper function.
     fn_start = max(s for s in starts if s <= box_x8[0])
     fn_end = min([s for s in starts if s > box_x8[0]] + [base + len(ws) * 4])
+    # ldp rt, rt2, [x23, #16]; rt/rt2 allocation differs between
+    # compiler versions (second site was x8/x9, now x7/x8).
     box_x23 = [base + i * 4 for i, w in enumerate(ws)
-               if w == 0xA94126E8 and fn_start <= base + i * 4 < fn_end]
+               if (w & 0xFFFF83E0) == 0xA94102E0
+               and fn_start <= base + i * 4 < fn_end]
     if len(box_x23) != 2:
         sys.exit(f"box x23: expected 2 sites, got {[hex(x) for x in box_x23]}")
     # Canonicalize x21 extract sites: lsr x9, x21, #60 is unique; the
-    # lsr x8, x21, #60 in the same function is the second.
-    x21_a = find_unique(ws, base, 0xD37CFEA9, "x21 extract a")
-    fn_start = max(s for s in starts if s <= x21_a)
-    fn_end = min([s for s in starts if s > x21_a] + [base + len(ws) * 4])
-    # The canonicalize function is large and split by function starts;
-    # search a window after the first extract instead.
-    x21_b = [base + i * 4 for i, w in enumerate(ws)
-             if w == 0xD37CFEA8 and x21_a < base + i * 4 < x21_a + 0x2000]
-    if len(x21_b) != 1:
-        sys.exit(f"x21 extract b: expected 1 site, got {[hex(x) for x in x21_b]}")
+    # lsr x8, x21, #60 in the same function is the second. The
+    # extract word is no longer unique (a second kind switch uses
+    # x21 too); the canonicalize pair is the one whose second
+    # extract follows within 0x1000 (0xac4 apart in the previous
+    # image, 0xab8 in this one).
+    a_hits = [base + i * 4 for i, w in enumerate(ws) if w == 0xD37CFEA9]
+    b_hits = [base + i * 4 for i, w in enumerate(ws) if w == 0xD37CFEA8]
+    pairs = []
+    for a in a_hits:
+        after = [b for b in b_hits if b > a]
+        if after and after[0] - a < 0x1000:
+            pairs.append((a, after[0]))
+    if len(pairs) != 1:
+        sys.exit(f"x21 extract pair: expected 1, got "
+                 f"{[(hex(a), hex(b)) for a, b in pairs]}")
+    x21_a, x21_b = pairs[0][0], [pairs[0][1]]
 
     for label, sites in (("box_deref", box_x8),
                          ("box_deref_x4x23", box_x4 + box_x23),
