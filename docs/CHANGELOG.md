@@ -2,6 +2,14 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.195.0 (2026-12-20)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 29: NSDate/NSDateFormatter/NSTimeZone/NSLocale host-class gate with the gate-date fixture (fixed epoch arithmetic, named zones UTC and Asia/Kolkata, locale identifier/language/country, formatter round-trip). NSDateFormatter rejects out-of-range date fields: leap-aware days-in-month plus hour/minute/second range checks, so 2023-02-29 parses nil instead of rolling to Mar 1.
+
+App gate widening 30: NSURLComponents/NSURLQueryItem percent-encoding gate with the gate-url fixture (endpoint/deep-link shape: component parse/build, query items, percent-encoding).
+
 ## v0.194.0 (2026-12-20)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
