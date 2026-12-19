@@ -1375,6 +1375,9 @@ fn foundation_extra(class: &str, selector: &str) -> bool {
     FOUNDATION_EXTRA.contains(&(class, selector))
 }
 
+static TOUCH_TRACE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 pub struct HleDispatcher {
     state: HleCell,
 }
@@ -1385,7 +1388,28 @@ impl DirectDispatcher for HleDispatcher {
         core: &mut BridgeCore,
         call: &MsgCall,
     ) -> Result<MsgSendResult, BridgeError> {
-        dispatch_call(&self.state, core, call)
+        let result = dispatch_call(&self.state, core, call);
+        // Touch-delivery trace: while a recognizer delivery
+        // runs, log every touch/event/recognizer dispatch
+        // with its result, so a tester TAPDIAG names the
+        // exact value the guest graph read (phase, location,
+        // timestamp, state) when it fails a began phase.
+        if TOUCH_TRACE.load(std::sync::atomic::Ordering::Relaxed) > 0
+            && (call.class.contains("UITouch")
+                || call.class.contains("UIEvent")
+                || call.class.contains("GestureRecognizer"))
+        {
+            tap_diag(format!(
+                "touch_dispatch {} {} addr={:#x} super={:?} args={:?} -> {:?}",
+                call.class,
+                call.selector,
+                call.object_addr,
+                call.super_class,
+                call.args.ints,
+                result
+            ));
+        }
+        result
     }
 
     fn dealloc(&mut self, core: &mut BridgeCore, class: &str, handle: u64) {
@@ -1608,6 +1632,32 @@ pub(crate) fn dispatch_call(
         }
         "instanceMethodForSelector:" => return Ok(MsgSendResult::Value(0)),
         "_registerForGeometryChanges" => return Ok(MsgSendResult::Void),
+        "_hasUnmetFailureRequirements" if call.class.contains("GestureRecognizer") => {
+            // SwiftUI's _updateForActiveEvents forwards the
+            // inherited phase from this answer; an unknown
+            // selector read as false forwards .failed and
+            // the gesture graph cancels the began phase.
+            let unmet = {
+                let state = cell.borrow();
+                state
+                    .guest_gestures
+                    .get(&call.object_addr)
+                    .and_then(|h| {
+                        state
+                            .uikit
+                            .wave2
+                            .gesture_ext
+                            .get(&uikit::GestureId(*h as u32))
+                    })
+                    .map(|ext| !ext.fail_requirements.is_empty())
+                    .unwrap_or(false)
+            };
+            tap_diag(format!(
+                "recognizer _hasUnmetFailureRequirements={unmet} addr={:#x} class={}",
+                call.object_addr, call.class
+            ));
+            return Ok(MsgSendResult::Value(u64::from(unmet)));
+        }
         "setState:" if call.class.contains("GestureRecognizer") => {
             // Subclass-driven recognizers (SwiftUI's event
             // bridge) drive state through super.setState:;
@@ -20215,12 +20265,19 @@ fn deliver_touch_responder(
                 tap_count: 1,
                 timestamp,
                 view: hit,
-                window: hit,
+                // UITouch.window is the UIWindow, not the
+                // hit view: SwiftUI converts the global
+                // location through it, and a drawing-view
+                // window reads as a detached touch.
+                window: chain.last().copied().or(hit),
                 location: point,
                 previous_location: previous,
                 touch_type: 0,
                 major_radius: 10.0,
-                gesture_handles: Vec::new(),
+                gesture_handles: chain
+                    .iter()
+                    .flat_map(|v| state.uikit.view_ext(*v).gestures.clone())
+                    .collect(),
             },
         );
         let event_handle = state
@@ -20328,7 +20385,22 @@ fn deliver_touch_responder(
                 core.write_u64(addr + 8, 0x2700_0000_11);
             }
         }
+        // Real UIKit asks shouldReceive: and refreshes
+        // active-event state (_updateForActiveEvents,
+        // which forwards SwiftUI's inherited phase)
+        // before touchesBegan; skipping both left the
+        // inherited phase at its failed default on the
+        // emulator's delayed first tap.
+        if selector == "touchesBegan:withEvent:" {
+            let sr = guest_call_full(cell, core, addr, "shouldReceive:", &[event_addr], &[]);
+            let ua = guest_call_full(cell, core, addr, "_updateForActiveEvents", &[], &[]);
+            tap_diag(format!(
+                "recognizer pre-began addr={addr:#x} shouldReceive={sr:?} _updateForActiveEvents={ua:?}"
+            ));
+        }
+        TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let r = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
+        TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         tap_diag(format!(
             "deliver {selector} recognizer@{addr:#x} class={} result={}",
             cell.borrow()
@@ -26512,6 +26584,17 @@ impl RealAppSession {
         // No predicted touches: the guest measures fling
         // velocity from real positions at lift.
         let touch_ns = self.state.borrow().now_ns();
+        // Events arrive from a turning run loop: timers
+        // and observers that came due during the idle
+        // wait before this tap fire before delivery, not
+        // after it. The emulator waits seconds between
+        // launch render and tap with no frame renders
+        // (frames_rendered stays 1), so without this the
+        // guest graph meets the began phase with stale
+        // deadlines and cancels it (setState 4 on down).
+        if phase == crate::touch::TouchPhase::Down {
+            self.run_loop_turn();
+        }
         let presses = bridge_touch(
             &self.state,
             &mut self.bridge.core,

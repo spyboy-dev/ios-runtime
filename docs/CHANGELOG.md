@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tap setState 4 on down (v0.186.0 tester, after the timestamp fix): qemu passes the same APK guest image with an immediate or 12 s-delayed first tap (setState began, Count changes), while the emulator cancels inside touchesBegan. The delivery sequence now matches UIKit: a run loop turn fires due timers/observers before touch down delivery, recognizers get shouldReceive: and _updateForActiveEvents before touchesBegan (the latter forwards SwiftUI's inherited phase), _hasUnmetFailureRequirements answers from the host failure-requirement list instead of unknown-selector false, UITouch.window is the UIWindow instead of the hit view, and UITouch.gestureRecognizers lists the chain recognizers. TAPDIAG now logs all clocks at delivery (touch timestamp, media time, mach ticks, synthetic clock_ms, Foundation wall/reference), recognizer enabled/delays/cancels/failure requirements, and every UITouch/UIEvent/recognizer dispatch with its result during recognizer delivery. Regression: `swiftui_device_root_probe` gains SWIFTUI_PROBE_DELAY_SECS, delaying the first tap with vsync present polls; 12 s delay against the v0.186.0 APK guest image passes under qemu cortex-a57.
+
 ## v0.186.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
