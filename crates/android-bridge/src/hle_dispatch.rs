@@ -19264,9 +19264,21 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
 /// count to zero and skips to the local-count path at
 /// +0x312a90; a real parent replays the load and
 /// continues at +0x312a20.
+///
+/// The v0.181.0 tester dies at the next parent walk:
+/// `getLocalGenericParams` (+0x31a48c, `ldr w12,[x10]`)
+/// resolves the same bogus parent 0x52905a13a from the
+/// descriptor+4 relative pointer (indirect slot loaded
+/// at +0x31a484) and dereferences it for the parent
+/// flags. The last site guards that load: a misaligned
+/// or small parent branches to +0x31a494, the existing
+/// null-parent path, so the local generic-parameter
+/// offset is computed from the top descriptor alone; a
+/// real parent replays the load and continues at
+/// +0x31a490.
 fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave)
-    const SITES: [(usize, u32, usize); 8] = [
+    const SITES: [(usize, u32, usize); 9] = [
         // getSuperclassForMaybeIncompleteMetadata
         (0x32cbd4, 0xa9be_4ff4, 0x4a3000),
         // swift_class_getSuperclass
@@ -19283,6 +19295,8 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         (0x312900, 0xa9bc_6ffc, 0x4a30d0),
         // gatherGenericParameterCounts parent-count load
         (0x312a1c, 0xb940_0289, 0x4a3100),
+        // getLocalGenericParams parent flags load
+        (0x31a48c, 0xb940_014c, 0x4a3120),
     ];
     // cmp x0, #0xff0, lsl #12 ; b.hs +0x10 ; mov x0, #0 ;
     // mov x1, #0 ; ret
@@ -19304,7 +19318,7 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         if word(bytes, *site) != Some(*site_word) {
             return false;
         }
-        let cave_words = if index < 5 { 7 } else if index < 7 { 9 } else { 8 };
+        let cave_words = if index < 5 { 7 } else if index < 7 { 9 } else if index == 7 { 8 } else { 7 };
         for i in 0..cave_words {
             if word(bytes, cave + i * 4) != Some(0) {
                 return false;
@@ -19316,21 +19330,40 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         0x1400_0000 | (imm & 0x03ff_ffff)
     };
     for (index, (site, site_word, cave)) in SITES.iter().enumerate() {
-        if index == 7 {
-            // tst x20, #3 ; b.ne bad ; cmp x20, #0xff0, lsl #12 ;
-            // b.hs good ; bad: mov w8, #0 ; b +0x312a90 ;
-            // good: ldr w9, [x20] ; b +0x312a20
-            let words = [
-                0xf240_069f,
-                0x5400_0061,
-                0xf17f_c29f,
-                0x5400_0062,
-                0x5280_0008,
-                branch(cave + 0x14, 0x312a90),
-                *site_word,
-                branch(cave + 0x1c, 0x312a20),
-            ];
-            for (i, w) in words.iter().enumerate() {
+        if index >= 7 {
+            // Parent-load guards. Index 7: tst x20, #3 ;
+            // b.ne bad ; cmp x20, #0xff0, lsl #12 ; b.hs
+            // good ; bad: mov w8, #0 ; b +0x312a90 ; good:
+            // ldr w9, [x20] ; b +0x312a20. Index 8: tst
+            // x10, #3 ; b.ne bad ; cmp x10, #0xff0, lsl
+            // #12 ; b.hs good ; bad: b +0x31a494 (the
+            // null-parent path) ; good: ldr w12, [x10] ;
+            // b +0x31a490.
+            let words: [u32; 8] = if index == 7 {
+                [
+                    0xf240_069f,
+                    0x5400_0061,
+                    0xf17f_c29f,
+                    0x5400_0062,
+                    0x5280_0008,
+                    branch(cave + 0x14, 0x312a90),
+                    *site_word,
+                    branch(cave + 0x1c, 0x312a20),
+                ]
+            } else {
+                [
+                    0xf240_055f,
+                    0x5400_0061,
+                    0xf17f_c15f,
+                    0x5400_0042,
+                    branch(cave + 0x10, 0x31a494),
+                    *site_word,
+                    branch(cave + 0x18, 0x31a490),
+                    0,
+                ]
+            };
+            let count = if index == 7 { 8 } else { 7 };
+            for (i, w) in words[..count].iter().enumerate() {
                 bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
             }
             let to_cave = branch(*site, *cave);
@@ -27966,7 +27999,7 @@ mod tests {
     }
     #[test]
     fn guest_swiftcore_small_metadata_guard_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x4a3120];
+        let mut bytes = vec![0u8; 0x4a3140];
         for (site, word) in [
             (0x32cbd4usize, 0xa9be_4ff4u32),
             (0x2d94f0, 0xa9bd_57f6),
@@ -27976,6 +28009,7 @@ mod tests {
             (0x31242c, 0xd102_83ff),
             (0x312900, 0xa9bc_6ffc),
             (0x312a1c, 0xb940_0289),
+            (0x31a48c, 0xb940_014c),
         ] {
             bytes[site..site + 4].copy_from_slice(&word.to_le_bytes());
         }
@@ -28024,6 +28058,18 @@ mod tests {
         assert_eq!(at(0x4a3114), 0x17f9_be5f);
         assert_eq!(at(0x4a3118), 0xb940_0289);
         assert_eq!(at(0x4a311c), 0x17f9_be41);
+        // getLocalGenericParams parent flags cave:
+        // misaligned/small x10 branches to the null-parent
+        // path +0x31a494; a real parent replays the load
+        // and continues at +0x31a490.
+        assert_eq!(at(0x31a48c), 0x1406_2325);
+        assert_eq!(at(0x4a3120), 0xf240_055f);
+        assert_eq!(at(0x4a3124), 0x5400_0061);
+        assert_eq!(at(0x4a3128), 0xf17f_c15f);
+        assert_eq!(at(0x4a312c), 0x5400_0042);
+        assert_eq!(at(0x4a3130), 0x17f9_dcd9);
+        assert_eq!(at(0x4a3134), 0xb940_014c);
+        assert_eq!(at(0x4a3138), 0x17f9_dcd6);
         // Second application refuses: sites no longer hold
         // the original entry words.
         assert!(!patch_guest_swiftcore_small_metadata_guard(
