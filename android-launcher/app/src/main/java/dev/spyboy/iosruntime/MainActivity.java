@@ -1160,18 +1160,20 @@ public class MainActivity extends AppCompatActivity {
             hintParams.bottomMargin = dp(16);
             pane.addView(hint, hintParams);
 
-            if (LaunchDiagnostics.isPlaceholder(lastLaunchDiagnostics)) {
-                if (currentEntry != null) {
-                    pane.addView(alertButtonRow(
-                            new String[]{"Retry launch", "Share diagnostics"},
-                            new boolean[]{false, false},
-                            new Runnable[]{this::retryLaunch, this::shareLaunchDiagnostics}));
-                } else {
-                    pane.addView(alertButtonRow(
-                            new String[]{"Share diagnostics"},
-                            new boolean[]{false},
-                            new Runnable[]{this::shareLaunchDiagnostics}));
-                }
+            // Share logs is always visible in Settings: the
+            // export carries startup trail, TAPDIAG, crash
+            // record, and the exact placeholder reason.
+            if (LaunchDiagnostics.isPlaceholder(lastLaunchDiagnostics)
+                    && currentEntry != null) {
+                pane.addView(alertButtonRow(
+                        new String[]{"Retry launch", "Share logs"},
+                        new boolean[]{false, false},
+                        new Runnable[]{this::retryLaunch, this::shareLaunchDiagnostics}));
+            } else {
+                pane.addView(alertButtonRow(
+                        new String[]{"Share logs"},
+                        new boolean[]{false},
+                        new Runnable[]{this::shareLaunchDiagnostics}));
             }
             pane.addView(alertButtonRow(new String[]{"Done"},
                     new boolean[]{false}, new Runnable[]{null}));
@@ -2057,11 +2059,11 @@ public class MainActivity extends AppCompatActivity {
         }
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setType("text/plain");
-        share.putExtra(Intent.EXTRA_SUBJECT, "iOS Runtime launch diagnostics");
+        share.putExtra(Intent.EXTRA_SUBJECT, "iOS Runtime logs");
         share.putExtra(Intent.EXTRA_TEXT,
                 LaunchDiagnostics.shareText(lastLaunchName, runtimeStatus, diagnostics)
                         + "\n" + CrashRecords.exportText(this, bridge));
-        startActivity(Intent.createChooser(share, "Share launch diagnostics"));
+        startActivity(Intent.createChooser(share, "Share logs"));
     }
 
     private void loadAndShow(File ipaFile, String fallbackName) {

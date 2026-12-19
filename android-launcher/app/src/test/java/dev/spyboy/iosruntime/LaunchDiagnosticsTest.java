@@ -33,6 +33,17 @@ public class LaunchDiagnosticsTest {
     }
 
     @Test
+    public void tapDiagSectionExtractsTrailLines() {
+        String trail = "stage home shown\nTAPDIAG touch down guest=(1,2)\n"
+                + "LAUNCHDIAG guestWindow=false scene connected\nother";
+        String section = LaunchDiagnostics.tapDiagSection(trail);
+        assertTrue(section.contains("TAPDIAG touch down"));
+        assertTrue(section.contains("LAUNCHDIAG guestWindow=false"));
+        assertFalse(section.contains("stage home"));
+        assertEquals("", LaunchDiagnostics.tapDiagSection(null));
+    }
+
+    @Test
     public void shareTextCarriesFullEvidence() {
         String text = LaunchDiagnostics.shareText(
                 "Example", "Placeholder", "stage line\nwindow: handle=0x0");

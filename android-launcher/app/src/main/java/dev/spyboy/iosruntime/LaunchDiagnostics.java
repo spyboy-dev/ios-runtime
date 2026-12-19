@@ -46,6 +46,20 @@ public final class LaunchDiagnostics {
         return out.toString();
     }
 
+    /** TAPDIAG/LAUNCHDIAG lines extracted from the startup trail. */
+    public static String tapDiagSection(String trail) {
+        if (trail == null || trail.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (String line : trail.split("\n")) {
+            if (line.contains("TAPDIAG") || line.contains("LAUNCHDIAG")) {
+                out.append(line.trim()).append("\n");
+            }
+        }
+        return out.toString();
+    }
+
     private static String firstLine(String text) {
         if (text == null) {
             return "";
