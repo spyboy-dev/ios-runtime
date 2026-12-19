@@ -93,5 +93,7 @@ build_one imageview GateImageViewApp com.example.gate.imageview
 build_one paging GatePagingApp com.example.gate.paging
 build_one web GateWebApp com.example.gate.web arm64 "-framework WebKit"
 build_one pasteboard GatePasteboardApp com.example.gate.pasteboard
+build_one notify GateNotifyApp com.example.gate.notify
+build_one gesture GateGestureApp com.example.gate.gesture
 build_one defaults GateDefaultsApp com.example.gate.defaults
 build_one timer GateTimerApp com.example.gate.timer

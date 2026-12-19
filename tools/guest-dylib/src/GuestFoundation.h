@@ -343,6 +343,54 @@ long IOSGuestXPCBridge(long op, long a1, long a2, long a3, long a4,
 - (void)removeAllIndexes;
 @end
 
+typedef NSString *NSNotificationName;
+
+@interface NSNotification : NSObject {
+    NSNotificationName _name;
+    id _object;
+    NSDictionary *_userInfo;
+}
++ (NSNotification *)notificationWithName:(NSNotificationName)name
+                                  object:(id)object;
++ (NSNotification *)notificationWithName:(NSNotificationName)name
+                                  object:(id)object
+                                userInfo:(NSDictionary *)userInfo;
+- (id)initWithName:(NSNotificationName)name
+            object:(id)object
+          userInfo:(NSDictionary *)userInfo;
+- (NSNotificationName)name;
+- (id)object;
+- (NSDictionary *)userInfo;
+@end
+
+// Synchronous delivery on the posting thread. A nil name
+// matches every notification, a nil object filter matches
+// every sender, and an object filter matches by identity.
+// Selector observers are not retained; block observers are
+// held by the center until the returned token is removed.
+@interface NSNotificationCenter : NSObject {
+    NSMutableArray *_observers;
+}
++ (NSNotificationCenter *)defaultCenter;
+- (void)addObserver:(id)observer
+           selector:(SEL)selector
+               name:(NSNotificationName)name
+             object:(id)object;
+- (id)addObserverForName:(NSNotificationName)name
+                  object:(id)object
+                   queue:(id)queue
+              usingBlock:(void (^)(NSNotification *note))block;
+- (void)postNotification:(NSNotification *)notification;
+- (void)postNotificationName:(NSNotificationName)name object:(id)object;
+- (void)postNotificationName:(NSNotificationName)name
+                      object:(id)object
+                    userInfo:(NSDictionary *)userInfo;
+- (void)removeObserver:(id)observer;
+- (void)removeObserver:(id)observer
+                  name:(NSNotificationName)name
+                object:(id)object;
+@end
+
 @interface NSJSONSerialization : NSObject
 + (id)JSONObjectWithData:(NSData *)data options:(NSUInteger)opt error:(id *)error;
 + (NSData *)dataWithJSONObject:(id)obj options:(NSUInteger)opt error:(id *)error;

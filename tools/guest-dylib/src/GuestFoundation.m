@@ -2993,3 +2993,196 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed) {
 }
 
 @end
+
+// --- NSNotification / NSNotificationCenter ------------------
+//
+// Real guest delivery: post walks a snapshot of the
+// observer entries in registration order, so an observer
+// may add or remove registrations inside its handler
+// without corrupting the walk; a registration removed
+// mid-post still receives that post. Duplicate
+// registrations each deliver. The queue argument of
+// addObserverForName:object:queue:usingBlock: is accepted
+// and delivery stays synchronous on the posting thread
+// (the nil-queue contract); there is no guest
+// NSOperationQueue to enqueue on yet.
+
+extern void *_Block_copy(const void *block);
+extern void _Block_release(const void *block);
+
+@interface IOSNotificationObserverEntry : NSObject {
+@public
+    id _observer;
+    SEL _selector;
+    NSNotificationName _name;
+    id _object;
+    void (^_block)(NSNotification *note);
+}
+@end
+
+@implementation IOSNotificationObserverEntry
+@end
+
+@implementation NSNotification
+
++ (NSNotification *)notificationWithName:(NSNotificationName)name
+                                  object:(id)object {
+    return [self notificationWithName:name object:object userInfo:(NSDictionary *)0];
+}
+
++ (NSNotification *)notificationWithName:(NSNotificationName)name
+                                  object:(id)object
+                                userInfo:(NSDictionary *)userInfo {
+    return [[self alloc] initWithName:name object:object userInfo:userInfo];
+}
+
+- (id)initWithName:(NSNotificationName)name
+            object:(id)object
+          userInfo:(NSDictionary *)userInfo {
+    self = [super init];
+    if (!self) {
+        return self;
+    }
+    _name = name;
+    _object = object;
+    _userInfo = userInfo;
+    return self;
+}
+
+- (NSNotificationName)name {
+    return _name;
+}
+
+- (id)object {
+    return _object;
+}
+
+- (NSDictionary *)userInfo {
+    return _userInfo;
+}
+
+@end
+
+@implementation NSNotificationCenter
+
++ (NSNotificationCenter *)defaultCenter {
+    static NSNotificationCenter *center = (NSNotificationCenter *)0;
+    if (!center) {
+        center = [[NSNotificationCenter alloc] init];
+    }
+    return center;
+}
+
+- (id)init {
+    self = [super init];
+    if (!self) {
+        return self;
+    }
+    _observers = [NSMutableArray array];
+    return self;
+}
+
+- (void)addObserver:(id)observer
+           selector:(SEL)selector
+               name:(NSNotificationName)name
+             object:(id)object {
+    if (!observer || !selector) {
+        return;
+    }
+    IOSNotificationObserverEntry *entry =
+        [[IOSNotificationObserverEntry alloc] init];
+    entry->_observer = observer;
+    entry->_selector = selector;
+    entry->_name = name;
+    entry->_object = object;
+    [_observers addObject:entry];
+}
+
+- (id)addObserverForName:(NSNotificationName)name
+                  object:(id)object
+                   queue:(id)queue
+              usingBlock:(void (^)(NSNotification *note))block {
+    (void)queue;
+    if (!block) {
+        return (id)0;
+    }
+    IOSNotificationObserverEntry *entry =
+        [[IOSNotificationObserverEntry alloc] init];
+    entry->_name = name;
+    entry->_object = object;
+    entry->_block = _Block_copy(block);
+    [_observers addObject:entry];
+    return entry;
+}
+
+- (void)postNotification:(NSNotification *)notification {
+    if (!notification) {
+        return;
+    }
+    NSArray *snapshot = [NSArray arrayWithArray:_observers];
+    NSUInteger count = [snapshot count];
+    for (NSUInteger i = 0; i < count; i++) {
+        IOSNotificationObserverEntry *entry = [snapshot objectAtIndex:i];
+        if (entry->_name &&
+            ![entry->_name isEqualToString:[notification name]]) {
+            continue;
+        }
+        if (entry->_object && entry->_object != [notification object]) {
+            continue;
+        }
+        if (entry->_block) {
+            entry->_block(notification);
+        } else if (entry->_observer) {
+            [entry->_observer performSelector:entry->_selector
+                                   withObject:notification];
+        }
+    }
+}
+
+- (void)postNotificationName:(NSNotificationName)name object:(id)object {
+    [self postNotificationName:name object:object userInfo:(NSDictionary *)0];
+}
+
+- (void)postNotificationName:(NSNotificationName)name
+                      object:(id)object
+                    userInfo:(NSDictionary *)userInfo {
+    [self postNotification:
+        [NSNotification notificationWithName:name
+                                      object:object
+                                    userInfo:userInfo]];
+}
+
+- (void)removeObserver:(id)observer {
+    [self removeObserver:observer name:(NSNotificationName)0 object:(id)0];
+}
+
+- (void)removeObserver:(id)observer
+                  name:(NSNotificationName)name
+                object:(id)object {
+    if (!observer) {
+        return;
+    }
+    NSUInteger i = [_observers count];
+    while (i > 0) {
+        i--;
+        IOSNotificationObserverEntry *entry = [_observers objectAtIndex:i];
+        // The block token is the entry itself; selector
+        // registrations match on the observer pointer.
+        if (entry != observer && entry->_observer != observer) {
+            continue;
+        }
+        if (name && !(entry->_name &&
+                      [entry->_name isEqualToString:name])) {
+            continue;
+        }
+        if (object && entry->_object != object) {
+            continue;
+        }
+        if (entry->_block) {
+            _Block_release(entry->_block);
+        }
+        [_observers removeObjectAtIndex:i];
+    }
+}
+
+@end

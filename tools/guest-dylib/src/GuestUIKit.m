@@ -1347,6 +1347,14 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
     if (!_gestureRecognizers) {
         _gestureRecognizers = [NSMutableArray array];
     }
+    if ([_gestureRecognizers containsObject:recognizer]) {
+        return;
+    }
+    // A recognizer attaches to one view at a time: adding
+    // it elsewhere detaches it from its previous view.
+    if (recognizer->_view && recognizer->_view != self) {
+        [recognizer->_view removeGestureRecognizer:recognizer];
+    }
     [_gestureRecognizers addObject:recognizer];
     recognizer->_view = self;
     IOSGuestViewAddGesture(self, recognizer);
@@ -11059,6 +11067,42 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 // syncs state back through gu_syncGestureState before
 // delivering targets, so handlers read current values.
 
+// Receivers currently inside initWithTarget:action:. That
+// initializer routes through [self init] for subclass
+// defaults, and a subclass init that calls
+// [super initWithTarget:nil action:nil] (SwiftUI's
+// UIKitGestureRecognizer does) reenters it on the same
+// receiver; without this guard the two inits recurse until
+// the bridge callback stack exhausts (v0.188.0 import
+// crash, depth 65). Static slots, no ivar: adding one
+// would shift subclass ivar offsets in already-built
+// guest images.
+static id gu_gesture_init_in_progress[64];
+
+static BOOL gu_gesture_init_enter(id self) {
+    for (int i = 0; i < 64; i++) {
+        if (gu_gesture_init_in_progress[i] == self) {
+            return NO;
+        }
+    }
+    for (int i = 0; i < 64; i++) {
+        if (!gu_gesture_init_in_progress[i]) {
+            gu_gesture_init_in_progress[i] = self;
+            return YES;
+        }
+    }
+    return YES;
+}
+
+static void gu_gesture_init_leave(id self) {
+    for (int i = 0; i < 64; i++) {
+        if (gu_gesture_init_in_progress[i] == self) {
+            gu_gesture_init_in_progress[i] = nil;
+            return;
+        }
+    }
+}
+
 @implementation UIGestureRecognizer
 
 - (NSInteger)gu_kind {
@@ -11093,11 +11137,30 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 }
 
 - (id)initWithTarget:(id)target action:(SEL)action {
-    self = [super init];
+    if (!gu_gesture_init_enter(self)) {
+        // Reentry from a subclass init that called
+        // [super initWithTarget:action:]: run the base
+        // init directly instead of [self init] again.
+        // The subclass init sets its defaults after this
+        // returns, and the outer call adds its target.
+        self = [super init];
+        if (!self) {
+            return nil;
+        }
+        [self gu_gestureCommonInit];
+        [self addTarget:target action:action];
+        return self;
+    }
+    // Route through the subclass init so subclass defaults
+    // (taps required, press duration, swipe direction, ...)
+    // and their bridge props are set, as on iOS. Calling
+    // [super init] here left every subclass default zeroed.
+    id original = self;
+    self = [self init];
+    gu_gesture_init_leave(original);
     if (!self) {
         return nil;
     }
-    [self gu_gestureCommonInit];
     [self addTarget:target action:action];
     return self;
 }

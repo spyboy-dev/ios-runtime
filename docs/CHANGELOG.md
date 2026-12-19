@@ -2,6 +2,32 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.191.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+SwiftUI import recursion fix (v0.189.0 tester, crash on import before render, guest entries alternating SwiftUI and guest UIKit `-[UIGestureRecognizer initWithTarget:action:]` to depth 65): app gate widening 24 routed `initWithTarget:action:` through `[self init]` for subclass defaults, which reintroduced the v0.156.0 cycle for subclasses whose init calls `[super initWithTarget:nil action:nil]` (SwiftUI's UIKitGestureRecognizer). Guest UIKit now guards reentry per receiver: a reentered `initWithTarget:action:` runs the base init and common init directly, the subclass init then sets its defaults, and the outer call adds its target. Guest UIKit regenerated. Regression: `swiftui_device_root_probe` under qemu cortex-a57 (import load plus tap). Widening 26 (NSTimer/NSRunLoop) failed Verify and is not included.
+
+## v0.190.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 25: NSUserDefaults typed getters, registerDefaults, suites and persistence across relaunch (gate-defaults fixture). Widening 26 (NSTimer/NSRunLoop) failed Verify and is not included.
+
+## v0.189.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+Import report in launcher diagnostics, after a study of MillerTechnologyPeru/Perry (MIT, feature reference only, no code copied; `docs/reference/perry-study-2026-12-19.md`). Perry's `--report` loads and binds without running, then prints dependencies, unresolved and weak-missing imports by library, and the Objective-C classes, protocols and selectors the program refers to, one tab-separated fact per line. The launcher now records the same shape of report for the last load: `nativeImportReport()` returns bundle, dependency images by origin (guest-system, shipped, skipped-encrypted, skipped-arch), import counts (resolved, unresolved, bulk-trap), unresolved imports grouped by symbol kind, bulk-trap imports, placeholder ObjC classes, and unknown selectors dispatch actually hit, each list sorted, deduped and capped with a truncation line. Share logs carries the report verbatim under an Import report header. Gaps against Perry: unresolved imports group by symbol kind, not dependency library, until two-level namespace data reaches the launch report; the report describes the last real launch, there is no bind-without-running mode.
+
+## v0.188.0 (2026-12-19)
+
+Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
+
+App gate widening 23: NSNotificationCenter selector/block/wildcard delivery (gate-notify fixture, guest NSNotification/NSNotificationCenter). App gate widening 24: UIGestureRecognizer tap/double/pan/swipe, enable/detach (gate-gesture fixture). Guest Foundation regenerated from the unioned sources.
+
+SwiftUI tap setState 4 on down (v0.186.0 tester, after the timestamp fix): qemu passes the same APK guest image with an immediate or 12 s-delayed first tap (setState began, Count changes), while the emulator cancels inside touchesBegan. The delivery sequence now matches UIKit: a run loop turn fires due timers/observers before touch down delivery, recognizers get shouldReceive: and _updateForActiveEvents before touchesBegan (the latter forwards SwiftUI's inherited phase), _hasUnmetFailureRequirements answers from the host failure-requirement list instead of unknown-selector false, UITouch.window is the UIWindow instead of the hit view, and UITouch.gestureRecognizers lists the chain recognizers. TAPDIAG now logs all clocks at delivery (touch timestamp, media time, mach ticks, synthetic clock_ms, Foundation wall/reference), recognizer enabled/delays/cancels/failure requirements, and every UITouch/UIEvent/recognizer dispatch with its result during recognizer delivery. Regression: `swiftui_device_root_probe` gains SWIFTUI_PROBE_DELAY_SECS, delaying the first tap with vsync present polls; 12 s delay against the v0.186.0 APK guest image passes under qemu cortex-a57.
+
 ## v0.187.0 (2026-12-19)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
