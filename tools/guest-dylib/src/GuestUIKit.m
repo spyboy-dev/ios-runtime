@@ -1347,6 +1347,14 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
     if (!_gestureRecognizers) {
         _gestureRecognizers = [NSMutableArray array];
     }
+    if ([_gestureRecognizers containsObject:recognizer]) {
+        return;
+    }
+    // A recognizer attaches to one view at a time: adding
+    // it elsewhere detaches it from its previous view.
+    if (recognizer->_view && recognizer->_view != self) {
+        [recognizer->_view removeGestureRecognizer:recognizer];
+    }
     [_gestureRecognizers addObject:recognizer];
     recognizer->_view = self;
     IOSGuestViewAddGesture(self, recognizer);
@@ -11093,11 +11101,14 @@ static NSMutableDictionary *gu_segment_new(NSString *title, UIImage *image) {
 }
 
 - (id)initWithTarget:(id)target action:(SEL)action {
-    self = [super init];
+    // Route through the subclass init so subclass defaults
+    // (taps required, press duration, swipe direction, ...)
+    // and their bridge props are set, as on iOS. Calling
+    // [super init] here left every subclass default zeroed.
+    self = [self init];
     if (!self) {
         return nil;
     }
-    [self gu_gestureCommonInit];
     [self addTarget:target action:action];
     return self;
 }
