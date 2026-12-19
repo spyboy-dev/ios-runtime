@@ -321,6 +321,28 @@ long IOSGuestXPCBridge(long op, long a1, long a2, long a3, long a4,
 - (NSUInteger)length;
 @end
 
+@interface NSIndexSet : NSObject {
+@public
+    NSMutableArray *_indexes;
+}
++ (NSIndexSet *)indexSet;
++ (NSIndexSet *)indexSetWithIndex:(NSUInteger)index;
+- (id)initWithIndex:(NSUInteger)index;
+- (NSUInteger)count;
+- (BOOL)containsIndex:(NSUInteger)index;
+- (NSUInteger)firstIndex;
+- (NSUInteger)lastIndex;
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)index;
+- (void)gu_addIndex:(NSUInteger)index;
+@end
+
+@interface NSMutableIndexSet : NSIndexSet
++ (NSMutableIndexSet *)indexSet;
+- (void)addIndex:(NSUInteger)index;
+- (void)removeIndex:(NSUInteger)index;
+- (void)removeAllIndexes;
+@end
+
 @interface NSJSONSerialization : NSObject
 + (id)JSONObjectWithData:(NSData *)data options:(NSUInteger)opt error:(id *)error;
 + (NSData *)dataWithJSONObject:(id)obj options:(NSUInteger)opt error:(id *)error;

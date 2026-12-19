@@ -2893,3 +2893,103 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed) {
 }
 
 @end
+
+@implementation NSIndexSet
+
++ (NSIndexSet *)indexSet {
+    NSIndexSet *set = [[NSIndexSet alloc] init];
+    set->_indexes = [NSMutableArray array];
+    return set;
+}
+
++ (NSIndexSet *)indexSetWithIndex:(NSUInteger)index {
+    return [[NSIndexSet alloc] initWithIndex:index];
+}
+
+- (id)initWithIndex:(NSUInteger)index {
+    self = [super init];
+    _indexes = [NSMutableArray array];
+    [_indexes addObject:[NSNumber numberWithUnsignedInteger:index]];
+    return self;
+}
+
+- (NSUInteger)count {
+    return [_indexes count];
+}
+
+- (BOOL)containsIndex:(NSUInteger)index {
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        if ([[_indexes objectAtIndex:i] unsignedIntegerValue] == index) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (NSUInteger)firstIndex {
+    if ([_indexes count] == 0) {
+        return NSNotFound;
+    }
+    return [[_indexes objectAtIndex:0] unsignedIntegerValue];
+}
+
+- (NSUInteger)lastIndex {
+    if ([_indexes count] == 0) {
+        return NSNotFound;
+    }
+    return [[_indexes lastObject] unsignedIntegerValue];
+}
+
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)index {
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        NSUInteger value = [[_indexes objectAtIndex:i] unsignedIntegerValue];
+        if (value > index) {
+            return value;
+        }
+    }
+    return NSNotFound;
+}
+
+- (void)gu_addIndex:(NSUInteger)index {
+    if ([self containsIndex:index]) {
+        return;
+    }
+    NSUInteger at = [_indexes count];
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        if ([[_indexes objectAtIndex:i] unsignedIntegerValue] > index) {
+            at = i;
+            break;
+        }
+    }
+    [_indexes insertObject:[NSNumber numberWithUnsignedInteger:index]
+                   atIndex:at];
+}
+
+@end
+
+@implementation NSMutableIndexSet
+
++ (NSMutableIndexSet *)indexSet {
+    NSMutableIndexSet *set = [[NSMutableIndexSet alloc] init];
+    set->_indexes = [NSMutableArray array];
+    return set;
+}
+
+- (void)addIndex:(NSUInteger)index {
+    [self gu_addIndex:index];
+}
+
+- (void)removeIndex:(NSUInteger)index {
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        if ([[_indexes objectAtIndex:i] unsignedIntegerValue] == index) {
+            [_indexes removeObjectAtIndex:i];
+            return;
+        }
+    }
+}
+
+- (void)removeAllIndexes {
+    [_indexes removeAllObjects];
+}
+
+@end
