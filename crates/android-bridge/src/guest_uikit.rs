@@ -167,7 +167,7 @@ pub mod guest_fn {
     // Page control slice: renumbered past date picker at fold.
     pub const PAGE_SET_PROPS: u32 = 1247;
     pub const PAGE_SET_TINT: u32 = 1248;
-        // Refresh slice: renumbered past page control at fold.
+    // Refresh slice: renumbered past page control at fold.
     pub const REFRESH_SET_STATE: u32 = 1249;
     pub const REFRESH_SET_TITLE: u32 = 1250;
     // Visual effect slice: 1247-1250 are UIPageControl
@@ -3612,6 +3612,8 @@ pub fn call_guest_fn(
                     handle,
                     &[DispatchArg::Text(text)],
                 );
+            }
+        }
         guest_fn::EFFECT_SET_EFFECT => {
             if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
                 let view = uikit::ViewId(handle as u32);
