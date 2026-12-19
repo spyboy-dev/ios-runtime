@@ -20621,7 +20621,13 @@ impl FoundationRuntime {
 
     /// Fire every timer and scheduled perform due by `limit`
     /// (seconds since 2001). Returns whether anything fired.
-    pub(crate) fn run_due_work(&mut self, limit: f64) -> bool {
+    /// `coalesce` is set when guest code runs the loop
+    /// itself (runUntilDate:/runMode:beforeDate:/run): a
+    /// repeating timer far behind the limit fires once, as
+    /// on iOS. The frame pump's advance passes false: it
+    /// simulates time passing, so tick-counting apps (the
+    /// stopwatch sample) see one firing per interval.
+    pub(crate) fn run_due_work(&mut self, limit: f64, coalesce: bool) -> bool {
         let mut fired = false;
         loop {
             let mut progressed = false;
@@ -20641,7 +20647,7 @@ impl FoundationRuntime {
                     _ => false,
                 };
                 if due {
-                    self.fire_timer(timer, Some(limit));
+                    self.fire_timer(timer, coalesce.then_some(limit));
                     fired = true;
                     progressed = true;
                 }
@@ -20726,7 +20732,7 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::RunLoop(state)) = self.objects.get_mut(&receiver) {
                     state.current_mode = Some(mode);
                 }
-                let fired = self.run_due_work(limit);
+                let fired = self.run_due_work(limit, true);
                 if let Some(FoundationObject::RunLoop(state)) = self.objects.get_mut(&receiver) {
                     state.current_mode = None;
                 }
@@ -20734,12 +20740,12 @@ impl FoundationRuntime {
             }
             "runUntilDate:" => {
                 let limit = self.date_value(a_obj(args, 0, selector)?)?;
-                self.run_due_work(limit);
+                self.run_due_work(limit, true);
                 Ok(FoundationValue::Void)
             }
             "run" => {
                 let limit = self.now() - REFERENCE_DATE_EPOCH;
-                self.run_due_work(limit);
+                self.run_due_work(limit, true);
                 Ok(FoundationValue::Void)
             }
             "limitDateForMode:" => {
@@ -20770,7 +20776,7 @@ impl FoundationRuntime {
             }
             "acceptInputForMode:beforeDate:" => {
                 let limit = self.date_value(a_obj(args, 1, selector)?)?;
-                self.run_due_work(limit);
+                self.run_due_work(limit, true);
                 Ok(FoundationValue::Void)
             }
             "getCFRunLoop" => Ok(FoundationValue::GuestAddr(0)),
@@ -40339,7 +40345,7 @@ impl FoundationRuntime {
     /// (seconds since the reference date). Returns whether any
     /// work ran.
     pub fn advance_run_loop(&mut self, limit: f64) -> bool {
-        self.run_due_work(limit)
+        self.run_due_work(limit, false)
     }
 
     pub fn now_reference(&self) -> f64 {
