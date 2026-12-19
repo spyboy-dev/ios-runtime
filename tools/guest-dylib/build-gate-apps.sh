@@ -93,3 +93,4 @@ build_one imageview GateImageViewApp com.example.gate.imageview
 build_one paging GatePagingApp com.example.gate.paging
 build_one web GateWebApp com.example.gate.web arm64 "-framework WebKit"
 build_one pasteboard GatePasteboardApp com.example.gate.pasteboard
+build_one defaults GateDefaultsApp com.example.gate.defaults

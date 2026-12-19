@@ -2196,6 +2196,142 @@ fn app_gate() {
         }
     }
 
+
+    // Gate-defaults: NSUserDefaults, the settings shape
+    // nearly every real utility app uses. Fresh launch:
+    // registerDefaults fallbacks, missing-key zeros, suite
+    // isolation guest-side; Save writes string/integer/
+    // bool/double/float/array/dictionary/number/data and
+    // reads every typed getter back (wrong-type getters
+    // nil, dictionaryRepresentation, synchronize); Bump
+    // increments the stored counter. Then a relaunch
+    // WITHOUT cleaning the sandbox must hand back the
+    // persisted name/count/flag/ratio/tags typed, and
+    // Clear removes keys so registered fallbacks resurface
+    // (setObject:nil removal included). Swatch at
+    // 20,180,350,120 is red fresh, green after Save and on
+    // relaunch, blue after Clear.
+    {
+        let path = fixture("gate-defaults-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-defaults SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            let expect = |s: &Session, label: &str| -> Result<(), String> {
+                if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                    return Err(format!(
+                        "label {label:?} missing: {:?}",
+                        s.ui_stats().label_texts
+                    ));
+                }
+                Ok(())
+            };
+            let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                if !cfg!(target_arch = "aarch64") {
+                    return Ok(());
+                }
+                let (w, h, rgba) = s
+                    .render_frame(780, 1688)
+                    .ok_or("defaults render_frame none")?;
+                let x = (195.0 * w as f32 / 390.0) as usize;
+                let y = (240.0 * h as f32 / 844.0) as usize;
+                let i = (y * w as usize + x) * 4;
+                let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                let ok = match want {
+                    "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                    "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                    _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                };
+                if !ok {
+                    return Err(format!("swatch want {want} got {px:?}"));
+                }
+                Ok(())
+            };
+            gate_session_app(&mut rows, "gate-defaults", &ipa, Some(&system), &|s| {
+                if cfg!(target_arch = "aarch64") && s.report().main_return != Some(42) {
+                    return Err(format!("main_return {:?}", s.report().main_return));
+                }
+                expect(s, "Name:Reg Count:7 Flag:1 Ratio:0.0 Tags:0 L:1 F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Save") {
+                    return Err("tap Save not delivered".into());
+                }
+                expect(s, "Name:Ada Count:41 Flag:0 Ratio:2.5 Tags:2 L:1 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Bump") {
+                    return Err("tap Bump not delivered".into());
+                }
+                expect(s, "Name:Ada Count:42 Flag:0 Ratio:2.5 Tags:2 L:1 F:0@0")?;
+                Ok(())
+            });
+            // Relaunch against the same sandbox: persisted
+            // defaults must come back. No clean_sandbox here.
+            let mut problems: Vec<String> = Vec::new();
+            match android_bridge::hle_dispatch::launch_real_ipa_session_with_system(
+                &ipa,
+                Some(&system),
+            ) {
+                Ok(mut s) => {
+                    if cfg!(target_arch = "aarch64") && s.report().main_return != Some(42) {
+                        problems.push(format!(
+                            "relaunch main_return {:?}",
+                            s.report().main_return
+                        ));
+                    }
+                    if let Err(e) =
+                        expect(&s, "Name:Ada Count:42 Flag:0 Ratio:2.5 Tags:2 L:2 F:0@0")
+                    {
+                        problems.push(format!("relaunch {e}"));
+                    }
+                    if let Err(e) = check_px(&mut s, "green") {
+                        problems.push(format!("relaunch {e}"));
+                    }
+                    if !tap_button(&mut s, "Clear") {
+                        problems.push("tap Clear not delivered".into());
+                    } else if let Err(e) =
+                        expect(&s, "Name:Reg Count:7 Flag:1 Ratio:0.0 Tags:0 L:2 F:0@0")
+                    {
+                        problems.push(e);
+                    }
+                    if let Err(e) = check_px(&mut s, "blue") {
+                        problems.push(e);
+                    }
+                    if s.report().fatal.is_some() {
+                        problems.push(format!("relaunch fatal {:?}", s.report().fatal));
+                    }
+                    if !s.unknown_dispatches().is_empty() {
+                        problems
+                            .push(format!("relaunch unknown {:?}", s.unknown_dispatches()));
+                    }
+                    let detail = format!(
+                        "main_return={:?} dispatches={} guest_imp={} unknown={} frame=yes{}",
+                        s.report().main_return,
+                        s.dispatch_count(),
+                        s.guest_imp_calls(),
+                        s.unknown_dispatches().len(),
+                        if problems.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" PROBLEMS: {}", problems.join("; "))
+                        }
+                    );
+                    rows.push(Row {
+                        app: "gate-defaults-relaunch".into(),
+                        ok: problems.is_empty(),
+                        detail,
+                        hard: true,
+                    });
+                }
+                Err(e) => rows.push(Row {
+                    app: "gate-defaults-relaunch".into(),
+                    ok: false,
+                    detail: format!("launch error: {e:?}"),
+                    hard: true,
+                }),
+            }
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
