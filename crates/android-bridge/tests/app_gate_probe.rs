@@ -1278,6 +1278,87 @@ fn app_gate() {
         }
     }
 
+    // Gate-effect: UIVisualEffectView material card over a
+    // blue backdrop (effect frame 45,210,300,170 after a
+    // resize from 140 tall). Guest side checks contentView
+    // identity, single direct subview, bounds tracking, and
+    // effect identity across Dark/Clear/vibrancy swaps; the
+    // Inside button proves contentView hit-testing. Host
+    // side samples the material pixel at (195,285): light
+    // tint lightens the blue, dark tint darkens it, nil
+    // leaves the backdrop pure, vibrancy lightens at half
+    // strength.
+    {
+        let path = fixture("gate-effect-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-effect SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-effect", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let pixel = |s: &mut Session| -> Result<[i32; 3], String> {
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("effect render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (285.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    Ok([rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32])
+                };
+                expect(s, "Effect: light Taps: 0 F:0@0")?;
+                let light = pixel(s)?;
+                if !tap_button(s, "Inside") {
+                    return Err("tap Inside not delivered".into());
+                }
+                expect(s, "Effect: light Taps: 1 F:0@0")?;
+                if !tap_button(s, "Dark") {
+                    return Err("tap Dark not delivered".into());
+                }
+                expect(s, "Effect: dark Taps: 1 F:0@0")?;
+                let dark = pixel(s)?;
+                if !tap_button(s, "Clear") {
+                    return Err("tap Clear not delivered".into());
+                }
+                expect(s, "Effect: none Taps: 1 F:0@0")?;
+                let none = pixel(s)?;
+                if !tap_button(s, "Light") {
+                    return Err("tap Light not delivered".into());
+                }
+                expect(s, "Effect: vibrancy Taps: 1 F:0@0")?;
+                let vibrancy = pixel(s)?;
+                if cfg!(target_arch = "aarch64") {
+                    if none[2] < none[0] + 80 {
+                        return Err(format!("backdrop not blue: {none:?}"));
+                    }
+                    if light[0] < none[0] + 30 {
+                        return Err(format!(
+                            "light material did not lighten: light={light:?} none={none:?}"
+                        ));
+                    }
+                    if dark[2] > none[2] - 40 {
+                        return Err(format!(
+                            "dark material did not darken: dark={dark:?} none={none:?}"
+                        ));
+                    }
+                    if vibrancy[0] < none[0] + 15 {
+                        return Err(format!(
+                            "vibrancy did not lighten: vibrancy={vibrancy:?} none={none:?}"
+                        ));
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
     // overwritten at dispatch 38); rebuilt with offset-8

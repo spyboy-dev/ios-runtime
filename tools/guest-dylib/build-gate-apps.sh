@@ -70,3 +70,4 @@ build_one pagecontrol GatePageControlApp com.example.gate.pagecontrol
 build_one textview GateTextViewApp com.example.gate.textview
 build_one refresh GateRefreshApp com.example.gate.refresh
 build_one scene GateSceneApp com.example.gate.scene
+build_one effect GateEffectApp com.example.gate.effect

@@ -1097,6 +1097,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSLayoutConstraint" => "NSObject",
         "UIVisualEffect" => "NSObject",
         "UIBlurEffect" => "UIVisualEffect",
+        "UIVibrancyEffect" => "UIVisualEffect",
+        "UIVisualEffectView" => "UIView",
         "UICollectionViewCell" => "UIView",
         "UITableViewCell" => "UIView",
         "UICollectionViewLayout" => "NSObject",
@@ -12556,7 +12558,7 @@ fn call_c_fn(
 ) -> Result<(), BridgeError> {
     let x = gate.x;
     if std::env::var_os("IOS_RUNTIME_TRACE").is_some()
-        && ((80..=170).contains(&index) || (1200..=1250).contains(&index))
+        && ((80..=170).contains(&index) || (1200..=1252).contains(&index))
     {
         eprintln!(
             "trace: c_fn {index} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x}",
@@ -12581,7 +12583,7 @@ fn call_c_fn(
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);
     }
     if (crate::guest_uikit::guest_fn::SEARCHBAR_SET_TEXT
-        ..=crate::guest_uikit::guest_fn::REFRESH_SET_TITLE)
+        ..=crate::guest_uikit::guest_fn::EFFECT_SET_CONTENT_VIEW)
         .contains(&index)
     {
         return crate::guest_uikit::call_guest_fn(cell, core, index, gate);

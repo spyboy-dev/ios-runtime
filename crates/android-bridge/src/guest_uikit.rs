@@ -170,6 +170,12 @@ pub mod guest_fn {
         // Refresh slice: renumbered past page control at fold.
     pub const REFRESH_SET_STATE: u32 = 1249;
     pub const REFRESH_SET_TITLE: u32 = 1250;
+    // Visual effect slice: 1247-1250 are UIPageControl
+    // (widen10) and UIRefreshControl (widen12) after the
+    // v181 fold renumber, so this takes the next pair and
+    // folds without renumbering.
+    pub const EFFECT_SET_EFFECT: u32 = 1251;
+    pub const EFFECT_SET_CONTENT_VIEW: u32 = 1252;
     // Slice 4: gestures + text depth ride one multiplexed
     // index (256, the free slot in the host table; the
     // stub table caps at 1024 and 396..=1019 are taken by
@@ -313,6 +319,8 @@ pub fn guest_fn_for_symbol(symbol: &str) -> Option<u32> {
         "_IOSGuestPageSetTint" => guest_fn::PAGE_SET_TINT,
         "_IOSGuestRefreshSetState" => guest_fn::REFRESH_SET_STATE,
         "_IOSGuestRefreshSetTitle" => guest_fn::REFRESH_SET_TITLE,
+        "_IOSGuestEffectSetEffect" => guest_fn::EFFECT_SET_EFFECT,
+        "_IOSGuestEffectSetContentView" => guest_fn::EFFECT_SET_CONTENT_VIEW,
         "_IOSGuestGestureBridge" => guest_fn::GESTURE_BRIDGE,
         _ => return None,
     })
@@ -352,6 +360,9 @@ fn kind_class(kind: u64) -> &'static str {
         27 => "UIDatePicker",
         28 => "UIPageControl",
         29 => "UIRefreshControl",
+        // 28 is UIPageControl (widen10), 29 UIRefreshControl
+        // (widen12), neither on this base.
+        30 => "UIVisualEffectView",
         _ => "UIView",
     }
 }
@@ -689,6 +700,7 @@ fn mirror(state: &mut HleState, core: &mut BridgeCore, addr: u64) -> Option<(u64
             Some("UISearchBar") => "UISearchBar",
             Some("UIDatePicker") => "UIDatePicker",
             Some("UIRefreshControl") => "UIRefreshControl",
+            Some("UIVisualEffectView") => "UIVisualEffectView",
             Some("UINavigationBar") => "UINavigationBar",
             Some("UITabBar") => "UITabBar",
             Some("UIToolbar") => "UIToolbar",
@@ -3600,6 +3612,70 @@ pub fn call_guest_fn(
                     handle,
                     &[DispatchArg::Text(text)],
                 );
+        guest_fn::EFFECT_SET_EFFECT => {
+            if let Some((handle, _)) = mirror(&mut state, core, x[0]) {
+                let view = uikit::ViewId(handle as u32);
+                let style = match x[2] {
+                    0 => uikit::UIBlurEffectStyle::ExtraLight,
+                    1 => uikit::UIBlurEffectStyle::Light,
+                    2 => uikit::UIBlurEffectStyle::Dark,
+                    4 => uikit::UIBlurEffectStyle::Prominent,
+                    5 => uikit::UIBlurEffectStyle::SystemUltraThinMaterial,
+                    6 => uikit::UIBlurEffectStyle::SystemThinMaterial,
+                    7 => uikit::UIBlurEffectStyle::SystemMaterial,
+                    8 => uikit::UIBlurEffectStyle::SystemThickMaterial,
+                    9 => uikit::UIBlurEffectStyle::SystemChromeMaterial,
+                    _ => uikit::UIBlurEffectStyle::Regular,
+                };
+                let blur = uikit::UIBlurEffect::new(style);
+                let effect = match x[1] {
+                    1 => Some(uikit::UIVisualEffect::Blur(blur)),
+                    2 => Some(uikit::UIVisualEffect::Vibrancy(
+                        uikit::UIVibrancyEffect::new(blur),
+                    )),
+                    _ => None,
+                };
+                // A mirror created on demand may lack the
+                // model entry the alloc path inserts.
+                state
+                    .uikit
+                    .visual_effect_views
+                    .entry(view)
+                    .or_insert_with(|| {
+                        uikit::UIVisualEffectView::new(view, None, view)
+                    })
+                    .effect = effect;
+            }
+        }
+        guest_fn::EFFECT_SET_CONTENT_VIEW => {
+            let effect_view = mirror(&mut state, core, x[0]);
+            let content = mirror(&mut state, core, x[1]);
+            if let (Some((handle, _)), Some((content_handle, _))) =
+                (effect_view, content)
+            {
+                let view = uikit::ViewId(handle as u32);
+                let content_view = uikit::ViewId(content_handle as u32);
+                // The guest contentView is the real one; drop
+                // the placeholder the host alloc path made so
+                // the mirror hierarchy matches the guest one.
+                let placeholder = state
+                    .uikit
+                    .visual_effect_views
+                    .get(&view)
+                    .map(|entry| entry.content_view);
+                if let Some(placeholder) = placeholder {
+                    if placeholder != content_view && placeholder != view {
+                        let _ = state.uikit.remove_from_superview(placeholder);
+                    }
+                }
+                state
+                    .uikit
+                    .visual_effect_views
+                    .entry(view)
+                    .or_insert_with(|| {
+                        uikit::UIVisualEffectView::new(view, None, content_view)
+                    })
+                    .content_view = content_view;
             }
         }
         guest_fn::GESTURE_BRIDGE => {
