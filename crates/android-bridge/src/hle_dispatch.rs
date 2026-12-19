@@ -813,6 +813,9 @@ impl HleState {
                 }
                 "NSArray" | "NSMutableArray" => self.materialize_guest_array(core, addr),
                 "NSNumber" => self.materialize_guest_number(core, addr),
+                "NSData" | "NSMutableData" => {
+                    self.materialize_guest_data(core, addr)
+                }
                 _ => None,
             };
             if let Some(id) = materialized {
@@ -913,6 +916,45 @@ impl HleState {
         let ret = core.call_guest_method(imp, addr, sel, &empty, 0).ok()?;
         let value = f64::from_bits(ret.v[0] as u64);
         Some(self.foundation.nsnumber_double(value))
+    }
+
+    /// Materialize a guest NSData into a host Foundation
+    /// data object through its bytes/length IMPs, so
+    /// imageWithData: and other host consumers read the
+    /// guest-created bytes.
+    fn materialize_guest_data(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let length_imp = core.guest_imp("NSData", "length", false)?.imp;
+        let length_sel = core.intern_selector("length");
+        let length = core
+            .call_guest_method(length_imp, addr, length_sel, &empty, 0)
+            .ok()?
+            .x0;
+        if length > 64 * 1024 * 1024 {
+            return None;
+        }
+        if length == 0 {
+            return Some(self.foundation.nsdata(&[]));
+        }
+        let bytes_imp = core.guest_imp("NSData", "bytes", false)?.imp;
+        let bytes_sel = core.intern_selector("bytes");
+        let ptr = core
+            .call_guest_method(bytes_imp, addr, bytes_sel, &empty, 0)
+            .ok()?
+            .x0;
+        if ptr == 0 {
+            return None;
+        }
+        let bytes = core.read_bytes(ptr, length as usize).ok()?;
+        Some(self.foundation.nsdata(&bytes))
     }
 
     /// The Foundation id for any guest object address: bridge
