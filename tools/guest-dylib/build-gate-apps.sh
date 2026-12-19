@@ -33,7 +33,9 @@ text = path.read_text()
 extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSError, _OBJC_METACLASS_$_NSError, "
          "_OBJC_CLASS_$_NSNotificationCenter, _OBJC_METACLASS_$_NSNotificationCenter, "
-         "_OBJC_CLASS_$_NSNotification, _OBJC_METACLASS_$_NSNotification, ")
+         "_OBJC_CLASS_$_NSNotification, _OBJC_METACLASS_$_NSNotification, "
+         "_OBJC_CLASS_$_NSURLComponents, _OBJC_METACLASS_$_NSURLComponents, "
+         "_OBJC_CLASS_$_NSURLQueryItem, _OBJC_METACLASS_$_NSURLQueryItem, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
@@ -100,3 +102,4 @@ build_one gesture GateGestureApp com.example.gate.gesture
 build_one defaults GateDefaultsApp com.example.gate.defaults
 build_one timer GateTimerApp com.example.gate.timer
 build_one json GateJsonApp com.example.gate.json
+build_one url GateUrlApp com.example.gate.url
