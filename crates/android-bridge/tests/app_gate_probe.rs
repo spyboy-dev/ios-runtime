@@ -2196,6 +2196,140 @@ fn app_gate() {
         }
     }
 
+    // Gate-gesture: UIGestureRecognizer, the touch surface
+    // real apps attach to views. Card (20,110,350,170) is
+    // blue; single tap defers behind double tap
+    // (requireGestureRecognizerToFail) and lands after the
+    // failure window tick; double tap toggles the card
+    // green and suppresses single; pan pad reports exact
+    // translation; swipe strip reports direction both
+    // ways; Toggle disables the tap recognizers; Detach
+    // removes the pan recognizer and Attach re-adds it.
+    // Guest side checks subclass defaults through
+    // initWithTarget:action:, attach/detach/reparent
+    // identity, failure-requirement queries, and
+    // sender/state in handlers; host checks exact labels
+    // plus the card pixel at (195,130).
+    {
+        let path = fixture("gate-gesture-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-gesture SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-gesture", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("gesture render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (130.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "green" => px[1] > 200 && px[0] < 80 && px[2] < 80,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("card pixel want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                let tap_at = |s: &mut Session, x: f32, y: f32| -> Result<(), String> {
+                    s.touch_window(TouchPhase::Down, x, y)
+                        .map_err(|e| format!("tap down {e:?}"))?;
+                    s.touch_window(TouchPhase::Up, x, y)
+                        .map_err(|e| format!("tap up {e:?}"))?;
+                    Ok(())
+                };
+                let drag = |s: &mut Session,
+                            points: &[(f32, f32)]|
+                 -> Result<(), String> {
+                    let (x, y) = points[0];
+                    s.touch_window(TouchPhase::Down, x, y)
+                        .map_err(|e| format!("drag down {e:?}"))?;
+                    for (i, (x, y)) in points[1..].iter().enumerate() {
+                        let phase = if i + 2 == points.len() {
+                            TouchPhase::Up
+                        } else {
+                            TouchPhase::Move
+                        };
+                        s.touch_window(phase, *x, *y)
+                            .map_err(|e| format!("drag {phase:?} {e:?}"))?;
+                    }
+                    Ok(())
+                };
+                expect(s, "Taps S:0 D:0")?;
+                expect(s, "Pan: 0,0")?;
+                expect(s, "Swipe: none")?;
+                expect(s, "Gesture F:0@0 On:1 PanOn:1")?;
+                check_px(s, "blue")?;
+                // Single tap waits out the double-tap window.
+                tap_at(s, 195.0, 195.0)?;
+                expect(s, "Taps S:0 D:0")?;
+                s.tick(400).map_err(|e| format!("tick {e:?}"))?;
+                expect(s, "Taps S:1 D:0")?;
+                // Double tap fires instead and zooms (green).
+                tap_at(s, 195.0, 195.0)?;
+                tap_at(s, 195.0, 195.0)?;
+                expect(s, "Taps S:1 D:1")?;
+                check_px(s, "green")?;
+                s.tick(400).map_err(|e| format!("tick {e:?}"))?;
+                expect(s, "Taps S:1 D:1")?;
+                // Pan reports the exact drag translation.
+                drag(s, &[(60.0, 385.0), (110.0, 385.0), (160.0, 385.0), (160.0, 385.0)])?;
+                expect(s, "Pan: 100,0")?;
+                // Swipe direction both ways.
+                drag(s, &[(60.0, 525.0), (180.0, 525.0), (300.0, 525.0), (300.0, 525.0)])?;
+                expect(s, "Swipe: right")?;
+                drag(s, &[(300.0, 525.0), (180.0, 525.0), (60.0, 525.0), (60.0, 525.0)])?;
+                expect(s, "Swipe: left")?;
+                // Disabled tap recognizers do not fire.
+                if !tap_button(s, "Toggle") {
+                    return Err("tap Toggle not delivered".into());
+                }
+                expect(s, "Gesture F:0@0 On:0 PanOn:1")?;
+                tap_at(s, 195.0, 195.0)?;
+                s.tick(400).map_err(|e| format!("tick {e:?}"))?;
+                expect(s, "Taps S:1 D:1")?;
+                if !tap_button(s, "Toggle") {
+                    return Err("tap Toggle not delivered".into());
+                }
+                expect(s, "Gesture F:0@0 On:1 PanOn:1")?;
+                tap_at(s, 195.0, 195.0)?;
+                s.tick(400).map_err(|e| format!("tick {e:?}"))?;
+                expect(s, "Taps S:2 D:1")?;
+                // Detached pan does not fire; re-attached does.
+                if !tap_button(s, "Detach") {
+                    return Err("tap Detach not delivered".into());
+                }
+                expect(s, "Gesture F:0@0 On:1 PanOn:0")?;
+                drag(s, &[(60.0, 385.0), (110.0, 385.0), (110.0, 385.0)])?;
+                expect(s, "Pan: 100,0")?;
+                if !tap_button(s, "Attach") {
+                    return Err("tap Attach not delivered".into());
+                }
+                expect(s, "Gesture F:0@0 On:1 PanOn:1")?;
+                drag(s, &[(60.0, 385.0), (110.0, 385.0), (110.0, 385.0)])?;
+                expect(s, "Pan: 50,0")?;
+                expect(s, "Gesture F:0@0 On:1 PanOn:1")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
