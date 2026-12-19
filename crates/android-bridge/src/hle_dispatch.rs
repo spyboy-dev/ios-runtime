@@ -20429,7 +20429,6 @@ fn deliver_touch_responder(
             // sequence's touch (host touch machine ran
             // first), so 1 means no prior active touch.
             if mirror.map(|(_, touches)| touches).unwrap_or(0) <= 1 {
-                let r = guest_call_full(cell, core, addr, "reset", &[], &[]);
                 let s = guest_call_full(
                     cell,
                     core,
@@ -20455,7 +20454,7 @@ fn deliver_touch_responder(
                         ext.state = 0;
                     }
                 }
-                reset_note = format!("reset={r:?} sync={s:?}");
+                reset_note = format!("sync={s:?}");
             }
             let sr = guest_call_full(cell, core, addr, "shouldReceive:", &[event_addr], &[]);
             let ua = guest_call_full(cell, core, addr, "_updateForActiveEvents", &[], &[]);
