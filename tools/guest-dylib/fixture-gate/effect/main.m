@@ -14,7 +14,13 @@
 NSString *NSStringFromClass(Class aClass);
 
 static NSInteger g_failures = 0;
-static void check(BOOL condition) { if (!condition) g_failures++; }
+static NSInteger g_first_fail = 0;
+#define check(condition) do { \
+    if (!(condition)) { \
+        g_failures++; \
+        if (!g_first_fail) g_first_fail = __LINE__; \
+    } \
+} while (0)
 
 @interface GateEffectViewController : UIViewController {
     UIVisualEffectView *_effectView;
@@ -32,8 +38,10 @@ static void check(BOOL condition) { if (!condition) g_failures++; }
 
 @implementation GateEffectViewController
 - (void)updateLabel {
-    [_stateLabel setText:[NSString stringWithFormat:@"Effect: %@ Taps: %ld",
-        _effectName, (long)_taps]];
+    [_stateLabel setText:[NSString stringWithFormat:
+        @"Effect: %@ Taps: %ld F:%ld@%ld",
+        _effectName, (long)_taps, (long)g_failures,
+        (long)g_first_fail]];
 }
 - (void)checkContentView {
     check([_effectView contentView] == _contentView);

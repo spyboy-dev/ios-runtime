@@ -1121,26 +1121,26 @@ fn app_gate() {
                     let i = (y * w as usize + x) * 4;
                     Ok([rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32])
                 };
-                expect(s, "Effect: light Taps: 0")?;
+                expect(s, "Effect: light Taps: 0 F:0@0")?;
                 let light = pixel(s)?;
                 if !tap_button(s, "Inside") {
                     return Err("tap Inside not delivered".into());
                 }
-                expect(s, "Effect: light Taps: 1")?;
+                expect(s, "Effect: light Taps: 1 F:0@0")?;
                 if !tap_button(s, "Dark") {
                     return Err("tap Dark not delivered".into());
                 }
-                expect(s, "Effect: dark Taps: 1")?;
+                expect(s, "Effect: dark Taps: 1 F:0@0")?;
                 let dark = pixel(s)?;
                 if !tap_button(s, "Clear") {
                     return Err("tap Clear not delivered".into());
                 }
-                expect(s, "Effect: none Taps: 1")?;
+                expect(s, "Effect: none Taps: 1 F:0@0")?;
                 let none = pixel(s)?;
                 if !tap_button(s, "Light") {
                     return Err("tap Light not delivered".into());
                 }
-                expect(s, "Effect: vibrancy Taps: 1")?;
+                expect(s, "Effect: vibrancy Taps: 1 F:0@0")?;
                 let vibrancy = pixel(s)?;
                 if cfg!(target_arch = "aarch64") {
                     if none[2] < none[0] + 80 {
