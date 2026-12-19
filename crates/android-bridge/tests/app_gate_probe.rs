@@ -692,6 +692,67 @@ fn app_gate() {
         }
     }
 
+    // Gate-alert: the confirm shape nearly every real
+    // utility app uses. Tap Show Alert presents a
+    // UIAlertController (title/message labels and both
+    // action buttons must attach to the window tree); tap
+    // Delete dismisses it and runs only the Delete handler
+    // (choice label flips, alert labels gone); present
+    // again and tap Cancel for the other handler. Guest
+    // side also checks title/message/preferredStyle,
+    // actions order, and that the handler runs after
+    // dismissal.
+    {
+        let path = fixture("gate-alert-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-alert SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-alert", &ipa, Some(&system), &|s| {
+                if cfg!(target_arch = "aarch64") {
+                    if !has_label(s, "Choice: none")
+                        || has_label(s, "Delete Item?")
+                    {
+                        return Err(format!(
+                            "initial labels wrong: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                }
+                for (action, choice) in
+                    [("Delete", "Choice: deleted"), ("Cancel", "Choice: cancelled")]
+                {
+                    if !tap_button(s, "Show Alert") {
+                        return Err("tap Show Alert not delivered".into());
+                    }
+                    if cfg!(target_arch = "aarch64") {
+                        if !has_label(s, "Delete Item?")
+                            || !has_label(s, "This cannot be undone.")
+                        {
+                            return Err(format!(
+                                "alert labels missing: {:?}",
+                                s.ui_stats().label_texts
+                            ));
+                        }
+                    }
+                    if !tap_button(s, action) {
+                        return Err(format!("tap {action} not delivered"));
+                    }
+                    if cfg!(target_arch = "aarch64") {
+                        if !has_label(s, choice) || has_label(s, "Delete Item?") {
+                            return Err(format!(
+                                "after {action} labels wrong: {:?}",
+                                s.ui_stats().label_texts
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
+    // Wide gate: all remaining fixture IPAs in the repo.
     // Gate-picker: the wheel shape settings screens use.
     // Two components (color x size), frame 20,260,350,216,
     // row height 44, center y 368. Tap below center on the
@@ -756,61 +817,6 @@ fn app_gate() {
         }
     }
 
-    // Gate-alert: the confirm shape nearly every real
-    // utility app uses. Tap Show Alert presents a
-    // UIAlertController (title/message labels and both
-    // action buttons must attach to the window tree); tap
-    // Delete dismisses it and runs only the Delete handler
-    // (choice label flips, alert labels gone); present
-    // again and tap Cancel for the other handler. Guest
-    // side also checks title/message/preferredStyle,
-    // actions order, and that the handler runs after
-    // dismissal.
-    {
-        let path = fixture("gate-alert-app.ipa");
-        if !path.is_file() {
-            println!("GATE gate-alert SKIP (fixture not built)");
-        } else {
-            let ipa = std::fs::read(&path).expect("gate fixture present");
-            gate_session_app(&mut rows, "gate-alert", &ipa, Some(&system), &|s| {
-                if cfg!(target_arch = "aarch64") {
-                    if !has_label(s, "Choice: none")
-                        || has_label(s, "Delete Item?")
-                    {
-                        return Err(format!(
-                            "initial labels wrong: {:?}",
-                            s.ui_stats().label_texts
-                        ));
-                    }
-                }
-                for (action, choice) in
-                    [("Delete", "Choice: deleted"), ("Cancel", "Choice: cancelled")]
-                {
-                    if !tap_button(s, "Show Alert") {
-                        return Err("tap Show Alert not delivered".into());
-                    }
-                    if cfg!(target_arch = "aarch64") {
-                        if !has_label(s, "Delete Item?")
-                            || !has_label(s, "This cannot be undone.")
-                        {
-                            return Err(format!(
-                                "alert labels missing: {:?}",
-                                s.ui_stats().label_texts
-                            ));
-                        }
-                    }
-                    if !tap_button(s, action) {
-                        return Err(format!("tap {action} not delivered"));
-                    }
-                    if cfg!(target_arch = "aarch64") {
-                        if !has_label(s, choice) || has_label(s, "Delete Item?") {
-                            return Err(format!(
-                                "after {action} labels wrong: {:?}",
-                                s.ui_stats().label_texts
-                            ));
-                        }
-                    }
-                }
     // Gate-datepicker: the booking-screen shape. UIDatePicker
     // in date mode, frame 20,260,350,216, center y 368,
     // initial 2026-01-15 bounded two days either side. Tap
@@ -832,6 +838,35 @@ fn app_gate() {
                         .map_err(|e| format!("datepicker tap down {x},{y}: {e}"))?;
                     s.touch_window(TouchPhase::Up, x, y)
                         .map_err(|e| format!("datepicker tap up {x},{y}: {e}"))?;
+                    Ok(())
+                };
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                expect(s, "Date: 2026-01-15")?;
+                tap(s, 195.0, 412.0)?;
+                expect(s, "Date: 2026-01-16")?;
+                tap(s, 195.0, 412.0)?;
+                expect(s, "Date: 2026-01-17")?;
+                tap(s, 195.0, 412.0)?;
+                expect(s, "Date: 2026-01-17")?;
+                if !tap_button(s, "Reset") {
+                    return Err("tap Reset not delivered".into());
+                }
+                expect(s, "Date: 2026-01-15")?;
+                tap(s, 195.0, 324.0)?;
+                expect(s, "Date: 2026-01-14")?;
+                Ok(())
+            });
+        }
+    }
+
     // Gate-table: row selection, the tap nearly every
     // real app is built on. Two sections of three rows,
     // table frame 0,110,390,264, row height 44, no
@@ -858,6 +893,34 @@ fn app_gate() {
                         .map_err(|e| format!("table tap up y={y}: {e}"))?;
                     Ok(())
                 };
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                expect(s, "Picked: none")?;
+                tap(s, 132.0)?;
+                expect(s, "Picked: Alpha s0r0")?;
+                tap(s, 220.0)?;
+                expect(s, "Picked: Alpha s0r0")?;
+                expect(s, "Vetoes: 1")?;
+                tap(s, 308.0)?;
+                expect(s, "Picked: Delta s1r1")?;
+                if !tap_button(s, "Clear") {
+                    return Err("tap Clear not delivered".into());
+                }
+                expect(s, "Picked: none")?;
+                tap(s, 176.0)?;
+                expect(s, "Picked: Beta s0r1")?;
+                Ok(())
+            });
+        }
+    }
+
     // Gate-text: UITextField editing through its
     // delegate. Field frame 20,120,350,44. Tap begins
     // editing (didBeginEditing flips the state label),
@@ -877,6 +940,41 @@ fn app_gate() {
         } else {
             let ipa = std::fs::read(&path).expect("gate fixture present");
             gate_session_app(&mut rows, "gate-text", &ipa, Some(&system), &|s| {
+                use android_bridge::touch::TouchPhase;
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                expect(s, "State: idle")?;
+                s.touch_window(TouchPhase::Down, 195.0, 142.0)
+                    .map_err(|e| format!("field tap down: {e}"))?;
+                s.touch_window(TouchPhase::Up, 195.0, 142.0)
+                    .map_err(|e| format!("field tap up: {e}"))?;
+                expect(s, "State: editing")?;
+                s.keyboard_input("gate")
+                    .map_err(|e| format!("keyboard gate: {e}"))?;
+                expect(s, "Text: gate")?;
+                s.keyboard_input("x")
+                    .map_err(|e| format!("keyboard x: {e}"))?;
+                expect(s, "Text: gate")?;
+                expect(s, "Vetoes: 1")?;
+                s.keyboard_delete()
+                    .map_err(|e| format!("keyboard delete: {e}"))?;
+                expect(s, "Text: gat")?;
+                s.keyboard_return()
+                    .map_err(|e| format!("keyboard return: {e}"))?;
+                expect(s, "Returns: 1")?;
+                expect(s, "State: ended")?;
+                Ok(())
+            });
+        }
+    }
+
     // Gate-value: segmented, slider and switch
     // valueChanged target-actions. Segmented frame
     // 20,120,350,36: tap Auto then Dark. Slider frame
@@ -904,53 +1002,6 @@ fn app_gate() {
                     }
                     Ok(())
                 };
-                expect(s, "Date: 2026-01-15")?;
-                tap(s, 195.0, 412.0)?;
-                expect(s, "Date: 2026-01-16")?;
-                tap(s, 195.0, 412.0)?;
-                expect(s, "Date: 2026-01-17")?;
-                tap(s, 195.0, 412.0)?;
-                expect(s, "Date: 2026-01-17")?;
-                if !tap_button(s, "Reset") {
-                    return Err("tap Reset not delivered".into());
-                }
-                expect(s, "Date: 2026-01-15")?;
-                tap(s, 195.0, 324.0)?;
-                expect(s, "Date: 2026-01-14")?;
-                expect(s, "Picked: none")?;
-                tap(s, 132.0)?;
-                expect(s, "Picked: Alpha s0r0")?;
-                tap(s, 220.0)?;
-                expect(s, "Picked: Alpha s0r0")?;
-                expect(s, "Vetoes: 1")?;
-                tap(s, 308.0)?;
-                expect(s, "Picked: Delta s1r1")?;
-                if !tap_button(s, "Clear") {
-                    return Err("tap Clear not delivered".into());
-                }
-                expect(s, "Picked: none")?;
-                tap(s, 176.0)?;
-                expect(s, "Picked: Beta s0r1")?;
-                expect(s, "State: idle")?;
-                s.touch_window(TouchPhase::Down, 195.0, 142.0)
-                    .map_err(|e| format!("field tap down: {e}"))?;
-                s.touch_window(TouchPhase::Up, 195.0, 142.0)
-                    .map_err(|e| format!("field tap up: {e}"))?;
-                expect(s, "State: editing")?;
-                s.keyboard_input("gate")
-                    .map_err(|e| format!("keyboard gate: {e}"))?;
-                expect(s, "Text: gate")?;
-                s.keyboard_input("x")
-                    .map_err(|e| format!("keyboard x: {e}"))?;
-                expect(s, "Text: gate")?;
-                expect(s, "Vetoes: 1")?;
-                s.keyboard_delete()
-                    .map_err(|e| format!("keyboard delete: {e}"))?;
-                expect(s, "Text: gat")?;
-                s.keyboard_return()
-                    .map_err(|e| format!("keyboard return: {e}"))?;
-                expect(s, "Returns: 1")?;
-                expect(s, "State: ended")?;
                 let tap = |s: &mut Session, x: f32, y: f32| -> Result<(), String> {
                     s.touch_window(TouchPhase::Down, x, y)
                         .map_err(|e| format!("tap down {x},{y}: {e}"))?;
@@ -1035,7 +1086,6 @@ fn app_gate() {
         }
     }
 
-    // Wide gate: all remaining fixture IPAs in the repo.
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
     // overwritten at dispatch 38); rebuilt with offset-8
