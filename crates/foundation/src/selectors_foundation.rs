@@ -732,7 +732,6 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSData", "initWithContentsOfFile:options:"),
     ("NSData", "isEqualTo:"),
     ("NSData", "rangeOf:options:in:"),
-    ("NSData", "rangeOfData:options:range:"),
     ("NSData", "subdataWith:"),
     ("NSData", "writeTo:atomically:"),
     ("NSData", "writeTo:options:"),

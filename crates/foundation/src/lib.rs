@@ -2387,6 +2387,11 @@ impl FoundationRuntime {
         self.alloc(FoundationObject::Data(bytes.to_vec()))
     }
 
+    /// Create an NSUUID from its canonical string form.
+    pub fn nsuuid(&mut self, text: &str) -> ObjectId {
+        self.alloc(FoundationObject::Uuid(text.to_string()))
+    }
+
     /// Create an NSMutableData from bytes.
     pub fn nsmutable_data(&mut self, bytes: &[u8]) -> ObjectId {
         self.alloc(FoundationObject::MutableData(bytes.to_vec()))
@@ -5221,6 +5226,112 @@ mod tests {
         assert_eq!(render(&mut rt, dec, 1234567.0), "1234567");
         assert_eq!(parse(&mut rt, dec, "not a number"), None);
         assert_eq!(parse(&mut rt, us, "1,234,567.891"), Some(1234567.891));
+    }
+
+    #[test]
+    fn wave1_data_uuid_base64_and_strict_parsing() {
+        let mut rt = FoundationRuntime::new();
+        let encode = |rt: &mut FoundationRuntime, bytes: &[u8], options: i64| {
+            let data = rt.nsdata(bytes);
+            let id = obj(send(rt, "NSData", "base64EncodedStringWithOptions:", data, &[FoundationValue::Int(options)]));
+            text(rt, id)
+        };
+        let decode = |rt: &mut FoundationRuntime, encoded: &str, options: i64| {
+            let receiver = rt.alloc_default("NSData").unwrap();
+            let arg = rt.nsstring(encoded);
+            match send(rt, "NSData", "initWithBase64EncodedString:options:", receiver, &[FoundationValue::Object(arg), FoundationValue::Int(options)]) {
+                FoundationValue::Object(id) => rt.nsdata_bytes(id),
+                _ => None,
+            }
+        };
+        // Padding shapes and round-trips.
+        assert_eq!(encode(&mut rt, b"Hello", 0), "SGVsbG8=");
+        assert_eq!(encode(&mut rt, b"f", 0), "Zg==");
+        assert_eq!(encode(&mut rt, b"fo", 0), "Zm8=");
+        assert_eq!(encode(&mut rt, b"foo", 0), "Zm9v");
+        assert_eq!(decode(&mut rt, "SGVsbG8sIFdvcmxkIQ==", 0).unwrap(), b"Hello, World!");
+        assert_eq!(decode(&mut rt, "", 0).unwrap(), b"");
+        // Line wrapping honours length and ending options.
+        let sixty = [b'A'; 60];
+        let wrapped = encode(&mut rt, &sixty, 1);
+        assert_eq!(wrapped.len(), 81);
+        assert_eq!(&wrapped[64..65], "\n");
+        let wrapped76 = encode(&mut rt, &sixty, 2);
+        assert_eq!(&wrapped76[76..77], "\n");
+        let wrapped_cr = encode(&mut rt, &sixty, 1 | 16);
+        assert_eq!(wrapped_cr.len(), 81);
+        assert_eq!(&wrapped_cr[64..66], "\rQ");
+        let wrapped_crlf = encode(&mut rt, &sixty, 1 | 16 | 32);
+        assert_eq!(wrapped_crlf.len(), 82);
+        assert_eq!(&wrapped_crlf[64..67], "\r\nQ");
+        // Wrapped text needs ignore-unknown to decode.
+        assert_eq!(decode(&mut rt, &wrapped, 1).unwrap(), sixty.to_vec());
+        assert_eq!(decode(&mut rt, &wrapped, 0), None);
+        assert_eq!(decode(&mut rt, "SGVs bG8=\n", 1).unwrap(), b"Hello");
+        // Strict invalid input is nil.
+        for bad in ["!!!", "QQ", "QQ==QQ==", "Q===", "=QQ=", "QQ=Q", "SGVsbG8"] {
+            assert_eq!(decode(&mut rt, bad, 0), None, "{bad}");
+        }
+        // Equality against nil and non-data is false.
+        let hello = rt.nsdata(b"Hello");
+        assert_eq!(send(&mut rt, "NSData", "isEqualToData:", hello, &[FoundationValue::Null]), FoundationValue::Bool(false));
+        let word = rt.nsstring("Hello");
+        assert_eq!(send(&mut rt, "NSData", "isEqualToData:", hello, &[FoundationValue::Object(word)]), FoundationValue::Bool(false));
+        let hello2 = rt.nsdata(b"Hello");
+        assert_eq!(send(&mut rt, "NSData", "isEqualToData:", hello, &[FoundationValue::Object(hello2)]), FoundationValue::Bool(true));
+        // rangeOfData options: backwards, anchored, restricted.
+        let haystack = rt.nsdata(b"hello hello");
+        let needle = rt.nsdata(b"llo");
+        let range = |rt: &mut FoundationRuntime, options: i64, loc: u64, len: u64| {
+            send(rt, "NSData", "rangeOfData:options:range:", haystack, &[FoundationValue::Object(needle), FoundationValue::Int(options), FoundationValue::Range { location: loc, length: len }])
+        };
+        assert_eq!(range(&mut rt, 0, 0, 11), FoundationValue::Range { location: 2, length: 3 });
+        assert_eq!(range(&mut rt, 1, 0, 11), FoundationValue::Range { location: 8, length: 3 });
+        assert_eq!(range(&mut rt, 3, 0, 11), FoundationValue::Range { location: 8, length: 3 });
+        assert_eq!(range(&mut rt, 1, 0, 5), FoundationValue::Range { location: 2, length: 3 });
+        // NSMutableData replace past the end fails instead of
+        // clamping; in-range replace grows and shrinks.
+        let mutable = rt.alloc_default("NSMutableData").unwrap();
+        let _ = send(&mut rt, "NSMutableData", "initWithLength:", mutable, &[FoundationValue::Int(4)]);
+        let replacement = FoundationValue::Bytes(b"XYZ".to_vec());
+        let ok = send(&mut rt, "NSMutableData", "replaceBytesInRange:withBytes:length:", mutable, &[FoundationValue::Range { location: 1, length: 1 }, replacement.clone()]);
+        assert_eq!(ok, FoundationValue::Void);
+        assert_eq!(rt.nsdata_bytes(mutable).unwrap(), vec![0, b'X', b'Y', b'Z', 0, 0]);
+        let past = rt.send_message("NSMutableData", "replaceBytesInRange:withBytes:length:", mutable, &[FoundationValue::Range { location: 5, length: 4 }, replacement]);
+        assert!(past.is_err());
+        // NSUUID strict parsing and case normalization.
+        let parse = |rt: &mut FoundationRuntime, value: &str| {
+            let receiver = rt.alloc_default("NSUUID").unwrap();
+            let arg = rt.nsstring(value);
+            match send(rt, "NSUUID", "initWithUUIDString:", receiver, &[FoundationValue::Object(arg)]) {
+                FoundationValue::Object(id) => {
+                    let text_id = obj(send(rt, "NSUUID", "UUIDString", id, &[]));
+                    Some(text(rt, text_id))
+                }
+                _ => None,
+            }
+        };
+        assert_eq!(parse(&mut rt, "e621e1f8-c36c-495a-93fc-0c247a3e6e5f").unwrap(), "E621E1F8-C36C-495A-93FC-0C247A3E6E5F");
+        for bad in [
+            "E621E1F8C36C495A93FC0C247A3E6E5F",
+            "E621E1F-8C36C-495A-93FC-0C247A3E6E5F",
+            "{E621E1F8-C36C-495A-93FC-0C247A3E6E5F}",
+            "E621E1F8-C36C-495A-93FC",
+            "E621E1F8-C36C-495A-93FC-0C247A3E6E5G",
+            "",
+            "E621E1F8-C36C-495A-93FC-0C247A3E6E5F0",
+        ] {
+            assert_eq!(parse(&mut rt, bad), None, "{bad}");
+        }
+        // Random UUIDs are version 4 and distinct back to back.
+        let a = obj(send_class(&mut rt, "NSUUID", "UUID", &[]));
+        let b = obj(send_class(&mut rt, "NSUUID", "UUID", &[]));
+        let a_text_id = obj(send(&mut rt, "NSUUID", "UUIDString", a, &[]));
+        let a_text = text(&rt, a_text_id);
+        let b_text_id = obj(send(&mut rt, "NSUUID", "UUIDString", b, &[]));
+        assert_ne!(a_text, text(&rt, b_text_id));
+        assert_eq!(a_text.as_bytes()[14], b'4');
+        assert!(matches!(a_text.as_bytes()[19], b'8' | b'9' | b'A' | b'B'));
     }
 
     #[test]

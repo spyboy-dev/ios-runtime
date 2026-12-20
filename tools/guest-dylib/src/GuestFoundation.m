@@ -2368,10 +2368,17 @@ static int gs_hex_value(unichar u) {
     }
     gs_uuid_counter++;
     unsigned long mix = gs_uuid_counter * 0x9e3779b97f4a7c15UL;
-    *(unsigned long *)((char *)result + gs_off_uuid_hi) =
-        0x53505942UL << 32 | (mix >> 32);
-    *(unsigned long *)((char *)result + gs_off_uuid_lo) =
-        (mix & 0xffffffffUL) << 32 | gs_uuid_counter;
+    mix ^= mix >> 29;
+    mix *= 0xbf58476d1ce4e5b9UL;
+    mix ^= mix >> 32;
+    unsigned long hi = mix;
+    unsigned long lo = mix * 0x94d049bb133111ebUL;
+    lo ^= lo >> 29;
+    // Version 4 and variant 10xx, as +UUID generates.
+    hi = (hi & ~0xf000UL) | 0x4000UL;
+    lo = (lo & 0x3fffffffffffffffUL) | 0x8000000000000000UL;
+    *(unsigned long *)((char *)result + gs_off_uuid_hi) = hi;
+    *(unsigned long *)((char *)result + gs_off_uuid_lo) = lo;
     return result;
 }
 
@@ -2380,14 +2387,26 @@ static int gs_hex_value(unichar u) {
     if (!self) {
         return (id)0;
     }
+    // Canonical 8-4-4-4-12 shape only: hyphen-less,
+    // misplaced-hyphen and braced strings are nil.
+    NSUInteger len = string ? gs_length(string) : 0;
+    if (len != 36) {
+        return (id)0;
+    }
     unsigned long hi = 0;
     unsigned long lo = 0;
     NSUInteger nibble = 0;
-    NSUInteger len = string ? gs_length(string) : 0;
-    for (NSUInteger i = 0; i < len && nibble < 32; i++) {
-        int value = gs_hex_value(gs_unit(string, i));
-        if (value < 0) {
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar unit = gs_unit(string, i);
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (unit != '-') {
+                return (id)0;
+            }
             continue;
+        }
+        int value = gs_hex_value(unit);
+        if (value < 0) {
+            return (id)0;
         }
         if (nibble < 16) {
             hi = (hi << 4) | (unsigned long)value;
@@ -2396,12 +2415,37 @@ static int gs_hex_value(unichar u) {
         }
         nibble++;
     }
-    if (nibble != 32) {
+    *(unsigned long *)((char *)self + gs_off_uuid_hi) = hi;
+    *(unsigned long *)((char *)self + gs_off_uuid_lo) = lo;
+    return self;
+}
+
+- (id)initWithUUIDBytes:(const unsigned char *)bytes {
+    self = [super init];
+    if (!self || !bytes) {
         return (id)0;
+    }
+    unsigned long hi = 0;
+    unsigned long lo = 0;
+    for (NSUInteger i = 0; i < 8; i++) {
+        hi = (hi << 8) | bytes[i];
+        lo = (lo << 8) | bytes[i + 8];
     }
     *(unsigned long *)((char *)self + gs_off_uuid_hi) = hi;
     *(unsigned long *)((char *)self + gs_off_uuid_lo) = lo;
     return self;
+}
+
+- (void)getUUIDBytes:(unsigned char *)buffer {
+    if (!buffer) {
+        return;
+    }
+    unsigned long hi = *(unsigned long *)((char *)self + gs_off_uuid_hi);
+    unsigned long lo = *(unsigned long *)((char *)self + gs_off_uuid_lo);
+    for (NSUInteger i = 0; i < 8; i++) {
+        buffer[i] = (unsigned char)(hi >> (56 - i * 8));
+        buffer[i + 8] = (unsigned char)(lo >> (56 - i * 8));
+    }
 }
 
 - (NSString *)UUIDString {
@@ -2423,6 +2467,20 @@ static int gs_hex_value(unichar u) {
                *(unsigned long *)((char *)other + gs_off_uuid_hi) &&
            *(unsigned long *)((char *)self + gs_off_uuid_lo) ==
                *(unsigned long *)((char *)other + gs_off_uuid_lo);
+}
+
+- (NSUInteger)hash {
+    // FNV-1a over the canonical string, matching the host
+    // Foundation hash so equal UUIDs hash equal across the
+    // guest and host representations.
+    NSString *text = [self UUIDString];
+    unsigned long hash = 0xcbf29ce484222325UL;
+    NSUInteger len = gs_length(text);
+    for (NSUInteger i = 0; i < len; i++) {
+        hash ^= (unsigned long)gs_unit(text, i);
+        hash *= 0x100000001b3UL;
+    }
+    return hash;
 }
 
 - (NSString *)description {

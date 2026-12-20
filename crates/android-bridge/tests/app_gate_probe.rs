@@ -3013,6 +3013,81 @@ fn app_gate() {
         }
     }
 
+    // Gate-datauuid: NSData/NSMutableData and NSUUID.
+    // Fresh launch checks content equality/hash, hex
+    // description, subdata/getBytes ranges, UTF-8 string
+    // round-trip and rangeOfData forward/backwards/
+    // anchored/restricted search. Base64 checks padding
+    // shapes, decode round-trips, 64/76 line wrapping
+    // with LF/CR/CRLF endings, ignore-unknown decoding
+    // and strict invalid nil. Mutate checks zero length,
+    // mutableBytes, append/increase/setLength, replace
+    // grow/shrink, reset, setData, copy snapshot,
+    // mutableCopy, capacity and write/read file
+    // round-trips. UUID checks case normalization,
+    // equality/hash, UUID bytes round-trip, strict
+    // invalid nil and random version-4 shape. Swatch at
+    // 20,180,350,120 is red ready/uuid, green base64,
+    // blue mutate.
+    {
+        let path = fixture("gate-datauuid-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-datauuid SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-datauuid", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("datauuid render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Data Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Base64") {
+                    return Err("tap Base64 not delivered".into());
+                }
+                expect(s, "B64 SGVsbG8= F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Mutate") {
+                    return Err("tap Mutate not delivered".into());
+                }
+                expect(s, "Mut Len:7 F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "UUID") {
+                    return Err("tap UUID not delivered".into());
+                }
+                expect(s, "UUID E621E1F8 F:0@0")?;
+                check_px(s, "red")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

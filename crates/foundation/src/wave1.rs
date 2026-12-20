@@ -2165,6 +2165,7 @@ fn value_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
             ("subdataWithRange:", &format!("@@:{R}")),
+            ("rangeOfData:options:range:", &format!("{R}@:@Q{R}")),
             ("writeToFile:atomically:", "c@:@c"),
             ("writeToURL:atomically:", "c@:@c"),
             ("writeToFile:options:error:", "c@:@Q^@"),
@@ -11674,12 +11675,14 @@ impl FoundationRuntime {
             }
             "length" => Ok(FoundationValue::Int(bytes.len() as i64)),
             "isEqualToData:" => {
-                let other = self.data_value(a_obj(args, 0, selector)?).ok_or_else(|| missing(selector))?;
-                Ok(FoundationValue::Bool(bytes == other))
+                // nil and non-data arguments compare unequal,
+                // as on iOS, instead of failing the send.
+                let other = a_opt_obj(args, 0).and_then(|id| self.data_value(id));
+                Ok(FoundationValue::Bool(other.is_some_and(|o| bytes == o)))
             }
             "subdataWithRange:" => {
                 let (loc, len) = a_range(args, 0, selector)?;
-                if loc + len > bytes.len() as u64 {
+                if loc.checked_add(len).is_none_or(|end| end > bytes.len() as u64) {
                     return Err(FoundationError::OutOfBounds {
                         index: loc as usize,
                         count: bytes.len(),
@@ -11691,7 +11694,9 @@ impl FoundationRuntime {
             }
             "writeToFile:atomically:" => {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let full = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Bool(false)) };
+                // Creation resolution: the file need not exist
+                // yet; a missing parent still fails the write.
+                let full = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Bool(false)) };
                 match std::fs::write(&full, &bytes) {
                     Ok(()) => Ok(FoundationValue::Bool(true)),
                     Err(_) => Ok(FoundationValue::Bool(false)),
@@ -11700,7 +11705,7 @@ impl FoundationRuntime {
             "writeToURL:atomically:" => {
                 let url_id = a_obj(args, 0, selector)?;
                 let path = self.url_file_path(url_id)?;
-                let full = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Bool(false)) };
+                let full = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Bool(false)) };
                 match std::fs::write(&full, &bytes) {
                     Ok(()) => Ok(FoundationValue::Bool(true)),
                     Err(_) => Ok(FoundationValue::Bool(false)),
@@ -11708,7 +11713,7 @@ impl FoundationRuntime {
             }
             "writeToFile:options:error:" => {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let full = self.resolve_path(&path)?;
+                let full = self.resolve_path_intermediates(&path)?;
                 std::fs::write(&full, &bytes).map_err(|e| FoundationError::Cocoa {
                     domain: "NSCocoaErrorDomain".to_string(),
                     code: 512,
@@ -11719,7 +11724,7 @@ impl FoundationRuntime {
             "writeToURL:options:error:" => {
                 let url_id = a_obj(args, 0, selector)?;
                 let path = self.url_file_path(url_id)?;
-                let full = self.resolve_path(&path)?;
+                let full = self.resolve_path_intermediates(&path)?;
                 std::fs::write(&full, &bytes).map_err(|e| FoundationError::Cocoa {
                     domain: "NSCocoaErrorDomain".to_string(),
                     code: 512,
@@ -11743,7 +11748,7 @@ impl FoundationRuntime {
                 let needle = self.data_value(a_obj(args, 0, selector)?).ok_or_else(|| missing(selector))?;
                 let options = a_int(args, 1, selector)?;
                 let (loc, len) = a_range(args, 2, selector)?;
-                if loc + len > bytes.len() as u64 {
+                if loc.checked_add(len).is_none_or(|end| end > bytes.len() as u64) {
                     return Err(FoundationError::OutOfBounds {
                         index: loc as usize,
                         count: bytes.len(),
@@ -11868,13 +11873,13 @@ impl FoundationRuntime {
                 let (loc, len) = a_range(args, 0, selector)?;
                 let replacement = a_bytes(args, 1, selector)?;
                 let mut out = bytes;
-                if loc > out.len() as u64 {
+                if loc.checked_add(len).is_none_or(|end| end > out.len() as u64) {
                     return Err(FoundationError::OutOfBounds {
                         index: loc as usize,
                         count: out.len(),
                     });
                 }
-                let end = (loc + len).min(out.len() as u64) as usize;
+                let end = (loc + len) as usize;
                 out.splice(loc as usize..end, replacement);
                 self.set_data_bytes(receiver, out);
                 Ok(FoundationValue::Void)
@@ -11883,13 +11888,13 @@ impl FoundationRuntime {
                 let (loc, len) = a_range(args, 0, selector)?;
                 let replacement = a_bytes(args, 1, selector)?;
                 let mut out = bytes;
-                if loc > out.len() as u64 {
+                if loc.checked_add(len).is_none_or(|end| end > out.len() as u64) {
                     return Err(FoundationError::OutOfBounds {
                         index: loc as usize,
                         count: out.len(),
                     });
                 }
-                let end = (loc + len).min(out.len() as u64) as usize;
+                let end = (loc + len) as usize;
                 out.splice(loc as usize..end, replacement);
                 self.set_data_bytes(receiver, out);
                 Ok(FoundationValue::Void)
@@ -11897,7 +11902,7 @@ impl FoundationRuntime {
             "resetBytesInRange:" if mutable => {
                 let (loc, len) = a_range(args, 0, selector)?;
                 let mut out = bytes;
-                if loc + len > out.len() as u64 {
+                if loc.checked_add(len).is_none_or(|end| end > out.len() as u64) {
                     return Err(FoundationError::OutOfBounds {
                         index: loc as usize,
                         count: out.len(),
@@ -11994,6 +11999,25 @@ impl FoundationRuntime {
             "dataWithData:" => {
                 let bytes = self.data_value(a_obj(args, 0, selector)?).ok_or_else(|| missing(selector))?;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::MutableData(bytes))))
+            }
+            // Inherited NSData constructors keep the mutable
+            // class, as class-cluster construction does.
+            "dataWithContentsOfFile:" => {
+                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let full = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
+                match std::fs::read(&full) {
+                    Ok(data) => Ok(FoundationValue::Object(self.alloc(FoundationObject::MutableData(data)))),
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
+            "dataWithContentsOfURL:" => {
+                let url_id = a_obj(args, 0, selector)?;
+                let path = self.url_file_path(url_id)?;
+                let full = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
+                match std::fs::read(&full) {
+                    Ok(data) => Ok(FoundationValue::Object(self.alloc(FoundationObject::MutableData(data)))),
+                    Err(_) => Ok(FoundationValue::Null),
+                }
             }
             _ => Err(no_method("NSMutableData", selector)),
         }
@@ -12136,7 +12160,9 @@ fn base64_encode(bytes: &[u8], options: i64) -> String {
         });
     }
     // NSDataBase64Encoding64CharacterLineLength = 1,
-    // 76CharacterLineLength = 2.
+    // 76CharacterLineLength = 2, EndLineWithCarriageReturn
+    // = 16, EndLineWithLineFeed = 32. With neither ending
+    // option set the separator is a line feed.
     let line_length = if options & 1 != 0 {
         64
     } else if options & 2 != 0 {
@@ -12144,12 +12170,17 @@ fn base64_encode(bytes: &[u8], options: i64) -> String {
     } else {
         0
     };
+    let ending = match (options & 16 != 0, options & 32 != 0) {
+        (true, true) => "\r\n",
+        (true, false) => "\r",
+        _ => "\n",
+    };
     if line_length > 0 && out.len() > line_length {
         let mut wrapped = String::new();
         let mut rest = out.as_str();
         while rest.len() > line_length {
             wrapped.push_str(&rest[..line_length]);
-            wrapped.push('\n');
+            wrapped.push_str(ending);
             rest = &rest[line_length..];
         }
         wrapped.push_str(rest);
@@ -12159,21 +12190,36 @@ fn base64_encode(bytes: &[u8], options: i64) -> String {
 }
 
 fn base64_decode(text: &str, ignore_unknown: bool) -> Option<Vec<u8>> {
+    // Strict shape, as NSData requires: a multiple of four
+    // characters, padding only as the final one or two
+    // characters, nothing after padding. The
+    // ignore-unknown option first drops every character
+    // outside the alphabet and padding, line endings
+    // included; the remaining text must still be strict.
+    let cleaned: String = if ignore_unknown {
+        text.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+            .collect()
+    } else {
+        text.to_string()
+    };
+    let chars: Vec<char> = cleaned.chars().collect();
+    if chars.len() % 4 != 0 {
+        return None;
+    }
+    let padding = chars.iter().rev().take_while(|c| **c == '=').count();
+    if padding > 2 {
+        return None;
+    }
     let mut values: Vec<u8> = Vec::new();
-    for ch in text.chars() {
+    for ch in &chars[..chars.len() - padding] {
         let value = match ch {
-            'A'..='Z' => ch as u8 - b'A',
-            'a'..='z' => ch as u8 - b'a' + 26,
-            '0'..='9' => ch as u8 - b'0' + 52,
+            'A'..='Z' => *ch as u8 - b'A',
+            'a'..='z' => *ch as u8 - b'a' + 26,
+            '0'..='9' => *ch as u8 - b'0' + 52,
             '+' => 62,
             '/' => 63,
-            '=' => break,
-            _ => {
-                if ignore_unknown {
-                    continue;
-                }
-                return None;
-            }
+            _ => return None,
         };
         values.push(value);
     }
@@ -17951,13 +17997,30 @@ fn uuid_string(bytes: &[u8; 16]) -> String {
 }
 
 fn parse_uuid(s: &str) -> Option<[u8; 16]> {
-    let hex: String = s.chars().filter(|c| *c != '-').collect();
-    if hex.len() != 32 {
+    // Canonical 8-4-4-4-12 shape only: NSUUID rejects
+    // hyphen-less, misplaced-hyphen and braced strings.
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() != 36 {
         return None;
     }
     let mut bytes = [0u8; 16];
-    for i in 0..16 {
-        bytes[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    let mut byte_index = 0;
+    let mut i = 0;
+    while i < 36 {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if chars[i] != '-' {
+                return None;
+            }
+            i += 1;
+            continue;
+        }
+        let pair: String = chars[i..i + 2].iter().collect();
+        if !pair.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        bytes[byte_index] = u8::from_str_radix(&pair, 16).ok()?;
+        byte_index += 1;
+        i += 2;
     }
     Some(bytes)
 }
@@ -17968,7 +18031,14 @@ fn random_uuid_bytes() -> [u8; 16] {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let mut state = seed ^ (std::process::id() as u128) << 64;
+    // A per-process counter keeps back-to-back UUIDs
+    // distinct even inside one clock tick.
+    static COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut state = seed
+        ^ (std::process::id() as u128) << 64
+        ^ (counter as u128).wrapping_mul(0x9E3779B97F4A7C15);
     for byte in bytes.iter_mut() {
         // xorshift128 step.
         state ^= state << 13;

@@ -214,7 +214,11 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 @interface NSUUID : NSObject
 + (NSUUID *)UUID;
 - (id)initWithUUIDString:(NSString *)string;
+- (id)initWithUUIDBytes:(const unsigned char *)bytes;
+- (void)getUUIDBytes:(unsigned char *)buffer;
 - (NSString *)UUIDString;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
 @end
 
 @interface NSNull : NSObject

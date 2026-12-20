@@ -816,6 +816,7 @@ impl HleState {
                 "NSData" | "NSMutableData" => {
                     self.materialize_guest_data(core, addr)
                 }
+                "NSUUID" => self.materialize_guest_uuid(core, addr),
                 _ => None,
             };
             if let Some(id) = materialized {
@@ -955,6 +956,29 @@ impl HleState {
         }
         let bytes = core.read_bytes(ptr, length as usize).ok()?;
         Some(self.foundation.nsdata(&bytes))
+    }
+
+    /// Materialize a guest NSUUID into a host Foundation
+    /// UUID through its UUIDString IMP, so host equality,
+    /// hash and getUUIDBytes: agree with the guest object.
+    fn materialize_guest_uuid(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let imp = core.guest_imp("NSUUID", "UUIDString", false)?.imp;
+        let sel = core.intern_selector("UUIDString");
+        let text_addr = core.call_guest_method(imp, addr, sel, &empty, 0).ok()?.x0;
+        if text_addr == 0 {
+            return None;
+        }
+        let text = guest_string_value(core, text_addr)?;
+        Some(self.foundation.nsuuid(&text))
     }
 
     /// The Foundation id for any guest object address: bridge
