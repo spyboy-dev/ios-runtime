@@ -179,6 +179,7 @@ impl Default for DateFormatterState {
 pub struct NumberFormatterState {
     pub style: i64,
     pub locale: Option<ObjectId>,
+    pub locale_identifier: Option<String>,
     pub min_integer_digits: i64,
     pub max_integer_digits: i64,
     pub min_fraction_digits: i64,
@@ -234,6 +235,7 @@ impl Default for NumberFormatterState {
         Self {
             style: 0,
             locale: None,
+            locale_identifier: None,
             min_integer_digits: 1,
             max_integer_digits: 42,
             min_fraction_digits: 0,
@@ -20231,6 +20233,7 @@ impl FoundationRuntime {
                     let style = a_int(args, 1, selector)?;
                     let mut state = NumberFormatterState::default();
                     state.style = style;
+                    state.apply_style_defaults();
                     let text = format_number_styled(&state, number.as_f64());
                     Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::String(text)),
@@ -30439,7 +30442,7 @@ impl FoundationRuntime {
             "numberStyle" => Ok(FoundationValue::Int(state.style)),
             "setNumberStyle:" => {
                 let style = a_int(args, 0, selector)?;
-                self.update_number_formatter(receiver, |s| s.style = style);
+                self.update_number_formatter(receiver, |s| { s.style = style; s.apply_style_defaults(); });
                 Ok(FoundationValue::Void)
             }
             "locale" => Ok(match state.locale {
@@ -30450,7 +30453,14 @@ impl FoundationRuntime {
             }),
             "setLocale:" => {
                 let locale = a_opt_obj(args, 0);
-                self.update_number_formatter(receiver, |s| s.locale = locale);
+                let identifier = locale.and_then(|id| match self.objects.get(&id) {
+                    Some(FoundationObject::Locale { identifier }) => Some(identifier.clone()),
+                    _ => None,
+                });
+                self.update_number_formatter(receiver, |s| {
+                    s.locale = locale;
+                    s.locale_identifier = identifier;
+                });
                 Ok(FoundationValue::Void)
             }
             "minimumIntegerDigits" => Ok(FoundationValue::Int(state.min_integer_digits)),
@@ -30507,7 +30517,7 @@ impl FoundationRuntime {
                 self.update_number_formatter(receiver, |s| s.grouping_size = v);
                 Ok(FoundationValue::Void)
             }
-            "secondaryGroupingSize" => Ok(FoundationValue::Int(state.secondary_grouping_size)),
+            "secondaryGroupingSize" => Ok(FoundationValue::Int(state.effective_secondary_grouping())),
             "setSecondaryGroupingSize:" => {
                 let v = a_int(args, 0, selector)?;
                 self.update_number_formatter(receiver, |s| s.secondary_grouping_size = v);
@@ -30625,7 +30635,7 @@ impl FoundationRuntime {
             }
             "currencyCode" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::String(
-                    state.currency_code.clone().unwrap_or_else(|| "USD".to_string()),
+                    state.effective_currency_code(),
                 ),
             ))),
             "setCurrencyCode:" => {
@@ -30637,7 +30647,7 @@ impl FoundationRuntime {
             }
             "currencySymbol" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::String(state.currency_symbol.clone().unwrap_or_else(|| {
-                    currency_symbol_for(state.currency_code.as_deref().unwrap_or("USD")).to_string()
+                    currency_symbol_for(&state.effective_currency_code()).to_string()
                 })),
             ))),
             "setCurrencySymbol:" => {
@@ -31506,6 +31516,49 @@ fn month_from_name(word: &str) -> Option<i64> {
 
 // ---------------- Number formatting engine ----------------
 
+impl NumberFormatterState {
+    pub(crate) fn locale_id(&self) -> &str {
+        self.locale_identifier.as_deref().unwrap_or("en_US")
+    }
+    pub(crate) fn region(&self) -> &str {
+        let id = self.locale_id();
+        let base = id.split('@').next().unwrap_or(id);
+        match base.split_once('_') {
+            Some((_, rest)) => rest.split('_').next().unwrap_or("US"),
+            None => "US",
+        }
+    }
+    pub(crate) fn indian_grouping(&self) -> bool {
+        self.region() == "IN"
+    }
+    pub(crate) fn effective_currency_code(&self) -> String {
+        self.currency_code
+            .clone()
+            .unwrap_or_else(|| currency_for_region(self.region()).to_string())
+    }
+    pub(crate) fn effective_secondary_grouping(&self) -> i64 {
+        if self.secondary_grouping_size > 0 {
+            self.secondary_grouping_size
+        } else if self.indian_grouping() {
+            2
+        } else {
+            0
+        }
+    }
+    /// Setting numberStyle resets fraction digits to the
+    /// style pattern: decimal 0..3, currency/accounting
+    /// 2..2, percent 0..0.
+    pub(crate) fn apply_style_defaults(&mut self) {
+        match self.style {
+            1 => { self.min_fraction_digits = 0; self.max_fraction_digits = 3; self.grouping = true; }
+            2 | 7 | 8 | 9 => { self.min_fraction_digits = 2; self.max_fraction_digits = 2; self.grouping = true; }
+            3 => { self.min_fraction_digits = 0; self.max_fraction_digits = 0; self.grouping = true; }
+            0 => { self.min_fraction_digits = 0; self.max_fraction_digits = 3; }
+            _ => {}
+        }
+    }
+}
+
 pub(crate) fn format_number_styled(state: &NumberFormatterState, value: f64) -> String {
     if value.is_nan() {
         return state.not_a_number_symbol.clone().unwrap_or_else(|| "NaN".to_string());
@@ -31546,25 +31599,22 @@ pub(crate) fn format_number_styled(state: &NumberFormatterState, value: f64) -> 
     }
 }
 
-fn format_decimal(state: &NumberFormatterState, value: f64, percent: bool) -> String {
-    let negative = value < 0.0 || (value == 0.0 && value.is_sign_negative());
-    let mut magnitude = value.abs();
+fn format_decimal(state: &NumberFormatterState, value: f64, _percent: bool) -> String {
+    // Rounding is signed: ceiling/floor of a negative value
+    // move toward +inf/-inf, not away/toward zero.
+    let mut signed = value;
     if state.rounding_increment > 0.0 {
-        magnitude = (magnitude / state.rounding_increment).round() * state.rounding_increment;
+        signed = round_to_digits(signed / state.rounding_increment, 0, state.rounding_mode)
+            * state.rounding_increment;
     }
-    let min_fraction = if percent && state.min_fraction_digits == 0 && state.max_fraction_digits == 0 {
-        0
-    } else {
-        state.min_fraction_digits.max(0) as usize
-    };
-    let max_fraction = if state.max_fraction_digits > 0 {
-        state.max_fraction_digits as usize
-    } else if state.style == 1 || state.style == 0 {
-        3
-    } else {
-        3
-    };
-    let rounded = round_to_digits(magnitude, max_fraction, state.rounding_mode);
+    let min_fraction = state.min_fraction_digits.max(0) as usize;
+    // An explicit maximumFractionDigits of 0 is honoured;
+    // minimum above maximum raises the maximum.
+    let max_fraction = (state.max_fraction_digits.max(0) as usize).max(min_fraction);
+    let rounded_signed = round_to_digits(signed, max_fraction, state.rounding_mode);
+    let negative = rounded_signed < 0.0
+        || (signed < 0.0 || (signed == 0.0 && signed.is_sign_negative()));
+    let rounded = rounded_signed.abs();
     let mut text = format!("{rounded:.max_fraction$}");
     if text.contains('.') {
         while text.ends_with('0') && text.split('.').nth(1).map(|f| f.len()).unwrap_or(0) > min_fraction {
@@ -31578,7 +31628,7 @@ fn format_decimal(state: &NumberFormatterState, value: f64, percent: bool) -> St
         text = apply_significant_digits(&text, state);
     }
     // Grouping.
-    let grouping = state.grouping || state.style == 1;
+    let grouping = state.grouping;
     let (int_part, frac_part) = match text.split_once('.') {
         Some((i, f)) => (i.to_string(), Some(f.to_string())),
         None => (text.clone(), None),
@@ -31662,10 +31712,9 @@ fn pad_integer_digits(int_part: &str, min_digits: usize) -> String {
 fn group_digits(int_part: &str, state: &NumberFormatterState) -> String {
     let separator = state.grouping_separator.clone().unwrap_or_else(|| ",".to_string());
     let group_size = if state.grouping_size > 0 { state.grouping_size as usize } else { 3 };
-    let secondary = if state.secondary_grouping_size > 0 {
-        state.secondary_grouping_size as usize
-    } else {
-        group_size
+    let secondary = match state.effective_secondary_grouping() {
+        n if n > 0 => n as usize,
+        _ => group_size,
     };
     let digits: Vec<char> = int_part.chars().collect();
     let mut groups: Vec<String> = Vec::new();
@@ -31726,19 +31775,13 @@ fn format_currency(state: &NumberFormatterState, value: f64) -> String {
     let negative = value < 0.0;
     let magnitude = value.abs();
     let mut currency_state = state.clone();
-    currency_state.min_fraction_digits = if state.min_fraction_digits > 0 {
-        state.min_fraction_digits
-    } else {
-        2
-    };
-    currency_state.max_fraction_digits = if state.max_fraction_digits > 0 {
-        state.max_fraction_digits
-    } else {
-        2
-    };
+    // Style defaults already set 2..2; explicit user
+    // digits (including 0) win.
+    currency_state.min_fraction_digits = state.min_fraction_digits;
+    currency_state.max_fraction_digits = state.max_fraction_digits;
     currency_state.grouping = true;
     let body = format_decimal(&currency_state, magnitude, false);
-    let code = state.currency_code.clone().unwrap_or_else(|| "USD".to_string());
+    let code = state.effective_currency_code();
     let symbol = state
         .currency_symbol
         .clone()
@@ -31781,11 +31824,8 @@ fn format_scientific(state: &NumberFormatterState, value: f64) -> String {
     }
     let exponent = value.abs().log10().floor() as i64;
     let mantissa = value / 10f64.powi(exponent as i32);
-    let max_fraction = if state.max_fraction_digits > 0 {
-        state.max_fraction_digits as usize
-    } else {
-        2
-    };
+    let max_fraction = state.max_fraction_digits.max(0) as usize;
+    let mantissa = round_to_digits(mantissa, max_fraction, state.rounding_mode);
     let mut mantissa_text = format!("{mantissa:.max_fraction$}");
     while mantissa_text.contains('.') && mantissa_text.ends_with('0') {
         mantissa_text.pop();
@@ -31941,7 +31981,7 @@ pub(crate) fn parse_number_styled(state: &NumberFormatterState, text: &str) -> O
         cleaned = cleaned.replace(&decimal_separator, ".");
     }
     // Strip currency symbols and codes.
-    let code = state.currency_code.clone().unwrap_or_else(|| "USD".to_string());
+    let code = state.effective_currency_code();
     let symbol = state
         .currency_symbol
         .clone()
@@ -31966,7 +32006,7 @@ pub(crate) fn parse_number_styled(state: &NumberFormatterState, text: &str) -> O
     if negative {
         value = -value;
     }
-    if is_percent || state.style == 3 {
+    if is_percent {
         value /= 100.0;
     }
     let multiplier = state.multiplier.unwrap_or(1.0);

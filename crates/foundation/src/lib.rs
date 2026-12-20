@@ -5151,6 +5151,79 @@ mod tests {
     }
 
     #[test]
+    fn wave1_number_formatter_locale_and_rounding() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = |rt: &mut FoundationRuntime, style: i64, locale: &str| {
+            let f = rt.alloc_default("NSNumberFormatter").unwrap();
+            let id = rt.nsstring(locale);
+            let loc = obj(send_class(rt, "NSLocale", "localeWithLocaleIdentifier:", &[FoundationValue::Object(id)]));
+            let _ = send(rt, "NSNumberFormatter", "setLocale:", f, &[FoundationValue::Object(loc)]);
+            let _ = send(rt, "NSNumberFormatter", "setNumberStyle:", f, &[FoundationValue::Int(style)]);
+            f
+        };
+        let render = |rt: &mut FoundationRuntime, f: ObjectId, v: f64| {
+            let n = rt.nsnumber_double(v);
+            let id = obj(send(rt, "NSNumberFormatter", "stringFromNumber:", f, &[FoundationValue::Object(n)]));
+            text(rt, id)
+        };
+        let parse = |rt: &mut FoundationRuntime, f: ObjectId, s: &str| {
+            let id = rt.nsstring(s);
+            match send(rt, "NSNumberFormatter", "numberFromString:", f, &[FoundationValue::Object(id)]) {
+                FoundationValue::Object(n) => Some(rt.nsnumber_double_value(n).unwrap()),
+                _ => None,
+            }
+        };
+        // Decimal grouping: en_US 3s, en_IN 3 then 2s.
+        let us = fmt(&mut rt, 1, "en_US");
+        assert_eq!(render(&mut rt, us, 1234567.891), "1,234,567.891");
+        assert_eq!(render(&mut rt, us, -1234.5), "-1,234.5");
+        let india = fmt(&mut rt, 1, "en_IN");
+        assert_eq!(render(&mut rt, india, 1234567.891), "12,34,567.891");
+        assert_eq!(int(send(&mut rt, "NSNumberFormatter", "secondaryGroupingSize", india, &[])), 2);
+        assert_eq!(parse(&mut rt, india, "12,34,567.891"), Some(1234567.891));
+        // Currency defaults follow the locale; 2 fraction
+        // digits, explicit 0 honoured after the style set.
+        let inr = fmt(&mut rt, 2, "en_IN");
+        let code = obj(send(&mut rt, "NSNumberFormatter", "currencyCode", inr, &[]));
+        assert_eq!(text(&rt, code), "INR");
+        assert_eq!(render(&mut rt, inr, 123456.789), "\u{20b9}1,23,456.79");
+        assert_eq!(parse(&mut rt, inr, "\u{20b9}1,23,456.79"), Some(123456.79));
+        let usd = fmt(&mut rt, 2, "en_US");
+        assert_eq!(render(&mut rt, usd, 1234.567), "$1,234.57");
+        assert_eq!(render(&mut rt, usd, -1234.5), "-$1,234.50");
+        let _ = send(&mut rt, "NSNumberFormatter", "setMaximumFractionDigits:", usd, &[FoundationValue::Int(0)]);
+        let _ = send(&mut rt, "NSNumberFormatter", "setMinimumFractionDigits:", usd, &[FoundationValue::Int(0)]);
+        assert_eq!(render(&mut rt, usd, 1234.5), "$1,234");
+        // Percent: 0 fraction digits by default, explicit
+        // digits after the style set, parse divides by 100.
+        let pct = fmt(&mut rt, 3, "en_US");
+        assert_eq!(render(&mut rt, pct, 0.1234), "12%");
+        let _ = send(&mut rt, "NSNumberFormatter", "setMinimumFractionDigits:", pct, &[FoundationValue::Int(1)]);
+        let _ = send(&mut rt, "NSNumberFormatter", "setMaximumFractionDigits:", pct, &[FoundationValue::Int(1)]);
+        assert_eq!(render(&mut rt, pct, 0.1234), "12.3%");
+        assert!((parse(&mut rt, pct, "12.3%").unwrap() - 0.123).abs() < 1e-12);
+        // Fraction bounds and signed rounding modes.
+        let dec = fmt(&mut rt, 1, "en_US");
+        let _ = send(&mut rt, "NSNumberFormatter", "setMinimumFractionDigits:", dec, &[FoundationValue::Int(2)]);
+        let _ = send(&mut rt, "NSNumberFormatter", "setMaximumFractionDigits:", dec, &[FoundationValue::Int(2)]);
+        assert_eq!(render(&mut rt, dec, 1.5), "1.50");
+        let _ = send(&mut rt, "NSNumberFormatter", "setMaximumFractionDigits:", dec, &[FoundationValue::Int(0)]);
+        let _ = send(&mut rt, "NSNumberFormatter", "setMinimumFractionDigits:", dec, &[FoundationValue::Int(0)]);
+        assert_eq!(render(&mut rt, dec, 2.5), "2");
+        assert_eq!(render(&mut rt, dec, 3.5), "4");
+        let _ = send(&mut rt, "NSNumberFormatter", "setRoundingMode:", dec, &[FoundationValue::Int(0)]);
+        assert_eq!(render(&mut rt, dec, -1.2), "-1");
+        let _ = send(&mut rt, "NSNumberFormatter", "setRoundingMode:", dec, &[FoundationValue::Int(1)]);
+        assert_eq!(render(&mut rt, dec, -1.2), "-2");
+        let _ = send(&mut rt, "NSNumberFormatter", "setRoundingMode:", dec, &[FoundationValue::Int(6)]);
+        assert_eq!(render(&mut rt, dec, 2.5), "3");
+        let _ = send(&mut rt, "NSNumberFormatter", "setUsesGroupingSeparator:", dec, &[FoundationValue::Bool(false)]);
+        assert_eq!(render(&mut rt, dec, 1234567.0), "1234567");
+        assert_eq!(parse(&mut rt, dec, "not a number"), None);
+        assert_eq!(parse(&mut rt, us, "1,234,567.891"), Some(1234567.891));
+    }
+
+    #[test]
     fn wave1_regex_predicate_expression() {
         let mut rt = FoundationRuntime::new();
         let pattern = rt.nsstring("(\\d+)");

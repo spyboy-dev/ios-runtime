@@ -2939,6 +2939,80 @@ fn app_gate() {
         }
     }
 
+    // Gate-numberformat: NSNumberFormatter decimal,
+    // currency and percent styles in en_US and en_IN.
+    // Fresh launch checks decimal grouping (en_US 3s,
+    // en_IN 3 then 2s, secondary size 2), grouping off,
+    // and one-shot localized currency/percent defaults.
+    // Money checks locale currency (INR Indian grouping,
+    // USD), two fraction digits, explicit zero fraction
+    // digits, and an explicit currency code override.
+    // Percent checks scaling, zero then one fraction
+    // digit, fraction padding, and signed rounding modes
+    // (halfEven, ceiling, floor, halfUp). Parse checks
+    // grouped decimal, Indian currency and percent
+    // round-trips and nil for invalid text. Swatch at
+    // 20,180,350,120 is red ready/parse, green money,
+    // blue percent.
+    {
+        let path = fixture("gate-numberformat-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-numberformat SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-numberformat", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("numberformat render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Num Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Money") {
+                    return Err("tap Money not delivered".into());
+                }
+                expect(s, "Money INR 1,23,456.79 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Percent") {
+                    return Err("tap Percent not delivered".into());
+                }
+                expect(s, "Pct 12.3% R:2/4 F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "Parse") {
+                    return Err("tap Parse not delivered".into());
+                }
+                expect(s, "Parse OK Bad:1 F:0@0")?;
+                check_px(s, "red")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
