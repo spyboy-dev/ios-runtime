@@ -3065,7 +3065,24 @@ fn try_class(
         }
     }
     if core.is_guest_class(class) && !is_stub && !bridge_receiver && !guest_mirrored {
-        return Err(unknown_selector(&call.class, &call.selector));
+        // Guest-implemented Foundation classes (NSData,
+        // NSUUID) cover only part of their surface in guest
+        // code. Phase 1 already missed every guest IMP, so a
+        // selector the Foundation registry declares for this
+        // class is host-real: route it below with its
+        // declared types instead of losing them at the
+        // NSObject step, where argument conversion falls back
+        // to object-per-colon and memory-out selectors such
+        // as getBytes:length: go unknown.
+        let host_real = {
+            let state = cell.borrow();
+            state.is_foundation_class(class)
+                && !BASICS.contains(&call.selector.as_str())
+                && foundation_method_types(&state, class, &call.selector).is_some()
+        };
+        if !host_real {
+            return Err(unknown_selector(&call.class, &call.selector));
+        }
     }
     // NSObject basics run before registry routing: the UIKit
     // registry also lists NSObject, and routing it there
@@ -5785,8 +5802,14 @@ fn foundation_state_dispatch(
             }
             write_aux_out_params(state, core, class, call, &args);
             // An init-family message on a guest object returns
-            // the guest object itself.
-            if is_init_selector(selector) && is_guest_receiver(core, call) {
+            // the guest object itself, except NSData: host
+            // initWithData:/base64/file state lives in the
+            // materialized host object, so the bridge result
+            // is the initialized data.
+            if is_init_selector(selector)
+                && is_guest_receiver(core, call)
+                && !matches!(class, "NSData" | "NSMutableData")
+            {
                 return Ok(MsgSendResult::Value(call.object_addr));
             }
             Ok(foundation_result(state, core, value, types.as_deref(), call))
@@ -6829,7 +6852,10 @@ fn dispatch_foundation_args(
     };
     match result {
         Ok(value) => {
-            if is_init_selector(selector) && is_guest_receiver(core, call) {
+            if is_init_selector(selector)
+                && is_guest_receiver(core, call)
+                && !matches!(class, "NSData" | "NSMutableData")
+            {
                 return Ok(MsgSendResult::Value(call.object_addr));
             }
             Ok(foundation_result(state, core, value, types, call))
