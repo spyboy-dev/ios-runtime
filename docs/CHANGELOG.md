@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tap phase 5: the v0.195.0 tester still left Count at 0, now with setState:5 (graph phase failed while the recognizer state reads possible) and pre-began shouldReceive=Ok(Value(0)). That selector does not exist on UIGestureRecognizer; the real gate is shouldReceiveEvent:, whose SwiftUI override forwards the inherited phase to the event bridge and returns super.shouldReceiveEvent(event), and guest UIKit has no superclass IMP, so the answer was the unknown-selector fallback false and the bridge never received the active phase. Delivery now runs _updateForActiveEvents first, then shouldReceiveEvent:, and the bridge answers the superclass step itself (delegate gestureRecognizer:shouldReceiveEvent: gate, default YES; _updateForActiveEvents void when no guest IMP exists), with the delegate address in the pre-began TAPDIAG line. Regression: `swiftui_device_root_probe` under qemu cortex-a57.
+
 ## v0.195.0 (2026-12-20)
 
 Coverage 33.7% host / 34.2% guest-adjusted (unchanged, not re-audited).
