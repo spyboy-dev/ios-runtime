@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.202.0 (2026-12-20)
+
+Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
+
+SwiftUI tap phase 10: NSSet collection ABI parity. Audit: the touchesBegan callback set was already a genuine NSSet (setWithObject:), but UIEvent allTouches, touchesForView:, touchesForWindow: and touchesForGestureRecognizer: (plus allPresses and pressesForGestureRecognizer:) returned NSArray, because every UIKit Objects dispatch result was materialized as an array; count read 1 while the guest-visible class broke the NSSet contract Swift Set bridging expects. Those selectors (and any Objects result declared NSSet/NSMutableSet) now materialize as NSSet carrying the same touch pointer as the callback set. Immutable NSSet copyWithZone: returns retained self instead of a fresh set; NSSet getObjects:count: writes member addresses into the guest buffer and is registered with copyWithZone:/mutableCopyWithZone: in the NSSet method table; NSSet/NSMutableSet/NSCountedSet/NSEnumerator superclass chain is explicit for isKindOfClass:. Existing count, member:, containsObject:, anyObject, objectEnumerator/nextObject and countByEnumeratingWithState:objects:count: (guest-readable itemsPtr, stable mutationsPtr, singleton exactly once, second call zero) are covered by a new parity test. TAPDIAG gains a coll_identity host probe (callback set and every UIEvent touch collection: class, count, anyObject, member: against the touch pointer), COLL lines for guest-originated collection dispatch during touch delivery only (host probes never log COLL; fast enumeration logs state, itemsPtr, item0, mutationsPtr), and numberOfTouches/touchAtIndex:0 after the pre-began sync. Warmup and delivery unchanged. No tap proof claimed; tester verdict pending.
+
 ## v0.201.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
