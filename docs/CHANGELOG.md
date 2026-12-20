@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.201.0 (2026-12-20)
+
+Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
+
+SwiftUI tap phase 9: qemu-equivalent launch warmup ticks. Investigation: the qemu device-root probe ticks the session four times (`tick(100)`: bridge_tick advances guest time 100 ms and fires gesture/Foundation timers, display links tick, run_loop_turn drains CFRunLoop observers/blocks, marks hosting views dirty, lays out, drains again) before its first render, while the Android launcher rendered once with no tick, so SwiftUI's ViewGraph/event binding met the first tap after one frame and no run-loop progression (setState:5 inside touchesBegan, emulator only, Count stuck at 0). Fix: launch now replays the same four turns after the guest window/hosting attach and before any Android presentation (`warmup_guest_turns`, frames_rendered stays 0, each turn logged `LAUNCHDIAG warmup turn=i drained=a+b frames=0 clock_ms=...`); `IOS_RUNTIME_WARMUP_TICKS` overrides, 0 disables for A/B. TAPDIAG Down all_touches_count now resolves the HLE Object handle through object_addr_for and asks count (it printed the handle before), with all_touches_class logged; recognizer setState: logs guest entry pc/lr/sp/fp/depth from the pc recorder (entry lr, not the guest caller; no image offset claimed). No tap proof claimed; tester verdict pending.
+
 ## v0.200.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
