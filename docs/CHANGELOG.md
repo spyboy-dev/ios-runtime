@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.204.0 (2026-12-20)
+
+Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
+
+SwiftUI tap phase 12: guest diagnostic rebuild (GD01). OpenSwiftUI 0.26.0 is rebuilt with `tools/guest-components/patches/openswiftui-0.26.0-gd01.patch` applied after the pinned checkout in the macOS guest build: GD markers (fixed string + hex value via Darwin.write to stderr, no interpolation) at EventBindingManager/UIKitGestureRecognizer init (GD00), touchesBegan count (GD10), convert output (GD12), forward (GD14), eventBindingSourceDidUpdate phase/state (GD15/GD16), touchesEnded (GD17), sendDownstream entry/host/root/binding/isActive/phase (GD20-GD25), early returns (GD28 branch ids), bridge send (GD30), setInheritedPhase (GD33), and reset (GD40). Guest stderr GD lines are mirrored host-side to logcat and the startup trail (tap-time guest writes otherwise only land in the launch log snapshot). New pinned image: Build guest components run 50623377808, stamp 6e602a3e, SwiftUI 17296496 bytes; guarded patch tables regenerated (find_partial 0x32404c, render_assert 0x157824, box helpers, 913-site tagged sweep, caves 0xaf1000..0xaf3b3c) and `verify-pinned-image.py` passes with 931 patch sites matching; guarded-patch unit tests updated to the new offsets. Qemu positive control: `swiftui_device_root_probe` under qemu cortex-a57 on the exact GD01 image still leaves Count at 0 (GD25 phase possible on began and ended, GD15 possible, setState:0), and the same probe at v0.203.0 main against the previous pinned image fails identically in this environment, so the qemu failure is pre-existing and not GD01 perturbation; no tap proof claimed, tester GD trace pending.
+
 ## v0.203.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
