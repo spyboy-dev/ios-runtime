@@ -469,9 +469,11 @@ pub struct HleState {
     encodings_addr: u64,
     /// A stable nonzero address standing in for CFRunLoop refs.
     cf_runloop_addr: u64,
-    /// NSMutableData mutableBytes slots: object to
-    /// (slot address, byte length).
-    mutable_data_slots: HashMap<ObjectId, (u64, usize)>,
+    /// NSMutableData mutableBytes slots: object to (slot
+    /// address, host bytes when the slot was handed out).
+    /// The snapshot tells guest writes through the slot
+    /// apart from later host-side mutation.
+    mutable_data_slots: HashMap<ObjectId, (u64, Vec<u8>)>,
     /// Guest view address to its UIKit view handle: the HLE
     /// half of a guest view or cell.
     pub(crate) guest_views: HashMap<u64, u64>,
@@ -5801,6 +5803,39 @@ fn foundation_state_dispatch(
                 write_error_out(state, core, &args, index, None);
             }
             write_aux_out_params(state, core, class, call, &args);
+            // replaceMatchesInString: mutates the host copy
+            // of a guest NSMutableString; write the result
+            // back through the guest setString: IMP so the
+            // guest object observes its own mutation.
+            if selector == "replaceMatchesInString:options:range:withTemplate:"
+                && class == "NSRegularExpression"
+            {
+                if let Some(FoundationValue::Object(string_id)) = args.first() {
+                    if let Some(text) = state.foundation.string_value(*string_id) {
+                        let text_id = state.foundation.nsstring(&text);
+                        let text_addr = state.addr_of(core, text_id);
+                        if let Some(imp) = core
+                            .guest_imp("NSMutableString", "setString:", false)
+                            .map(|found| found.imp)
+                        {
+                            let sel = core.intern_selector("setString:");
+                            let mut guest_args = MsgSendArgs {
+                                ints: [0; 6],
+                                floats: [0; 8],
+                                stack: [0; 8],
+                            };
+                            guest_args.ints[0] = text_addr;
+                            let _ = core.call_guest_method(
+                                imp,
+                                call.args.ints[0],
+                                sel,
+                                &guest_args,
+                                0,
+                            );
+                        }
+                    }
+                }
+            }
             // An init-family message on a guest object returns
             // the guest object itself, except NSData: host
             // initWithData:/base64/file state lives in the
@@ -5953,12 +5988,22 @@ fn plist_format_of(bytes: &[u8]) -> u64 {
 /// State-only interceptions: guest-memory selectors the
 /// Foundation dispatch cannot implement itself.
 fn sync_mutable_data_in(state: &mut HleState, core: &mut BridgeCore, id: ObjectId) {
-    if let Some((addr, len)) = state.mutable_data_slots.get(&id).copied() {
-        if len > 0 {
-            let bytes = core.read_bytes(addr, len).unwrap_or_default();
-            if bytes.len() == len {
-                state.foundation.set_data_bytes(id, bytes);
+    if let Some((addr, snapshot)) = state.mutable_data_slots.get(&id).cloned() {
+        // Guest writes through mutableBytes cannot change
+        // the length, and host mutation after the slot was
+        // handed out (append, setLength, replace) makes the
+        // slot stale: syncing it back would truncate or
+        // revert the host data. Only sync when the host
+        // bytes are still the snapshot; otherwise drop it.
+        if state.foundation.data_value(id).as_deref() == Some(snapshot.as_slice()) {
+            if !snapshot.is_empty() {
+                let bytes = core.read_bytes(addr, snapshot.len()).unwrap_or_default();
+                if bytes.len() == snapshot.len() {
+                    state.foundation.set_data_bytes(id, bytes);
+                }
             }
+        } else {
+            state.mutable_data_slots.remove(&id);
         }
     }
 }
@@ -6625,14 +6670,11 @@ fn foundation_interception(
         if let Some(id) = state.foundation_id_of(core, call.object_addr) {
             sync_mutable_data_in(state, core, id);
             let bytes = state.foundation.data_value(id).unwrap_or_default();
-            let slot = match state.mutable_data_slots.get(&id).copied() {
-                Some((addr, len)) if len == bytes.len() && !bytes.is_empty() => {
-                    let _ = core.write_bytes(addr, &bytes);
-                    addr
-                }
+            let slot = match state.mutable_data_slots.get(&id).cloned() {
+                Some((addr, snapshot)) if snapshot == bytes && !bytes.is_empty() => addr,
                 _ => {
                     let addr = core.data_slot(if bytes.is_empty() { &[0u8] } else { &bytes });
-                    state.mutable_data_slots.insert(id, (addr, bytes.len()));
+                    state.mutable_data_slots.insert(id, (addr, bytes));
                     addr
                 }
             };
