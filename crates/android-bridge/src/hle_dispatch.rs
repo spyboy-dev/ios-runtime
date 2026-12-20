@@ -7682,6 +7682,55 @@ fn foundation_guest_interception(
         "writeData:timeout:completionHandler:" => {
             return Some(stream_task_write(cell, core, call));
         }
+        "replaceMatchesInString:options:range:withTemplate:"
+            if class == "NSRegularExpression" && !call.is_class_method =>
+        {
+            // The mutable string argument is a guest object
+            // materialized into a host snapshot; Foundation
+            // mutates the snapshot, so write the result back
+            // into the guest NSMutableString afterwards.
+            let string_addr = call.args.ints[0];
+            let result = {
+                let mut state = cell.borrow_mut();
+                foundation_state_dispatch(&mut state, core, class, call)
+            };
+            if result.is_ok() {
+                let is_guest_mutable = matches!(
+                    core.resolve_receiver(string_addr),
+                    Ok(objc_runtime::direct::ResolvedReceiver::GuestObject {
+                        class: ref guest_class,
+                        ..
+                    }) if guest_class == "NSMutableString"
+                );
+                if is_guest_mutable {
+                    let mutated = {
+                        let mut state = cell.borrow_mut();
+                        state
+                            .foundation_id_of(core, string_addr)
+                            .and_then(|id| state.foundation.string_value(id))
+                    };
+                    let set_imp = core
+                        .guest_imp("NSMutableString", "setString:", false)
+                        .map(|imp| imp.imp);
+                    if let (Some(text), Some(set_imp)) = (mutated, set_imp) {
+                        let text_addr = {
+                            let mut state = cell.borrow_mut();
+                            let id = state.foundation.nsstring(&text);
+                            state.addr_of(core, id)
+                        };
+                        let sel = core.intern_selector("setString:");
+                        let mut args = MsgSendArgs {
+                            ints: [0; 6],
+                            floats: [0; 8],
+                            stack: [0; 8],
+                        };
+                        args.ints[0] = text_addr;
+                        let _ = core.call_guest_method(set_imp, string_addr, sel, &args, 0);
+                    }
+                }
+            }
+            return Some(result);
+        }
         "sendMessage:completionHandler:" => return Some(ws_send(cell, core, call)),
         "receiveMessageWithCompletionHandler:" => return Some(ws_receive(cell, core, call)),
         "cancelWithCloseCode:reason:" => {
