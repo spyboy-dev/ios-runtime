@@ -2,7 +2,7 @@
 
 Per-version history for ios-runtime. Newest first.
 
-## Unreleased
+## v0.200.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
 
