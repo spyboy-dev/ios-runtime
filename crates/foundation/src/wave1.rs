@@ -1374,9 +1374,14 @@ pub struct XmlParserState {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ScannerState {
     pub string: String,
+    /// Scan position in UTF-16 code units, as scanLocation
+    /// reports it.
     pub location: usize,
     pub case_sensitive: bool,
-    pub skip_set: Option<ObjectId>,
+    /// None until charactersToBeSkipped is set or read;
+    /// Some(None) is an explicit nil set, which skips
+    /// nothing, unlike the whitespace-and-newline default.
+    pub skip_set: Option<Option<ObjectId>>,
     pub locale: Option<ObjectId>,
 }
 
@@ -2545,6 +2550,12 @@ fn value_classes() -> Vec<ObjCClass> {
             ("capitalizedLetterCharacterSet", "@@:"),
             ("symbolCharacterSet", "@@:"),
             ("newlineCharacterSet", "@@:"),
+            ("URLUserAllowedCharacterSet", "@@:"),
+            ("URLPasswordAllowedCharacterSet", "@@:"),
+            ("URLHostAllowedCharacterSet", "@@:"),
+            ("URLPathAllowedCharacterSet", "@@:"),
+            ("URLQueryAllowedCharacterSet", "@@:"),
+            ("URLFragmentAllowedCharacterSet", "@@:"),
             ("characterSetWithRange:", &format!("@@:{R}")),
             ("characterSetWithCharactersInString:", "@@:@"),
             ("characterSetWithBitmapRepresentation:", "@@:@"),
@@ -15043,19 +15054,9 @@ impl FoundationRuntime {
                 let ch = a_int(args, 0, selector)? as u32;
                 Ok(FoundationValue::Bool(self.charset_contains(receiver, ch)))
             }
-            "bitmapRepresentation" => {
-                // 8192 bytes: one bit per BMP code point.
-                let mut bitmap = vec![0u8; 8192];
-                for (lo, hi) in &ranges {
-                    let hi = (*hi).min(0xFFFF);
-                    let mut cp = *lo;
-                    while cp <= hi {
-                        bitmap[(cp / 8) as usize] |= 1 << (cp % 8);
-                        cp += 1;
-                    }
-                }
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Data(bitmap))))
-            }
+            "bitmapRepresentation" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Data(charset_bitmap(&ranges))),
+            )),
             "invertedSet" => {
                 let inverted = invert_ranges(&ranges);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::CharacterSet {
@@ -15072,24 +15073,7 @@ impl FoundationRuntime {
             "initWithBitmapRepresentation:" => {
                 let data_id = a_obj(args, 0, selector)?;
                 let bytes = self.data_value(data_id).ok_or_else(|| missing(selector))?;
-                let mut ranges = Vec::new();
-                let mut start: Option<u32> = None;
-                for cp in 0..=0xFFFFu32 {
-                    let member = bytes
-                        .get((cp / 8) as usize)
-                        .is_some_and(|b| b & (1 << (cp % 8)) != 0);
-                    match (member, start) {
-                        (true, None) => start = Some(cp),
-                        (false, Some(s)) => {
-                            ranges.push((s, cp - 1));
-                            start = None;
-                        }
-                        _ => {}
-                    }
-                }
-                if let Some(s) = start {
-                    ranges.push((s, 0xFFFF));
-                }
+                let ranges = charset_ranges_from_bitmap(&bytes);
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Object(receiver))
             }
@@ -15101,11 +15085,7 @@ impl FoundationRuntime {
             }
             "initWithRange:" => {
                 let (loc, len) = a_range(args, 0, selector)?;
-                let ranges = if len == 0 {
-                    Vec::new()
-                } else {
-                    vec![(loc as u32, (loc + len - 1) as u32)]
-                };
+                let ranges = charset_codepoint_range(loc, len).into_iter().collect();
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Object(receiver))
             }
@@ -15121,8 +15101,8 @@ impl FoundationRuntime {
             "addCharactersInRange:" if mutable => {
                 let (loc, len) = a_range(args, 0, selector)?;
                 let mut ranges = ranges;
-                if len > 0 {
-                    ranges.push((loc as u32, (loc + len - 1) as u32));
+                if let Some(range) = charset_codepoint_range(loc, len) {
+                    ranges.push(range);
                 }
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Void)
@@ -15138,8 +15118,8 @@ impl FoundationRuntime {
             }
             "removeCharactersInRange:" if mutable => {
                 let (loc, len) = a_range(args, 0, selector)?;
-                if len > 0 {
-                    let ranges = subtract_range(&ranges, loc as u32, (loc + len - 1) as u32);
+                if let Some((lo, hi)) = charset_codepoint_range(loc, len) {
+                    let ranges = subtract_range(&ranges, lo, hi);
                     self.set_charset_ranges(receiver, ranges);
                 }
                 Ok(FoundationValue::Void)
@@ -15205,61 +15185,22 @@ impl FoundationRuntime {
             }
             "characterSetWithRange:" => {
                 let (loc, len) = a_range(args, 0, selector)?;
-                if len == 0 {
-                    Vec::new()
-                } else {
-                    vec![(loc as u32, (loc + len - 1) as u32)]
-                }
+                charset_codepoint_range(loc, len).into_iter().collect()
             }
             "characterSetWithBitmapRepresentation:" => {
                 let data_id = a_obj(args, 0, selector)?;
                 let bytes = self.data_value(data_id).ok_or_else(|| missing(selector))?;
-                let mut ranges = Vec::new();
-                let mut start: Option<u32> = None;
-                for cp in 0..=0xFFFFu32 {
-                    let member = bytes
-                        .get((cp / 8) as usize)
-                        .is_some_and(|b| b & (1 << (cp % 8)) != 0);
-                    match (member, start) {
-                        (true, None) => start = Some(cp),
-                        (false, Some(s)) => {
-                            ranges.push((s, cp - 1));
-                            start = None;
-                        }
-                        _ => {}
-                    }
-                }
-                if let Some(s) = start {
-                    ranges.push((s, 0xFFFF));
-                }
+                let ranges = charset_ranges_from_bitmap(&bytes);
                 ranges
             }
             "characterSetWithContentsOfFile:" => {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let full = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                let bytes = std::fs::read(&full).map_err(|e| FoundationError::Cocoa {
-                    domain: "NSCocoaErrorDomain".to_string(),
-                    code: 260,
-                    description: format!("The file could not be opened: {e}"),
-                })?;
-                let mut ranges = Vec::new();
-                let mut start: Option<u32> = None;
-                for cp in 0..=0xFFFFu32 {
-                    let member = bytes
-                        .get((cp / 8) as usize)
-                        .is_some_and(|b| b & (1 << (cp % 8)) != 0);
-                    match (member, start) {
-                        (true, None) => start = Some(cp),
-                        (false, Some(s)) => {
-                            ranges.push((s, cp - 1));
-                            start = None;
-                        }
-                        _ => {}
-                    }
-                }
-                if let Some(s) = start {
-                    ranges.push((s, 0xFFFF));
-                }
+                let bytes = match std::fs::read(&full) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                let ranges = charset_ranges_from_bitmap(&bytes);
                 ranges
             }
             _ => return Err(no_method("NSCharacterSet", selector)),
@@ -15340,6 +15281,89 @@ fn roman_marker(mut number: i64) -> String {
         }
     }
     out
+}
+
+/// Bitmap representation: 8192 bytes for the BMP, then for
+/// each higher plane with members a plane-index byte plus
+/// its 8192-byte bitmap.
+/// An NSRange of code points clamped to the Unicode
+/// range; empty past the end.
+fn charset_codepoint_range(loc: u64, len: u64) -> Option<(u32, u32)> {
+    if len == 0 || loc > 0x10FFFF {
+        return None;
+    }
+    let hi = loc.saturating_add(len - 1).min(0x10FFFF);
+    Some((loc as u32, hi as u32))
+}
+
+fn charset_bitmap(ranges: &[(u32, u32)]) -> Vec<u8> {
+    let mut planes: Vec<u32> = vec![0];
+    for (lo, hi) in ranges {
+        for plane in (lo / 0x10000)..=((*hi).min(0x10FFFF) / 0x10000) {
+            if !planes.contains(&plane) {
+                planes.push(plane);
+            }
+        }
+    }
+    planes.sort_unstable();
+    let mut out = Vec::new();
+    for plane in planes {
+        if plane > 0 {
+            out.push(plane as u8);
+        }
+        let mut bitmap = vec![0u8; 8192];
+        for (lo, hi) in ranges {
+            let start = (*lo).max(plane * 0x10000);
+            let end = (*hi).min(plane * 0x10000 + 0xFFFF);
+            let mut cp = start;
+            while cp <= end && start <= end {
+                let at = cp - plane * 0x10000;
+                bitmap[(at / 8) as usize] |= 1 << (at % 8);
+                cp += 1;
+            }
+        }
+        out.extend(bitmap);
+    }
+    out
+}
+
+fn charset_ranges_from_bitmap(bytes: &[u8]) -> Vec<(u32, u32)> {
+    let mut ranges = Vec::new();
+    let mut plane = 0u32;
+    let mut offset = 0usize;
+    loop {
+        let chunk = &bytes[offset.min(bytes.len())..];
+        if chunk.is_empty() && plane > 0 {
+            break;
+        }
+        let mut start: Option<u32> = None;
+        for at in 0..=0xFFFFu32 {
+            let member = chunk
+                .get((at / 8) as usize)
+                .is_some_and(|b| b & (1 << (at % 8)) != 0);
+            match (member, start) {
+                (true, None) => start = Some(plane * 0x10000 + at),
+                (false, Some(s)) => {
+                    ranges.push((s, plane * 0x10000 + at - 1));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = start {
+            ranges.push((s, plane * 0x10000 + 0xFFFF));
+        }
+        offset += 8192;
+        if offset >= bytes.len() {
+            break;
+        }
+        plane = bytes[offset] as u32;
+        offset += 1;
+        if !(1..=16).contains(&plane) {
+            break;
+        }
+    }
+    normalize_ranges(ranges)
 }
 
 fn normalize_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
@@ -15700,7 +15724,19 @@ fn letter_ranges() -> Vec<(u32, u32)> {
 }
 
 fn alphanumeric_ranges() -> Vec<(u32, u32)> {
+    // Letters, marks and decimal digits.
     let mut ranges = letter_ranges();
+    ranges.extend([
+        (0x300, 0x36F), (0x483, 0x489), (0x591, 0x5BD), (0x5BF, 0x5BF),
+        (0x5C1, 0x5C2), (0x5C4, 0x5C7), (0x610, 0x61A), (0x64B, 0x65F),
+        (0x670, 0x670), (0x6D6, 0x6DC), (0x6DF, 0x6E4), (0x6E7, 0x6E8),
+        (0x6EA, 0x6ED), (0x711, 0x711), (0x730, 0x74A), (0x7A6, 0x7B0),
+        (0x7EB, 0x7F3), (0x816, 0x819), (0x81B, 0x823), (0x825, 0x827),
+        (0x829, 0x82D), (0x859, 0x85B), (0x8D4, 0x902), (0x93A, 0x93A),
+        (0x93C, 0x93C), (0x941, 0x948), (0x94D, 0x94D), (0x951, 0x957),
+        (0x962, 0x963), (0x981, 0x981), (0x9BC, 0x9BC), (0x9C1, 0x9C4),
+        (0x9CD, 0x9CD), (0x9E2, 0x9E3), (0xFE00, 0xFE0F), (0xFE20, 0xFE2F),
+    ]);
     ranges.extend([
         (0x30, 0x39), (0x660, 0x669), (0x6F0, 0x6F9), (0x7C0, 0x7C9), (0x966, 0x96F),
         (0x9E6, 0x9EF), (0xA66, 0xA6F), (0xAE6, 0xAEF), (0xB66, 0xB6F), (0xBE6, 0xBEF),
@@ -16712,6 +16748,12 @@ impl FoundationRuntime {
                 }
             };
         }
+        // Rest of the string from the UTF-16 scan location.
+        macro_rules! rest {
+            () => {
+                state.string[scanner_byte_index(&state)..].to_string()
+            };
+        }
         match selector {
             "string" => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::String(state.string.clone())),
@@ -16728,15 +16770,34 @@ impl FoundationRuntime {
                 save!();
                 Ok(FoundationValue::Void)
             }
-            "charactersToBeSkipped" => Ok(match state.skip_set {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::CharacterSet {
-                    ranges: normalize_ranges(vec![(0x09, 0x0D), (0x20, 0x20)]),
-                    mutable: false,
-                })),
-            }),
+            "charactersToBeSkipped" => match state.skip_set {
+                Some(Some(id)) => Ok(FoundationValue::Object(id)),
+                Some(None) => Ok(FoundationValue::Null),
+                None => {
+                    // Default is whitespaceAndNewline; cache
+                    // the object so identity is stable.
+                    let id = self.alloc(FoundationObject::CharacterSet {
+                        ranges: normalize_ranges(vec![
+                            (0x09, 0x0D),
+                            (0x20, 0x20),
+                            (0x85, 0x85),
+                            (0xA0, 0xA0),
+                            (0x1680, 0x1680),
+                            (0x2000, 0x200A),
+                            (0x2028, 0x2029),
+                            (0x202F, 0x202F),
+                            (0x205F, 0x205F),
+                            (0x3000, 0x3000),
+                        ]),
+                        mutable: false,
+                    });
+                    state.skip_set = Some(Some(id));
+                    save!();
+                    Ok(FoundationValue::Object(id))
+                }
+            },
             "setCharactersToBeSkipped:" => {
-                state.skip_set = a_opt_obj(args, 0);
+                state.skip_set = Some(a_opt_obj(args, 0));
                 save!();
                 Ok(FoundationValue::Void)
             }
@@ -16756,26 +16817,26 @@ impl FoundationRuntime {
             "scanString:intoString:" => {
                 let needle = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
-                let matched = if state.case_sensitive {
-                    rest.starts_with(&needle)
-                } else {
-                    rest.to_lowercase().starts_with(&needle.to_lowercase())
-                };
-                if matched {
-                    state.location += needle.len();
-                    save!();
-                    return Ok(FoundationValue::Object(
-                        self.alloc(FoundationObject::String(needle)),
-                    ));
+                let rest = rest!();
+                match scanner_match_prefix(&rest, &needle, state.case_sensitive) {
+                    Some(len) => {
+                        let taken = rest[..len].to_string();
+                        state.location += utf16_len_str(&taken);
+                        save!();
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(taken)),
+                        ))
+                    }
+                    None => {
+                        save!();
+                        Ok(FoundationValue::Null)
+                    }
                 }
-                save!();
-                Ok(FoundationValue::Null)
             }
             "scanCharactersFromSet:intoString:" => {
                 let set = a_obj(args, 0, selector)?;
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
+                let rest = rest!();
                 let mut taken = String::new();
                 for ch in rest.chars() {
                     if self.charset_contains(set, ch as u32) {
@@ -16788,20 +16849,19 @@ impl FoundationRuntime {
                     save!();
                     return Ok(FoundationValue::Null);
                 }
-                state.location += taken.len();
+                state.location += utf16_len_str(&taken);
                 save!();
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(taken))))
             }
             "scanUpToString:intoString:" => {
                 let needle = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
-                let found = if state.case_sensitive {
-                    rest.find(&needle)
-                } else {
-                    rest.to_lowercase().find(&needle.to_lowercase())
-                };
-                let taken = match found {
+                let rest = rest!();
+                if needle.is_empty() {
+                    save!();
+                    return Ok(FoundationValue::Null);
+                }
+                let taken = match scanner_find(&rest, &needle, state.case_sensitive) {
                     Some(at) => rest[..at].to_string(),
                     None => rest.clone(),
                 };
@@ -16809,14 +16869,14 @@ impl FoundationRuntime {
                     save!();
                     return Ok(FoundationValue::Null);
                 }
-                state.location += taken.len();
+                state.location += utf16_len_str(&taken);
                 save!();
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(taken))))
             }
             "scanUpToCharactersFromSet:intoString:" => {
                 let set = a_obj(args, 0, selector)?;
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
+                let rest = rest!();
                 let mut taken = String::new();
                 for ch in rest.chars() {
                     if self.charset_contains(set, ch as u32) {
@@ -16828,17 +16888,27 @@ impl FoundationRuntime {
                     save!();
                     return Ok(FoundationValue::Null);
                 }
-                state.location += taken.len();
+                state.location += utf16_len_str(&taken);
                 save!();
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(taken))))
             }
             "scanInt:" | "scanInteger:" | "scanLongLong:" => {
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
-                match scan_int_prefix(&rest) {
-                    Some((value, len)) => {
+                let rest = rest!();
+                match scan_decimal_int(&rest) {
+                    Some((negative, magnitude, len)) => {
                         state.location += len;
                         save!();
+                        let value = if selector == "scanInt:" {
+                            clamp_signed(negative, magnitude, i32::MAX as u128, 0x8000_0000)
+                        } else {
+                            clamp_signed(
+                                negative,
+                                magnitude,
+                                i64::MAX as u128,
+                                0x8000_0000_0000_0000,
+                            )
+                        };
                         Ok(FoundationValue::Int(value))
                     }
                     None => {
@@ -16849,14 +16919,21 @@ impl FoundationRuntime {
             }
             "scanUnsignedLongLong:" => {
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
-                match scan_int_prefix(&rest) {
-                    Some((value, len)) if value >= 0 => {
+                let rest = rest!();
+                match scan_decimal_int(&rest) {
+                    Some((negative, magnitude, len)) => {
                         state.location += len;
                         save!();
-                        Ok(FoundationValue::Int(value))
+                        let value = if magnitude > u64::MAX as u128 {
+                            u64::MAX
+                        } else if negative {
+                            (magnitude as u64).wrapping_neg()
+                        } else {
+                            magnitude as u64
+                        };
+                        Ok(FoundationValue::Int(value as i64))
                     }
-                    _ => {
+                    None => {
                         save!();
                         Ok(FoundationValue::Null)
                     }
@@ -16864,8 +16941,9 @@ impl FoundationRuntime {
             }
             "scanFloat:" | "scanDouble:" => {
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
-                match scan_double_prefix(&rest) {
+                let rest = rest!();
+                let separator = self.scanner_decimal_separator(&state);
+                match scan_double_prefix(&rest, separator) {
                     Some((value, len)) => {
                         state.location += len;
                         save!();
@@ -16879,12 +16957,20 @@ impl FoundationRuntime {
             }
             "scanHexInt:" | "scanHexLongLong:" => {
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
+                let rest = rest!();
                 match scan_hex_prefix(&rest) {
-                    Some((value, len)) => {
+                    Some((magnitude, len)) => {
                         state.location += len;
                         save!();
-                        Ok(FoundationValue::Int(value))
+                        // Overflow clamps: INT_MAX for
+                        // scanHexInt, ULLONG_MAX for
+                        // scanHexLongLong.
+                        let value = if selector == "scanHexInt:" {
+                            magnitude.min(i32::MAX as u128) as u64
+                        } else {
+                            magnitude.min(u64::MAX as u128) as u64
+                        };
+                        Ok(FoundationValue::Int(value as i64))
                     }
                     None => {
                         save!();
@@ -16894,7 +16980,7 @@ impl FoundationRuntime {
             }
             "scanHexFloat:" | "scanHexDouble:" => {
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
+                let rest = rest!();
                 match scan_hex_float_prefix(&rest) {
                     Some((value, len)) => {
                         state.location += len;
@@ -16909,8 +16995,9 @@ impl FoundationRuntime {
             }
             "scanDecimal:" => {
                 scanner_skip(&mut state, self);
-                let rest = state.string[state.location.min(state.string.len())..].to_string();
-                match scan_double_prefix(&rest) {
+                let rest = rest!();
+                let separator = self.scanner_decimal_separator(&state);
+                match scan_double_prefix(&rest, separator) {
                     Some((value, len)) => {
                         state.location += len;
                         save!();
@@ -16935,6 +17022,18 @@ impl FoundationRuntime {
         }
     }
 
+    fn scanner_decimal_separator(&self, state: &ScannerState) -> char {
+        match state.locale {
+            Some(id) => match self.objects.get(&id) {
+                Some(FoundationObject::Locale { identifier }) => {
+                    locale_decimal_separator(identifier).chars().next().unwrap_or('.')
+                }
+                _ => '.',
+            },
+            None => '.',
+        }
+    }
+
     fn nsscanner_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "scannerWithString:" => {
@@ -16949,12 +17048,14 @@ impl FoundationRuntime {
             }
             "localizedScannerWithString:" => {
                 let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let identifier = self.guest_locale.current_locale_identifier().to_string();
+                let locale = self.alloc(FoundationObject::Locale { identifier });
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Scanner(ScannerState {
                     string: s,
                     location: 0,
                     case_sensitive: false,
                     skip_set: None,
-                    locale: None,
+                    locale: Some(locale),
                 }))))
             }
             _ => Err(no_method("NSScanner", selector)),
@@ -18057,17 +18158,57 @@ fn random_unit() -> f64 {
     (value >> 11) as f64 / (1u64 << 53) as f64
 }
 
-fn scanner_skip(state: &mut ScannerState, runtime: &FoundationRuntime) {
-    let skip = |ch: char| -> bool {
-        match state.skip_set {
-            Some(set) => runtime.charset_contains(set, ch as u32),
-            None => matches!(ch, ' ' | '\t' | '\n' | '\r'),
+fn utf16_len_str(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// Byte index for the scanner's UTF-16 location, clamped to
+/// the string and to a character boundary.
+fn scanner_byte_index(state: &ScannerState) -> usize {
+    let mut units = 0usize;
+    for (byte, ch) in state.string.char_indices() {
+        if units >= state.location {
+            return byte;
         }
-    };
-    while state.location < state.string.len() {
-        let ch = state.string[state.location..].chars().next().unwrap();
-        if skip(ch) {
-            state.location += ch.len_utf8();
+        units += ch.len_utf16();
+        if units > state.location {
+            return byte;
+        }
+    }
+    state.string.len()
+}
+
+fn scanner_default_skip(ch: char) -> bool {
+    // whitespaceAndNewlineCharacterSet.
+    matches!(
+        ch,
+        '\t'..='\r'
+            | ' '
+            | '\u{85}'
+            | '\u{A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+    )
+}
+
+fn scanner_skip(state: &mut ScannerState, runtime: &FoundationRuntime) {
+    loop {
+        let byte = scanner_byte_index(state);
+        let Some(ch) = state.string[byte..].chars().next() else {
+            break;
+        };
+        let skip = match state.skip_set {
+            Some(Some(set)) => runtime.charset_contains(set, ch as u32),
+            Some(None) => false,
+            None => scanner_default_skip(ch),
+        };
+        if skip {
+            state.location += ch.len_utf16();
         } else {
             break;
         }
@@ -18077,31 +18218,109 @@ fn scanner_skip(state: &mut ScannerState, runtime: &FoundationRuntime) {
 fn scanner_rest(state: &ScannerState, runtime: &FoundationRuntime) -> String {
     let mut copy = state.clone();
     scanner_skip(&mut copy, runtime);
-    state.string[copy.location.min(state.string.len())..].to_string()
+    copy.string[scanner_byte_index(&copy)..].to_string()
 }
 
-fn scan_int_prefix(s: &str) -> Option<(i64, usize)> {
+/// Byte length of the prefix of `rest` matching `needle`,
+/// or None. Case-insensitive matching folds per character
+/// and returns the actual substring length.
+fn scanner_match_prefix(rest: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
+    if needle.is_empty() {
+        return None;
+    }
+    if case_sensitive {
+        return rest.starts_with(needle).then_some(needle.len());
+    }
+    let mut rest_chars = rest.char_indices();
+    let mut end = 0usize;
+    for want in needle.chars() {
+        let (_, got) = rest_chars.next()?;
+        if !got.to_lowercase().eq(want.to_lowercase()) {
+            return None;
+        }
+        end += got.len_utf8();
+    }
+    Some(end)
+}
+
+fn scanner_find(rest: &str, needle: &str, case_sensitive: bool) -> Option<usize> {
+    if case_sensitive {
+        return rest.find(needle);
+    }
+    rest.char_indices()
+        .find(|(at, _)| scanner_match_prefix(&rest[*at..], needle, false).is_some())
+        .map(|(at, _)| at)
+}
+
+/// Signed decimal integer prefix: sign, magnitude saturated
+/// just past u64::MAX so callers can clamp per selector,
+/// and byte length. Excess digits are consumed.
+fn scan_decimal_int(s: &str) -> Option<(bool, u128, usize)> {
     let bytes = s.as_bytes();
     let mut i = 0usize;
+    let mut negative = false;
     if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+        negative = bytes[i] == b'-';
         i += 1;
     }
     let start = i;
+    let cap = u64::MAX as u128 + 1;
+    let mut magnitude: u128 = 0;
     while i < bytes.len() && bytes[i].is_ascii_digit() {
+        magnitude = (magnitude * 10 + (bytes[i] - b'0') as u128).min(cap);
         i += 1;
     }
     if i == start {
         return None;
     }
-    s[..i].parse::<i64>().ok().map(|v| (v, i))
+    Some((negative, magnitude, i))
 }
 
-fn scan_double_prefix(s: &str) -> Option<(f64, usize)> {
+fn clamp_signed(negative: bool, magnitude: u128, max: u128, min_magnitude: u128) -> i64 {
+    if negative {
+        if magnitude >= min_magnitude {
+            // i32::MIN or i64::MIN by magnitude.
+            if min_magnitude == 0x8000_0000 {
+                i32::MIN as i64
+            } else {
+                i64::MIN
+            }
+        } else {
+            -(magnitude as i64)
+        }
+    } else if magnitude > max {
+        max as i64
+    } else {
+        magnitude as i64
+    }
+}
+
+fn scan_double_prefix(s: &str, separator: char) -> Option<(f64, usize)> {
     let bytes = s.as_bytes();
     let mut i = 0usize;
+    let mut negative = false;
     if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+        negative = bytes[i] == b'-';
         i += 1;
     }
+    // IEEE spellings scan as values.
+    let word = &s[i..];
+    let lower = word.to_lowercase();
+    for (spelling, value) in [
+        ("infinity", f64::INFINITY),
+        ("inf", f64::INFINITY),
+        ("nan", f64::NAN),
+    ] {
+        if lower.starts_with(spelling) {
+            let value = if negative && value.is_infinite() {
+                f64::NEG_INFINITY
+            } else {
+                value
+            };
+            return Some((value, i + spelling.len()));
+        }
+    }
+    let sep = separator as u8;
     let mut seen_digit = false;
     let mut seen_dot = false;
     while i < bytes.len() {
@@ -18109,7 +18328,7 @@ fn scan_double_prefix(s: &str) -> Option<(f64, usize)> {
         if b.is_ascii_digit() {
             seen_digit = true;
             i += 1;
-        } else if b == b'.' && !seen_dot {
+        } else if b == sep && !seen_dot {
             seen_dot = true;
             i += 1;
         } else {
@@ -18132,26 +18351,36 @@ fn scan_double_prefix(s: &str) -> Option<(f64, usize)> {
             i = j;
         }
     }
-    s[..i].parse::<f64>().ok().map(|v| (v, i))
+    let text: String = s[..i]
+        .chars()
+        .map(|c| if c == separator { '.' } else { c })
+        .collect();
+    text.parse::<f64>().ok().map(|v| (v, i))
 }
 
-fn scan_hex_prefix(s: &str) -> Option<(i64, usize)> {
+fn scan_hex_prefix(s: &str) -> Option<(u128, usize)> {
     let mut rest = s;
     let mut offset = 0usize;
     if let Some(stripped) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
         offset = 2;
         rest = stripped;
     }
-    let digits: usize = rest.chars().take_while(|c| c.is_ascii_hexdigit()).map(|c| c.len_utf8()).sum();
+    let cap = u64::MAX as u128 + 1;
+    let mut magnitude: u128 = 0;
+    let mut digits = 0usize;
+    for ch in rest.chars() {
+        let Some(digit) = ch.to_digit(16) else { break };
+        magnitude = (magnitude * 16 + digit as u128).min(cap);
+        digits += 1;
+    }
     if digits == 0 {
         return None;
     }
-    i64::from_str_radix(&rest[..digits], 16)
-        .ok()
-        .map(|v| (v, offset + digits))
+    Some((magnitude, offset + digits))
 }
 
 fn scan_hex_float_prefix(s: &str) -> Option<(f64, usize)> {
+    // Hex floats require the 0x prefix.
     let mut rest = s;
     let mut offset = 0usize;
     let negative = if let Some(stripped) = rest.strip_prefix('-') {
@@ -18165,10 +18394,9 @@ fn scan_hex_float_prefix(s: &str) -> Option<(f64, usize)> {
     } else {
         false
     };
-    if let Some(stripped) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
-        offset += 2;
-        rest = stripped;
-    }
+    let stripped = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X"))?;
+    offset += 2;
+    rest = stripped;
     let mut value = 0.0f64;
     let mut seen = false;
     let mut consumed = 0usize;
@@ -18180,9 +18408,6 @@ fn scan_hex_float_prefix(s: &str) -> Option<(f64, usize)> {
         } else {
             break;
         }
-    }
-    if !seen {
-        return None;
     }
     if rest[consumed..].starts_with('.') {
         let mut fraction = 0.0f64;
@@ -18197,8 +18422,30 @@ fn scan_hex_float_prefix(s: &str) -> Option<(f64, usize)> {
                 break;
             }
         }
-        value += fraction;
-        consumed += 1 + frac_consumed;
+        if seen || frac_consumed > 0 {
+            value += fraction;
+            consumed += 1 + frac_consumed;
+            seen = true;
+        }
+    }
+    if !seen {
+        return None;
+    }
+    // Binary exponent: p[+-]digits scales by 2^exp. A bare
+    // p with no digits is not part of the number.
+    if rest[consumed..].starts_with(['p', 'P']) {
+        let tail = &rest[consumed + 1..];
+        let (exp_negative, digits) = match tail.strip_prefix('-') {
+            Some(d) => (true, d),
+            None => (false, tail.strip_prefix('+').unwrap_or(tail)),
+        };
+        let exp_digits: usize = digits.chars().take_while(|c| c.is_ascii_digit()).count();
+        if exp_digits > 0 {
+            let exp: i32 = digits[..exp_digits].parse().unwrap_or(i32::MAX);
+            let exp = if exp_negative { -exp } else { exp };
+            value *= 2f64.powi(exp.clamp(-4096, 4096));
+            consumed += 1 + (tail.len() - digits.len()) + exp_digits;
+        }
     }
     if negative {
         value = -value;
@@ -28573,12 +28820,19 @@ impl FoundationRuntime {
                     currency_symbol_for(currency_for_region(&parts.region)).to_string(),
                 ),
             ))),
-            "decimalSeparator" => Ok(FoundationValue::Object(
-                self.alloc(FoundationObject::String(".".to_string())),
-            )),
-            "groupingSeparator" => Ok(FoundationValue::Object(
-                self.alloc(FoundationObject::String(",".to_string())),
-            )),
+            "decimalSeparator" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(locale_decimal_separator(&identifier).to_string()),
+            ))),
+            "groupingSeparator" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(
+                    if locale_decimal_separator(&identifier) == "," {
+                        "."
+                    } else {
+                        ","
+                    }
+                    .to_string(),
+                ),
+            ))),
             "usesMetricSystem" => {
                 Ok(FoundationValue::Bool(parts.region != "US" && parts.region != "LR" && parts.region != "MM"))
             }
@@ -29659,6 +29913,20 @@ pub(crate) fn parse_locale_identifier(identifier: &str) -> LocaleParts {
         }
     }
     LocaleParts { language, script, region, variant }
+}
+
+/// Decimal separator for a locale identifier: comma in
+/// most of Europe and Latin America, dot elsewhere.
+pub(crate) fn locale_decimal_separator(identifier: &str) -> &'static str {
+    let parts = parse_locale_identifier(identifier);
+    let comma = matches!(
+        parts.language.as_str(),
+        "de" | "fr" | "it" | "nl" | "pt" | "ru" | "uk" | "pl" | "sv" | "da" | "fi"
+            | "nb" | "nn" | "no" | "tr" | "cs" | "sk" | "hu" | "ro" | "bg" | "hr"
+            | "sr" | "sl" | "lt" | "lv" | "et" | "el" | "id" | "vi" | "ca" | "eu"
+            | "gl"
+    ) || (parts.language == "es" && parts.region != "MX" && parts.region != "US");
+    if comma { "," } else { "." }
 }
 
 pub(crate) fn canonical_locale_identifier(identifier: &str) -> String {

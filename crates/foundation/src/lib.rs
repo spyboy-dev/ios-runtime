@@ -5599,6 +5599,132 @@ mod tests {
     }
 
     #[test]
+    fn wave1_scanner_charset_semantics() {
+        let mut rt = FoundationRuntime::new();
+        let make_scanner = |rt: &mut FoundationRuntime, s: &str| {
+            let text = rt.nsstring(s);
+            obj(send_class(rt, "NSScanner", "scannerWithString:", &[FoundationValue::Object(text)]))
+        };
+        let scan_int = |rt: &mut FoundationRuntime, scanner: ObjectId, selector: &str| {
+            send(rt, "NSScanner", selector, scanner, &[FoundationValue::GuestAddr(0)])
+        };
+        let location = |rt: &mut FoundationRuntime, scanner: ObjectId| {
+            int(send(rt, "NSScanner", "scanLocation", scanner, &[]))
+        };
+        // Overflow clamps and consumes excess digits.
+        let scanner = make_scanner(&mut rt, "99999999999999999999 -99999999999999999999");
+        assert_eq!(int(scan_int(&mut rt, scanner, "scanInt:")), i32::MAX as i64);
+        assert_eq!(location(&mut rt, scanner), 20);
+        assert_eq!(int(scan_int(&mut rt, scanner, "scanLongLong:")), i64::MIN);
+        let scanner = make_scanner(&mut rt, "18446744073709551615 18446744073709551616");
+        assert_eq!(int(scan_int(&mut rt, scanner, "scanUnsignedLongLong:")), -1);
+        assert_eq!(int(scan_int(&mut rt, scanner, "scanUnsignedLongLong:")), -1);
+        let scanner = make_scanner(&mut rt, "0xFFFFFFFF 0xFFFFFFFFFFFFFFFFF");
+        assert_eq!(int(scan_int(&mut rt, scanner, "scanHexInt:")), i32::MAX as i64);
+        assert_eq!(int(scan_int(&mut rt, scanner, "scanHexLongLong:")), -1);
+        // Hex float needs 0x and honours the p exponent.
+        let scanner = make_scanner(&mut rt, "0x1.8p1 1.8");
+        match send(&mut rt, "NSScanner", "scanHexDouble:", scanner, &[FoundationValue::GuestAddr(0)]) {
+            FoundationValue::Double(v) => assert_eq!(v, 3.0),
+            other => panic!("expected double, got {other:?}"),
+        }
+        assert_eq!(
+            send(&mut rt, "NSScanner", "scanHexDouble:", scanner, &[FoundationValue::GuestAddr(0)]),
+            FoundationValue::Null
+        );
+        // Double overflow is infinity, underflow zero.
+        let scanner = make_scanner(&mut rt, "1e999 -1e999 1e-999");
+        for want in [f64::INFINITY, f64::NEG_INFINITY, 0.0] {
+            match send(&mut rt, "NSScanner", "scanDouble:", scanner, &[FoundationValue::GuestAddr(0)]) {
+                FoundationValue::Double(v) => assert_eq!(v, want),
+                other => panic!("expected double, got {other:?}"),
+            }
+        }
+        // Nil skip set skips nothing; default skips the full
+        // whitespace-and-newline set including vertical tab.
+        let scanner = make_scanner(&mut rt, "\u{b}\u{c}42");
+        assert_eq!(int(scan_int(&mut rt, scanner, "scanInt:")), 42);
+        let scanner = make_scanner(&mut rt, " 42");
+        let _ = send(&mut rt, "NSScanner", "setCharactersToBeSkipped:", scanner, &[FoundationValue::Null]);
+        assert_eq!(send(&mut rt, "NSScanner", "charactersToBeSkipped", scanner, &[]), FoundationValue::Null);
+        assert_eq!(scan_int(&mut rt, scanner, "scanInt:"), FoundationValue::Null);
+        assert_eq!(location(&mut rt, scanner), 0);
+        // Case-insensitive scanString returns the actual
+        // substring; scanLocation counts UTF-16 units.
+        let scanner = make_scanner(&mut rt, "caf\u{e9} HELLO \u{1F600}7");
+        let needle = rt.nsstring("caf\u{e9}");
+        let taken = obj(send(&mut rt, "NSScanner", "scanString:intoString:", scanner, &[FoundationValue::Object(needle), FoundationValue::GuestAddr(0)]));
+        assert_eq!(text(&rt, taken), "caf\u{e9}");
+        assert_eq!(location(&mut rt, scanner), 4);
+        let needle = rt.nsstring("hello");
+        let taken = obj(send(&mut rt, "NSScanner", "scanString:intoString:", scanner, &[FoundationValue::Object(needle), FoundationValue::GuestAddr(0)]));
+        assert_eq!(text(&rt, taken), "HELLO");
+        let digits = obj(send_class(&mut rt, "NSCharacterSet", "decimalDigitCharacterSet", &[]));
+        let taken = obj(send(&mut rt, "NSScanner", "scanUpToCharactersFromSet:intoString:", scanner, &[FoundationValue::Object(digits), FoundationValue::GuestAddr(0)]));
+        assert_eq!(text(&rt, taken), "\u{1F600}");
+        assert_eq!(location(&mut rt, scanner), 13);
+        assert_eq!(int(scan_int(&mut rt, scanner, "scanInt:")), 7);
+        assert!(matches!(send(&mut rt, "NSScanner", "isAtEnd", scanner, &[]), FoundationValue::Bool(true)));
+        // Locale decimal separator.
+        let scanner = make_scanner(&mut rt, "1,5 2.5");
+        let locale_id = rt.nsstring("de_DE");
+        let locale = obj(send_class(&mut rt, "NSLocale", "localeWithLocaleIdentifier:", &[FoundationValue::Object(locale_id)]));
+        let separator = obj(send(&mut rt, "NSLocale", "decimalSeparator", locale, &[]));
+        assert_eq!(text(&rt, separator), ",");
+        let _ = send(&mut rt, "NSScanner", "setLocale:", scanner, &[FoundationValue::Object(locale)]);
+        match send(&mut rt, "NSScanner", "scanDouble:", scanner, &[FoundationValue::GuestAddr(0)]) {
+            FoundationValue::Double(v) => assert_eq!(v, 1.5),
+            other => panic!("expected double, got {other:?}"),
+        }
+        match send(&mut rt, "NSScanner", "scanDouble:", scanner, &[FoundationValue::GuestAddr(0)]) {
+            FoundationValue::Double(v) => assert_eq!(v, 2.0),
+            other => panic!("expected double, got {other:?}"),
+        }
+        // Character sets: predefined membership, inverted,
+        // mutable union/intersection, bitmap round-trip with
+        // a plane-1 member.
+        let member = |rt: &mut FoundationRuntime, set: ObjectId, selector: &str, ch: i64| {
+            matches!(send(rt, "NSCharacterSet", selector, set, &[FoundationValue::Int(ch)]), FoundationValue::Bool(true))
+        };
+        let letters = obj(send_class(&mut rt, "NSCharacterSet", "letterCharacterSet", &[]));
+        assert!(member(&mut rt, letters, "characterIsMember:", 'a' as i64));
+        assert!(!member(&mut rt, letters, "characterIsMember:", '5' as i64));
+        let alphanumeric = obj(send_class(&mut rt, "NSCharacterSet", "alphanumericCharacterSet", &[]));
+        assert!(member(&mut rt, alphanumeric, "characterIsMember:", 0x301));
+        assert!(!member(&mut rt, letters, "characterIsMember:", 0x301));
+        let inverted = obj(send(&mut rt, "NSCharacterSet", "invertedSet", letters, &[]));
+        assert!(member(&mut rt, inverted, "characterIsMember:", '5' as i64));
+        assert!(!member(&mut rt, inverted, "characterIsMember:", 'a' as i64));
+        let abc_text = rt.nsstring("abc");
+        let mutable = obj(send_class(&mut rt, "NSMutableCharacterSet", "characterSetWithCharactersInString:", &[FoundationValue::Object(abc_text)]));
+        let bcd_text = rt.nsstring("bcd");
+        let other = obj(send_class(&mut rt, "NSCharacterSet", "characterSetWithCharactersInString:", &[FoundationValue::Object(bcd_text)]));
+        let _ = send(&mut rt, "NSMutableCharacterSet", "formIntersectionWithCharacterSet:", mutable, &[FoundationValue::Object(other)]);
+        assert!(member(&mut rt, mutable, "characterIsMember:", 'b' as i64));
+        assert!(!member(&mut rt, mutable, "characterIsMember:", 'a' as i64));
+        let _ = send(&mut rt, "NSMutableCharacterSet", "formUnionWithCharacterSet:", mutable, &[FoundationValue::Object(other)]);
+        assert!(member(&mut rt, mutable, "characterIsMember:", 'd' as i64));
+        let emoji_set = obj(send_class(&mut rt, "NSCharacterSet", "characterSetWithRange:", &[FoundationValue::Range { location: 0x1F600, length: 1 }]));
+        assert!(member(&mut rt, emoji_set, "longCharacterIsMember:", 0x1F600));
+        assert!(matches!(send(&mut rt, "NSCharacterSet", "hasMemberInPlane:", emoji_set, &[FoundationValue::Int(1)]), FoundationValue::Bool(true)));
+        let bitmap = obj(send(&mut rt, "NSCharacterSet", "bitmapRepresentation", emoji_set, &[]));
+        let bytes = rt.nsdata_bytes(bitmap).unwrap();
+        assert_eq!(bytes.len(), 8192 + 1 + 8192);
+        assert_eq!(bytes[8192], 1);
+        let restored = obj(send_class(&mut rt, "NSCharacterSet", "characterSetWithBitmapRepresentation:", &[FoundationValue::Object(bitmap)]));
+        assert!(member(&mut rt, restored, "longCharacterIsMember:", 0x1F600));
+        assert!(!member(&mut rt, restored, "longCharacterIsMember:", 0x1F601));
+        let query = obj(send_class(&mut rt, "NSCharacterSet", "URLQueryAllowedCharacterSet", &[]));
+        assert!(member(&mut rt, query, "characterIsMember:", '?' as i64));
+        assert!(!member(&mut rt, query, "characterIsMember:", ' ' as i64));
+        let missing_path = rt.nsstring("/tmp/gate-scanner-missing.bitmap");
+        assert_eq!(
+            send_class(&mut rt, "NSCharacterSet", "characterSetWithContentsOfFile:", &[FoundationValue::Object(missing_path)]),
+            FoundationValue::Null
+        );
+    }
+
+    #[test]
     fn wave1_scanner_value_uuid_progress() {
         let mut rt = FoundationRuntime::new();
         let scan_text = rt.nsstring("  42 rest");

@@ -47,7 +47,10 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSUUID, _OBJC_METACLASS_$_NSUUID, "
          "_OBJC_CLASS_$_NSFileManager, _OBJC_METACLASS_$_NSFileManager, "
          "_OBJC_CLASS_$_NSRegularExpression, _OBJC_METACLASS_$_NSRegularExpression, "
-         "_OBJC_CLASS_$_NSTextCheckingResult, _OBJC_METACLASS_$_NSTextCheckingResult, ")
+         "_OBJC_CLASS_$_NSTextCheckingResult, _OBJC_METACLASS_$_NSTextCheckingResult, "
+         "_OBJC_CLASS_$_NSScanner, _OBJC_METACLASS_$_NSScanner, "
+         "_OBJC_CLASS_$_NSCharacterSet, _OBJC_METACLASS_$_NSCharacterSet, "
+         "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
@@ -120,3 +123,4 @@ build_one calendar GateCalendarApp com.example.gate.calendar
 build_one numberformat GateNumberFormatApp com.example.gate.numberformat
 build_one datauuid GateDataUuidApp com.example.gate.datauuid
 build_one regex GateRegexApp com.example.gate.regex
+build_one scanner GateScannerApp com.example.gate.scanner

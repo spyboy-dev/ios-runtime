@@ -3164,6 +3164,80 @@ fn app_gate() {
         }
     }
 
+    // Gate-scanner: NSScanner/NSCharacterSet parsing shape.
+    // Fresh launch checks predefined set membership,
+    // inverted/superset/equality, and mutable union,
+    // intersection, remove and invert. Scan checks signed
+    // and hex scans, overflow clamping with excess-digit
+    // consumption, hex floats with 0x and p exponent, and
+    // double overflow/underflow. Text checks scanString
+    // case handling returning the actual substring,
+    // scanUpToString, character-set scans, and UTF-16
+    // scanLocation. Skip checks default whitespace-and-
+    // newline skipping, explicit nil and custom skip sets,
+    // locale decimal separator, and bitmap representation
+    // round-trip with a plane-1 member. Swatch at
+    // 20,180,350,120 is red ready/skip, green scan, blue
+    // text.
+    {
+        let path = fixture("gate-scanner-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-scanner SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-scanner", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("scanner render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Scanner Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Scan") {
+                    return Err("tap Scan not delivered".into());
+                }
+                expect(s, "Scan Max F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Text") {
+                    return Err("tap Text not delivered".into());
+                }
+                expect(s, "Text HELLO F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "Skip") {
+                    return Err("tap Skip not delivered".into());
+                }
+                expect(s, "Skip Nil F:0@0")?;
+                check_px(s, "red")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa
