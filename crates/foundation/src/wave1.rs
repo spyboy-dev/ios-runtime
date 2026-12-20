@@ -2102,11 +2102,29 @@ fn value_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSCountedSet", &[
             ("countForObject:", "Q@:@"),
+            ("count", "Q@:"),
+            ("containsObject:", "c@:@"),
+            ("member:", "@@:@"),
+            ("anyObject", "@@:"),
+            ("allObjects", "@@:"),
+            ("objectEnumerator", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
             ("addObject:", "v@:@"),
             ("removeObject:", "v@:@"),
             ("initWithCapacity:", "@@:Q"),
             ("initWithArray:", "@@:@"),
             ("initWithSet:", "@@:@"),
+            ("initWithObjects:count:", "@@:^^@Q"),
+            ("initWithObjects:", "@@:@"),
+            ("set", "@@:"),
+            ("setWithObject:", "@@:@"),
+            ("setWithObjects:count:", "@@:^^@Q"),
+            ("setWithObjects:", "@@:@"),
+            ("setWithArray:", "@@:@"),
+            ("setWithSet:", "@@:@"),
+            ("setWithCapacity:", "@@:Q"),
         ]),
         cls("NSOrderedSet", &[
             ("count", "Q@:"),
@@ -2165,6 +2183,11 @@ fn value_classes() -> Vec<ObjCClass> {
             ("orderedSetWithArray:", "@@:@"),
             ("orderedSetWithOrderedSet:", "@@:@"),
             ("orderedSetWithSet:", "@@:@"),
+            ("orderedSetByAddingObject:", "@@:@"),
+            ("orderedSetByAddingObjectsFromArray:", "@@:@"),
+            ("orderedSetByAddingObjectsFromSet:", "@@:@"),
+            ("orderedSetByAddingObjectsFromOrderedSet:", "@@:@"),
+            ("initWithArray:copyItems:", "@@:@c"),
         ]),
         cls("NSMutableOrderedSet", &[
             ("addObject:", "v@:@"),
@@ -10958,7 +10981,9 @@ impl FoundationRuntime {
                     .unwrap_or(0);
                 Ok(FoundationValue::Int(count as i64))
             }
-            "count" => Ok(FoundationValue::Int(pairs.iter().map(|(_, c)| *c as i64).sum())),
+            // NSCountedSet count is the distinct-object count,
+            // like NSSet; countForObject: carries multiplicity.
+            "count" => Ok(FoundationValue::Int(pairs.len() as i64)),
             "addObject:" => {
                 let object = a_obj(args, 0, selector)?;
                 let mut pairs = pairs;
@@ -11029,13 +11054,37 @@ impl FoundationRuntime {
             }
             "initWithSet:" => {
                 let items = self.set_items(a_obj(args, 0, selector)?)?;
-                let pairs: Vec<(ObjectId, usize)> = items.into_iter().map(|id| (id, 1)).collect();
+                let mut pairs: Vec<(ObjectId, usize)> = Vec::new();
+                for item in items {
+                    match pairs.iter_mut().find(|(id, _)| self.objects_equal(*id, item)) {
+                        Some(slot) => slot.1 += 1,
+                        None => pairs.push((item, 1)),
+                    }
+                }
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::CountedSet(pairs);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithCapacity:" => Ok(FoundationValue::Object(receiver)),
+            "initWithObjects:count:" | "initWithObjects:" => {
+                let mut pairs: Vec<(ObjectId, usize)> = Vec::new();
+                for arg in args {
+                    let object = match arg {
+                        FoundationValue::Object(id) if id.0 != 0 => *id,
+                        _ if selector == "initWithObjects:" => break,
+                        _ => continue,
+                    };
+                    match pairs.iter_mut().find(|(id, _)| self.objects_equal(*id, object)) {
+                        Some(slot) => slot.1 += 1,
+                        None => pairs.push((object, 1)),
+                    }
+                }
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::CountedSet(pairs);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             _ => Err(no_method("NSCountedSet", selector)),
         }
     }
@@ -11048,6 +11097,38 @@ impl FoundationRuntime {
             )),
             "setWithArray:" => {
                 let items = self.array_items(a_obj(args, 0, selector)?)?;
+                let mut pairs: Vec<(ObjectId, usize)> = Vec::new();
+                for item in items {
+                    match pairs.iter_mut().find(|(id, _)| self.objects_equal(*id, item)) {
+                        Some(slot) => slot.1 += 1,
+                        None => pairs.push((item, 1)),
+                    }
+                }
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::CountedSet(pairs))))
+            }
+            "setWithObject:" => {
+                let object = a_obj(args, 0, selector)?;
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::CountedSet(vec![(object, 1)]),
+                )))
+            }
+            "setWithObjects:count:" | "setWithObjects:" => {
+                let mut pairs: Vec<(ObjectId, usize)> = Vec::new();
+                for arg in args {
+                    let object = match arg {
+                        FoundationValue::Object(id) if id.0 != 0 => *id,
+                        _ if selector == "setWithObjects:" => break,
+                        _ => continue,
+                    };
+                    match pairs.iter_mut().find(|(id, _)| self.objects_equal(*id, object)) {
+                        Some(slot) => slot.1 += 1,
+                        None => pairs.push((object, 1)),
+                    }
+                }
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::CountedSet(pairs))))
+            }
+            "setWithSet:" => {
+                let items = self.set_items(a_obj(args, 0, selector)?)?;
                 let mut pairs: Vec<(ObjectId, usize)> = Vec::new();
                 for item in items {
                     match pairs.iter_mut().find(|(id, _)| self.objects_equal(*id, item)) {
@@ -11178,7 +11259,8 @@ impl FoundationRuntime {
                         items.push(*id);
                     }
                 }
-                self.set_ordered_items(receiver, items);
+                // First occurrence wins; duplicates drop.
+                self.set_ordered_items(receiver, self.dedupe(items));
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithArray:range:copyItems:" => {
@@ -11186,7 +11268,21 @@ impl FoundationRuntime {
                 let (loc, len) = a_range(args, 1, selector)?;
                 let start = (loc as usize).min(array.len());
                 let end = (start + len as usize).min(array.len());
-                self.set_ordered_items(receiver, array[start..end].to_vec());
+                self.set_ordered_items(receiver, self.dedupe(array[start..end].to_vec()));
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithArray:copyItems:" => {
+                let array = self.array_items(a_obj(args, 0, selector)?)?;
+                let copy_items = a_bool(args, 1, selector)?;
+                let items = if copy_items {
+                    array
+                        .into_iter()
+                        .map(|id| self.copy_object(id, false))
+                        .collect::<Result<Vec<ObjectId>, _>>()?
+                } else {
+                    array
+                };
+                self.set_ordered_items(receiver, self.dedupe(items));
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithOrderedSet:range:copyItems:" => {
@@ -11210,7 +11306,7 @@ impl FoundationRuntime {
                         _ => break,
                     }
                 }
-                self.set_ordered_items(receiver, items);
+                self.set_ordered_items(receiver, self.dedupe(items));
                 Ok(FoundationValue::Object(receiver))
             }
             "addObjects:count:" => {
@@ -11279,7 +11375,7 @@ impl FoundationRuntime {
                 let start = (loc as usize).min(items.len());
                 let end = (start + len as usize).min(items.len());
                 items.splice(start..end, replacement);
-                self.set_ordered_items(receiver, items);
+                self.set_ordered_items(receiver, self.dedupe(items));
                 Ok(FoundationValue::Void)
             }
             "setObject:atIndexedSubscript:" => {
@@ -11501,7 +11597,7 @@ impl FoundationRuntime {
             }
             "initWithSet:" => {
                 let other = self.set_items(a_obj(args, 0, selector)?)?;
-                self.set_ordered_items(receiver, other);
+                self.set_ordered_items(receiver, self.dedupe(other));
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithOrderedSet:" => {
@@ -11716,7 +11812,7 @@ impl FoundationRuntime {
                     }
                 }
                 Ok(FoundationValue::Object(
-                    self.alloc(FoundationObject::OrderedSet(items)),
+                    self.alloc(FoundationObject::OrderedSet(self.dedupe(items))),
                 ))
             }
             "orderedSet" => Ok(FoundationValue::Object(self.alloc(FoundationObject::OrderedSet(Vec::new())))),
@@ -11730,7 +11826,7 @@ impl FoundationRuntime {
             }
             "orderedSetWithSet:" => {
                 let items = self.set_items(a_obj(args, 0, selector)?)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::OrderedSet(items))))
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::OrderedSet(self.dedupe(items)))))
             }
             "orderedSetWithOrderedSet:" => {
                 let items = self.ordered_items(a_obj(args, 0, selector)?)?;
@@ -11764,6 +11860,41 @@ impl FoundationRuntime {
             "orderedSetWithArray:" => {
                 let items = self.array_items(a_obj(args, 0, selector)?)?;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::MutableOrderedSet(self.dedupe(items)))))
+            }
+            "orderedSetWithObjects:" => {
+                let mut items = Vec::new();
+                for arg in args {
+                    match arg {
+                        FoundationValue::Object(id) if id.0 != 0 => items.push(*id),
+                        _ => break,
+                    }
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::MutableOrderedSet(self.dedupe(items)),
+                )))
+            }
+            "orderedSetWithObjects:count:" => {
+                let mut items = Vec::new();
+                for arg in args {
+                    if let FoundationValue::Object(id) = arg {
+                        items.push(*id);
+                    }
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::MutableOrderedSet(self.dedupe(items)),
+                )))
+            }
+            "orderedSetWithSet:" => {
+                let items = self.set_items(a_obj(args, 0, selector)?)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::MutableOrderedSet(self.dedupe(items))),
+                ))
+            }
+            "orderedSetWithOrderedSet:" => {
+                let items = self.ordered_items(a_obj(args, 0, selector)?)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::MutableOrderedSet(items)),
+                ))
             }
             _ => Err(no_method("NSMutableOrderedSet", selector)),
         }

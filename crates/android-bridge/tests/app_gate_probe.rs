@@ -3312,6 +3312,74 @@ fn app_gate() {
         }
     }
 
+    // Gate-orderedset: NSOrderedSet/NSMutableOrderedSet/
+    // NSCountedSet collection shape. Fresh launch checks
+    // first-occurrence dedupe on every constructor,
+    // order-sensitive equality with count hash, subset and
+    // intersect against ordered and plain sets, reversed
+    // set, objectsAtIndexes, enumerators and block
+    // enumeration forward/reverse. Mutate checks add/insert/
+    // set/replace/exchange/remove, move to end, union/
+    // minus/intersect, comparator sort and predicate
+    // filter. Counted checks distinct count versus
+    // countForObject multiplicity through add/remove,
+    // factories, count-sensitive equality and copy
+    // independence. Swatch at 20,180,350,120 is red ready,
+    // green mutate, blue counted.
+    {
+        let path = fixture("gate-orderedset-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-orderedset SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-orderedset", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("orderedset render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Ordered Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Mutate") {
+                    return Err("tap Mutate not delivered".into());
+                }
+                expect(s, "Mutate Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Counted") {
+                    return Err("tap Counted not delivered".into());
+                }
+                expect(s, "Counted Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

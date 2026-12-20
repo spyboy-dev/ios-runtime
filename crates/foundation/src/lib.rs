@@ -2603,6 +2603,17 @@ impl FoundationRuntime {
                         _ => false,
                     }
             }
+            (O::CountedSet(v), O::CountedSet(w)) => {
+                // Counted equality carries multiplicity: same
+                // distinct objects with the same counts.
+                v.len() == w.len()
+                    && v.iter().all(|(id, count)| {
+                        w.iter().any(|(other, other_count)| {
+                            count == other_count
+                                && self.objects_equal_depth(*id, *other, depth + 1)
+                        })
+                    })
+            }
             (O::External { addr: p, .. }, O::External { addr: q, .. }) => p == q,
             (
                 O::Measurement {
@@ -2672,6 +2683,10 @@ impl FoundationRuntime {
             }
             Some(O::Dictionary { entries, .. }) => entries.len() as u64,
             Some(O::Set(v)) | Some(O::MutableSet(v)) => v.len() as u64,
+            // Ordered/counted set hash is the count, as with
+            // NSArray and NSSet, so equal sets hash equal.
+            Some(O::OrderedSet(v)) | Some(O::MutableOrderedSet(v)) => v.len() as u64,
+            Some(O::CountedSet(v)) => v.len() as u64,
             Some(O::CharacterSet { ranges, .. }) => {
                 // Equal sets hash equal: hash the ranges.
                 let mut bytes = Vec::new();
@@ -2747,6 +2762,16 @@ impl FoundationRuntime {
                 let items: Vec<String> = v
                     .iter()
                     .map(|item| self.description_depth(*item, depth + 1))
+                    .collect();
+                format!("{{({})}}", items.join(", "))
+            }
+            O::CountedSet(v) => {
+                if depth > 8 {
+                    return "{(...)}".to_string();
+                }
+                let items: Vec<String> = v
+                    .iter()
+                    .map(|(item, _)| self.description_depth(*item, depth + 1))
                     .collect();
                 format!("{{({})}}", items.join(", "))
             }
@@ -4332,6 +4357,52 @@ mod tests {
         assert_eq!(int(send(&mut rt, "NSDecimalNumber", "longLongValue", exact, &[])), 9007199254740993);
         let negative = decimal(&mut rt, "-1.9");
         assert_eq!(int(send(&mut rt, "NSDecimalNumber", "intValue", negative, &[])), -1);
+    }
+
+    #[test]
+    fn wave1_ordered_and_counted_set_semantics() {
+        let mut rt = FoundationRuntime::new();
+        let strings = |rt: &mut FoundationRuntime, values: &[&str]| {
+            let ids: Vec<ObjectId> = values.iter().map(|v| rt.nsstring(v)).collect();
+            rt.nsarray(&ids)
+        };
+        // Constructors dedupe, first occurrence wins.
+        let array = strings(&mut rt, &["b", "a", "b", "c", "a"]);
+        let set = obj(send_class(&mut rt, "NSOrderedSet", "orderedSetWithArray:", &[FoundationValue::Object(array)]));
+        assert_eq!(int(send(&mut rt, "NSOrderedSet", "count", set, &[])), 3);
+        let first = obj(send(&mut rt, "NSOrderedSet", "objectAtIndex:", set, &[FoundationValue::Int(0)]));
+        assert_eq!(text(&rt, first), "b");
+        let variadic_args: Vec<FoundationValue> = ["x", "y", "x"]
+            .iter()
+            .map(|v| FoundationValue::Object(rt.nsstring(v)))
+            .collect();
+        let variadic = obj(send_class(&mut rt, "NSOrderedSet", "orderedSetWithObjects:", &variadic_args));
+        assert_eq!(int(send(&mut rt, "NSOrderedSet", "count", variadic, &[])), 2);
+        // Equal ordered sets hash equal (count hash).
+        let array = strings(&mut rt, &["b", "a", "c"]);
+        let same = obj(send_class(&mut rt, "NSOrderedSet", "orderedSetWithArray:", &[FoundationValue::Object(array)]));
+        assert!(rt.objects_equal(set, same));
+        assert_eq!(rt.object_hash(set), rt.object_hash(same));
+        // Mutable factories on the subclass stay mutable.
+        let mutable = obj(send_class(&mut rt, "NSMutableOrderedSet", "orderedSetWithObjects:", &variadic_args));
+        let zed = rt.nsstring("z");
+        send(&mut rt, "NSMutableOrderedSet", "addObject:", mutable, &[FoundationValue::Object(zed)]);
+        assert_eq!(int(send(&mut rt, "NSMutableOrderedSet", "count", mutable, &[])), 3);
+        // Counted set: count is distinct, countForObject is
+        // multiplicity, equality compares counts.
+        let array = strings(&mut rt, &["a", "a", "b", "a", "c", "b"]);
+        let counted = obj(send_class(&mut rt, "NSCountedSet", "setWithArray:", &[FoundationValue::Object(array)]));
+        assert_eq!(int(send(&mut rt, "NSCountedSet", "count", counted, &[])), 3);
+        let a = rt.nsstring("a");
+        assert_eq!(int(send(&mut rt, "NSCountedSet", "countForObject:", counted, &[FoundationValue::Object(a)])), 3);
+        let array = strings(&mut rt, &["c", "b", "b", "a", "a", "a"]);
+        let counted_same = obj(send_class(&mut rt, "NSCountedSet", "setWithArray:", &[FoundationValue::Object(array)]));
+        assert!(rt.objects_equal(counted, counted_same));
+        assert_eq!(rt.object_hash(counted), rt.object_hash(counted_same));
+        let array = strings(&mut rt, &["a", "b", "c"]);
+        let counted_different = obj(send_class(&mut rt, "NSCountedSet", "setWithArray:", &[FoundationValue::Object(array)]));
+        assert!(!rt.objects_equal(counted, counted_different));
+        assert!(rt.object_description(counted).starts_with("{("));
     }
 
     #[test]

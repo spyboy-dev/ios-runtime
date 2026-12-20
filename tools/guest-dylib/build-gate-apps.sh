@@ -52,7 +52,14 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSCharacterSet, _OBJC_METACLASS_$_NSCharacterSet, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
-         "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, ")
+         "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
+         "_OBJC_CLASS_$_NSOrderedSet, _OBJC_METACLASS_$_NSOrderedSet, "
+         "_OBJC_CLASS_$_NSMutableOrderedSet, _OBJC_METACLASS_$_NSMutableOrderedSet, "
+         "_OBJC_CLASS_$_NSCountedSet, _OBJC_METACLASS_$_NSCountedSet, "
+         "_OBJC_CLASS_$_NSSet, _OBJC_METACLASS_$_NSSet, "
+         "_OBJC_CLASS_$_NSMutableSet, _OBJC_METACLASS_$_NSMutableSet, "
+         "_OBJC_CLASS_$_NSEnumerator, _OBJC_METACLASS_$_NSEnumerator, "
+         "_OBJC_CLASS_$_NSPredicate, _OBJC_METACLASS_$_NSPredicate, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
@@ -127,3 +134,4 @@ build_one datauuid GateDataUuidApp com.example.gate.datauuid
 build_one regex GateRegexApp com.example.gate.regex
 build_one scanner GateScannerApp com.example.gate.scanner
 build_one decimal GateDecimalApp com.example.gate.decimal
+build_one orderedset GateOrderedSetApp com.example.gate.orderedset
