@@ -1378,6 +1378,12 @@ fn foundation_extra(class: &str, selector: &str) -> bool {
 static TOUCH_TRACE: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// Phase 7 first-touch readiness barrier runs once per
+/// process: there is no session-reset hook reachable from
+/// touch delivery, and a process hosts one guest session.
+static FIRST_TOUCH_READINESS_DONE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub struct HleDispatcher {
     state: HleCell,
 }
@@ -20421,7 +20427,7 @@ fn deliver_touch_responder(
     point: (f32, f32),
     touch_handle: u64,
 ) {
-    let (set_addr, event_addr) = {
+    let (set_addr, event_addr, touch_addr) = {
         let mut state = cell.borrow_mut();
         // UITouch/UIEvent timestamps share the CACurrentMediaTime
         // epoch (session mach clock), not the synthetic frame
@@ -20505,7 +20511,7 @@ fn deliver_touch_responder(
             Ok(FoundationValue::Object(set_id)) => state.addr_of(core, set_id),
             _ => 0,
         };
-        (set_addr, event_addr)
+        (set_addr, event_addr, touch_addr)
     };
     if set_addr == 0 {
         return;
@@ -20566,7 +20572,164 @@ fn deliver_touch_responder(
         found
     };
     let recognizers_empty = recognizers.is_empty();
+    if selector == "touchesBegan:withEvent:" {
+        // Phase 7 (ChatGPT GPT-6.3 round 2): the v0.198.0
+        // tester rendered exactly one frame and drained
+        // 0+0 run-loop work before Down, so the launch
+        // session's gesture graph may be stale or
+        // incompletely activated when the first touch
+        // lands; the graph then fails began synchronously
+        // (setState:5). Force layout + a CATransaction
+        // flush on window and hosting view before the
+        // first recognizer delivery. Guest IMPs only, and
+        // no failure here may fail the touch.
+        let (window_addr, hosting_addr, hosting_frame) = {
+            let state = cell.borrow();
+            let class_of = |addr: u64| {
+                state
+                    .guest_object_classes
+                    .get(&addr)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let window_addr = candidates
+                .iter()
+                .copied()
+                .find(|a| class_of(*a).ends_with("UIWindow"))
+                .unwrap_or(0);
+            let mut hosting_addr = candidates
+                .iter()
+                .copied()
+                .find(|a| class_of(*a).contains("HostingView"))
+                .unwrap_or(0);
+            if hosting_addr == 0 {
+                // Fall back to the view owning the first
+                // non-hover recognizer on the chain.
+                for rec in &recognizers {
+                    if class_of(*rec).ends_with("UIKitHoverGestureRecognizer") {
+                        continue;
+                    }
+                    if let Some((view_addr, _)) = state
+                        .guest_gesture_recognizers
+                        .iter()
+                        .find(|(_, list)| list.contains(rec))
+                    {
+                        hosting_addr = *view_addr;
+                        break;
+                    }
+                }
+            }
+            let hosting_frame = state
+                .guest_views
+                .get(&hosting_addr)
+                .and_then(|h| state.uikit.views.get(&uikit::ViewId(*h as u32)))
+                .map(|v| {
+                    format!(
+                        "({:.1},{:.1},{:.1}x{:.1})",
+                        v.frame.x(),
+                        v.frame.y(),
+                        v.frame.width(),
+                        v.frame.height()
+                    )
+                })
+                .unwrap_or_else(|| "none".to_string());
+            (window_addr, hosting_addr, hosting_frame)
+        };
+        let location = if hosting_addr != 0 && touch_addr != 0 {
+            format!(
+                "{:?}",
+                guest_call_full(cell, core, touch_addr, "locationInView:", &[hosting_addr], &[])
+            )
+        } else {
+            "none".to_string()
+        };
+        tap_diag(format!(
+            "down hosting={hosting_addr:#x} hosting_frame={hosting_frame} touch_location_in_hosting={location}"
+        ));
+        if !FIRST_TOUCH_READINESS_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let mut layout_notes: Vec<String> = Vec::new();
+            for (label, addr) in [("window", window_addr), ("hosting", hosting_addr)] {
+                if addr == 0 || (label == "hosting" && addr == window_addr) {
+                    continue;
+                }
+                for sel in ["setNeedsLayout", "layoutIfNeeded"] {
+                    let class = cell
+                        .borrow()
+                        .guest_object_classes
+                        .get(&addr)
+                        .cloned()
+                        .or_else(|| match core.resolve_receiver(addr) {
+                            Ok(objc_runtime::direct::ResolvedReceiver::GuestObject {
+                                class,
+                                ..
+                            }) => Some(class),
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+                    if core.guest_imp(&class, sel, false).is_some() {
+                        let r = guest_call_full(cell, core, addr, sel, &[], &[]);
+                        layout_notes.push(format!(
+                            "{label}.{sel}={}",
+                            match &r {
+                                Ok(_) => "ok".to_string(),
+                                Err(e) => format!("err:{e}"),
+                            }
+                        ));
+                    } else {
+                        layout_notes.push(format!("{label}.{sel}=skipped-no-guest-imp"));
+                    }
+                }
+            }
+            let flush_note = if core.guest_imp("CATransaction", "flush", true).is_some() {
+                let call = MsgCall {
+                    class: "CATransaction".to_string(),
+                    is_class_method: true,
+                    object: None,
+                    object_addr: core.class_object("CATransaction").unwrap_or(0),
+                    selector: "flush".to_string(),
+                    args: MsgSendArgs {
+                        ints: [0; 6],
+                        floats: [0; 8],
+                        stack: [0; 8],
+                    },
+                    super_class: None,
+                    stret_dest: 0,
+                };
+                match dispatch_call(cell, core, &call) {
+                    Ok(_) => "ok".to_string(),
+                    Err(e) => format!("err:{e}"),
+                }
+            } else {
+                "skipped-no-guest-imp".to_string()
+            };
+            tap_diag(format!(
+                "first-touch readiness window={window_addr:#x} hosting={hosting_addr:#x} layout={} flush={flush_note}",
+                layout_notes.join(",")
+            ));
+        }
+    }
     for addr in recognizers {
+        // Phase 7: a direct-touch sequence is not a hover
+        // event. Delivering touchesBegan/Moved/Ended to
+        // SwiftUI's UIKitHoverGestureRecognizer feeds the
+        // graph a second, pointer-shaped sequence on the
+        // same view; real UIKit routes hover through
+        // pointer events only. Skip it for every direct
+        // touch phase (hover/pointer paths are separate
+        // and untouched).
+        let rec_class = cell
+            .borrow()
+            .guest_object_classes
+            .get(&addr)
+            .cloned()
+            .unwrap_or_default();
+        if rec_class.ends_with("UIKitHoverGestureRecognizer") {
+            tap_diag(format!(
+                "recognizer hover skipped addr={addr:#x} selector={selector}"
+            ));
+            continue;
+        }
+
         // The event recognizer deallocs during the first
         // tick (isa poisoned, unowned count zero) while the
         // hosting view still lists it; its ivars survive in

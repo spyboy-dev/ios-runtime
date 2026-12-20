@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tap phase 7: first-touch readiness barrier plus hover filter. The v0.198.0 tester rendered exactly one frame and drained 0+0 run-loop work before Down, and the recognizer still drove setState:5 inside touchesBegan and touchesEnded with Count stuck at 0. ChatGPT (GPT-6.3 via Kaggle, round 2) ranked a stale or incompletely activated launch-session gesture graph as the top cause: a rendered display list does not prove the hosting view's responder graph is live. Before the first touchesBegan delivery per process, delivery now guest-calls setNeedsLayout and layoutIfNeeded on the guest window and hosting view (guest IMPs only, failures never fail the touch) and flushes CATransaction when its guest class method resolves, after the existing run-loop turn and before recognizer delivery. Direct-touch sequences no longer go to UIKitHoverGestureRecognizer in any phase; hover is a pointer-event path, not a touch path. TAPDIAG gains first-touch readiness, recognizer hover skipped, and a Down line with the hosting frame and touch locationInView: hosting. No tap proof claimed; tester verdict pending.
+
 ## v0.198.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
