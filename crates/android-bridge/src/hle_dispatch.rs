@@ -25143,6 +25143,7 @@ pub fn launch_real_ipa_session_with_system(
         frame_total_us: 0,
         frame_dispatches: 0,
         present_canvas: crate::damage_present::PresentCanvas::default(),
+        first_touch_barrier_done: false,
     };
     // Qemu-equivalent warmup: four full guest turns
     // after the guest window/hosting attach, before the
@@ -27100,6 +27101,9 @@ pub struct RealAppSession {
     diag_turns: u32,
     /// Retained frame + canvas for damage-aware presents.
     present_canvas: crate::damage_present::PresentCanvas,
+    /// First-touch readiness barrier (phase 15) has run
+    /// for this session.
+    first_touch_barrier_done: bool,
 }
 
 impl RealAppSession {
@@ -27468,6 +27472,10 @@ impl RealAppSession {
         // (frames_rendered stays 1), so without this the
         // guest graph meets the began phase with stale
         // deadlines and cancels it (setState 4 on down).
+        if phase == crate::touch::TouchPhase::Down && !self.first_touch_barrier_done {
+            self.first_touch_barrier_done = true;
+            self.first_touch_readiness_barrier(x, y);
+        }
         if phase == crate::touch::TouchPhase::Down {
             self.run_loop_turn();
         }
@@ -27487,6 +27495,107 @@ impl RealAppSession {
             state.pacer.post_commit(now, Some(touch_ns));
         }
         Ok(presses > 0)
+    }
+
+    /// Host geometry snapshot for tap diagnostics: window
+    /// and hosting-view frames, hosting safe-area insets,
+    /// display scale, and the touch point in window points.
+    fn geometry_diag(&self, x: f32, y: f32) -> String {
+        let state = self.state.borrow();
+        let backing = uikit::ViewId(self.window_handle as u32);
+        let fmt_frame = |id: uikit::ViewId| match state.uikit.views.get(&id) {
+            Some(v) => format!(
+                "({:.1},{:.1},{:.1}x{:.1})",
+                v.frame.x(),
+                v.frame.y(),
+                v.frame.width(),
+                v.frame.height()
+            ),
+            None => "none".to_string(),
+        };
+        let hosting: Vec<uikit::ViewId> = state
+            .guest_views
+            .iter()
+            .filter(|(addr, _)| {
+                state
+                    .guest_object_classes
+                    .get(addr)
+                    .is_some_and(|class| class.contains("Hosting"))
+            })
+            .map(|(_, handle)| uikit::ViewId(*handle as u32))
+            .collect();
+        let hosting_desc = hosting
+            .iter()
+            .map(|id| {
+                let (t, l, b, r) = state.uikit.safe_area_insets(*id);
+                format!(
+                    "hosting={} safeArea=({t:.1},{l:.1},{b:.1},{r:.1})",
+                    fmt_frame(*id)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "window={} {} scale=3.0 touch=({x:.1},{y:.1})",
+            fmt_frame(backing),
+            if hosting_desc.is_empty() {
+                "hosting=none".to_string()
+            } else {
+                hosting_desc
+            }
+        )
+    }
+
+    /// First-touch readiness barrier (phase 15, single
+    /// experiment): before the first guest touch delivery
+    /// of the session, complete window + hosting layout
+    /// (host equivalents of setNeedsLayout/layoutIfNeeded)
+    /// and allow two display-frame/run-loop turns, so the
+    /// SwiftUI responder subtree can publish before
+    /// bindEvent hit-tests. Coordinates, masks, gesture
+    /// and dependency behavior are untouched; the original
+    /// touch is then delivered unchanged. Shared by the
+    /// emulator/launcher path (touch_square) and any probe
+    /// calling touch_window directly (qemu included).
+    fn first_touch_readiness_barrier(&mut self, x: f32, y: f32) {
+        tap_diag(format!(
+            "readiness_barrier begin {}",
+            self.geometry_diag(x, y)
+        ));
+        // Complete window + hosting layout first.
+        {
+            let mut state = self.state.borrow_mut();
+            state
+                .uikit
+                .set_needs_layout(uikit::ViewId(self.window_handle as u32));
+            let hosting: Vec<u64> = state
+                .guest_views
+                .iter()
+                .filter(|(addr, _)| {
+                    state
+                        .guest_object_classes
+                        .get(addr)
+                        .is_some_and(|class| class.contains("Hosting"))
+                })
+                .map(|(_, handle)| *handle)
+                .collect();
+            for handle in hosting {
+                state.uikit.set_needs_layout(uikit::ViewId(handle as u32));
+            }
+        }
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
+        // Two display-frame/run-loop turns.
+        for _ in 0..2 {
+            crate::guest_quartzcore::tick_display_links(
+                &self.state,
+                &mut self.bridge.core,
+            );
+            self.run_loop_turn();
+        }
+        tap_diag(format!(
+            "readiness_barrier=done frames=2 {}",
+            self.geometry_diag(x, y)
+        ));
     }
 
     /// One run loop turn: fire CFRunLoop observers and
