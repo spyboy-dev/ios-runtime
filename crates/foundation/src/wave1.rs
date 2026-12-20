@@ -10572,6 +10572,12 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "count" => Ok(FoundationValue::Int(items.len() as i64)),
+            "copyWithZone:" => Ok(FoundationValue::Object(
+                self.copy_object(receiver, false)?,
+            )),
+            "mutableCopyWithZone:" => Ok(FoundationValue::Object(
+                self.copy_object(receiver, true)?,
+            )),
             "member:" => {
                 let target = a_obj(args, 0, selector)?;
                 Ok(match items.iter().find(|id| self.objects_equal(**id, target)) {

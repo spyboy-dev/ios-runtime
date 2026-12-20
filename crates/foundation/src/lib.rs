@@ -5383,7 +5383,7 @@ mod tests {
         "dataWithBytesNoCopy:length:freeWhenDone:", "bytes", "getBytes:length:", "getBytes:range:",
         // Value extraction.
         "getValue:", "getUUIDBytes:", "getIndexes:maxCount:inIndexRange:",
-        "getObjects:range:", "getObjects:",
+        "getObjects:range:", "getObjects:", "getObjects:count:",
         // Invocation argument memory.
         "setArgument:atIndex:", "getArgument:atIndex:", "getReturnValue:", "setReturnValue:",
         // Stream buffers.
