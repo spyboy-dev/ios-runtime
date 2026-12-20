@@ -8,7 +8,7 @@
 //! module.
 
 use crate::plist::PlistValue;
-use crate::regex::{NSRegularExpression as RegexEngine, RegexOptions};
+use crate::regex::{MatchingOptions, NSRegularExpression as RegexEngine, RegexOptions};
 use crate::values::{NSDecimalNumber, NSDecimalNumberHandler};
 use crate::{
     class_entry, format_double, foundation_superclass, json, method,
@@ -33828,11 +33828,9 @@ impl FoundationRuntime {
                 self.alloc(FoundationObject::String(state.pattern.clone())),
             )),
             "options" => Ok(FoundationValue::Int(state.options)),
-            "numberOfCaptureGroups" => {
-                let count = state.compiled.matches_in("").len();
-                let _ = count;
-                Ok(FoundationValue::Int(capture_group_count(&state.pattern)))
-            }
+            "numberOfCaptureGroups" => Ok(FoundationValue::Int(
+                state.compiled.number_of_capture_groups() as i64,
+            )),
             "initWithPattern:options:error:" => {
                 let pattern = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let options = a_int(args, 1, selector)?;
@@ -33850,7 +33848,9 @@ impl FoundationRuntime {
             "matchesInString:options:range:" => {
                 let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let range = a_range(args, 2, selector)?;
-                let matches = regex_matches(&state, &text, range);
+                regex_check_range(&text, range)?;
+                let matches =
+                    regex_matches(&state, &text, range, a_int(args, 1, selector)?);
                 let mut objects = Vec::new();
                 for m in matches {
                     objects.push(self.make_regex_result(receiver, &text, &m, None));
@@ -33860,7 +33860,9 @@ impl FoundationRuntime {
             "firstMatchInString:options:range:" => {
                 let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let range = a_range(args, 2, selector)?;
-                let matches = regex_matches(&state, &text, range);
+                regex_check_range(&text, range)?;
+                let matches =
+                    regex_matches(&state, &text, range, a_int(args, 1, selector)?);
                 match matches.first() {
                     Some(m) => {
                         let result = self.make_regex_result(receiver, &text, m, None);
@@ -33872,12 +33874,17 @@ impl FoundationRuntime {
             "numberOfMatchesInString:options:range:" => {
                 let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let range = a_range(args, 2, selector)?;
-                Ok(FoundationValue::Int(regex_matches(&state, &text, range).len() as i64))
+                regex_check_range(&text, range)?;
+                Ok(FoundationValue::Int(
+                    regex_matches(&state, &text, range, a_int(args, 1, selector)?).len() as i64,
+                ))
             }
             "rangeOfFirstMatchInString:options:range:" => {
                 let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let range = a_range(args, 2, selector)?;
-                let matches = regex_matches(&state, &text, range);
+                regex_check_range(&text, range)?;
+                let matches =
+                    regex_matches(&state, &text, range, a_int(args, 1, selector)?);
                 match matches.first() {
                     Some(m) => Ok(FoundationValue::Range {
                         location: m.range.0,
@@ -33890,7 +33897,9 @@ impl FoundationRuntime {
                 let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let range = a_range(args, 2, selector)?;
                 let template = self.string_of(a_obj(args, 3, selector)?, selector)?;
-                let replaced = regex_replace(&state, &text, range, &template);
+                regex_check_range(&text, range)?;
+                let replaced =
+                    regex_replace(&state, &text, range, a_int(args, 1, selector)?, &template);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(replaced))))
             }
             "replaceMatchesInString:options:range:withTemplate:" => {
@@ -33898,17 +33907,22 @@ impl FoundationRuntime {
                 let text = self.string_of(string_id, selector)?;
                 let range = a_range(args, 2, selector)?;
                 let template = self.string_of(a_obj(args, 3, selector)?, selector)?;
-                let matches = regex_matches(&state, &text, range);
+                regex_check_range(&text, range)?;
+                let matches =
+                    regex_matches(&state, &text, range, a_int(args, 1, selector)?);
                 let count = matches.len();
-                let replaced = regex_replace(&state, &text, range, &template);
+                let replaced =
+                    regex_replace(&state, &text, range, a_int(args, 1, selector)?, &template);
                 self.set_string(string_id, replaced);
                 Ok(FoundationValue::Int(count as i64))
             }
             "replacementStringForResult:inString:offset:template:" => {
                 let result_id = a_obj(args, 0, selector)?;
                 let text = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                let offset = a_int(args, 2, selector)?;
                 let template = self.string_of(a_obj(args, 3, selector)?, selector)?;
-                let replacement = self.replacement_for_result(result_id, &text, &template);
+                let replacement =
+                    self.replacement_for_result(result_id, &text, offset, &template);
                 Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::String(replacement)),
                 ))
@@ -33943,11 +33957,21 @@ impl FoundationRuntime {
         &mut self,
         result_id: ObjectId,
         text: &str,
+        offset: i64,
         template: &str,
     ) -> String {
+        // The offset shifts every result range before the
+        // template reads it from the string.
         let ranges = match self.objects.get(&result_id) {
             Some(FoundationObject::TextCheckingResult(state)) => match &state.kind {
-                TextCheckingKind::Regex { ranges, .. } => ranges.clone(),
+                TextCheckingKind::Regex { ranges, .. } => ranges
+                    .iter()
+                    .map(|range| {
+                        range.map(|(location, length)| {
+                            ((location as i64 + offset).max(0) as u64, length)
+                        })
+                    })
+                    .collect(),
                 _ => Vec::new(),
             },
             _ => Vec::new(),
@@ -34134,11 +34158,17 @@ impl FoundationRuntime {
                 let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 match &state.kind {
                     TextCheckingKind::Regex { regex, ranges, .. } => {
-                        let pattern = match self.objects.get(regex) {
-                            Some(FoundationObject::Regex(s)) => s.pattern.clone(),
-                            _ => String::new(),
+                        let group_names = match self.objects.get(regex) {
+                            Some(FoundationObject::Regex(s)) => {
+                                s.compiled.group_names().to_vec()
+                            }
+                            _ => Vec::new(),
                         };
-                        match named_group_index(&pattern, &name) {
+                        let named = group_names
+                            .iter()
+                            .position(|candidate| candidate == &name)
+                            .map(|index| index + 1);
+                        match named {
                             Some(index) => match ranges.get(index) {
                                 Some(Some((location, length))) => Ok(FoundationValue::Range {
                                     location: *location,
@@ -35471,23 +35501,56 @@ pub(crate) fn regex_options(options: i64) -> RegexOptions {
     }
 }
 
+/// A search range past the end of the string raises
+/// NSRangeException, as Foundation does.
+pub(crate) fn regex_check_range(
+    text: &str,
+    range: (u64, u64),
+) -> Result<(), FoundationError> {
+    let length = text.encode_utf16().count() as u64;
+    if range.0.saturating_add(range.1) > length {
+        return Err(FoundationError::Cocoa {
+            domain: "NSRangeException".to_string(),
+            code: 0,
+            description: format!(
+                "range {{{}, {}}} out of bounds; string length {length}",
+                range.0, range.1
+            ),
+        });
+    }
+    Ok(())
+}
+
 pub(crate) fn regex_matches(
     state: &RegexState,
     text: &str,
     range: (u64, u64),
+    matching_options: i64,
 ) -> Vec<crate::regex::RegexMatch> {
-    state
-        .compiled
-        .matches_in_range(text, range.0 as usize, range.1 as usize)
+    // NSMatchingOptions: Anchored 4, WithTransparentBounds 8,
+    // WithoutAnchoringBounds 16. ReportProgress/Completion
+    // only affect enumerateMatches callbacks.
+    let matching = MatchingOptions {
+        anchored: matching_options & 4 != 0,
+        transparent_bounds: matching_options & 8 != 0,
+        without_anchoring_bounds: matching_options & 16 != 0,
+    };
+    state.compiled.matches_in_range_with_options(
+        text,
+        range.0 as usize,
+        range.1 as usize,
+        matching,
+    )
 }
 
 pub(crate) fn regex_replace(
     state: &RegexState,
     text: &str,
     range: (u64, u64),
+    matching_options: i64,
     template: &str,
 ) -> String {
-    let matches = regex_matches(state, text, range);
+    let matches = regex_matches(state, text, range, matching_options);
     let units = units(text);
     let mut out: Vec<u16> = Vec::new();
     let mut cursor = 0usize;
@@ -35512,121 +35575,48 @@ pub(crate) fn expand_regex_template(
     text: &str,
     ranges: &[Option<(u64, u64)>],
 ) -> String {
+    // Foundation template: $n is group n with the longest
+    // valid number ($10 is group 10 when it exists, group 1
+    // plus "0" when it does not); \$ and $$ are a literal $,
+    // \\ is a literal backslash, any other backslash is
+    // literal.
     let mut out = String::new();
     let chars: Vec<char> = template.chars().collect();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '$' && i + 1 < chars.len() {
-            if chars[i + 1] == '$' {
-                out.push('$');
-                i += 2;
-                continue;
-            }
-            if chars[i + 1].is_ascii_digit() {
-                let mut j = i + 1;
-                let mut number = 0usize;
-                while j < chars.len() && chars[j].is_ascii_digit() {
-                    number = number * 10 + (chars[j] as usize - '0' as usize);
-                    j += 1;
-                }
-                if let Some(Some((location, length))) = ranges.get(number) {
-                    if let Ok(part) = utf16_slice(text, *location, *length) {
-                        out.push_str(&part);
-                    }
-                }
-                i = j;
-                continue;
-            }
-        }
-        if chars[i] == '\\' && i + 1 < chars.len() {
+        if chars[i] == '\\' && matches!(chars.get(i + 1), Some('$' | '\\')) {
             out.push(chars[i + 1]);
             i += 2;
+            continue;
+        }
+        if chars[i] == '$' && chars.get(i + 1) == Some(&'$') {
+            out.push('$');
+            i += 2;
+            continue;
+        }
+        if chars[i] == '$' && matches!(chars.get(i + 1), Some(c) if c.is_ascii_digit()) {
+            let mut number = 0usize;
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                let next = number * 10 + (chars[j] as usize - '0' as usize);
+                if next >= ranges.len() && j > i + 1 {
+                    break;
+                }
+                number = next;
+                j += 1;
+            }
+            if let Some(Some((location, length))) = ranges.get(number) {
+                if let Ok(part) = utf16_slice(text, *location, *length) {
+                    out.push_str(&part);
+                }
+            }
+            i = j;
             continue;
         }
         out.push(chars[i]);
         i += 1;
     }
     out
-}
-
-pub(crate) fn capture_group_count(pattern: &str) -> i64 {
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut count = 0i64;
-    let mut i = 0;
-    while i < chars.len() {
-        match chars[i] {
-            '\\' => i += 2,
-            '[' => {
-                i += 1;
-                while i < chars.len() && chars[i] != ']' {
-                    if chars[i] == '\\' {
-                        i += 1;
-                    }
-                    i += 1;
-                }
-                i += 1;
-            }
-            '(' => {
-                if i + 1 < chars.len() && chars[i + 1] == '?' {
-                    // (?:...), (?=...), (?<name>...) — named
-                    // groups capture.
-                    if i + 2 < chars.len() && chars[i + 2] == '<' {
-                        let after = chars.get(i + 3).copied().unwrap_or(' ');
-                        if after != '=' && after != '!' {
-                            count += 1;
-                        }
-                    }
-                } else {
-                    count += 1;
-                }
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    count
-}
-
-pub(crate) fn named_group_index(pattern: &str, name: &str) -> Option<usize> {
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut group = 0usize;
-    let mut i = 0;
-    while i < chars.len() {
-        match chars[i] {
-            '\\' => i += 2,
-            '[' => {
-                i += 1;
-                while i < chars.len() && chars[i] != ']' {
-                    i += 1;
-                }
-                i += 1;
-            }
-            '(' => {
-                if i + 1 < chars.len() && chars[i + 1] == '?' {
-                    if i + 2 < chars.len() && chars[i + 2] == '<' {
-                        let after = chars.get(i + 3).copied().unwrap_or(' ');
-                        if after != '=' && after != '!' {
-                            group += 1;
-                            let mut j = i + 3;
-                            let mut group_name = String::new();
-                            while j < chars.len() && chars[j] != '>' {
-                                group_name.push(chars[j]);
-                                j += 1;
-                            }
-                            if group_name == name {
-                                return Some(group);
-                            }
-                        }
-                    }
-                } else {
-                    group += 1;
-                }
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    None
 }
 
 pub(crate) fn escape_regex_pattern(text: &str) -> String {

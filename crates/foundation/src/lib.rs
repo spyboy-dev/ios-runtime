@@ -5389,6 +5389,142 @@ mod tests {
     }
 
     #[test]
+    fn wave1_regex_matching_options_and_region_bounds() {
+        let mut rt = FoundationRuntime::new();
+        let make = |rt: &mut FoundationRuntime, pattern: &str, options: i64| {
+            let pattern_id = rt.nsstring(pattern);
+            obj(send_class(
+                rt,
+                "NSRegularExpression",
+                "regularExpressionWithPattern:options:error:",
+                &[
+                    FoundationValue::Object(pattern_id),
+                    FoundationValue::Int(options),
+                    FoundationValue::GuestAddr(0),
+                ],
+            ))
+        };
+        let count = |rt: &mut FoundationRuntime,
+                     regex: ObjectId,
+                     source: &str,
+                     matching: i64,
+                     location: u64,
+                     length: u64| {
+            let source_id = rt.nsstring(source);
+            int(send(
+                rt,
+                "NSRegularExpression",
+                "numberOfMatchesInString:options:range:",
+                regex,
+                &[
+                    FoundationValue::Object(source_id),
+                    FoundationValue::Int(matching),
+                    FoundationValue::Range { location, length },
+                ],
+            ))
+        };
+        // NSMatchingAnchored (4) only matches at the range start.
+        let digits = make(&mut rt, r"\d+", 0);
+        assert_eq!(count(&mut rt, digits, "a12", 0, 0, 3), 1);
+        assert_eq!(count(&mut rt, digits, "a12", 4, 0, 3), 0);
+        assert_eq!(count(&mut rt, digits, "a12", 4, 1, 2), 1);
+        // Region bounds anchor ^ by default; WithoutAnchoringBounds
+        // (16) removes that, WithTransparentBounds (8) lets
+        // lookbehind see before the range.
+        let caret = make(&mut rt, "^b", 0);
+        assert_eq!(count(&mut rt, caret, "ab", 0, 1, 1), 1);
+        assert_eq!(count(&mut rt, caret, "ab", 16, 1, 1), 0);
+        let behind = make(&mut rt, "(?<=a)b", 0);
+        assert_eq!(count(&mut rt, behind, "ab", 0, 1, 1), 0);
+        assert_eq!(count(&mut rt, behind, "ab", 8, 1, 1), 1);
+        // A range past the end raises NSRangeException.
+        let source = rt.nsstring("ab");
+        let err = rt
+            .send_message(
+                "NSRegularExpression",
+                "numberOfMatchesInString:options:range:",
+                digits,
+                &[
+                    FoundationValue::Object(source),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 3 },
+                ],
+            )
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            FoundationError::Cocoa { ref domain, .. } if domain == "NSRangeException"
+        ));
+        // Capture-group count comes from the compiled pattern:
+        // (?P<name>) captures, \Q(a)\E does not.
+        let named = make(&mut rt, r"(?P<word>\w+)@(\w+)", 0);
+        assert_eq!(
+            int(send(&mut rt, "NSRegularExpression", "numberOfCaptureGroups", named, &[])),
+            2
+        );
+        let quoted = make(&mut rt, r"\Q(a)\E", 0);
+        assert_eq!(
+            int(send(&mut rt, "NSRegularExpression", "numberOfCaptureGroups", quoted, &[])),
+            0
+        );
+        // rangeWithName: resolves (?P<name>) groups.
+        let source = rt.nsstring("bob@host");
+        let first = obj(send(
+            &mut rt,
+            "NSRegularExpression",
+            "firstMatchInString:options:range:",
+            named,
+            &[
+                FoundationValue::Object(source),
+                FoundationValue::Int(0),
+                FoundationValue::Range { location: 0, length: 8 },
+            ],
+        ));
+        let name = rt.nsstring("word");
+        let named_range = send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "rangeWithName:",
+            first,
+            &[FoundationValue::Object(name)],
+        );
+        assert_eq!(
+            named_range,
+            FoundationValue::Range { location: 0, length: 3 }
+        );
+        // replacementStringForResult: offset shifts the ranges
+        // into the supplied string.
+        let shifted = rt.nsstring("xxbob@host");
+        let template = rt.nsstring("$2/$1");
+        let replacement = obj(send(
+            &mut rt,
+            "NSRegularExpression",
+            "replacementStringForResult:inString:offset:template:",
+            named,
+            &[
+                FoundationValue::Object(first),
+                FoundationValue::Object(shifted),
+                FoundationValue::Int(2),
+                FoundationValue::Object(template),
+            ],
+        ));
+        assert_eq!(text(&rt, replacement), "host/bob");
+        // Invalid patterns are errors, not empty regexes.
+        let bad = rt.nsstring("*a");
+        assert!(rt
+            .send_class_message(
+                "NSRegularExpression",
+                "regularExpressionWithPattern:options:error:",
+                &[
+                    FoundationValue::Object(bad),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                ],
+            )
+            .is_err());
+    }
+
+    #[test]
     fn wave1_defaults_measurements_xml_network() {
         let mut rt = FoundationRuntime::new();
         let defaults = obj(send_class(&mut rt, "NSUserDefaults", "standardUserDefaults", &[]));

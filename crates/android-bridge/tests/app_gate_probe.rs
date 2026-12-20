@@ -3088,6 +3088,82 @@ fn app_gate() {
         }
     }
 
+    // Gate-regex: NSRegularExpression validation/search/
+    // replace shape. Fresh launch checks named groups with
+    // rangeWithName, whole/group ranges, non-participating
+    // NSNotFound, lazy vs greedy, UTF-16 ranges and
+    // initWithPattern. Match checks matchesInString order,
+    // enumerate with completion and stop, matching options
+    // (anchored, transparent/non-anchoring region bounds),
+    // pattern options (case, dot, multiline, comments,
+    // ignore-metacharacters) and ICU syntax (\\Q quoting,
+    // comment/atomic groups, class intersection, word
+    // boundaries, backreferences). Replace checks template
+    // $n/$0/\\$/$10, range-limited and mutable replacement,
+    // replacementStringForResult offset, and escaped
+    // pattern/template round-trips. Bad checks invalid
+    // patterns are nil with NSCocoaErrorDomain 2048.
+    // Swatch at 20,180,350,120 is red ready/bad, green
+    // match, blue replace.
+    {
+        let path = fixture("gate-regex-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-regex SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-regex", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("regex render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Regex Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Match") {
+                    return Err("tap Match not delivered".into());
+                }
+                expect(s, "Match Hits:3 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Replace") {
+                    return Err("tap Replace not delivered".into());
+                }
+                expect(s, "Repl host/bob F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "Bad") {
+                    return Err("tap Bad not delivered".into());
+                }
+                expect(s, "Bad Nil:5 F:0@0")?;
+                check_px(s, "red")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

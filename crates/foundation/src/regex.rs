@@ -69,6 +69,13 @@ enum ClassItem {
     NotSpace,
     /// A unicode property tag and whether it is negated.
     Property(&'static str, bool),
+    HSpace,
+    NotHSpace,
+    VSpace,
+    NotVSpace,
+    /// A nested character class (union operand), e.g. the
+    /// inner class of [[a-z][0-9]].
+    Nested(Box<Ast>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +85,9 @@ enum Ast {
     Class {
         negated: bool,
         items: Vec<ClassItem>,
+        /// Intersection operand from [a-z&&[^e]]: a character
+        /// must also match this class.
+        intersect: Option<Box<Ast>>,
     },
     Group(usize, Box<Ast>),
     /// Runtime-only continuation marker: closes capture group
@@ -104,6 +114,12 @@ enum Ast {
     /// A case-insensitivity scope: matching inside uses the
     /// given flag instead of the ambient one.
     CaseScope(bool, Box<Ast>),
+    /// Runtime-only marker restoring the outer case flag for
+    /// the nodes after a CaseScope, so the scoped body can
+    /// backtrack against what follows it.
+    CaseEnd(bool),
+    /// Atomic group (?>...): first inner match is final.
+    Atomic(Box<Ast>),
 }
 
 struct Parser<'a> {
@@ -218,10 +234,18 @@ impl<'a> Parser<'a> {
     fn parse_seq(&mut self) -> Result<Ast, RegexError> {
         let mut items = Vec::new();
         loop {
-            self.skip_verbose();
+            if !self.literal {
+                self.skip_verbose();
+            }
             let Some(ch) = self.peek() else { break };
-            if ch == '|' || ch == ')' {
+            if !self.literal && (ch == '|' || ch == ')') {
                 break;
+            }
+            if !self.literal && matches!(ch, '*' | '+' | '?') {
+                return Err(self.error("quantifier without a preceding token"));
+            }
+            if !self.literal && ch == '{' && self.braces_ahead() {
+                return Err(self.error("quantifier without a preceding token"));
             }
             if self.literal {
                 // Inside \Q...\E everything is literal.
@@ -238,6 +262,27 @@ impl<'a> Parser<'a> {
             items.push(self.parse_quantifier(atom)?);
         }
         Ok(Ast::Seq(items))
+    }
+
+    /// Whether the '{' at the cursor starts a {n}, {n,} or
+    /// {n,m} quantifier (as opposed to a literal brace).
+    fn braces_ahead(&self) -> bool {
+        let mut i = self.pos + 1;
+        let mut digits = false;
+        while matches!(self.chars.get(i), Some(c) if c.is_ascii_digit()) {
+            digits = true;
+            i += 1;
+        }
+        if !digits {
+            return false;
+        }
+        if self.chars.get(i) == Some(&',') {
+            i += 1;
+            while matches!(self.chars.get(i), Some(c) if c.is_ascii_digit()) {
+                i += 1;
+            }
+        }
+        self.chars.get(i) == Some(&'}')
     }
 
     fn parse_quantifier(&mut self, atom: Ast) -> Result<Ast, RegexError> {
@@ -431,6 +476,27 @@ impl<'a> Parser<'a> {
                     let name = self.parse_group_name('\'')?;
                     return self.parse_capturing(Some(name));
                 }
+                Some('#') => {
+                    // Comment group (?#...): ends at the
+                    // first ')'.
+                    self.next();
+                    loop {
+                        match self.next() {
+                            Some(')') => break,
+                            Some(_) => {}
+                            None => {
+                                return Err(self.error("unterminated comment group"));
+                            }
+                        }
+                    }
+                    return Ok(Ast::Seq(Vec::new()));
+                }
+                Some('>') => {
+                    self.next();
+                    let inner = self.parse_alt()?;
+                    self.expect(')')?;
+                    return Ok(Ast::Atomic(Box::new(inner)));
+                }
                 _ => {
                     // Inline flags: (?imsx-imsx) or (?imsx-imsx:...)
                     return self.parse_flag_group();
@@ -546,7 +612,19 @@ impl<'a> Parser<'a> {
             Some('t') => Ok(Ast::Char('\t')),
             Some('r') => Ok(Ast::Char('\r')),
             Some('f') => Ok(Ast::Char('\u{000C}')),
-            Some('v') => Ok(Ast::Char('\u{000B}')),
+            Some('v') => Ok(class_of(ClassItem::VSpace)),
+            Some('V') => Ok(class_of(ClassItem::NotVSpace)),
+            Some('h') => Ok(class_of(ClassItem::HSpace)),
+            Some('H') => Ok(class_of(ClassItem::NotHSpace)),
+            Some('R') => Ok(Ast::Alt(vec![
+                Ast::Seq(vec![Ast::Char('\r'), Ast::Char('\n')]),
+                class_of(ClassItem::VSpace),
+            ])),
+            Some('N') => Ok(Ast::Class {
+                negated: true,
+                items: vec![ClassItem::VSpace],
+                intersect: None,
+            }),
             Some('a') => Ok(Ast::Char('\u{0007}')),
             Some('e') => Ok(Ast::Char('\u{001B}')),
             Some('Q') => {
@@ -696,6 +774,7 @@ impl<'a> Parser<'a> {
             false
         };
         let mut items = Vec::new();
+        let mut intersect: Option<Box<Ast>> = None;
         let mut first = true;
         loop {
             let Some(ch) = self.peek() else {
@@ -705,12 +784,37 @@ impl<'a> Parser<'a> {
                 self.next();
                 break;
             }
+            // Intersection: [a-z&&[^e]].
+            if ch == '&' && self.peek_at(1) == Some('&') && !first {
+                self.pos += 2;
+                if self.peek() != Some('[') {
+                    return Err(self.error("expected a class after &&"));
+                }
+                self.next();
+                intersect = Some(Box::new(self.parse_class()?));
+                continue;
+            }
             first = false;
             // POSIX class [:alpha:] (only when it parses as one).
             if ch == '[' && self.peek_at(1) == Some(':') {
                 if let Some(item) = self.try_parse_posix() {
                     items.push(item);
                     continue;
+                }
+            }
+            // Nested class union: [[a-z][0-9]]. A '[' that does
+            // not parse as a nested class is a literal.
+            if ch == '[' {
+                let save = self.pos;
+                self.next();
+                match self.parse_class() {
+                    Ok(nested) => {
+                        items.push(ClassItem::Nested(Box::new(nested)));
+                        continue;
+                    }
+                    Err(_) => {
+                        self.pos = save;
+                    }
                 }
             }
             let lo = self.parse_class_char()?;
@@ -733,7 +837,11 @@ impl<'a> Parser<'a> {
                 items.push(lo);
             }
         }
-        Ok(Ast::Class { negated, items })
+        Ok(Ast::Class {
+            negated,
+            items,
+            intersect,
+        })
     }
 
     fn try_parse_posix(&mut self) -> Option<ClassItem> {
@@ -771,7 +879,10 @@ impl<'a> Parser<'a> {
                 Some('t') => Ok(ClassItem::Char('\t')),
                 Some('r') => Ok(ClassItem::Char('\r')),
                 Some('f') => Ok(ClassItem::Char('\u{000C}')),
-                Some('v') => Ok(ClassItem::Char('\u{000B}')),
+                Some('v') => Ok(ClassItem::VSpace),
+                Some('V') => Ok(ClassItem::NotVSpace),
+                Some('h') => Ok(ClassItem::HSpace),
+                Some('H') => Ok(ClassItem::NotHSpace),
                 Some('a') => Ok(ClassItem::Char('\u{0007}')),
                 Some('e') => Ok(ClassItem::Char('\u{001B}')),
                 Some('x') => Ok(ClassItem::Char(self.parse_hex_escape()?)),
@@ -796,6 +907,7 @@ fn class_of(item: ClassItem) -> Ast {
     Ast::Class {
         negated: false,
         items: vec![item],
+        intersect: None,
     }
 }
 
@@ -899,6 +1011,7 @@ fn validate_backrefs(ast: &Ast, groups: usize, pattern: &str) -> Result<(), Rege
         Ast::Group(_, inner)
         | Ast::Lookahead(inner, _)
         | Ast::Lookbehind(inner, _)
+        | Ast::Atomic(inner)
         | Ast::CaseScope(_, inner) => validate_backrefs(inner, groups, pattern),
         Ast::Repeat { node, .. } => validate_backrefs(node, groups, pattern),
         _ => Ok(()),
@@ -940,19 +1053,51 @@ fn class_item_matches(item: &ClassItem, ch: char, case_insensitive: bool) -> boo
         ClassItem::Space => ch.is_whitespace(),
         ClassItem::NotSpace => !ch.is_whitespace(),
         ClassItem::Property(tag, negated) => property_matches(tag, ch) != *negated,
+        ClassItem::HSpace => matches!(
+            ch,
+            '\t' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{180E}'
+                | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
+                | '\u{3000}'
+        ),
+        ClassItem::NotHSpace => !class_item_matches(&ClassItem::HSpace, ch, case_insensitive),
+        ClassItem::VSpace => matches!(
+            ch,
+            '\n' | '\u{000B}' | '\u{000C}' | '\r' | '\u{0085}'
+                | '\u{2028}' | '\u{2029}'
+        ),
+        ClassItem::NotVSpace => !class_item_matches(&ClassItem::VSpace, ch, case_insensitive),
+        ClassItem::Nested(ast) => match ast.as_ref() {
+            Ast::Class {
+                negated,
+                items,
+                intersect,
+            } => class_matches(*negated, items, intersect.as_deref(), ch, case_insensitive),
+            _ => false,
+        },
     }
 }
 
 fn class_matches(
     negated: bool,
     items: &[ClassItem],
+    intersect: Option<&Ast>,
     ch: char,
     case_insensitive: bool,
 ) -> bool {
     let inside = items
         .iter()
         .any(|item| class_item_matches(item, ch, case_insensitive));
-    inside != negated
+    if inside == negated {
+        return false;
+    }
+    match intersect {
+        Some(Ast::Class {
+            negated,
+            items,
+            intersect,
+        }) => class_matches(*negated, items, intersect.as_deref(), ch, case_insensitive),
+        _ => true,
+    }
 }
 
 fn is_word_char(ch: char) -> bool {
@@ -986,6 +1131,18 @@ fn terminator_len(text: &[char], pos: usize, unix: bool) -> usize {
 struct MatchCtx {
     options: RegexOptions,
     steps_left: usize,
+    /// Region (char indices) the search is confined to.
+    region_start: usize,
+    region_end: usize,
+    /// ^ and $ match at the region bounds (the default;
+    /// NSMatchingWithoutAnchoringBounds turns it off).
+    anchoring_bounds: bool,
+    /// Lookaround and word boundaries see outside the region
+    /// (NSMatchingWithTransparentBounds; off by default).
+    transparent_bounds: bool,
+    /// Lookaround nesting depth; consuming nodes may pass the
+    /// region end only inside transparent lookaround.
+    lookaround_depth: usize,
 }
 
 impl MatchCtx {
@@ -996,6 +1153,26 @@ impl MatchCtx {
         self.steps_left -= 1;
         true
     }
+
+    /// Exclusive end a consuming node may reach.
+    fn consume_limit(&self, text_len: usize) -> usize {
+        if self.transparent_bounds && self.lookaround_depth > 0 {
+            text_len
+        } else {
+            self.region_end
+        }
+    }
+}
+
+/// The NSMatchingOptions bits the engine honors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MatchingOptions {
+    /// NSMatchingAnchored: only match at the region start.
+    pub anchored: bool,
+    /// NSMatchingWithTransparentBounds.
+    pub transparent_bounds: bool,
+    /// NSMatchingWithoutAnchoringBounds.
+    pub without_anchoring_bounds: bool,
 }
 
 /// Backtracking matcher. `nodes` is the remaining sequence to
@@ -1017,10 +1194,11 @@ fn match_seq(
     }
     match &nodes[0] {
         Ast::Char(c) => {
-            let matches = text
-                .get(pos)
-                .map(|ch| chars_equal(*c, *ch, case_insensitive))
-                .unwrap_or(false);
+            let matches = pos < ctx.consume_limit(text.len())
+                && text
+                    .get(pos)
+                    .map(|ch| chars_equal(*c, *ch, case_insensitive))
+                    .unwrap_or(false);
             if matches {
                 match_seq(&nodes[1..], text, pos + 1, caps, ctx, case_insensitive)
             } else {
@@ -1029,15 +1207,29 @@ fn match_seq(
         }
         Ast::AnyChar => match text.get(pos) {
             Some(ch)
-                if ctx.options.dot_matches_line_separators
-                    || !is_line_terminator(*ch, ctx.options.use_unix_line_separators) =>
+                if pos < ctx.consume_limit(text.len())
+                    && (ctx.options.dot_matches_line_separators
+                        || !is_line_terminator(*ch, ctx.options.use_unix_line_separators)) =>
             {
                 match_seq(&nodes[1..], text, pos + 1, caps, ctx, case_insensitive)
             }
             _ => None,
         },
-        Ast::Class { negated, items } => match text.get(pos) {
-            Some(ch) if class_matches(*negated, items, *ch, case_insensitive) => {
+        Ast::Class {
+            negated,
+            items,
+            intersect,
+        } => match text.get(pos) {
+            Some(ch)
+                if pos < ctx.consume_limit(text.len())
+                    && class_matches(
+                        *negated,
+                        items,
+                        intersect.as_deref(),
+                        *ch,
+                        case_insensitive,
+                    ) =>
+            {
                 match_seq(&nodes[1..], text, pos + 1, caps, ctx, case_insensitive)
             }
             _ => None,
@@ -1100,8 +1292,10 @@ fn match_seq(
         Ast::AnchorStart => {
             let unix = ctx.options.use_unix_line_separators;
             let at_start = pos == 0
+                || (ctx.anchoring_bounds && pos == ctx.region_start)
                 || (ctx.options.anchors_match_lines
                     && pos > 0
+                    && (ctx.transparent_bounds || pos > ctx.region_start)
                     && is_line_terminator(text[pos - 1], unix));
             if at_start {
                 match_seq(&nodes[1..], text, pos, caps, ctx, case_insensitive)
@@ -1113,8 +1307,12 @@ fn match_seq(
             let unix = ctx.options.use_unix_line_separators;
             let term = terminator_len(text, pos, unix);
             let at_end = pos == text.len()
+                || (ctx.anchoring_bounds && pos == ctx.region_end)
                 || (term > 0
-                    && (ctx.options.anchors_match_lines || pos + term == text.len()));
+                    && ((ctx.options.anchors_match_lines
+                        && (ctx.transparent_bounds || pos + term <= ctx.region_end))
+                        || pos + term == text.len()
+                        || (ctx.anchoring_bounds && pos + term == ctx.region_end)));
             if at_end {
                 match_seq(&nodes[1..], text, pos, caps, ctx, case_insensitive)
             } else {
@@ -1145,8 +1343,12 @@ fn match_seq(
             }
         }
         Ast::WordBoundary(want) => {
-            let before = pos > 0 && is_word_char(text[pos - 1]);
-            let after = pos < text.len() && is_word_char(text[pos]);
+            let before = pos > 0
+                && (ctx.transparent_bounds || pos > ctx.region_start)
+                && is_word_char(text[pos - 1]);
+            let after = pos < text.len()
+                && (ctx.transparent_bounds || pos < ctx.region_end)
+                && is_word_char(text[pos]);
             if (before != after) == *want {
                 match_seq(&nodes[1..], text, pos, caps, ctx, case_insensitive)
             } else {
@@ -1155,6 +1357,7 @@ fn match_seq(
         }
         Ast::Lookahead(inner, positive) => {
             let mut trial = caps.clone();
+            ctx.lookaround_depth += 1;
             let matched = match_seq(
                 &[inner.as_ref().clone()],
                 text,
@@ -1164,6 +1367,7 @@ fn match_seq(
                 case_insensitive,
             )
             .is_some();
+            ctx.lookaround_depth -= 1;
             if matched == *positive {
                 if *positive {
                     *caps = trial;
@@ -1175,7 +1379,13 @@ fn match_seq(
         }
         Ast::Lookbehind(inner, positive) => {
             let mut found: Option<Vec<Option<(usize, usize)>>> = None;
-            for start in 0..=pos {
+            let floor = if ctx.transparent_bounds {
+                0
+            } else {
+                ctx.region_start
+            };
+            ctx.lookaround_depth += 1;
+            for start in floor..=pos {
                 let mut trial = caps.clone();
                 if let Some(end) = match_seq(
                     &[inner.as_ref().clone()],
@@ -1194,6 +1404,7 @@ fn match_seq(
                     break;
                 }
             }
+            ctx.lookaround_depth -= 1;
             match (found, positive) {
                 (Some(trial), true) => {
                     *caps = trial;
@@ -1210,7 +1421,7 @@ fn match_seq(
                 return None;
             };
             let len = end - start;
-            if pos + len > text.len() {
+            if pos + len > ctx.consume_limit(text.len()) {
                 return None;
             }
             let matches = (0..len).all(|i| {
@@ -1223,6 +1434,12 @@ fn match_seq(
             }
         }
         Ast::CaseScope(flag, inner) => {
+            let mut seq = vec![inner.as_ref().clone(), Ast::CaseEnd(case_insensitive)];
+            seq.extend_from_slice(&nodes[1..]);
+            match_seq(&seq, text, pos, caps, ctx, *flag)
+        }
+        Ast::CaseEnd(flag) => match_seq(&nodes[1..], text, pos, caps, ctx, *flag),
+        Ast::Atomic(inner) => {
             let mut trial = caps.clone();
             match match_seq(
                 &[inner.as_ref().clone()],
@@ -1230,18 +1447,16 @@ fn match_seq(
                 pos,
                 &mut trial,
                 ctx,
-                *flag,
+                case_insensitive,
             ) {
-                Some(end) => {
-                    match match_seq(&nodes[1..], text, end, &mut trial, ctx, case_insensitive)
-                    {
-                        Some(final_end) => {
-                            *caps = trial;
-                            Some(final_end)
-                        }
-                        None => None,
+                Some(end) => match match_seq(&nodes[1..], text, end, &mut trial, ctx, case_insensitive)
+                {
+                    Some(final_end) => {
+                        *caps = trial;
+                        Some(final_end)
                     }
-                }
+                    None => None,
+                },
                 None => None,
             }
         }
@@ -1373,6 +1588,20 @@ impl NSRegularExpression {
         range_start: usize,
         range_len: usize,
     ) -> Vec<RegexMatch> {
+        self.matches_in_range_with_options(text, range_start, range_len, MatchingOptions::default())
+    }
+
+    /// Matches inside the UTF-16 range, honoring the
+    /// NSMatchingOptions region semantics: by default ^, $
+    /// and word boundaries anchor to the region bounds and
+    /// lookaround cannot see outside it.
+    pub fn matches_in_range_with_options(
+        &self,
+        text: &str,
+        range_start: usize,
+        range_len: usize,
+        matching: MatchingOptions,
+    ) -> Vec<RegexMatch> {
         let chars: Vec<char> = text.chars().collect();
         // UTF-16 offset of each char index, plus the end.
         let mut utf16: Vec<u64> = Vec::with_capacity(chars.len() + 1);
@@ -1383,21 +1612,30 @@ impl NSRegularExpression {
             utf16.push(offset);
         }
         let range_end = range_start.saturating_add(range_len);
+        let region_start = utf16
+            .iter()
+            .position(|o| *o as usize >= range_start)
+            .unwrap_or(chars.len());
+        let region_end = if range_len == usize::MAX {
+            chars.len()
+        } else {
+            utf16
+                .iter()
+                .rposition(|o| *o as usize <= range_end)
+                .unwrap_or(0)
+        };
         let mut out = Vec::new();
-        let mut start = 0usize;
-        while start <= chars.len() {
-            let start16 = utf16[start] as usize;
-            if start16 < range_start {
-                start += 1;
-                continue;
-            }
-            if range_len != usize::MAX && start16 >= range_end {
-                break;
-            }
+        let mut start = region_start;
+        while start <= region_end {
             let mut caps: Vec<Option<(usize, usize)>> = vec![None; self.groups + 1];
             let mut ctx = MatchCtx {
                 options: self.options,
                 steps_left: 2_000_000,
+                region_start,
+                region_end,
+                anchoring_bounds: !matching.without_anchoring_bounds,
+                transparent_bounds: matching.transparent_bounds,
+                lookaround_depth: 0,
             };
             match match_seq(
                 &[self.ast.clone()],
@@ -1408,11 +1646,6 @@ impl NSRegularExpression {
                 self.options.case_insensitive,
             ) {
                 Some(end) => {
-                    let end16 = utf16[end] as usize;
-                    if range_len != usize::MAX && end16 > range_end {
-                        start += 1;
-                        continue;
-                    }
                     let groups = caps
                         .iter()
                         .skip(1)
@@ -1422,10 +1655,18 @@ impl NSRegularExpression {
                         range: (utf16[start], utf16[end]),
                         groups,
                     });
+                    if matching.anchored {
+                        break;
+                    }
                     // An empty match must still advance.
                     start = if end == start { end + 1 } else { end };
                 }
-                None => start += 1,
+                None => {
+                    if matching.anchored {
+                        break;
+                    }
+                    start += 1;
+                }
             }
         }
         out
@@ -1477,38 +1718,50 @@ fn utf16_to_char(chars: &[char], utf16_offset: usize) -> usize {
 }
 
 fn expand_template(template: &str, m: &RegexMatch, chars: &[char]) -> String {
+    // Foundation template: $n is group n (longest valid
+    // number, so $10 is group 10 when it exists and group 1
+    // followed by "0" when it does not), \$ and $$ are a
+    // literal $, \\ is a literal backslash.
     let mut out = String::new();
-    let mut rest = template;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix('$') {
-            match after.chars().next() {
-                Some('$') => {
-                    out.push('$');
-                    rest = &after[1..];
-                }
-                Some(d) if d.is_ascii_digit() => {
-                    let index = d as usize - '0' as usize;
-                    let range = if index == 0 {
-                        Some(m.range)
-                    } else {
-                        m.groups.get(index - 1).copied().flatten()
-                    };
-                    if let Some((s, e)) = range {
-                        let cs = utf16_to_char(chars, s as usize);
-                        let ce = utf16_to_char(chars, e as usize);
-                        out.extend(&chars[cs..ce]);
-                    }
-                    rest = &after[1..];
-                }
-                _ => {
-                    out.push('$');
-                    rest = after;
-                }
+    let template_chars: Vec<char> = template.chars().collect();
+    let mut i = 0;
+    while i < template_chars.len() {
+        match template_chars[i] {
+            '\\' if matches!(template_chars.get(i + 1), Some('$' | '\\')) => {
+                out.push(template_chars[i + 1]);
+                i += 2;
             }
-        } else {
-            let ch = rest.chars().next().unwrap();
-            out.push(ch);
-            rest = &rest[ch.len_utf8()..];
+            '$' if template_chars.get(i + 1) == Some(&'$') => {
+                out.push('$');
+                i += 2;
+            }
+            '$' if matches!(template_chars.get(i + 1), Some(c) if c.is_ascii_digit()) => {
+                let mut number = 0usize;
+                let mut j = i + 1;
+                while j < template_chars.len() && template_chars[j].is_ascii_digit() {
+                    let next = number * 10 + (template_chars[j] as usize - '0' as usize);
+                    if next > m.groups.len() && j > i + 1 {
+                        break;
+                    }
+                    number = next;
+                    j += 1;
+                }
+                let range = if number == 0 {
+                    Some(m.range)
+                } else {
+                    m.groups.get(number - 1).copied().flatten()
+                };
+                if let Some((s, e)) = range {
+                    let cs = utf16_to_char(chars, s as usize);
+                    let ce = utf16_to_char(chars, e as usize);
+                    out.extend(&chars[cs..ce]);
+                }
+                i = j;
+            }
+            ch => {
+                out.push(ch);
+                i += 1;
+            }
         }
     }
     out
@@ -1653,5 +1906,96 @@ mod tests {
         let re = NSRegularExpression::new(r"(?<=\$)\d+").unwrap();
         let m = re.first_match("price $42").unwrap();
         assert_eq!(m.range, (7, 9));
+    }
+    #[test]
+    fn region_bounds_anchor_and_hide_outside_text() {
+        // Default anchoring bounds: ^, $ and \b see the
+        // region edges, lookaround does not see past them,
+        // and a match must fit inside the region with
+        // backtracking (ab|a in a 1-char region matches a).
+        let re = NSRegularExpression::new(r"^b").unwrap();
+        assert_eq!(re.matches_in_range("ab", 1, 1)[0].range, (1, 2));
+        let re = NSRegularExpression::new(r"a$").unwrap();
+        assert_eq!(re.matches_in_range("ab", 0, 1)[0].range, (0, 1));
+        let re = NSRegularExpression::new(r"\bb").unwrap();
+        assert_eq!(re.matches_in_range("ab", 1, 1).len(), 1);
+        let re = NSRegularExpression::new(r"(?<=a)b").unwrap();
+        assert!(re.matches_in_range("ab", 1, 1).is_empty());
+        let re = NSRegularExpression::new(r"a(?=b)").unwrap();
+        assert!(re.matches_in_range("ab", 0, 1).is_empty());
+        let re = NSRegularExpression::new(r"ab|a").unwrap();
+        assert_eq!(re.matches_in_range("ab", 0, 1)[0].range, (0, 1));
+
+        // Transparent bounds let lookaround see outside;
+        // without anchoring bounds ^ needs the real start.
+        let transparent = MatchingOptions {
+            transparent_bounds: true,
+            ..Default::default()
+        };
+        let re = NSRegularExpression::new(r"(?<=a)b").unwrap();
+        assert_eq!(
+            re.matches_in_range_with_options("ab", 1, 1, transparent)[0].range,
+            (1, 2)
+        );
+        let unanchored = MatchingOptions {
+            without_anchoring_bounds: true,
+            ..Default::default()
+        };
+        let re = NSRegularExpression::new(r"^b").unwrap();
+        assert!(re
+            .matches_in_range_with_options("ab", 1, 1, unanchored)
+            .is_empty());
+
+        // Anchored matching only tries the region start.
+        let anchored = MatchingOptions {
+            anchored: true,
+            ..Default::default()
+        };
+        let re = NSRegularExpression::new(r"\d+").unwrap();
+        assert!(re
+            .matches_in_range_with_options("a12", 0, 3, anchored)
+            .is_empty());
+        assert_eq!(
+            re.matches_in_range_with_options("a12", 1, 2, anchored)[0].range,
+            (1, 3)
+        );
+    }
+
+    #[test]
+    fn icu_syntax_edges() {
+        // \Q...\E quotes metacharacters including parens.
+        let re = NSRegularExpression::new(r"\Q(a)+\E").unwrap();
+        assert_eq!(re.number_of_matches("(a)+ (a)a"), 1);
+        assert_eq!(re.number_of_capture_groups(), 0);
+        // Comment and atomic groups.
+        let re = NSRegularExpression::new(r"(?#note)(a)").unwrap();
+        assert_eq!(re.number_of_matches("a"), 1);
+        let re = NSRegularExpression::new(r"(?>a+)a").unwrap();
+        assert_eq!(re.number_of_matches("aaa"), 0);
+        let re = NSRegularExpression::new(r"(?>a+)b").unwrap();
+        assert_eq!(re.number_of_matches("aab"), 1);
+        // Class intersection and nested union.
+        let re = NSRegularExpression::new(r"[a-z&&[^e]]+").unwrap();
+        assert_eq!(re.first_match("abec").unwrap().range, (0, 2));
+        let re = NSRegularExpression::new(r"[[a-z][0-9]]+").unwrap();
+        assert_eq!(re.first_match(" a1!").unwrap().range, (1, 3));
+        // Horizontal/vertical whitespace and line breaks.
+        let re = NSRegularExpression::new(r"\h").unwrap();
+        assert_eq!(re.number_of_matches("a b\tc"), 2);
+        let re = NSRegularExpression::new(r"\R").unwrap();
+        assert_eq!(re.number_of_matches("a\r\nb\nc"), 2);
+        // Case-scoped body backtracks against what follows.
+        let re = NSRegularExpression::new(r"(?i:A+)a").unwrap();
+        assert_eq!(re.first_match("AAa").unwrap().range, (0, 3));
+        // Dangling quantifiers are invalid patterns.
+        for bad in ["*a", "a**", "+a", "?", "{2}a", "a|*b", "(*a)"] {
+            assert!(NSRegularExpression::new(bad).is_err(), "{bad}");
+        }
+        // Template: \\$ literal dollar, longest valid group.
+        let re = NSRegularExpression::new(r"(\w+)@(\w+)").unwrap();
+        assert_eq!(re.string_by_replacing_matches("a@b", r"\$2"), "$2");
+        assert_eq!(re.string_by_replacing_matches("a@b", r"\$$2"), "$b");
+        assert_eq!(re.string_by_replacing_matches("a@b", "$10"), "a0");
+        assert_eq!(re.string_by_replacing_matches("a@b", "$0"), "a@b");
     }
 }
