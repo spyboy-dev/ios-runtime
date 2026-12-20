@@ -1379,10 +1379,21 @@ static TOUCH_TRACE: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 /// Phase 7 first-touch readiness barrier runs once per
-/// process: there is no session-reset hook reachable from
-/// touch delivery, and a process hosts one guest session.
+/// guest session. Phase 8: session teardown resets it (and
+/// the touch trace counter) through
+/// `reset_touch_session_globals`, so a reopened app gets
+/// the barrier again instead of inheriting the previous
+/// session's consumed flag.
 static FIRST_TOUCH_READINESS_DONE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Cold-launch isolation: clear process-global touch state
+/// that belongs to one guest session. Called from bridge
+/// teardown before a fresh session loads.
+pub fn reset_touch_session_globals() {
+    FIRST_TOUCH_READINESS_DONE.store(false, std::sync::atomic::Ordering::Relaxed);
+    TOUCH_TRACE.store(0, std::sync::atomic::Ordering::Relaxed);
+}
 
 pub struct HleDispatcher {
     state: HleCell,
@@ -20643,8 +20654,61 @@ fn deliver_touch_responder(
         } else {
             "none".to_string()
         };
+        // Phase 8 Down diagnostics: every guest call is
+        // guarded and diagnostic-only; a failure records
+        // its error and never fails the touch.
+        let diag_call = |cell: &HleCell,
+                         core: &mut BridgeCore,
+                         addr: u64,
+                         sel: &str,
+                         args: &[u64]|
+         -> String {
+            if addr == 0 {
+                return "none".to_string();
+            }
+            format!("{:?}", guest_call_full(cell, core, addr, sel, args, &[]))
+        };
+        let loc_nil = diag_call(cell, core, touch_addr, "locationInView:", &[0]);
+        let loc_window = diag_call(cell, core, touch_addr, "locationInView:", &[window_addr]);
+        let ev_type = diag_call(cell, core, event_addr, "type", &[]);
+        let ev_subtype = diag_call(cell, core, event_addr, "subtype", &[]);
+        let ev_ts = diag_call(cell, core, event_addr, "timestamp", &[]);
+        let all_touches = guest_call_full(cell, core, event_addr, "allTouches", &[], &[]);
+        let all_count = match &all_touches {
+            Ok(MsgSendResult::Value(set)) if *set != 0 => {
+                diag_call(cell, core, *set, "count", &[])
+            }
+            other => format!("{other:?}"),
+        };
+        let mut rec_touches: Vec<String> = Vec::new();
+        for rec in &recognizers {
+            let n = diag_call(cell, core, *rec, "numberOfTouches", &[]);
+            rec_touches.push(format!("{rec:#x}:{n}"));
+        }
+        let hosting_mirror = {
+            let state = cell.borrow();
+            state
+                .guest_views
+                .get(&hosting_addr)
+                .and_then(|h| state.uikit.views.get(&uikit::ViewId(*h as u32)))
+                .map(|v| {
+                    let ext = state.uikit.view_ext(uikit::ViewId(
+                        *state.guest_views.get(&hosting_addr).unwrap_or(&0) as u32,
+                    ));
+                    format!(
+                        "bounds=({:.1},{:.1},{:.1}x{:.1}) transform={:?}",
+                        v.bounds().x(),
+                        v.bounds().y(),
+                        v.bounds().width(),
+                        v.bounds().height(),
+                        ext.transform
+                    )
+                })
+                .unwrap_or_else(|| "none".to_string())
+        };
         tap_diag(format!(
-            "down hosting={hosting_addr:#x} hosting_frame={hosting_frame} touch_location_in_hosting={location}"
+            "down hosting={hosting_addr:#x} hosting_frame={hosting_frame} touch_location_in_hosting={location} loc_nil={loc_nil} loc_window={loc_window} window={window_addr:#x} event_type={ev_type} event_subtype={ev_subtype} event_ts={ev_ts} all_touches_count={all_count} recognizer_number_of_touches=[{}] hosting_mirror={hosting_mirror}",
+            rec_touches.join(",")
         ));
         if !FIRST_TOUCH_READINESS_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
             let mut layout_notes: Vec<String> = Vec::new();

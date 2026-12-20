@@ -813,7 +813,7 @@ public class MainActivity extends AppCompatActivity {
         }
         try {
             bridge.nativeSetSandboxDir(importSandboxDir().getAbsolutePath());
-            if (bridge.nativeLoadIpaFile(legacy.getAbsolutePath()) == 0) {
+            if (bridge.nativeInspectIpaFile(legacy.getAbsolutePath()) == 0) {
                 String[] info = parseAppInfo(bridge.nativeLastAppInfo());
                 library.add(legacy, info[0], info[1], info[2]);
                 return true;
@@ -2435,7 +2435,7 @@ public class MainActivity extends AppCompatActivity {
             }
             runOnUiThread(() -> homeView.setInstallProgress("installing", 0.2f));
             bridge.nativeSetSandboxDir(importSandboxDir().getAbsolutePath());
-            int loaded = bridge.nativeLoadIpaFile(copied.getAbsolutePath());
+            int loaded = bridge.nativeInspectIpaFile(copied.getAbsolutePath());
             if (loaded != 0) {
                 runOnUiThread(() -> homeView.setInstalling(false));
                 showError("IPA load failed",

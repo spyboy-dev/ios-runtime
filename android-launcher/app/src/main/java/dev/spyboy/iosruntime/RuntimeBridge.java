@@ -33,6 +33,14 @@ public class RuntimeBridge {
     public native int nativeLoadIpaFile(String path);
 
     /**
+     * Inspects an .ipa from an app-owned file path without
+     * executing the guest (import path): records bundle
+     * name/version/id only. Open loads fresh from clean
+     * bytes. Returns 0 on success.
+     */
+    public native int nativeInspectIpaFile(String path);
+
+    /**
      * User-facing reason the last IPA load failed (unreadable
      * file, parse failure, encrypted executable, launch
      * failure); empty after a successful load.

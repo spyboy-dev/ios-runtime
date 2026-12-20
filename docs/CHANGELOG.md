@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
+
+SwiftUI tap phase 8: cold-launch isolation. Investigation: import ran the full guest launch (`nativeLoadIpaFile`) just to read bundle name/version/id and retained the executed session until Open; Open dropped the session (guest/shipped/system mappings, heap/object/stub arenas, mirrors, registries and run-loop queues all live inside it and unmap/die with it) and relaunched from clean bytes. What actually persisted across import-to-open and reopen: the retained executed import session itself, guest `__eh_frame` ranges registered with the host unwinder at fixed slides and never deregistered (the next session's identical ranges read as already registered), the process-global first-touch readiness flag and touch trace counter (a reopened session skipped the phase 7 barrier), and placeholder UI/touch state cleared only on load success. Fix: import is inspect-only (`nativeInspectIpaFile`, parse without executing guest code, retain only bundle metadata); every open and inspect first destroys the previous guest execution universe (session drop/unmap, UI/touch clear, eh_frame deregistration, touch-global and audio reset) and bumps a session generation logged as `LAUNCHDIAG fresh-load generation=N reason=open|import-inspect previous_session_destroyed=... eh_frames_deregistered=...`. TAPDIAG Down gains locationInView: nil/window/hosting, event type/subtype/timestamp, allTouches count, per-recognizer numberOfTouches, and hosting window/bounds/frame/transform mirror; all guest calls guarded, diagnostics never fail the touch. No tap proof claimed; tester verdict pending.
+
 ## v0.199.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
