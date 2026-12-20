@@ -485,7 +485,7 @@ pub struct HleState {
     /// saw for it. Swift guest objects in the bridge address
     /// range are not in the host object table, so touch
     /// delivery needs this to find their IMPs.
-    guest_object_classes: HashMap<u64, String>,
+    pub(crate) guest_object_classes: HashMap<u64, String>,
     /// Registered guest cell classes by (table or collection
     /// handle, reuse identifier).
     cell_registrations: HashMap<(u64, String), String>,
