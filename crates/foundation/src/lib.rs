@@ -5335,6 +5335,33 @@ mod tests {
     }
 
     #[test]
+    fn wave1_data_file_round_trip_via_temporary_directory() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!("ios-runtime-data-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        rt.set_sandbox_root(root.clone());
+        let data = rt.nsdata(b"final!?");
+        let manager = obj(send_class(&mut rt, "NSFileManager", "defaultManager", &[]));
+        let tmp = obj(send(&mut rt, "NSFileManager", "temporaryDirectory", manager, &[]));
+        let name = rt.nsstring("gate-datauuid.bin");
+        let file_url = obj(send(&mut rt, "NSURL", "URLByAppendingPathComponent:", tmp, &[FoundationValue::Object(name)]));
+        let written = send(&mut rt, "NSMutableData", "writeToURL:atomically:", data, &[FoundationValue::Object(file_url), FoundationValue::Bool(true)]);
+        assert_eq!(written, FoundationValue::Bool(true));
+        let back = obj(send_class(&mut rt, "NSData", "dataWithContentsOfURL:", &[FoundationValue::Object(file_url)]));
+        assert_eq!(rt.nsdata_bytes(back).unwrap(), b"final!?".to_vec());
+        let path_value = send(&mut rt, "NSURL", "path", file_url, &[]);
+        let path = strval(&rt, path_value);
+        assert_eq!(path, "/tmp/gate-datauuid.bin");
+        let path_id = rt.nsstring(&path);
+        let written = send(&mut rt, "NSMutableData", "writeToFile:atomically:", data, &[FoundationValue::Object(path_id), FoundationValue::Bool(false)]);
+        assert_eq!(written, FoundationValue::Bool(true));
+        let receiver = rt.alloc_default("NSData").unwrap();
+        let loaded = obj(send(&mut rt, "NSData", "initWithContentsOfFile:", receiver, &[FoundationValue::Object(path_id)]));
+        assert_eq!(rt.nsdata_bytes(loaded).unwrap(), b"final!?".to_vec());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn wave1_regex_predicate_expression() {
         let mut rt = FoundationRuntime::new();
         let pattern = rt.nsstring("(\\d+)");

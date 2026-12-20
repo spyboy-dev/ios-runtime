@@ -600,9 +600,18 @@ impl HleState {
     }
 
     pub(crate) fn new() -> Self {
+        // Foundation file paths resolve under the same
+        // sandbox tree the guest libsystem maps, so a file
+        // written through NSData is the file the guest
+        // opens. The foundation default root derives from
+        // the host temp dir, which on the Android target
+        // points at a directory that does not exist
+        // off-device and silently failed every write.
+        let mut foundation = FoundationRuntime::new();
+        foundation.set_sandbox_root(crate::guest_libsystem::sandbox_base());
         Self {
             uikit: UIKitRuntime::new(),
-            foundation: FoundationRuntime::new(),
+            foundation,
             defaults_path: None,
             defaults_last_export: String::new(),
             foundation_clock_base: None,
@@ -5812,12 +5821,38 @@ fn foundation_state_dispatch(
             {
                 if let Some(FoundationValue::Object(string_id)) = args.first() {
                     if let Some(text) = state.foundation.string_value(*string_id) {
-                        let text_id = state.foundation.nsstring(&text);
-                        let text_addr = state.addr_of(core, text_id);
-                        if let Some(imp) = core
-                            .guest_imp("NSMutableString", "setString:", false)
-                            .map(|found| found.imp)
-                        {
+                        // The guest setString: IMP reads the
+                        // argument's guest ivars, so it needs a
+                        // guest-built NSString; a host object
+                        // address reads as length zero there
+                        // and blanks the mutable string. Build
+                        // one through the guest
+                        // stringWithUTF8String: IMP.
+                        let guest_text = (|| {
+                            let imp = core
+                                .guest_imp("NSString", "stringWithUTF8String:", true)
+                                .map(|found| found.imp)?;
+                            let class_addr = core.class_object("NSString")?;
+                            let mut bytes = text.clone().into_bytes();
+                            bytes.push(0);
+                            let cstr = core.data_slot(&bytes);
+                            let sel = core.intern_selector("stringWithUTF8String:");
+                            let mut guest_args = MsgSendArgs {
+                                ints: [0; 6],
+                                floats: [0; 8],
+                                stack: [0; 8],
+                            };
+                            guest_args.ints[0] = cstr;
+                            let ret = core
+                                .call_guest_method(imp, class_addr, sel, &guest_args, 0)
+                                .ok()?;
+                            (ret.x0 != 0).then_some(ret.x0)
+                        })();
+                        if let (Some(text_addr), Some(imp)) = (
+                            guest_text,
+                            core.guest_imp("NSMutableString", "setString:", false)
+                                .map(|found| found.imp),
+                        ) {
                             let sel = core.intern_selector("setString:");
                             let mut guest_args = MsgSendArgs {
                                 ints: [0; 6],
