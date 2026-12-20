@@ -7713,11 +7713,26 @@ fn foundation_guest_interception(
                         .guest_imp("NSMutableString", "setString:", false)
                         .map(|imp| imp.imp);
                     if let (Some(text), Some(set_imp)) = (mutated, set_imp) {
-                        let text_addr = {
-                            let mut state = cell.borrow_mut();
-                            let id = state.foundation.nsstring(&text);
-                            state.addr_of(core, id)
-                        };
+                        // Guest setString: reads the argument's
+                        // NSString ivars directly (flags/bytes/
+                        // length at +8/+16/+24), so a bridge
+                        // object address reads garbage there.
+                        // Hand it a CF-constant-string-shaped
+                        // struct in UTF-16 form instead.
+                        let units: Vec<u8> = text
+                            .encode_utf16()
+                            .chain(std::iter::once(0))
+                            .flat_map(|unit| unit.to_le_bytes())
+                            .collect();
+                        let bytes_addr = core.data_slot(&units);
+                        let text_addr = core.data_alloc(32, 8);
+                        core.write_u64(text_addr, core.cfstring_isa());
+                        core.write_u64(text_addr + 8, 0x7d0);
+                        core.write_u64(text_addr + 16, bytes_addr);
+                        core.write_u64(
+                            text_addr + 24,
+                            text.encode_utf16().count() as u64,
+                        );
                         let sel = core.intern_selector("setString:");
                         let mut args = MsgSendArgs {
                             ints: [0; 6],
