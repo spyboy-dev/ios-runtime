@@ -2067,7 +2067,16 @@ pub(crate) fn dispatch_call(
     // receivers and class methods, walking the whole chain
     // first so a superclass IMP (UIView setFrame:) is not
     // shadowed by host routing at a subclass step.
-    if !bridge_receiver {
+    // Exception: NSDecimalNumber is host-real but its
+    // superclass NSNumber is guest-implemented, so the
+    // inherited +numberWith*: guest IMP allocs a host
+    // decimal, writes guest NSNumber ivars into it, and
+    // the host value stays zero. The NSNumber factory
+    // family on the decimal subclass routes host-side,
+    // where it builds a real decimal.
+    let decimal_factory = call.class == "NSDecimalNumber"
+        && call.selector.starts_with("numberWith");
+    if !bridge_receiver && !decimal_factory {
         let mut class = start.clone();
         for _ in 0..256 {
             if let Some((imp, types)) = core

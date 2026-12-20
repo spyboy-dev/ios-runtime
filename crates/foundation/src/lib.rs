@@ -4303,6 +4303,30 @@ mod tests {
         let big = decimal(&mut rt, "12350");
         let rounded = obj(send(&mut rt, "NSDecimalNumber", "decimalNumberByRoundingAccordingToBehavior:", big, &[FoundationValue::Object(hundreds)]));
         assert_eq!(string_value(&mut rt, rounded), "12400");
+        // NSNumber factories/inits on the subclass, the
+        // zero/one/NaN/max/min class values, and the old
+        // locale-dictionary separator form.
+        let made = obj(send_class(&mut rt, "NSDecimalNumber", "numberWithInt:", &[FoundationValue::Int(42)]));
+        assert_eq!(string_value(&mut rt, made), "42");
+        let alloc = decimal(&mut rt, "0");
+        let inited = obj(send(&mut rt, "NSDecimalNumber", "initWithInt:", alloc, &[FoundationValue::Int(7)]));
+        assert_eq!(string_value(&mut rt, inited), "7");
+        let zero = obj(send_class(&mut rt, "NSDecimalNumber", "zero", &[]));
+        assert_eq!(string_value(&mut rt, zero), "0");
+        assert_eq!(string_value(&mut rt, one), "1");
+        let nan = obj(send_class(&mut rt, "NSDecimalNumber", "notANumber", &[]));
+        assert_eq!(string_value(&mut rt, nan), "NaN");
+        assert_eq!(int(send(&mut rt, "NSDecimalNumber", "compare:", nan, &[FoundationValue::Object(one)])), 1);
+        let maximum = obj(send_class(&mut rt, "NSDecimalNumber", "maximumDecimalNumber", &[]));
+        let minimum = obj(send_class(&mut rt, "NSDecimalNumber", "minimumDecimalNumber", &[]));
+        assert_eq!(int(send(&mut rt, "NSDecimalNumber", "compare:", maximum, &[FoundationValue::Object(minimum)])), 1);
+        assert_eq!(int(send(&mut rt, "NSDecimalNumber", "compare:", minimum, &[FoundationValue::Object(zero)])), -1);
+        let separator_key = rt.nsstring("NSLocaleDecimalSeparator");
+        let separator_value = rt.nsstring(",");
+        let locale_dict = rt.nsdictionary(&[(separator_key, separator_value)]).unwrap();
+        let comma_two = rt.nsstring("2,5");
+        let dict_localized = obj(send_class(&mut rt, "NSDecimalNumber", "decimalNumberWithString:locale:", &[FoundationValue::Object(comma_two), FoundationValue::Object(locale_dict)]));
+        assert_eq!(string_value(&mut rt, dict_localized), "2.5");
         // Exact integer accessors past f64 precision.
         let exact = decimal(&mut rt, "9007199254740993");
         assert_eq!(int(send(&mut rt, "NSDecimalNumber", "longLongValue", exact, &[])), 9007199254740993);

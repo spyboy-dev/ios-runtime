@@ -111,12 +111,28 @@ enum {
 
 static NSInteger g_failures = 0;
 static NSInteger g_first_fail = 0;
+static NSInteger g_fail_lines[8];
 #define check(condition) do { \
     if (!(condition)) { \
+        if (g_failures < 8) g_fail_lines[g_failures] = __LINE__; \
         g_failures++; \
         if (!g_first_fail) g_first_fail = __LINE__; \
     } \
 } while (0)
+
+// "Prefix F:0@0" on success; on failure the label also
+// lists every failing check line so one gate run names
+// all defects, not just the first.
+static NSString *gateLabel(NSString *prefix) {
+    NSString *label = [NSString stringWithFormat:
+        @"%@ F:%ld@%ld", prefix,
+        (long)g_failures, (long)g_first_fail];
+    for (NSInteger i = 0; i < g_failures && i < 8; i++) {
+        label = [label stringByAppendingFormat:
+            @",%ld", (long)g_fail_lines[i]];
+    }
+    return label;
+}
 
 static NSDecimalNumber *gateDecimal(NSString *string) {
     return [NSDecimalNumber decimalNumberWithString:string];
@@ -260,9 +276,7 @@ static NSDecimalNumberHandler *gateHandler(NSUInteger mode, short scale) {
         action:@selector(roundTapped:) inView:view];
     _valueButton = [self buttonWithTitle:@"Value" x:245
         action:@selector(valueTapped:) inView:view];
-    [_stateLabel setText:[NSString stringWithFormat:
-        @"Decimal Ready F:%ld@%ld",
-        (long)g_failures, (long)g_first_fail]];
+    [_stateLabel setText:gateLabel(@"Decimal Ready")];
 }
 - (void)mathTapped:(UIButton *)sender {
     check(sender == _mathButton);
@@ -311,9 +325,7 @@ static NSDecimalNumberHandler *gateHandler(NSUInteger mode, short scale) {
         decimalNumberByAdding:[NSDecimalNumber one]], @"NaN"));
 
     [_swatch setBackgroundColor:[UIColor greenColor]];
-    [_stateLabel setText:[NSString stringWithFormat:
-        @"Math Third F:%ld@%ld",
-        (long)g_failures, (long)g_first_fail]];
+    [_stateLabel setText:gateLabel(@"Math Third")];
 }
 - (void)roundTapped:(UIButton *)sender {
     check(sender == _roundButton);
@@ -395,9 +407,7 @@ static NSDecimalNumberHandler *gateHandler(NSUInteger mode, short scale) {
                     rightOperand:[NSDecimalNumber zero]], @"1"));
 
     [_swatch setBackgroundColor:[UIColor blueColor]];
-    [_stateLabel setText:[NSString stringWithFormat:
-        @"Round Bankers F:%ld@%ld",
-        (long)g_failures, (long)g_first_fail]];
+    [_stateLabel setText:gateLabel(@"Round Bankers")];
 }
 - (void)valueTapped:(UIButton *)sender {
     check(sender == _valueButton);
@@ -438,9 +448,7 @@ static NSDecimalNumberHandler *gateHandler(NSUInteger mode, short scale) {
     check(nan._length == 0);
 
     [_swatch setBackgroundColor:[UIColor redColor]];
-    [_stateLabel setText:[NSString stringWithFormat:
-        @"Value Exact F:%ld@%ld",
-        (long)g_failures, (long)g_first_fail]];
+    [_stateLabel setText:gateLabel(@"Value Exact")];
 }
 @end
 
