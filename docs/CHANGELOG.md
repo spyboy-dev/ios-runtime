@@ -2,6 +2,14 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.197.0 (2026-12-20)
+
+Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
+
+Launcher UI clean: the home GPU card is one short line (GPU limited, details in Settings) instead of the three-line technical dump; the full GPU detail moved to Settings at full width under the GPU row, with a single-line label, wider value gap, and wrapping detail separators.
+
+App gate widening 31: NSRegularExpression anchored matching and template groups with the gate-regex fixture; mutable replace writes back into the guest NSMutableString via a CF-shaped string passed to setString:.
+
 ## v0.196.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (registry re-audit v195, +0.7/+0.8 vs v177 33.7/34.2; docs/REGISTRY-AUDIT-2026-12-20-v195.md).
