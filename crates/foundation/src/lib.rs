@@ -2672,6 +2672,23 @@ impl FoundationRuntime {
             }
             Some(O::Dictionary { entries, .. }) => entries.len() as u64,
             Some(O::Set(v)) | Some(O::MutableSet(v)) => v.len() as u64,
+            Some(O::CharacterSet { ranges, .. }) => {
+                // Equal sets hash equal: hash the ranges.
+                let mut bytes = Vec::new();
+                for (lo, hi) in ranges {
+                    bytes.extend_from_slice(&lo.to_le_bytes());
+                    bytes.extend_from_slice(&hi.to_le_bytes());
+                }
+                fnv(&bytes)
+            }
+            Some(O::IndexSet { ranges, .. }) => {
+                let mut bytes = Vec::new();
+                for (lo, hi) in ranges {
+                    bytes.extend_from_slice(&lo.to_le_bytes());
+                    bytes.extend_from_slice(&hi.to_le_bytes());
+                }
+                fnv(&bytes)
+            }
             Some(O::Value(p)) => fnv(&p.bytes()),
             Some(O::External { addr, .. }) => *addr,
             _ => id.0,
@@ -5717,6 +5734,11 @@ mod tests {
         let query = obj(send_class(&mut rt, "NSCharacterSet", "URLQueryAllowedCharacterSet", &[]));
         assert!(member(&mut rt, query, "characterIsMember:", '?' as i64));
         assert!(!member(&mut rt, query, "characterIsMember:", ' ' as i64));
+        let abc_str = rt.nsstring("abc");
+        let abc_a = obj(send_class(&mut rt, "NSCharacterSet", "characterSetWithCharactersInString:", &[FoundationValue::Object(abc_str)]));
+        let cba_str = rt.nsstring("cba");
+        let abc_b = obj(send_class(&mut rt, "NSCharacterSet", "characterSetWithCharactersInString:", &[FoundationValue::Object(cba_str)]));
+        assert_eq!(rt.object_hash(abc_a), rt.object_hash(abc_b));
         let missing_path = rt.nsstring("/tmp/gate-scanner-missing.bitmap");
         assert_eq!(
             send_class(&mut rt, "NSCharacterSet", "characterSetWithContentsOfFile:", &[FoundationValue::Object(missing_path)]),
