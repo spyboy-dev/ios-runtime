@@ -1495,6 +1495,39 @@ pub(crate) fn dispatch_call(
                 }
                 core.pin_guest_swift(recognizer, 8);
             }
+            // SwiftUI's subclass-driven recognizers report
+            // guest kind 0, the same code as
+            // UITapGestureRecognizer, so their host mirror
+            // is tap-classed: on touch up the host tap
+            // machine fired it (gesture_fired state=3
+            // targets=0, v196 tester) and reset the
+            // mirror to possible before the guest
+            // touchesEnded read state. Their graph drives
+            // state through setState: (targets fire from
+            // there), so reclass the mirror as a plain
+            // recognizer the host machine only tracks.
+            if call.selector == "addGestureRecognizer:" {
+                let subclass_driven = state
+                    .guest_object_classes
+                    .get(&recognizer)
+                    .map(|class| {
+                        class.contains("SwiftUI")
+                            && (class.contains("UIKitGestureRecognizer")
+                                || class.contains("UIKitResponderGestureRecognizer"))
+                    })
+                    .unwrap_or(false);
+                if subclass_driven {
+                    if let Some(handle) =
+                        state.guest_gestures.get(&recognizer).copied()
+                    {
+                        state
+                            .uikit
+                            .wave2
+                            .aux_class
+                            .insert(handle, "UIGestureRecognizer".to_string());
+                    }
+                }
+            }
             // Mirror into host gesture state so recognizer
             // location/touch tracking follows the touch.
             if let Some(handle) = state.guest_views.get(&call.object_addr).copied() {
@@ -20481,20 +20514,23 @@ fn deliver_touch_responder(
                 core.write_u64(addr + 8, 0x2700_0000_11);
             }
         }
-        // Real UIKit refreshes active-event state
-        // (_updateForActiveEvents, which recomputes
-        // SwiftUI's inherited phase from the failure
-        // requirements) and asks shouldReceiveEvent:
-        // (which forwards that phase to the event bridge
-        // and returns super's delegate gate) before
-        // touchesBegan. The v195 sequence called a
-        // shouldReceive: selector that does not exist on
-        // UIGestureRecognizer, so the bridge never got
-        // the active phase and the graph failed the
-        // began phase (setState:5, Count stuck at 0)
-        // while the mirror state read possible. Order
-        // matters: _update first, so shouldReceiveEvent:
-        // forwards active, not the reset failed default.
+        // Real UIKit asks shouldReceiveEvent: before
+        // touchesBegan and does not call
+        // _updateForActiveEvents there. SwiftUI's
+        // shouldReceive override forwards inherited
+        // phase [] (possible) when none was forwarded
+        // yet (reset clears it); its
+        // _updateForActiveEvents instead forwards
+        // .failed whenever _hasUnmetFailureRequirements
+        // is false, which is the normal no-blocker
+        // case. Phase5 called _update first (v196
+        // tester: _hasUnmet=false, shouldReceive
+        // allowed=true, then touchesBegan setState:5):
+        // that poisoned lastInheritedPhase with
+        // .failed, so shouldReceive never forwarded
+        // [] and the graph failed the began phase.
+        // _update belongs to failure-requirement
+        // changes mid-sequence, not pre-began.
         if selector == "touchesBegan:withEvent:" {
             // A began phase starts a new sequence, so the
             // recognizer must enter it in the possible
@@ -20565,7 +20601,6 @@ fn deliver_touch_responder(
                 }
                 reset_note = format!("sync={s:?}");
             }
-            let ua = guest_call_full(cell, core, addr, "_updateForActiveEvents", &[], &[]);
             let sr = guest_call_full(cell, core, addr, "shouldReceiveEvent:", &[event_addr], &[]);
             let delegate = cell
                 .borrow()
@@ -20574,7 +20609,7 @@ fn deliver_touch_responder(
                 .copied()
                 .unwrap_or(0);
             tap_diag(format!(
-                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} _updateForActiveEvents={ua:?} shouldReceiveEvent={sr:?} delegate={delegate:#x}"
+                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} shouldReceiveEvent={sr:?} delegate={delegate:#x} updateForActiveEvents=skipped"
             ));
         }
         TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -21227,8 +21262,18 @@ fn recognizer_diag(cell: &HleCell) -> String {
                         .wave2
                         .gesture_ext
                         .get(&uikit::GestureId(*h as u32))
+                        .map(|ext| (ext, *h))
                 })
-                .map(|ext| format!("state={} touches={} enabled={} delays_began={} delays_ended={} cancels={} fail_req={:?} start_ms={} last_ms={}", ext.state, ext.touch_count, ext.enabled, ext.delays_began, ext.delays_ended, ext.cancels_touches, ext.fail_requirements, ext.start_ms, ext.last_ms))
+                .map(|(ext, h)| {
+                    let aux = state
+                        .uikit
+                        .wave2
+                        .aux_class
+                        .get(&h)
+                        .map(|c| c.as_str())
+                        .unwrap_or("?");
+                    format!("mirror={aux} state={} touches={} enabled={} delays_began={} delays_ended={} cancels={} fail_req={:?} start_ms={} last_ms={}", ext.state, ext.touch_count, ext.enabled, ext.delays_began, ext.delays_ended, ext.cancels_touches, ext.fail_requirements, ext.start_ms, ext.last_ms)
+                })
                 .unwrap_or_else(|| "no-host-mirror".to_string());
             parts.push(format!("rec@{addr:#x} {class} view@{view_addr:#x} {host}"));
         }

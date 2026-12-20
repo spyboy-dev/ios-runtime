@@ -7757,3 +7757,61 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
     }
 }
 
+
+#[cfg(test)]
+mod gesture_ended_tests {
+    use super::*;
+
+    fn recognizer(rt: &mut UIKitRuntime, view: ViewId, class: &str) -> u64 {
+        let handle = rt.alloc_aux(class);
+        attach_gesture(rt, view, handle).unwrap();
+        handle
+    }
+
+    #[test]
+    fn plain_recognizer_ended_neither_fires_nor_resets() {
+        // SwiftUI's subclass-driven recognizer mirror is
+        // reclassed plain: its graph set state began (1)
+        // on touchesBegan, and the host machine must not
+        // fire it as a tap or reset it before the guest
+        // touchesEnded reads state.
+        let mut rt = UIKitRuntime::new();
+        let view = rt
+            .create_view("UIView", CGRect::new(0.0, 0.0, 390.0, 844.0))
+            .unwrap();
+        let plain = recognizer(&mut rt, view, "UIGestureRecognizer");
+        gesture_touch_began(&mut rt, view, CGPoint::new(164.0, 449.0), 16);
+        rt.wave2
+            .gesture_ext
+            .get_mut(&gesture_key(plain))
+            .unwrap()
+            .state = 1;
+        gesture_touch_ended(&mut rt, view, CGPoint::new(164.0, 449.0), 32, false);
+        let ext = &rt.wave2.gesture_ext[&gesture_key(plain)];
+        assert_eq!(ext.state, 1, "began state survives host touch ended");
+        assert!(
+            rt.wave2.pending_events.is_empty(),
+            "plain recognizer does not fire: {:?}",
+            rt.wave2.pending_events
+        );
+    }
+
+    #[test]
+    fn tap_recognizer_ended_still_fires() {
+        let mut rt = UIKitRuntime::new();
+        let view = rt
+            .create_view("UIView", CGRect::new(0.0, 0.0, 390.0, 844.0))
+            .unwrap();
+        let tap = recognizer(&mut rt, view, "UITapGestureRecognizer");
+        gesture_touch_began(&mut rt, view, CGPoint::new(100.0, 100.0), 16);
+        gesture_touch_ended(&mut rt, view, CGPoint::new(100.0, 100.0), 32, false);
+        assert!(
+            rt.wave2
+                .pending_events
+                .iter()
+                .any(|e| matches!(e, Wave2Event::GestureFired { gesture } if *gesture == gesture_key(tap))),
+            "tap recognizer fires on ended: {:?}",
+            rt.wave2.pending_events
+        );
+    }
+}
