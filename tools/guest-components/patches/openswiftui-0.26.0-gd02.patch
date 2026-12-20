@@ -114,6 +114,7 @@ index 152881f..4bd0ba0 100644
 +        return phase.applyingDependency(modifier.dependency, inheritedPhase: inheritedPhase)
      }
  }
+ 
 diff --git a/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift b/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
 index 6217e7a..b846cdd 100644
 --- a/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
