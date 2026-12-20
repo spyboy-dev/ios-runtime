@@ -828,10 +828,18 @@ impl HleState {
                     self.materialize_guest_data(core, addr)
                 }
                 "NSUUID" => self.materialize_guest_uuid(core, addr),
+                "NSIndexSet" | "NSMutableIndexSet" => self.materialize_guest_index_set(core, addr),
                 _ => None,
             };
             if let Some(id) = materialized {
-                self.cf_ids.insert(addr, id);
+                // Index sets are not cached: a mutable guest
+                // set can gain or lose indexes after a host
+                // consumer materializes it (objectsAtIndexes:
+                // then addIndex: then objectsAtIndexes:), and
+                // a cached snapshot would serve stale indexes.
+                if class != "NSIndexSet" && class != "NSMutableIndexSet" {
+                    self.cf_ids.insert(addr, id);
+                }
                 return Some(id);
             }
         }
@@ -909,6 +917,58 @@ impl HleState {
             ids.push(self.foundation_id_or_external(core, elem)?);
         }
         Some(self.foundation.nsarray(&ids))
+    }
+
+    /// Materialize a guest NSIndexSet into a host Foundation
+    /// index set, walking firstIndex/indexGreaterThanIndex:
+    /// so host consumers (objectsAtIndexes:,
+    /// insertObjects:atIndexes:, moveObjectsAtIndexes:) read
+    /// the guest-created indexes. Without this the guest
+    /// class (GuestFoundation) never reaches host dispatch
+    /// and every index-set argument reads as empty.
+    fn materialize_guest_index_set(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 8],
+        };
+        let count_imp = core.guest_imp("NSIndexSet", "count", false)?.imp;
+        let count_sel = core.intern_selector("count");
+        let count = core
+            .call_guest_method(count_imp, addr, count_sel, &empty, 0)
+            .ok()?
+            .x0;
+        if count > 1 << 20 {
+            return None;
+        }
+        let first_imp = core.guest_imp("NSIndexSet", "firstIndex", false)?.imp;
+        let first_sel = core.intern_selector("firstIndex");
+        let greater_imp = core
+            .guest_imp("NSIndexSet", "indexGreaterThanIndex:", false)?
+            .imp;
+        let greater_sel = core.intern_selector("indexGreaterThanIndex:");
+        let mut indexes: Vec<u64> = Vec::new();
+        let mut current = core
+            .call_guest_method(first_imp, addr, first_sel, &empty, 0)
+            .ok()?
+            .x0;
+        while current != u64::MAX && (indexes.len() as u64) < count {
+            indexes.push(current);
+            let mut args = empty.clone();
+            args.ints[0] = current;
+            current = core
+                .call_guest_method(greater_imp, addr, greater_sel, &args, 0)
+                .ok()?
+                .x0;
+        }
+        if indexes.len() as u64 != count {
+            return None;
+        }
+        Some(self.foundation.make_index_set(&indexes))
     }
 
     /// Materialize a guest NSNumber into a host Foundation
