@@ -5015,6 +5015,59 @@ mod tests {
     }
 
     #[test]
+    fn wave1_calendar_dst_and_validity() {
+        let mut rt = FoundationRuntime::new();
+        let zone_name = rt.nsstring("America/New_York");
+        let zone = obj(send_class(&mut rt, "NSTimeZone", "timeZoneWithName:", &[FoundationValue::Object(zone_name)]));
+        let calendar = rt.alloc_default("NSCalendar").unwrap();
+        let _ = send(&mut rt, "NSCalendar", "setTimeZone:", calendar, &[FoundationValue::Object(zone)]);
+        let epoch = |rt: &mut FoundationRuntime, date: ObjectId| match send(rt, "NSDate", "timeIntervalSince1970", date, &[]) {
+            FoundationValue::Double(v) => v,
+            other => panic!("expected double, got {other:?}"),
+        };
+        let make_date = |rt: &mut FoundationRuntime, value: f64| {
+            obj(send_class(rt, "NSDate", "dateWithTimeIntervalSince1970:", &[FoundationValue::Double(value)]))
+        };
+        // Day adds are wall-clock across DST: 2024-03-09
+        // 12:00 EST + 1 day is 2024-03-10 12:00 EDT, 23h
+        // later; fall back is a 25h day.
+        let spring = make_date(&mut rt, 1_710_003_600.0);
+        let spring_next = obj(send(&mut rt, "NSCalendar", "dateByAddingUnit:value:toDate:options:", calendar, &[FoundationValue::Int(16), FoundationValue::Int(1), FoundationValue::Object(spring), FoundationValue::Int(0)]));
+        assert_eq!(epoch(&mut rt, spring_next), 1_710_086_400.0);
+        let fall = make_date(&mut rt, 1_730_563_200.0);
+        let fall_next = obj(send(&mut rt, "NSCalendar", "dateByAddingUnit:value:toDate:options:", calendar, &[FoundationValue::Int(16), FoundationValue::Int(1), FoundationValue::Object(fall), FoundationValue::Int(0)]));
+        assert_eq!(epoch(&mut rt, fall_next), 1_730_653_200.0);
+        // Setting the day keeps the rest of the instant.
+        let utc_name = rt.nsstring("UTC");
+        let utc_zone = obj(send_class(&mut rt, "NSTimeZone", "timeZoneWithName:", &[FoundationValue::Object(utc_name)]));
+        let _ = send(&mut rt, "NSCalendar", "setTimeZone:", calendar, &[FoundationValue::Object(utc_zone)]);
+        let date = make_date(&mut rt, 1_700_000_000.0);
+        let first = obj(send(&mut rt, "NSCalendar", "dateBySettingUnit:value:ofDate:options:", calendar, &[FoundationValue::Int(16), FoundationValue::Int(1), FoundationValue::Object(date), FoundationValue::Int(0)]));
+        assert_eq!(epoch(&mut rt, first), 1_700_000_000.0 - 13.0 * 86_400.0);
+        // isValidDate rejects overflow shapes; date is nil
+        // until a calendar is set on the components.
+        for (year, month, day, hour, valid) in [
+            (2023, 2, 29, 0, false),
+            (2024, 2, 29, 0, true),
+            (2023, 13, 1, 0, false),
+            (2023, 4, 31, 0, false),
+            (2023, 11, 14, 24, false),
+        ] {
+            let components = rt.alloc_default("NSDateComponents").unwrap();
+            for (selector, value) in [("setYear:", year), ("setMonth:", month), ("setDay:", day), ("setHour:", hour)] {
+                let _ = send(&mut rt, "NSDateComponents", selector, components, &[FoundationValue::Int(value)]);
+            }
+            assert!(matches!(send(&mut rt, "NSDateComponents", "date", components, &[]), FoundationValue::Null));
+            let _ = send(&mut rt, "NSDateComponents", "setCalendar:", components, &[FoundationValue::Object(calendar)]);
+            assert_eq!(
+                send(&mut rt, "NSDateComponents", "isValidDate", components, &[]),
+                FoundationValue::Bool(valid),
+                "{year}-{month}-{day} {hour}"
+            );
+        }
+    }
+
+    #[test]
     fn guest_locale_follows_host_first_language() {
         let mut rt = FoundationRuntime::new();
         // Before injection: the old built-in defaults.

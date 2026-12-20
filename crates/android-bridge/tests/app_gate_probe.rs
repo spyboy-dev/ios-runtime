@@ -2861,6 +2861,84 @@ fn app_gate() {
         }
     }
 
+    // Gate-calendar: NSCalendar/NSDateComponents, the
+    // split/build/add/diff shape nearly every real utility
+    // app uses. Fresh launch checks unset fields reading
+    // NSIntegerMax, components.date nil without a calendar
+    // and exact with one (timeZone override), weekend,
+    // granularity equality/compare, next 9am. Split checks
+    // UTC and Asia/Kolkata components of one instant,
+    // weekday/quarter/weekOfYear, ordinality, range,
+    // symbols, startOfDay, and building the instant back.
+    // Add checks month-end clamping (Jan 31 to Feb 28/29,
+    // Feb 29 +1y), wall-clock day adds across DST in
+    // America/New_York (23h spring, 25h fall), compound
+    // and week adds, and setting day/weekday/hour. Diff
+    // checks an age-like span both ways, isValidDate
+    // rejecting Feb 29 common-year/month 13/Apr 31/hour
+    // 24/minute 60, overflow normalization, and
+    // weekday-ordinal/week-of-year shapes. Swatch at
+    // 20,180,350,120 is red ready/diff, green split,
+    // blue added.
+    {
+        let path = fixture("gate-calendar-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-calendar SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-calendar", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("calendar render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Cal Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Split") {
+                    return Err("tap Split not delivered".into());
+                }
+                expect(s, "Cal 2023-11-14 Tue Q4 F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Add") {
+                    return Err("tap Add not delivered".into());
+                }
+                expect(s, "Add Feb29 DST23h F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "Diff") {
+                    return Err("tap Diff not delivered".into());
+                }
+                expect(s, "Diff 3y9m30d Bad:5 F:0@0")?;
+                check_px(s, "red")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

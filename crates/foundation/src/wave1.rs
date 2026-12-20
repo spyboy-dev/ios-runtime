@@ -28058,10 +28058,16 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "date" => {
-                let calendar = match state.calendar {
-                    Some(id) => self.calendar_state(id),
-                    None => CalendarState::default(),
+                // NSDateComponents.date is nil until a
+                // calendar is set; a set timeZone overrides
+                // the calendar zone for the conversion.
+                let Some(calendar_id) = state.calendar else {
+                    return Ok(FoundationValue::Null);
                 };
+                let mut calendar = self.calendar_state(calendar_id);
+                if let Some(tz_id) = state.time_zone {
+                    calendar.time_zone_name = self.time_zone_name_of(tz_id);
+                }
                 match date_from_components(&calendar, &state) {
                     Some(date) => Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::Date(date)),
@@ -28074,12 +28080,16 @@ impl FoundationRuntime {
                     Some(id) => self.calendar_state(id),
                     None => CalendarState::default(),
                 };
-                Ok(FoundationValue::Bool(date_from_components(&calendar, &state).is_some()))
+                Ok(FoundationValue::Bool(components_form_valid_date(
+                    &calendar, &state,
+                )))
             }
             "isValidDateInCalendar:" => {
                 let calendar_id = a_obj(args, 0, selector)?;
                 let calendar = self.calendar_state(calendar_id);
-                Ok(FoundationValue::Bool(date_from_components(&calendar, &state).is_some()))
+                Ok(FoundationValue::Bool(components_form_valid_date(
+                    &calendar, &state,
+                )))
             }
             _ => Err(no_method("NSDateComponents", selector)),
         }
@@ -29061,6 +29071,59 @@ pub(crate) fn date_from_components(
     Some(finish_date(calendar, days, components))
 }
 
+/// Whether the set fields form a real date in the calendar:
+/// every set field inside its range, day inside its month
+/// (leap-aware). date_from_components normalizes overflow
+/// (Feb 30 rolls into March), so validity is a separate
+/// check, matching NSDateComponents.isValidDate.
+pub(crate) fn components_form_valid_date(
+    calendar: &CalendarState,
+    components: &DateComponentsState,
+) -> bool {
+    let kind = crate::calendars::kind_for_identifier(&calendar.identifier);
+    let in_range = |value: Option<i64>, lo: i64, hi: i64| match value {
+        Some(v) => v >= lo && v <= hi,
+        None => true,
+    };
+    if !in_range(components.era, 0, i64::MAX)
+        || !in_range(components.month, 1, crate::calendars::months_per_year(kind))
+        || !in_range(components.hour, 0, 23)
+        || !in_range(components.minute, 0, 59)
+        || !in_range(components.second, 0, 59)
+        || !in_range(components.nanosecond, 0, 999_999_999)
+        || !in_range(components.weekday, 1, 7)
+        || !in_range(components.weekday_ordinal, 1, 5)
+        || !in_range(components.quarter, 1, 4)
+        || !in_range(components.week_of_month, 0, 6)
+        || !in_range(components.week_of_year, 1, 53)
+    {
+        return false;
+    }
+    if let Some(day) = components.day {
+        if day < 1 {
+            return false;
+        }
+        if let (Some(raw_year), Some(month)) = (components.year, components.month) {
+            let year = crate::calendars::astro_year(kind, components.era, raw_year);
+            if day > crate::calendars::days_in_month(kind, year, month as u32) as i64 {
+                return false;
+            }
+        } else if day > 31 {
+            return false;
+        }
+    }
+    // A date needs a year-bearing shape: ymd, week-of-year,
+    // or weekday-ordinal in a month.
+    (components.year.is_some() && components.month.is_some() && components.day.is_some())
+        || (components.year_for_week_of_year.is_some()
+            && components.week_of_year.is_some()
+            && components.weekday.is_some())
+        || (components.year.is_some()
+            && components.month.is_some()
+            && components.weekday.is_some()
+            && components.weekday_ordinal.is_some())
+}
+
 fn finish_date(calendar: &CalendarState, days: i64, components: &DateComponentsState) -> f64 {
     let hour = components.hour.unwrap_or(0);
     let minute = components.minute.unwrap_or(0);
@@ -29141,20 +29204,26 @@ pub(crate) fn date_by_adding_components(
     c.era = Some(new_era);
     c.year = Some(new_year);
     c.month = Some(month);
-    c.day = Some(day);
-    let mut result = date_from_components(calendar, &c).unwrap_or(date);
+    // Day and week adds are wall-clock adds: the local time
+    // of day is preserved across a DST transition, so the
+    // absolute delta is 23 or 25 hours on transition days,
+    // not a flat 86_400 seconds. Overflow past month end
+    // normalizes in days_from_ymd.
+    let mut day_delta = 0i64;
     if let Some(v) = add.day {
-        result += v as f64 * 86_400.0;
+        day_delta += v;
     }
     if let Some(v) = add.week_of_year {
-        result += v as f64 * 7.0 * 86_400.0;
+        day_delta += v * 7;
     }
     if let Some(v) = add.week_of_month {
-        result += v as f64 * 7.0 * 86_400.0;
+        day_delta += v * 7;
     }
     if let Some(v) = add.weekday {
-        result += v as f64 * 86_400.0;
+        day_delta += v;
     }
+    c.day = Some(day + day_delta);
+    let mut result = date_from_components(calendar, &c).unwrap_or(date);
     if let Some(v) = add.hour {
         result += v as f64 * 3600.0;
     }
@@ -29182,10 +29251,18 @@ pub(crate) fn date_by_setting_unit(
     let mut c = components_from_date(calendar, date, all_units);
     match unit {
         UNIT_WEEKDAY => {
-            // Move within the same week.
+            // Move within the same week, wall-clock: keep
+            // the local time of day across DST transitions.
             let current = c.weekday.unwrap_or(1);
             let delta = value - current;
-            return date + delta as f64 * 86_400.0;
+            let day = c.day.unwrap_or(1) + delta;
+            c.day = Some(day);
+            c.weekday = None;
+            c.weekday_ordinal = None;
+            c.week_of_month = None;
+            c.week_of_year = None;
+            c.year_for_week_of_year = None;
+            c.quarter = None;
         }
         UNIT_QUARTER => {
             let month = c.month.unwrap_or(1);
@@ -29197,6 +29274,12 @@ pub(crate) fn date_by_setting_unit(
                 month_in_quarter = 3;
             }
             c.month = Some((value - 1) * 3 + month_in_quarter);
+            c.weekday = None;
+            c.weekday_ordinal = None;
+            c.week_of_month = None;
+            c.week_of_year = None;
+            c.year_for_week_of_year = None;
+            c.quarter = None;
         }
         UNIT_WEEK_OF_YEAR | UNIT_YEAR_FOR_WEEK_OF_YEAR => {
             set_component_value(&mut c, unit, value);
@@ -29204,7 +29287,19 @@ pub(crate) fn date_by_setting_unit(
             c.month = None;
             c.day = None;
         }
-        _ => set_component_value(&mut c, unit, value),
+        _ => {
+            set_component_value(&mut c, unit, value);
+            // The ymd fields are authoritative here; stale
+            // week fields from the source date would make
+            // date_from_components take the week path and
+            // ignore the unit just set (day, month, year).
+            c.weekday = None;
+            c.weekday_ordinal = None;
+            c.week_of_month = None;
+            c.week_of_year = None;
+            c.year_for_week_of_year = None;
+            c.quarter = None;
+        }
     }
     date_from_components(calendar, &c).unwrap_or(date)
 }
