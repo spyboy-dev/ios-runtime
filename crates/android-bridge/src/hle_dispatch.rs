@@ -140,6 +140,23 @@ pub(crate) fn damage_present_enabled() -> bool {
     })
 }
 
+/// Guest warmup turns at launch: qemu probes tick the
+/// session four times (100 ms each) before first render,
+/// while the Android launcher rendered once with no tick,
+/// so SwiftUI's ViewGraph/event binding met the first tap
+/// after one frame and no run-loop progression
+/// (setState:5 on began, emulator only). Warmup replays
+/// the qemu turns inside launch, before any Android
+/// presentation. `IOS_RUNTIME_WARMUP_TICKS` overrides;
+/// 0 disables for A/B.
+pub(crate) fn warmup_ticks_config() -> u32 {
+    std::env::var("IOS_RUNTIME_WARMUP_TICKS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(4)
+        .min(16)
+}
+
 /// Launch phase timer: `mark(name)` records the microseconds
 /// since the previous mark under `name`. Cheap when timing
 /// is off (marks still record; the vec stays tiny).
@@ -1842,9 +1859,23 @@ pub(crate) fn dispatch_call(
                         })
                 })
             };
+            // Guest entry recorder: pc/lr/sp/fp of the
+            // trampoline entry running this dispatch. lr
+            // is the entry link register (host return
+            // label or 0 nested), not the guest caller
+            // inside touchesBegan, and no image-base
+            // registry is reachable here, so no
+            // image offset is claimed.
+            let entry = native_executor::guest_pc_recorder::last_entry();
             tap_diag(format!(
-                "recognizer setState:{new_state} raw={raw_state:#x} addr={:#x} class={}",
-                call.object_addr, call.class
+                "recognizer setState:{new_state} raw={raw_state:#x} addr={:#x} class={} guest_entry_pc={:#x} guest_entry_lr={:#x} guest_entry_sp={:#x} guest_entry_fp={:#x} guest_entry_depth={}",
+                call.object_addr,
+                call.class,
+                entry.map(|e| e.pc).unwrap_or(0),
+                entry.map(|e| e.lr).unwrap_or(0),
+                entry.map(|e| e.sp).unwrap_or(0),
+                entry.map(|e| e.fp).unwrap_or(0),
+                entry.map(|e| e.depth).unwrap_or(0)
             ));
             if let Some((location, translation, velocity, scale, rotation, touch_count)) = snap {
                 let _ = guest_call_full(
@@ -20674,11 +20705,21 @@ fn deliver_touch_responder(
         let ev_subtype = diag_call(cell, core, event_addr, "subtype", &[]);
         let ev_ts = diag_call(cell, core, event_addr, "timestamp", &[]);
         let all_touches = guest_call_full(cell, core, event_addr, "allTouches", &[], &[]);
-        let all_count = match &all_touches {
+        // allTouches returns an HLE Object (host handle),
+        // not a guest address: resolve it through
+        // object_addr_for before asking count, or the
+        // diagnostic prints the handle as if it were a
+        // count. Class is logged too: host NSArray vs
+        // the NSSet contract is visible, not assumed.
+        let (all_count, all_class) = match &all_touches {
             Ok(MsgSendResult::Value(set)) if *set != 0 => {
-                diag_call(cell, core, *set, "count", &[])
+                (diag_call(cell, core, *set, "count", &[]), "guest".to_string())
             }
-            other => format!("{other:?}"),
+            Ok(MsgSendResult::Object { class, handle }) => {
+                let addr = core.object_addr_for(class, *handle);
+                (diag_call(cell, core, addr, "count", &[]), class.clone())
+            }
+            other => (format!("{other:?}"), "none".to_string()),
         };
         let mut rec_touches: Vec<String> = Vec::new();
         for rec in &recognizers {
@@ -20707,7 +20748,7 @@ fn deliver_touch_responder(
                 .unwrap_or_else(|| "none".to_string())
         };
         tap_diag(format!(
-            "down hosting={hosting_addr:#x} hosting_frame={hosting_frame} touch_location_in_hosting={location} loc_nil={loc_nil} loc_window={loc_window} window={window_addr:#x} event_type={ev_type} event_subtype={ev_subtype} event_ts={ev_ts} all_touches_count={all_count} recognizer_number_of_touches=[{}] hosting_mirror={hosting_mirror}",
+            "down hosting={hosting_addr:#x} hosting_frame={hosting_frame} touch_location_in_hosting={location} loc_nil={loc_nil} loc_window={loc_window} window={window_addr:#x} event_type={ev_type} event_subtype={ev_subtype} event_ts={ev_ts} all_touches_count={all_count} all_touches_class={all_class} recognizer_number_of_touches=[{}] hosting_mirror={hosting_mirror}",
             rec_touches.join(",")
         ));
         if !FIRST_TOUCH_READINESS_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -24790,7 +24831,7 @@ pub fn launch_real_ipa_session_with_system(
         }
     }
     drop(state_ref);
-    Ok(RealAppSession {
+    let mut session = RealAppSession {
         bridge,
         state,
         _data_lock: data_lock,
@@ -24807,7 +24848,20 @@ pub fn launch_real_ipa_session_with_system(
         frame_total_us: 0,
         frame_dispatches: 0,
         present_canvas: crate::damage_present::PresentCanvas::default(),
-    })
+    };
+    // Qemu-equivalent warmup: four full guest turns
+    // after the guest window/hosting attach, before the
+    // launcher's first present. Skipped with no guest
+    // window or a fatal launch.
+    if session.window_handle != 0 && session.report.fatal.is_none() {
+        let turns = warmup_ticks_config();
+        session.warmup_guest_turns(turns);
+        session.report.dispatch_count = session.bridge.core.calls;
+        session.report.guest_imp_calls = session.bridge.core.guest_imp_calls;
+        session.report.unknown_dispatches = session.bridge.core.unknown_dispatches.clone();
+        session.report.fatal = session.bridge.core.fatal.clone();
+    }
+    Ok(session)
 }
 
 // --- UIKit pending-event drain ---
@@ -27150,7 +27204,7 @@ impl RealAppSession {
     /// host mirror, so mark hosting views dirty each
     /// turn. Drain errors are dropped: a failed observer
     /// must not take the frame down with it.
-    fn run_loop_turn(&mut self) {
+    fn run_loop_turn(&mut self) -> (usize, usize) {
         let drained_first =
             crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
                 .unwrap_or(0);
@@ -27182,6 +27236,38 @@ impl RealAppSession {
                 "run_loop_turn drained={drained_first}+{drained_second} touch_active={} frames_rendered={}",
                 self.state.borrow().touch_state.is_some(),
                 self.frames_rendered
+            ));
+        }
+        (drained_first, drained_second)
+    }
+
+    /// Qemu-equivalent launch warmup: `turns` full guest
+    /// turns, each exactly the probe's `tick(100)` body
+    /// (bridge_tick advances guest time 100 ms and fires
+    /// gesture/Foundation timers, display links tick,
+    /// then run_loop_turn drains CFRunLoop
+    /// observers/blocks, marks hosting views dirty,
+    /// lays out, drains again). No Android presentation:
+    /// frames_rendered stays 0 through warmup.
+    pub fn warmup_guest_turns(&mut self, turns: u32) {
+        if turns == 0 || self.window_handle == 0 {
+            tap_diag(format!(
+                "LAUNCHDIAG warmup skipped turns={turns} window_handle={:#x} frames={}",
+                self.window_handle, self.frames_rendered
+            ));
+            return;
+        }
+        let _guard = self.bridge.activate();
+        for turn in 1..=turns {
+            let presses = bridge_tick(&self.state, &mut self.bridge.core, 100)
+                .unwrap_or(0);
+            self.guest_presses += presses as u64;
+            crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
+            let (drained_first, drained_second) = self.run_loop_turn();
+            let clock_ms = self.state.borrow().clock_ms;
+            tap_diag(format!(
+                "LAUNCHDIAG warmup turn={turn} drained={drained_first}+{drained_second} frames={} clock_ms={clock_ms} dispatches={}",
+                self.frames_rendered, self.bridge.core.calls
             ));
         }
     }
