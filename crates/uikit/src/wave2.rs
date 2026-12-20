@@ -1935,6 +1935,10 @@ pub struct GestureExt {
     pub name: String,
     pub fail_requirements: Vec<u64>,
     pub touch_count: usize,
+    /// Authoritative active touches (host UITouch handles)
+    /// for this recognizer; touch_count mirrors its length
+    /// so numberOfTouches and touchAtIndex: always agree.
+    pub active_touch_handles: Vec<u64>,
     pub location: (f32, f32),
     pub start_location: (f32, f32),
     pub start_ms: u64,
@@ -1995,6 +1999,7 @@ impl Default for GestureExt {
             name: String::new(),
             fail_requirements: Vec::new(),
             touch_count: 0,
+            active_touch_handles: Vec::new(),
             location: (0.0, 0.0),
             start_location: (0.0, 0.0),
             start_ms: 0,

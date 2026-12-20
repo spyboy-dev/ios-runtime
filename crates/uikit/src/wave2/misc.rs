@@ -1039,6 +1039,8 @@ pub fn detach_gesture(rt: &mut UIKitRuntime, view: ViewId, gesture: u64) {
             ext.view_handle = 0;
         }
         ext.state = 0;
+        ext.active_touch_handles.clear();
+        ext.touch_count = 0;
     }
 }
 
@@ -1074,7 +1076,7 @@ fn fire_gesture(rt: &mut UIKitRuntime, handle: u64) {
         ext.fired_scale_velocity = ext.scale_velocity;
         ext.fired_rotation_velocity = ext.rotation_velocity;
         ext.fired_location = ext.location;
-        ext.fired_touch_count = ext.touch_count;
+        ext.fired_touch_count = ext.active_touch_handles.len();
     }
     rt.wave2.pending_events.push(Wave2Event::GestureFired { gesture: key });
     let targets = rt
@@ -1095,7 +1097,7 @@ fn fire_gesture(rt: &mut UIKitRuntime, handle: u64) {
 }
 
 /// Touch began on a view: arm its gesture recognizers.
-pub fn gesture_touch_began(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, ms: u64) {
+pub fn gesture_touch_began(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, ms: u64, touch_handle: u64) {
     let gestures = rt.view_ext(view).gestures.clone();
     let view_frame = rt.view(view).map(|v| v.frame).unwrap_or_default();
     for handle in gestures {
@@ -1107,7 +1109,10 @@ pub fn gesture_touch_began(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, 
         if !ext.enabled {
             continue;
         }
-        ext.touch_count += 1;
+        if touch_handle != 0 && !ext.active_touch_handles.contains(&touch_handle) {
+            ext.active_touch_handles.push(touch_handle);
+        }
+        ext.touch_count = ext.active_touch_handles.len();
         ext.location = (point.x, point.y);
         ext.last_location = (point.x, point.y);
         ext.start_location = (point.x, point.y);
@@ -1133,6 +1138,18 @@ pub fn gesture_touch_began(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, 
         }
         if class == "UILongPressGestureRecognizer" {
             ext.state = 1;
+        }
+    }
+}
+
+/// Remove one touch from every recognizer on a view after
+/// Ended/Cancelled delivery and handler drain complete.
+pub fn gesture_touch_cleanup(rt: &mut UIKitRuntime, view: ViewId, touch_handle: u64) {
+    let gestures = rt.view_ext(view).gestures.clone();
+    for handle in gestures {
+        if let Some(ext) = rt.wave2.gesture_ext.get_mut(&gesture_key(handle)) {
+            ext.active_touch_handles.retain(|h| *h != touch_handle);
+            ext.touch_count = ext.active_touch_handles.len();
         }
     }
 }
@@ -1189,7 +1206,7 @@ pub fn gesture_touch_moved(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, 
 /// possible 0, began 1, changed 2, ended 3, cancelled 4,
 /// failed 5. A cancelled touch cancels a begun recognizer;
 /// a recognizer that never recognized fails.
-pub fn gesture_touch_ended(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, ms: u64, cancelled: bool) {
+pub fn gesture_touch_ended(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, ms: u64, cancelled: bool, _touch_handle: u64) {
     let gestures = rt.view_ext(view).gestures.clone();
     for handle in gestures {
         let key = gesture_key(handle);
@@ -1202,7 +1219,10 @@ pub fn gesture_touch_ended(rt: &mut UIKitRuntime, view: ViewId, point: CGPoint, 
             if !ext.enabled {
                 continue;
             }
-            ext.touch_count = ext.touch_count.saturating_sub(1);
+            // Preserve the active touch through Ended
+            // delivery and fired-handler drain; the bridge
+            // removes it in gesture_touch_cleanup after.
+            ext.touch_count = ext.active_touch_handles.len();
             ext.location = (point.x, point.y);
             let dx = point.x - ext.start_location.0;
             let dy = point.y - ext.start_location.1;
@@ -1584,7 +1604,19 @@ fn gesture_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[
             }
         }
         "numberOfTouches" => dv_int(
-            rt.wave2.gesture_ext.get(&key).map(|e| e.touch_count as i64).unwrap_or(0),
+            rt.wave2
+                .gesture_ext
+                .get(&key)
+                .map(|e| e.active_touch_handles.len() as i64)
+                .unwrap_or(0),
+        ),
+        "touchAtIndex:" => DispatchValue::Object(
+            rt.wave2
+                .gesture_ext
+                .get(&key)
+                .and_then(|e| e.active_touch_handles.get(int_arg(args, 0).max(0) as usize))
+                .copied()
+                .unwrap_or(0),
         ),
         "requireGestureRecognizerToFail:" => {
             if let Some(ext) = rt.wave2.gesture_ext.get_mut(&key) {
@@ -1625,6 +1657,7 @@ fn gesture_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[
         "reset" => {
             if let Some(ext) = rt.wave2.gesture_ext.get_mut(&key) {
                 ext.state = 0;
+                ext.active_touch_handles.clear();
                 ext.touch_count = 0;
                 ext.tap_count = 0;
             }
@@ -7780,15 +7813,21 @@ mod gesture_ended_tests {
             .create_view("UIView", CGRect::new(0.0, 0.0, 390.0, 844.0))
             .unwrap();
         let plain = recognizer(&mut rt, view, "UIGestureRecognizer");
-        gesture_touch_began(&mut rt, view, CGPoint::new(164.0, 449.0), 16);
+        gesture_touch_began(&mut rt, view, CGPoint::new(164.0, 449.0), 16, 1);
         rt.wave2
             .gesture_ext
             .get_mut(&gesture_key(plain))
             .unwrap()
             .state = 1;
-        gesture_touch_ended(&mut rt, view, CGPoint::new(164.0, 449.0), 32, false);
+        gesture_touch_ended(&mut rt, view, CGPoint::new(164.0, 449.0), 32, false, 1);
         let ext = &rt.wave2.gesture_ext[&gesture_key(plain)];
         assert_eq!(ext.state, 1, "began state survives host touch ended");
+        assert_eq!(ext.active_touch_handles, vec![1], "active touch preserved through ended");
+        assert_eq!(ext.touch_count, 1);
+        gesture_touch_cleanup(&mut rt, view, 1);
+        let ext = &rt.wave2.gesture_ext[&gesture_key(plain)];
+        assert!(ext.active_touch_handles.is_empty());
+        assert_eq!(ext.touch_count, 0);
         assert!(
             rt.wave2.pending_events.is_empty(),
             "plain recognizer does not fire: {:?}",
@@ -7803,8 +7842,8 @@ mod gesture_ended_tests {
             .create_view("UIView", CGRect::new(0.0, 0.0, 390.0, 844.0))
             .unwrap();
         let tap = recognizer(&mut rt, view, "UITapGestureRecognizer");
-        gesture_touch_began(&mut rt, view, CGPoint::new(100.0, 100.0), 16);
-        gesture_touch_ended(&mut rt, view, CGPoint::new(100.0, 100.0), 32, false);
+        gesture_touch_began(&mut rt, view, CGPoint::new(100.0, 100.0), 16, 1);
+        gesture_touch_ended(&mut rt, view, CGPoint::new(100.0, 100.0), 32, false, 1);
         assert!(
             rt.wave2
                 .pending_events

@@ -1826,6 +1826,37 @@ pub(crate) fn dispatch_call(
             ));
             return Ok(MsgSendResult::Value(u64::from(unmet)));
         }
+        "numberOfTouches" | "touchAtIndex:"
+            if call.class.contains("GestureRecognizer") && !call.is_class_method =>
+        {
+            // Host mirror active-touch storage is authoritative:
+            // guest _numberOfTouches is only a synced copy and
+            // the guest shim has no touchAtIndex: at all, so
+            // count and indexed retrieval read the same list.
+            let active = {
+                let state = cell.borrow();
+                state.guest_gestures.get(&call.object_addr).and_then(|h| {
+                    state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get(&uikit::GestureId(*h as u32))
+                        .map(|ext| ext.active_touch_handles.clone())
+                })
+            };
+            if let Some(active) = active {
+                if call.selector == "numberOfTouches" {
+                    return Ok(MsgSendResult::Value(active.len() as u64));
+                }
+                let index = call.args.ints.first().copied().unwrap_or(0) as usize;
+                return Ok(MsgSendResult::Value(
+                    active
+                        .get(index)
+                        .map(|handle| core.object_addr_for("UITouch", *handle))
+                        .unwrap_or(0),
+                ));
+            }
+        }
         "state" if call.class.contains("SwiftUI") && call.class.contains("GestureRecognizer") && !call.is_class_method => {
             // The guest state getter can return a tagged
             // word (v192 tester: 219043332113 =
@@ -1901,7 +1932,7 @@ pub(crate) fn dispatch_call(
                                 ext.velocity,
                                 ext.scale,
                                 ext.rotation,
-                                ext.touch_count,
+                                ext.active_touch_handles.len(),
                             )
                         })
                 })
@@ -1976,7 +2007,7 @@ pub(crate) fn dispatch_call(
                             ext.fired_velocity = ext.velocity;
                             ext.fired_scale = ext.scale;
                             ext.fired_rotation = ext.rotation;
-                            ext.fired_touch_count = ext.touch_count;
+                            ext.fired_touch_count = ext.active_touch_handles.len();
                         }
                         state
                             .uikit
@@ -4630,14 +4661,20 @@ fn uikit_value_result(
                 MsgSendResult::Double(d)
             }
         }
-        DispatchValue::Object(handle) => uikit_object_result(
-            state,
-            core,
-            handle,
-            return_class.as_deref(),
-            &call.selector,
-            &call.class,
-        ),
+        DispatchValue::Object(handle) => {
+            if call.selector == "touchAtIndex:" && handle != 0 {
+                MsgSendResult::Value(core.object_addr_for("UITouch", handle))
+            } else {
+                uikit_object_result(
+                    state,
+                    core,
+                    handle,
+                    return_class.as_deref(),
+                    &call.selector,
+                    &call.class,
+                )
+            }
+        }
         DispatchValue::Rect(r) => MsgSendResult::Rect(
             r.origin.x as f64,
             r.origin.y as f64,
@@ -4661,10 +4698,27 @@ fn uikit_value_result(
             state.object_result(core, id)
         }
         DispatchValue::Objects(handles) => {
+            // Touch/press collection items are typed handles:
+            // touch identity 1 collides with guest view handle
+            // 1, so resolve through object_addr_for(UITouch /
+            // UIPress, handle) and bypass the generic
+            // guest-view lookup. Never prioritize touches in
+            // the generic resolver; that reverses the collision.
+            let typed_class = match call.selector.as_str() {
+                "allTouches" | "touchesForView:" | "touchesForWindow:"
+                | "touchesForGestureRecognizer:" => Some("UITouch"),
+                "allPresses" | "pressesForGestureRecognizer:" => Some("UIPress"),
+                _ => None,
+            };
             let mut ids = Vec::new();
             for handle in handles {
                 if handle == 0 {
                     ids.push(foundation_alloc(state, "NSNull"));
+                    continue;
+                }
+                if let Some(class) = typed_class {
+                    let addr = core.object_addr_for(class, handle);
+                    ids.push(state.foundation.external_object(addr, class));
                     continue;
                 }
                 let result = uikit_object_result(
@@ -21026,6 +21080,31 @@ fn deliver_touch_responder(
         // [] and the graph failed the began phase.
         // _update belongs to failure-requirement
         // changes mid-sequence, not pre-began.
+        // Populate authoritative active-touch storage for the
+        // recognizer actually being delivered to (guest-attached
+        // recognizers may not be on the host chain the touch
+        // machine armed). Enabled mirrors only: a suppressed
+        // recognizer stays untracked. Preserved through Ended;
+        // bridge cleanup after Ended drain removes it.
+        {
+            let mut state = cell.borrow_mut();
+            if let Some(handle) = state.guest_gestures.get(&addr).copied() {
+                if let Some(ext) = state
+                    .uikit
+                    .wave2
+                    .gesture_ext
+                    .get_mut(&uikit::GestureId(handle as u32))
+                {
+                    if ext.enabled
+                        && touch_handle != 0
+                        && !ext.active_touch_handles.contains(&touch_handle)
+                    {
+                        ext.active_touch_handles.push(touch_handle);
+                    }
+                    ext.touch_count = ext.active_touch_handles.len();
+                }
+            }
+        }
         if selector == "touchesBegan:withEvent:" {
             // A began phase starts a new sequence, so the
             // recognizer must enter it in the possible
@@ -21055,7 +21134,7 @@ fn deliver_touch_responder(
                             .wave2
                             .gesture_ext
                             .get(&uikit::GestureId(*h as u32))
-                            .map(|ext| (ext.state, ext.touch_count))
+                            .map(|ext| (ext.state, ext.active_touch_handles.len()))
                     })
             };
             let mut reset_note = "skipped".to_string();
@@ -21069,12 +21148,18 @@ fn deliver_touch_responder(
             // made tap handlers read state 0 (guest
             // gestures probe, CI 50535803297).
             if mirror.map(|(state, touches)| state == 0 && touches <= 1).unwrap_or(false) {
+                // touchCount is the second integer argument
+                // (state, touchCount; doubles in FP regs).
+                // Passing 0 here zeroed guest _numberOfTouches
+                // while the mirror held this sequence's touch
+                // (v202: mirror=(0,1), after_sync=0).
+                let sync_touch_count = mirror.map(|(_, touches)| touches).unwrap_or(0);
                 let s = guest_call_full(
                     cell,
                     core,
                     addr,
                     "gu_syncGestureState:locationX:locationY:translationX:translationY:velocityX:velocityY:scale:rotation:touchCount:",
-                    &[0, 0],
+                    &[0, sync_touch_count as u64],
                     &[point.0 as f64, point.1 as f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
                 );
                 if let Some(handle) = cell
@@ -21118,7 +21203,12 @@ fn deliver_touch_responder(
                 _ => "none".to_string(),
             };
             tap_diag(format!(
-                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} shouldReceiveEvent={sr:?} delegate={delegate:#x} numberOfTouches_after_sync={n_after:?} touchAtIndex0={touch_at_0} callback_touch={touch_addr:#x} updateForActiveEvents=skipped"
+                "recognizer pre-began addr={addr:#x} mirror={mirror:?} mirror_count={} guest_count={} guest_touch0={touch_at_0} {reset_note} shouldReceiveEvent={sr:?} delegate={delegate:#x} numberOfTouches_after_sync={n_after:?} touchAtIndex0={touch_at_0} callback_touch={touch_addr:#x} updateForActiveEvents=skipped",
+                mirror.map(|(_, touches)| touches).unwrap_or(0),
+                match &n_after {
+                    Ok(MsgSendResult::Value(n)) => n.to_string(),
+                    other => format!("{other:?}"),
+                }
             ));
             // Admission rejection is final for this
             // touch: a recognizer that refused the event
@@ -21924,6 +22014,11 @@ fn bridge_touch(
                 if let Some(abandoned) = state.touch_state.take() {
                     state.touch_ids.release(abandoned.touch_handle);
                     state.uikit.wave2.touches.remove(&abandoned.touch_handle);
+                    for ext in state.uikit.wave2.gesture_ext.values_mut() {
+                        ext.active_touch_handles
+                            .retain(|h| *h != abandoned.touch_handle);
+                        ext.touch_count = ext.active_touch_handles.len();
+                    }
                 }
                 let id = state.touch_ids.alloc();
                 // Clear any ended touch's leftover state
@@ -22019,6 +22114,7 @@ fn bridge_touch(
                         *view,
                         coregraphics::CGPoint::new(x, y),
                         now_ms,
+                        touch_handle,
                     );
                 }
                 if let Some(control_view) = control {
@@ -22294,6 +22390,7 @@ fn bridge_touch(
                         coregraphics::CGPoint::new(x, y),
                         now_ms,
                         cancelled,
+                        touch.touch_handle,
                     );
                 }
                 // Restore recognizers the shouldReceiveTouch
@@ -23043,6 +23140,25 @@ fn bridge_touch(
                 touch.touch_handle,
             );
             presses += drain_uikit_pending(cell, core);
+            // Active touches were preserved through Ended
+            // delivery and handler drain; remove them now.
+            {
+                let mut state = cell.borrow_mut();
+                for view in &chain {
+                    uikit::wave2::misc::gesture_touch_cleanup(
+                        &mut state.uikit,
+                        *view,
+                        touch.touch_handle,
+                    );
+                }
+                // Recognizers delivered outside the host chain
+                // (guest-attached) hold the same handle.
+                for ext in state.uikit.wave2.gesture_ext.values_mut() {
+                    ext.active_touch_handles
+                        .retain(|h| *h != touch.touch_handle);
+                    ext.touch_count = ext.active_touch_handles.len();
+                }
+            }
             // UIKit resets recognizers after a terminal state
             // is delivered; without it a cancelled/failed
             // recognizer (state 4/5) stays terminal and the
@@ -23089,6 +23205,7 @@ fn bridge_touch(
                     {
                         ext.state = 0;
                         ext.begun_fired = false;
+                        ext.active_touch_handles.clear();
                         ext.touch_count = 0;
                     }
                 }
@@ -30147,6 +30264,76 @@ mod tests {
                 "isKindOfClass {class}: {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn touch_id1_and_view_id1_typed_resolution() {
+        // Touch identity 1 and guest view handle 1 coexist:
+        // touch/press collections must resolve typed, while
+        // generic view resolution still returns the guest view.
+        let (mut bridge, cell) = test_bridge();
+        let core = &mut bridge.core;
+        let hosting_addr = 0xf040_001b0u64;
+        {
+            let mut state = cell.borrow_mut();
+            state.guest_views.insert(hosting_addr, 1);
+        }
+        let touch_addr = core.object_addr_for("UITouch", 1);
+        let press_addr = core.object_addr_for("UIPress", 1);
+        assert_ne!(touch_addr, hosting_addr);
+        for (selector, expected) in [
+            ("allTouches", touch_addr),
+            ("touchesForView:", touch_addr),
+            ("touchesForWindow:", touch_addr),
+            ("touchesForGestureRecognizer:", touch_addr),
+            ("allPresses", press_addr),
+            ("pressesForGestureRecognizer:", press_addr),
+        ] {
+            let msg = call("UIEvent", false, None, 0, selector, [0; 6]);
+            let result = {
+                let mut state = cell.borrow_mut();
+                uikit_value_result(
+                    &mut state,
+                    core,
+                    DispatchValue::Objects(vec![1]),
+                    None,
+                    &msg,
+                )
+            };
+            let set_addr = result_addr(core, &result);
+            let any_msg = call("NSSet", false, None, set_addr, "anyObject", [0; 6]);
+            let any = foundation_dispatch(&cell, core, "NSSet", &any_msg).unwrap();
+            assert_eq!(
+                result_addr(core, &any),
+                expected,
+                "{selector} item must be typed, not hosting view"
+            );
+            let member_msg =
+                call("NSSet", false, None, set_addr, "member:", [expected, 0, 0, 0, 0, 0]);
+            let member = foundation_dispatch(&cell, core, "NSSet", &member_msg).unwrap();
+            assert_eq!(result_addr(core, &member), expected, "{selector} member:");
+        }
+        // touchAtIndex: single-object result is typed too.
+        let msg = call(
+            "UIGestureRecognizer",
+            false,
+            None,
+            0,
+            "touchAtIndex:",
+            [0; 6],
+        );
+        let result = {
+            let mut state = cell.borrow_mut();
+            uikit_value_result(&mut state, core, DispatchValue::Object(1), None, &msg)
+        };
+        assert_eq!(result_addr(core, &result), touch_addr);
+        // Generic resolution unchanged: handle 1 as a view is
+        // still the guest hosting view.
+        let generic = {
+            let mut state = cell.borrow_mut();
+            uikit_object_result(&mut state, core, 1, None, "view", "UIView")
+        };
+        assert_eq!(result_addr(core, &generic), hosting_addr);
     }
 
     #[test]
