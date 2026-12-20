@@ -1632,6 +1632,59 @@ pub(crate) fn dispatch_call(
         }
         "instanceMethodForSelector:" => return Ok(MsgSendResult::Value(0)),
         "_registerForGeometryChanges" => return Ok(MsgSendResult::Void),
+        "shouldReceiveEvent:" if call.class.contains("GestureRecognizer") && !call.is_class_method => {
+            // UIGestureRecognizer's own shouldReceiveEvent:
+            // is the delegate gate and defaults to YES.
+            // Guest UIKit has no IMP for it, so SwiftUI's
+            // override, which forwards the inherited phase
+            // to its event bridge and then returns
+            // super.shouldReceiveEvent(event), read the
+            // unknown-selector fallback false (v195 tester
+            // pre-began shouldReceive=Ok(Value(0)) was the
+            // same fallback on a selector that does not
+            // exist on the recognizer at all). Answer the
+            // superclass step here; a guest override in the
+            // chain starting at the super class still wins.
+            let start = call
+                .super_class
+                .clone()
+                .unwrap_or_else(|| call.class.clone());
+            if core.guest_imp(&start, "shouldReceiveEvent:", false).is_none() {
+                let delegate = cell
+                    .borrow()
+                    .guest_gesture_delegates
+                    .get(&call.object_addr)
+                    .copied()
+                    .unwrap_or(0);
+                let event = call.args.ints.first().copied().unwrap_or(0);
+                let allowed = delegate_gate(
+                    cell,
+                    core,
+                    delegate,
+                    "gestureRecognizer:shouldReceiveEvent:",
+                    &[call.object_addr, event],
+                );
+                tap_diag(format!(
+                    "recognizer shouldReceiveEvent: super={start} delegate={delegate:#x} allowed={allowed} addr={:#x} class={}",
+                    call.object_addr, call.class
+                ));
+                return Ok(MsgSendResult::Value(u64::from(allowed)));
+            }
+        }
+        "_updateForActiveEvents" if call.class.contains("GestureRecognizer") && !call.is_class_method => {
+            // Same superclass gap: plain and hover
+            // recognizers have no guest IMP, and the
+            // unknown-selector Value(0) answer is not the
+            // void UIKit returns. SwiftUI's override wins
+            // when present in the chain.
+            let start = call
+                .super_class
+                .clone()
+                .unwrap_or_else(|| call.class.clone());
+            if core.guest_imp(&start, "_updateForActiveEvents", false).is_none() {
+                return Ok(MsgSendResult::Void);
+            }
+        }
         "_hasUnmetFailureRequirements" if call.class.contains("GestureRecognizer") => {
             // SwiftUI's _updateForActiveEvents forwards the
             // inherited phase from this answer; an unknown
@@ -20428,12 +20481,20 @@ fn deliver_touch_responder(
                 core.write_u64(addr + 8, 0x2700_0000_11);
             }
         }
-        // Real UIKit asks shouldReceive: and refreshes
-        // active-event state (_updateForActiveEvents,
-        // which forwards SwiftUI's inherited phase)
-        // before touchesBegan; skipping both left the
-        // inherited phase at its failed default on the
-        // emulator's delayed first tap.
+        // Real UIKit refreshes active-event state
+        // (_updateForActiveEvents, which recomputes
+        // SwiftUI's inherited phase from the failure
+        // requirements) and asks shouldReceiveEvent:
+        // (which forwards that phase to the event bridge
+        // and returns super's delegate gate) before
+        // touchesBegan. The v195 sequence called a
+        // shouldReceive: selector that does not exist on
+        // UIGestureRecognizer, so the bridge never got
+        // the active phase and the graph failed the
+        // began phase (setState:5, Count stuck at 0)
+        // while the mirror state read possible. Order
+        // matters: _update first, so shouldReceiveEvent:
+        // forwards active, not the reset failed default.
         if selector == "touchesBegan:withEvent:" {
             // A began phase starts a new sequence, so the
             // recognizer must enter it in the possible
@@ -20504,10 +20565,16 @@ fn deliver_touch_responder(
                 }
                 reset_note = format!("sync={s:?}");
             }
-            let sr = guest_call_full(cell, core, addr, "shouldReceive:", &[event_addr], &[]);
             let ua = guest_call_full(cell, core, addr, "_updateForActiveEvents", &[], &[]);
+            let sr = guest_call_full(cell, core, addr, "shouldReceiveEvent:", &[event_addr], &[]);
+            let delegate = cell
+                .borrow()
+                .guest_gesture_delegates
+                .get(&addr)
+                .copied()
+                .unwrap_or(0);
             tap_diag(format!(
-                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} shouldReceive={sr:?} _updateForActiveEvents={ua:?}"
+                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} _updateForActiveEvents={ua:?} shouldReceiveEvent={sr:?} delegate={delegate:#x}"
             ));
         }
         TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
