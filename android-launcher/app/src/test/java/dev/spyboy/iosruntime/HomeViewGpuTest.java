@@ -2,6 +2,7 @@ package dev.spyboy.iosruntime;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -95,22 +96,22 @@ public class HomeViewGpuTest {
 
         home.setGpuResult(GpuCheck.parse(
                 "device=Adreno 830;vulkan=1.3;d32=1;verdict=ready"));
-        assertNotNull(findText(home, "GPU ready for Metal apps"));
+        assertNotNull(findText(home, "GPU ready"));
 
         home.setGpuResult(GpuCheck.parse(
                 "device=Mali-G720;vulkan=1.3;d32=0;verdict=limited"));
-        assertNotNull(findText(home, "GPU limited: Metal apps use CPU rendering"));
+        assertNotNull(findText(home, "GPU limited \u00b7 details in Settings"));
 
         View card = findByDescription(home,
                 "GPU limited: Metal apps use CPU rendering. "
-                        + "Mali-G720\u00A0\u00b7 Vulkan 1.3");
+                        + "Mali-G720 \u00b7 Vulkan 1.3");
         assertNotNull(card);
         assertTrue(card.performClick());
         assertEquals(true, listener.rechecked);
     }
 
     @Test
-    public void gpuCardDetailLineNamesDeviceDepthTierAndMissing() {
+    public void gpuCardKeepsTechDetailOffHome() {
         Context context = RuntimeEnvironment.getApplication();
         HomeView home = new HomeView(context, new Listener());
         home.setGpuResult(GpuCheck.parse(
@@ -118,9 +119,11 @@ public class HomeViewGpuTest {
                         + "depth=D32_SFLOAT;"
                         + "floor=small:shaderOutputLayer,shaderOutputViewportIndex;"
                         + "tier=small;driver=system;timing=untimed"));
-        assertNotNull(findText(home, "GPU ready for Metal apps"));
-        assertNotNull(findText(home,
-                "Adreno 618\u00A0\u00b7 Vulkan 1.1\u00A0\u00b7 depth D32_SFLOAT\u00A0\u00b7 tier small"
-                        + "\u00A0\u00b7 missing shaderOutputLayer, shaderOutputViewportIndex"));
+        // One short line on home; the device/depth/tier/
+        // missing detail lives in Settings, not here.
+        assertNotNull(findText(home, "GPU ready"));
+        assertNull(findText(home,
+                "Adreno 618 \u00b7 Vulkan 1.1 \u00b7 depth D32_SFLOAT \u00b7 tier small"
+                        + " \u00b7 missing shaderOutputLayer, shaderOutputViewportIndex"));
     }
 }

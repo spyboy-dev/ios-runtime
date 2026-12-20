@@ -126,7 +126,6 @@ public class HomeView extends FrameLayout {
     private LinearLayout gpuCard;
     private View gpuDot;
     private TextView gpuText;
-    private TextView gpuDetail;
     private LinearLayout emptyState;
     private TextView donePill;
     private TextView plusPill;
@@ -241,31 +240,24 @@ public class HomeView extends FrameLayout {
         // dots. Tap re-runs the check.
         gpuCard = new LinearLayout(getContext());
         gpuCard.setOrientation(LinearLayout.HORIZONTAL);
-        gpuCard.setGravity(Gravity.TOP);
+        gpuCard.setGravity(Gravity.CENTER_VERTICAL);
         gpuCard.setBackground(new Design.GlassDrawable(dp(Design.RADIUS_CHIP), true));
         gpuCard.setPadding(dp(16), dp(10), dp(16), dp(10));
         gpuDot = new View(getContext());
         LinearLayout.LayoutParams gpuDotParams =
                 new LinearLayout.LayoutParams(dp(8), dp(8));
-        // Align with the 13sp verdict line, not the whole text block.
-        gpuDotParams.topMargin = dp(4);
         gpuCard.addView(gpuDot, gpuDotParams);
-        LinearLayout gpuLines = new LinearLayout(getContext());
-        gpuLines.setOrientation(LinearLayout.VERTICAL);
+        // One short plain line only; the full GPU detail
+        // (device, Vulkan, depth, tier, missing features)
+        // is shown in Settings, not on the home screen.
         gpuText = new TextView(getContext());
         Design.text(gpuText, 13, Color.WHITE, true);
-        gpuLines.addView(gpuText, new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-        gpuDetail = new TextView(getContext());
-        Design.text(gpuDetail, 12, 0xD9FFFFFF, false);
-        gpuDetail.setLineSpacing(0, 1.25f);
-        gpuDetail.setVisibility(GONE);
-        gpuLines.addView(gpuDetail, new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        gpuText.setSingleLine(true);
+        gpuText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams gpuTextParams = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         gpuTextParams.leftMargin = dp(8);
-        gpuCard.addView(gpuLines, gpuTextParams);
+        gpuCard.addView(gpuText, gpuTextParams);
         gpuCard.setOnClickListener(v -> listener.onGpuRecheck());
         if (!Design.reducedMotion(getContext())) {
             Design.addPressFeedback(gpuCard, Design.PRESS_SCALE_SOFT);
@@ -537,10 +529,8 @@ public class HomeView extends FrameLayout {
 
     /** Paints the GPU status card from a check result. */
     public void setGpuResult(GpuCheck.Result result) {
-        gpuText.setText(result.verdictLine());
+        gpuText.setText(result.homeLine());
         String detail = result.detailLine();
-        gpuDetail.setText(detail);
-        gpuDetail.setVisibility(detail.isEmpty() ? GONE : VISIBLE);
         int dotColor;
         switch (result.verdict) {
             case READY:
