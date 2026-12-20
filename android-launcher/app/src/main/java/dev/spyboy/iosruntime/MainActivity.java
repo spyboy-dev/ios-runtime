@@ -1144,9 +1144,22 @@ public class MainActivity extends AppCompatActivity {
             pane.addView(aboutRow("Guest system", guestValue, false));
             pane.addView(aboutRow("Apps installed",
                     String.valueOf(library.list().size()), false));
-            pane.addView(aboutRow("GPU", gpuResult.deviceName.isEmpty()
-                    ? gpuResult.shortVerdict()
-                    : gpuResult.deviceName + " · " + gpuResult.shortVerdict(), false));
+            // Short value beside the label; the full GPU
+            // detail wraps full-width below the row instead
+            // of squeezing tight against the label.
+            pane.addView(aboutRow("GPU", gpuResult.shortVerdict(), false));
+            String gpuDetail = gpuResult.detailLine();
+            if (!gpuDetail.isEmpty()) {
+                TextView detail = new TextView(this);
+                detail.setText(gpuDetail);
+                Design.text(detail, 12, Design.TEXT_ON_LIGHT_SECONDARY, false);
+                detail.setLineSpacing(0, 1.3f);
+                LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                detailParams.topMargin = dp(8);
+                pane.addView(detail, detailParams);
+            }
 
             TextView hint = new TextView(this);
             hint.setText("Tap Install to add an .ipa file. Long-press an icon to "
@@ -1239,6 +1252,7 @@ public class MainActivity extends AppCompatActivity {
         }
         TextView labelText = new TextView(this);
         labelText.setText(label);
+        labelText.setSingleLine(true);
         Design.text(labelText, 14, Design.TEXT_ON_LIGHT_SECONDARY, false);
         row.addView(labelText, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1254,7 +1268,7 @@ public class MainActivity extends AppCompatActivity {
         valueText.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        valueParams.leftMargin = dp(16);
+        valueParams.leftMargin = dp(24);
         row.addView(valueText, valueParams);
         return row;
     }

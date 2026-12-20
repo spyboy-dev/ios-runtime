@@ -28,6 +28,7 @@ public class GpuCheckTest {
         assertTrue(r.d32Depth);
         assertEquals("GPU ready for Metal apps", r.verdictLine());
         assertEquals("Ready", r.shortVerdict());
+        assertEquals("GPU ready", r.homeLine());
     }
 
     @Test
@@ -38,6 +39,7 @@ public class GpuCheckTest {
         assertFalse(r.d32Depth);
         assertEquals("GPU limited: Metal apps use CPU rendering", r.verdictLine());
         assertEquals("Limited", r.shortVerdict());
+        assertEquals("GPU limited \u00b7 details in Settings", r.homeLine());
     }
 
     @Test
@@ -59,8 +61,8 @@ public class GpuCheckTest {
         assertEquals("small", r.tier);
         assertEquals("shaderOutputLayer,shaderOutputViewportIndex",
                 r.missingFeatures);
-        assertEquals("Adreno 618\u00A0\u00b7 Vulkan 1.1\u00A0\u00b7 depth D32_SFLOAT\u00A0\u00b7 tier small"
-                + "\u00A0\u00b7 missing shaderOutputLayer, shaderOutputViewportIndex",
+        assertEquals("Adreno 618 \u00b7 Vulkan 1.1 \u00b7 depth D32_SFLOAT \u00b7 tier small"
+                + " \u00b7 missing shaderOutputLayer, shaderOutputViewportIndex",
                 r.detailLine());
     }
 
@@ -90,6 +92,7 @@ public class GpuCheckTest {
         assertEquals(GpuCheck.Verdict.LIMITED, r.verdict);
         assertTrue(r.gpuUsable());
         assertEquals("GPU ready: depth passes use CPU", r.verdictLine());
+        assertEquals("GPU ready \u00b7 CPU depth", r.homeLine());
     }
 
     @Test
@@ -107,6 +110,7 @@ public class GpuCheckTest {
         assertEquals(GpuCheck.Verdict.UNKNOWN,
                 GpuCheck.parse("device=X;vulkan=none;d32=1").verdict);
         assertEquals("GPU check unavailable", GpuCheck.parse(null).verdictLine());
+        assertEquals("GPU check unavailable", GpuCheck.parse(null).homeLine());
     }
 
     @Test
