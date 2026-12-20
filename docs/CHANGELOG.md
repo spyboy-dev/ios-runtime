@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.203.0 (2026-12-20)
+
+Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
+
+SwiftUI tap phase 11: touch identity and recognizer count. Audit: UIEvent touch collections carried the hosting view instead of the UITouch because touch identity 1 collides with guest view handle 1 and collection items resolved through the generic guest-view lookup; separately the pre-began gu_syncGestureState call passed touchCount 0 while the mirror held (state 0, touches 1), zeroing guest _numberOfTouches, and the guest shim has no touchAtIndex:. Fix: allTouches, touchesForView:, touchesForWindow: and touchesForGestureRecognizer: items resolve typed through object_addr_for(UITouch, handle), allPresses and pressesForGestureRecognizer: through UIPress, and touchAtIndex: likewise, bypassing the generic resolver without prioritizing touches in it. Recognizers gain authoritative active_touch_handles storage; touch_count mirrors its length, numberOfTouches and touchAtIndex: read the same list host-side for guest recognizers, delivery populates it, the pre-began sync passes the mirror count, and the active touch is preserved through Ended delivery and handler drain, removed in cleanup after. Regression test assigns touch id 1 and view id 1 simultaneously. TAPDIAG pre-began gains mirror_count, guest_count and guest_touch0 beside callback_touch. No guest rebuild. No tap proof claimed; tester verdict pending.
+
 ## v0.202.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
