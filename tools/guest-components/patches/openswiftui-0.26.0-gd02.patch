@@ -98,33 +98,22 @@ diff --git a/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift b/Sou
 index 152881f..4bd0ba0 100644
 --- a/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift
 +++ b/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift
-@@ -71,7 +71,8 @@ private struct DependentPhase<V>: Rule {
+@@ -71,7 +71,15 @@ private struct DependentPhase<V>: Rule {
      @Attribute var inheritedPhase: _GestureInputs.InheritedPhase
  
      var value: GesturePhase<V> {
 -        phase.applyingDependency(modifier.dependency, inheritedPhase: inheritedPhase)
 +        gd("GD64", UInt(bitPattern: inheritedPhase.rawValue))
++        if modifier.dependency == .failIfActive {
++            if inheritedPhase.contains(.active) {
++                gd("GD69", 6)
++            } else if !inheritedPhase.contains(.failed) {
++                gd("GD69", 7)
++            }
++        }
 +        return phase.applyingDependency(modifier.dependency, inheritedPhase: inheritedPhase)
      }
  }
- 
-@@ -103,11 +104,13 @@ extension GesturePhase {
-             }
-         case .failIfActive:
-             if inheritedPhase.contains(.active) {
--                GesturePhase.failed
-+                gd("GD69", 6)
-+                return GesturePhase.failed
-             } else if inheritedPhase.contains(.failed) {
--                self
-+                return self
-             } else {
--                paused()
-+                gd("GD69", 7)
-+                return paused()
-             }
-         }
-     }
 diff --git a/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift b/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
 index 6217e7a..b846cdd 100644
 --- a/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
