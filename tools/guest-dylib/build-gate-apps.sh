@@ -38,7 +38,9 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSTimeZone, _OBJC_METACLASS_$_NSTimeZone, "
          "_OBJC_CLASS_$_NSLocale, _OBJC_METACLASS_$_NSLocale, "
          "_OBJC_CLASS_$_NSURLComponents, _OBJC_METACLASS_$_NSURLComponents, "
-         "_OBJC_CLASS_$_NSURLQueryItem, _OBJC_METACLASS_$_NSURLQueryItem, ")
+         "_OBJC_CLASS_$_NSURLQueryItem, _OBJC_METACLASS_$_NSURLQueryItem, "
+         "_OBJC_CLASS_$_NSRegularExpression, _OBJC_METACLASS_$_NSRegularExpression, "
+         "_OBJC_CLASS_$_NSTextCheckingResult, _OBJC_METACLASS_$_NSTextCheckingResult, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
@@ -107,3 +109,4 @@ build_one timer GateTimerApp com.example.gate.timer
 build_one json GateJsonApp com.example.gate.json
 build_one date GateDateApp com.example.gate.date
 build_one url GateUrlApp com.example.gate.url
+build_one regex GateRegexApp com.example.gate.regex

@@ -7735,6 +7735,70 @@ fn foundation_guest_interception(
         "writeData:timeout:completionHandler:" => {
             return Some(stream_task_write(cell, core, call));
         }
+        "replaceMatchesInString:options:range:withTemplate:"
+            if class == "NSRegularExpression" && !call.is_class_method =>
+        {
+            // The mutable string argument is a guest object
+            // materialized into a host snapshot; Foundation
+            // mutates the snapshot, so write the result back
+            // into the guest NSMutableString afterwards.
+            let string_addr = call.args.ints[0];
+            let result = {
+                let mut state = cell.borrow_mut();
+                foundation_state_dispatch(&mut state, core, class, call)
+            };
+            if result.is_ok() {
+                let is_guest_mutable = matches!(
+                    core.resolve_receiver(string_addr),
+                    Ok(objc_runtime::direct::ResolvedReceiver::GuestObject {
+                        class: ref guest_class,
+                        ..
+                    }) if guest_class == "NSMutableString"
+                );
+                if is_guest_mutable {
+                    let mutated = {
+                        let mut state = cell.borrow_mut();
+                        state
+                            .foundation_id_of(core, string_addr)
+                            .and_then(|id| state.foundation.string_value(id))
+                    };
+                    let set_imp = core
+                        .guest_imp("NSMutableString", "setString:", false)
+                        .map(|imp| imp.imp);
+                    if let (Some(text), Some(set_imp)) = (mutated, set_imp) {
+                        // Guest setString: reads the argument's
+                        // NSString ivars directly (flags/bytes/
+                        // length at +8/+16/+24), so a bridge
+                        // object address reads garbage there.
+                        // Hand it a CF-constant-string-shaped
+                        // struct in UTF-16 form instead.
+                        let units: Vec<u8> = text
+                            .encode_utf16()
+                            .chain(std::iter::once(0))
+                            .flat_map(|unit| unit.to_le_bytes())
+                            .collect();
+                        let bytes_addr = core.data_slot(&units);
+                        let text_addr = core.data_alloc(32, 8);
+                        core.write_u64(text_addr, core.cfstring_isa());
+                        core.write_u64(text_addr + 8, 0x7d0);
+                        core.write_u64(text_addr + 16, bytes_addr);
+                        core.write_u64(
+                            text_addr + 24,
+                            text.encode_utf16().count() as u64,
+                        );
+                        let sel = core.intern_selector("setString:");
+                        let mut args = MsgSendArgs {
+                            ints: [0; 6],
+                            floats: [0; 8],
+                            stack: [0; 8],
+                        };
+                        args.ints[0] = text_addr;
+                        let _ = core.call_guest_method(set_imp, string_addr, sel, &args, 0);
+                    }
+                }
+            }
+            return Some(result);
+        }
         "sendMessage:completionHandler:" => return Some(ws_send(cell, core, call)),
         "receiveMessageWithCompletionHandler:" => return Some(ws_receive(cell, core, call)),
         "cancelWithCloseCode:reason:" => {
