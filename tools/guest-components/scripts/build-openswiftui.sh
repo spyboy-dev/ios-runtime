@@ -41,6 +41,20 @@ HEAD_SHA="$(git rev-parse HEAD)"
 echo "OpenSwiftUI HEAD: $HEAD_SHA (pin $PIN_SHA)"
 [ "$HEAD_SHA" = "$PIN_SHA" ] || { echo "FAIL: pin mismatch"; exit 1; }
 
+# GD01 guest diagnostic patch (phase12): GD markers to stderr
+# from UIKitGestureRecognizer / EventBindingManager / Bridge.
+# Applied on the pristine pinned checkout, before module rename.
+GD_PATCH="$GC_DIR/patches/openswiftui-0.26.0-gd01.patch"
+echo "GD patch sha256: $(shasum -a 256 "$GD_PATCH" | cut -d' ' -f1)"
+if git apply --check "$GD_PATCH" 2>/dev/null; then
+  git apply "$GD_PATCH"
+  echo "GD patch applied"
+elif git apply --reverse --check "$GD_PATCH" 2>/dev/null; then
+  echo "GD patch already applied"
+else
+  echo "FAIL: GD patch does not apply"; exit 1
+fi
+
 SWIFT_VER="$(swift --version | head -1)"
 echo "toolchain: $SWIFT_VER"
 # Lower the manifest tools-version unconditionally: xcodebuild's
@@ -207,6 +221,10 @@ for fw in SwiftUI; do
   echo "$fw UIKitGestureRecognizer strings: $(strings "$OUT/swiftui/$fw" | grep -c 'UIKitGestureRecognizer' || true)"
   [ "$(strings "$OUT/swiftui/$fw" | grep -c 'ButtonGesture' || true)" -gt 0 ] || { echo "FAIL: ButtonGesture missing from $fw (Button stub build)"; exit 1; }
   [ "$(strings "$OUT/swiftui/$fw" | grep -c 'UIKitGestureRecognizer' || true)" -gt 0 ] || { echo "FAIL: UIKitGestureRecognizer missing from $fw (gesture hosting unwired)"; exit 1; }
+  for gdtag in GD00 GD10 GD20 GD30; do
+    echo "$fw $gdtag strings: $(strings "$OUT/swiftui/$fw" | grep -c "$gdtag" || true)"
+    [ "$(strings "$OUT/swiftui/$fw" | grep -c "$gdtag" || true)" -gt 0 ] || { echo "FAIL: $gdtag missing from $fw (GD patch not linked)"; exit 1; }
+  done
 done
 
 # Compile-time modules for fixture/client builds: SwiftUI's public
