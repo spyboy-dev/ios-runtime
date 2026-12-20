@@ -1502,7 +1502,7 @@ const SZ: &str = "{CGSize=dd}";
 const RC: &str = "{CGRect={CGPoint=dd}{CGSize=dd}}";
 const TR: &str = "{CGAffineTransform=dddddd}";
 const EI: &str = "{UIEdgeInsets=dddd}";
-const DEC: &str = "{NSDecimal=cI[8S]}";
+const DEC: &str = "{NSDecimal=c[3C][8S]}";
 const FES: &str = "{_NSFastEnumerationState=Q^@^Q[5Q]}";
 
 /// NSDate's description: "2026-12-02 02:39:16 +0000" in UTC.
@@ -8771,12 +8771,13 @@ impl FoundationRuntime {
     }
 }
 
-/// NSDecimal C struct bytes: i8 exponent at 0, bitfield word at
-/// 4 (length 4 bits, isNegative bit 4, isCompact bit 5), eight
-/// little-endian u16 mantissa limbs at 8. Zero is length 1 with
-/// a zero limb; NaN is length 0.
+/// NSDecimal C struct bytes, 20 total: i8 exponent at 0,
+/// bitfield word in bytes 1..4 (length 4 bits, isNegative
+/// bit 4, isCompact bit 5), eight little-endian u16
+/// mantissa limbs at 4. Zero is length 1 with a zero limb;
+/// NaN is length 0.
 pub(crate) fn decimal_struct_bytes(value: &NSDecimalNumber) -> Vec<u8> {
-    let mut bytes = vec![0u8; 24];
+    let mut bytes = vec![0u8; 20];
     if value.is_nan() {
         return bytes;
     }
@@ -8791,23 +8792,23 @@ pub(crate) fn decimal_struct_bytes(value: &NSDecimalNumber) -> Vec<u8> {
     if value.mantissa < 0 {
         word |= 1 << 4;
     }
-    bytes[4..8].copy_from_slice(&word.to_le_bytes());
-    bytes[8..24].copy_from_slice(&mantissa.to_le_bytes());
+    bytes[1..4].copy_from_slice(&word.to_le_bytes()[..3]);
+    bytes[4..20].copy_from_slice(&mantissa.to_le_bytes());
     bytes
 }
 
 pub(crate) fn decimal_from_struct_bytes(bytes: &[u8]) -> NSDecimalNumber {
-    if bytes.len() < 24 {
+    if bytes.len() < 20 {
         return NSDecimalNumber::not_a_number();
     }
-    let word = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4]));
+    let word = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], 0]);
     let length = word & 0xf;
     if length == 0 {
         return NSDecimalNumber::not_a_number();
     }
     let exponent = bytes[0] as i8 as i32;
     let mut mantissa_bytes = [0u8; 16];
-    mantissa_bytes.copy_from_slice(&bytes[8..24]);
+    mantissa_bytes.copy_from_slice(&bytes[4..20]);
     let mantissa = u128::from_le_bytes(mantissa_bytes);
     let signed = if word & (1 << 4) != 0 {
         -(mantissa as i128)
