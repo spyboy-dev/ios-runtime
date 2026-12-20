@@ -1,0 +1,321 @@
+GD05 (phase17) zero-behavior diagnostics, layered on gd01-gd04.
+GD94 point producer, GD95 global->local conversion, GD96 shape
+contains, GD97 ContainsPointsCache fetch, GD98 scoring stages
+0 super / 1 helper / 2 child-combine / 3 formMax / 4 final.
+Existing values only; omitted where not present at site:
+- GD94 single-point path: no sample weights exist.
+- GD95: helper struct holds no responder node id; ViewTransform
+  coefficients are private (head list), only size and
+  positionAdjustment are readable without forcing evaluation;
+  origin/bounds would force convert, omitted. Absent on cache hit.
+- GD96 default/frame branches: no eoFill exists, GD96O omitted.
+- GD97: cache struct holds no node id; result has no weight,
+  only mask+priority.
+- GD98 stage0: super mask not retained at site (only .priority
+  is read), omitted to avoid an added retain.
+diff --git a/Sources/OpenSwiftUI/Event/Platform/UIKit/GuestDiagnostic.swift b/Sources/OpenSwiftUI/Event/Platform/UIKit/GuestDiagnostic.swift
+index b00e89f..abdcff4 100644
+--- a/Sources/OpenSwiftUI/Event/Platform/UIKit/GuestDiagnostic.swift
++++ b/Sources/OpenSwiftUI/Event/Platform/UIKit/GuestDiagnostic.swift
+@@ -25,6 +25,10 @@ internal func gd(_ tag: StaticString, _ value: UInt = 0) {
+     }
+ }
+ 
++internal func gd05Id(_ object: AnyObject) -> UInt {
++    UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque())
++}
++
+ internal func gdPhaseCode(_ phase: GesturePhase<Void>) -> UInt {
+     switch phase {
+     case .possible: return 0
+diff --git a/Sources/OpenSwiftUI/Event/Responder/ContentShapeKindModifier.swift b/Sources/OpenSwiftUI/Event/Responder/ContentShapeKindModifier.swift
+index 55a986b..8d3a632 100644
+--- a/Sources/OpenSwiftUI/Event/Responder/ContentShapeKindModifier.swift
++++ b/Sources/OpenSwiftUI/Event/Responder/ContentShapeKindModifier.swift
+@@ -93,8 +93,16 @@ extension _ContentShapeKindModifier: Sendable {}
+ 
+ extension _ContentShapeKindModifier: ContentResponder {
+     package func contains(points: UnsafeBufferPointer<PlatformPoint>, size: CGSize) -> BitVector64 {
+-        shape.effectivePath(in: CGRect(origin: .zero, size: size))
++        let gdMask = shape.effectivePath(in: CGRect(origin: .zero, size: size))
+             .contains(points: points, eoFill: eoFill)
++        #if os(iOS) || os(visionOS)
++        gd("GD96W", UInt(size.width.bitPattern))
++        gd("GD96H", UInt(size.height.bitPattern))
++        gd("GD96O", eoFill ? 1 : 0)
++        gd("GD96M", UInt(gdMask.rawValue))
++        gd("GD96B", (gdMask[2] ? 4 : 0) | (gdMask[6] ? 64 : 0) | (gdMask[7] ? 128 : 0))
++        #endif
++        return gdMask
+     }
+ 
+     package func contentPath(size: CGSize) -> Path {
+@@ -127,13 +135,32 @@ private class ContentShapeKindResponder<ContentShape>: DefaultLayoutViewResponde
+         let priority = isLinkedOnOrAfter(.v6)
+             ? super.containsGlobalPoints(points, cacheKey: cacheKey, options: options).priority
+             : -1
++        #if os(iOS) || os(visionOS)
++        gd("GD98S", 0)
++        gd("GD98N", gd05Id(self))
++        gd("GD98P", UInt(priority.bitPattern))
++        #endif
+         var result = helper.containsGlobalPoints(
+             points,
+             cacheKey: cacheKey,
+             options: options,
+             children: children
+         )
++        #if os(iOS) || os(visionOS)
++        gd("GD98S", 1)
++        gd("GD98N", gd05Id(self))
++        gd("GD98M", UInt(result.mask.rawValue))
++        gd("GD98P", UInt(result.priority.bitPattern))
++        gd("GD98S", 3)
++        gd("GD98N", gd05Id(self))
++        gd("GD98M", UInt(result.mask.rawValue))
++        gd("GD98P", UInt(result.priority.bitPattern))
++        gd("GD98Q", UInt(priority.bitPattern))
++        #endif
+         result.priority.formMax(priority)
++        #if os(iOS) || os(visionOS)
++        gd("GD98O", UInt(result.priority.bitPattern))
++        #endif
+         return result
+     }
+ 
+diff --git a/Sources/OpenSwiftUI/Event/Responder/ContentShapeModifier.swift b/Sources/OpenSwiftUI/Event/Responder/ContentShapeModifier.swift
+index d68c2a6..0f3239a 100644
+--- a/Sources/OpenSwiftUI/Event/Responder/ContentShapeModifier.swift
++++ b/Sources/OpenSwiftUI/Event/Responder/ContentShapeModifier.swift
+@@ -83,8 +83,16 @@ extension View {
+ 
+ extension _ContentShapeModifier: ContentResponder {
+     package func contains(points: UnsafeBufferPointer<PlatformPoint>, size: CGSize) -> BitVector64 {
+-        shape.effectivePath(in: CGRect(origin: .zero, size: size))
++        let gdMask = shape.effectivePath(in: CGRect(origin: .zero, size: size))
+             .contains(points: points, eoFill: eoFill)
++        #if os(iOS) || os(visionOS)
++        gd("GD96W", UInt(size.width.bitPattern))
++        gd("GD96H", UInt(size.height.bitPattern))
++        gd("GD96O", eoFill ? 1 : 0)
++        gd("GD96M", UInt(gdMask.rawValue))
++        gd("GD96B", (gdMask[2] ? 4 : 0) | (gdMask[6] ? 64 : 0) | (gdMask[7] ? 128 : 0))
++        #endif
++        return gdMask
+     }
+ 
+     package func contentPath(size: CGSize) -> Path {
+@@ -105,13 +113,32 @@ private class ContentShapeResponder<ContentShape>: DefaultLayoutViewResponder wh
+         let priority = isLinkedOnOrAfter(.v6)
+             ? super.containsGlobalPoints(points, cacheKey: cacheKey, options: options).priority
+             : -1
++        #if os(iOS) || os(visionOS)
++        gd("GD98S", 0)
++        gd("GD98N", gd05Id(self))
++        gd("GD98P", UInt(priority.bitPattern))
++        #endif
+         var result = helper.containsGlobalPoints(
+             points,
+             cacheKey: cacheKey,
+             options: options,
+             children: children
+         )
++        #if os(iOS) || os(visionOS)
++        gd("GD98S", 1)
++        gd("GD98N", gd05Id(self))
++        gd("GD98M", UInt(result.mask.rawValue))
++        gd("GD98P", UInt(result.priority.bitPattern))
++        gd("GD98S", 3)
++        gd("GD98N", gd05Id(self))
++        gd("GD98M", UInt(result.mask.rawValue))
++        gd("GD98P", UInt(result.priority.bitPattern))
++        gd("GD98Q", UInt(priority.bitPattern))
++        #endif
+         result.priority.formMax(priority)
++        #if os(iOS) || os(visionOS)
++        gd("GD98O", UInt(result.priority.bitPattern))
++        #endif
+         return result
+     }
+ 
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift b/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
+index 0110091..9545fb8 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
+@@ -100,7 +100,14 @@ extension ViewResponder {
+         options: ContainsPointsOptions = .platformDefault
+     ) -> ViewResponder? {
+         let cacheKey = options.contains(.uncached) ? nil : (cacheKey ?? Self.nextHitTestKey())
++        gd("GD94K", cacheKey.map { UInt($0) } ?? UInt.max)
++        gd("GD94O", UInt(bitPattern: options.rawValue))
++        gd("GD94R", UInt(radius.bitPattern))
+         if options.contains(.disablePointCloudHitTesting) {
++            gd("GD94N", 1)
++            gd("GD94I", 0)
++            gd("GD94X", UInt(globalPoint.x.bitPattern))
++            gd("GD94Y", UInt(globalPoint.y.bitPattern))
+             return singlePointHitTest(
+                 globalPoint: globalPoint,
+                 cacheKey: cacheKey,
+@@ -108,6 +115,13 @@ extension ViewResponder {
+             )?.0
+         } else {
+             let (points, weights) = hitPoints(point: globalPoint, radius: radius)
++            gd("GD94N", UInt(points.count))
++            for gdIndex in points.indices {
++                gd("GD94I", UInt(gdIndex))
++                gd("GD94X", UInt(points[gdIndex].x.bitPattern))
++                gd("GD94Y", UInt(points[gdIndex].y.bitPattern))
++                gd("GD94W", UInt(weights[gdIndex].bitPattern))
++            }
+             return hitTest(
+                 globalPoints: points,
+                 weights: weights,
+@@ -231,6 +245,12 @@ extension ViewResponder {
+         gd("GD92O", UInt(opacity.bitPattern))
+         let priority = result.priority * (opacity * weight)
+         gd("GD92P", UInt(priority.bitPattern))
++        gd("GD98S", 2)
++        gd("GD98N", gd04Id(self))
++        gd("GD98M", UInt(result.mask.rawValue))
++        gd("GD98P", UInt(result.priority.bitPattern))
++        gd("GD98W", UInt(weight.bitPattern))
++        gd("GD98O", UInt(priority.bitPattern))
+         guard priority != 0 else {
+             gd("GD69", 11)
+             gd04Decide(self, result.mask.rawValue == 0 ? 3 : (weight == 0 ? 5 : 2))
+@@ -273,6 +293,13 @@ extension ViewResponder {
+         }
+         gd("GD92Q", UInt(currentPriority.bitPattern))
+         gd("GD92T", UInt(nextPriority.bitPattern))
++        gd("GD98S", 4)
++        gd("GD98N", gd04Id(self))
++        gd("GD98M", UInt(coveredMask.rawValue))
++        gd("GD98P", UInt(priority.bitPattern))
++        gd("GD98W", UInt(weight.bitPattern))
++        gd("GD98Q", UInt(currentPriority.bitPattern))
++        gd("GD98T", UInt(nextPriority.bitPattern))
+         if let currentHit, currentPriority >= max(nextPriority * 1.2, 8) {
+             gd04Decide(currentHit, 0)
+             return (currentHit, priority, coveredMask)
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/LeafViewResponder.swift b/Sources/OpenSwiftUICore/Event/Responder/LeafViewResponder.swift
+index 0b9d785..f6db7dc 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/LeafViewResponder.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/LeafViewResponder.swift
+@@ -20,7 +20,12 @@ package protocol ContentResponder {
+ 
+ extension ContentResponder {
+     package func contains(points: UnsafeBufferPointer<PlatformPoint>, size: CGSize) -> BitVector64 {
+-        points.mapBool { size.contains(point: $0) }
++        let gdMask = points.mapBool { size.contains(point: $0) }
++        gd("GD96W", UInt(size.width.bitPattern))
++        gd("GD96H", UInt(size.height.bitPattern))
++        gd("GD96M", UInt(gdMask.rawValue))
++        gd("GD96B", (gdMask[2] ? 4 : 0) | (gdMask[6] ? 64 : 0) | (gdMask[7] ? 128 : 0))
++        return gdMask
+     }
+ 
+     package func contentPath(size: CGSize) -> Path {
+@@ -196,7 +201,21 @@ package struct ContentResponderHelper<Data> where Data: ContentResponder {
+             return withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: points.count) { buffer in
+                 _ = buffer.initialize(from: points)
+                 var buffer = buffer
++                gd("GD95W", UInt(size.width.bitPattern))
++                gd("GD95H", UInt(size.height.bitPattern))
++                gd("GD95A", UInt(transform.positionAdjustment.width.bitPattern))
++                gd("GD95B", UInt(transform.positionAdjustment.height.bitPattern))
++                for gdIndex in [2, 6, 7] where gdIndex < buffer.count {
++                    gd("GD95I", UInt(gdIndex))
++                    gd("GD95U", UInt(buffer[gdIndex].x.bitPattern))
++                    gd("GD95V", UInt(buffer[gdIndex].y.bitPattern))
++                }
+                 transform.convert(.globalToSpace(.local), points: &buffer)
++                for gdIndex in [2, 6, 7] where gdIndex < buffer.count {
++                    gd("GD95J", UInt(gdIndex))
++                    gd("GD95X", UInt(buffer[gdIndex].x.bitPattern))
++                    gd("GD95Y", UInt(buffer[gdIndex].y.bitPattern))
++                }
+                 let mask = data.contains(points: UnsafeBufferPointer(buffer), size: size)
+                 return ViewResponder.ContainsPointsResult(mask: mask, priority: 1, children: children)
+             }
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift b/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
+index ef3c93d..80068ba 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
+@@ -125,7 +125,15 @@ open class MultiViewResponder: ViewResponder {
+                 )
+                 mask.formUnion(childResult.mask)
+                 priority.formMax(childResult.priority)
++                gd("GD98S", 2)
++                gd("GD98N", gd04Id(child))
++                gd("GD98M", UInt(childResult.mask.rawValue))
++                gd("GD98P", UInt(childResult.priority.bitPattern))
+             }
++            gd("GD98S", 2)
++            gd("GD98N", gd04Id(self))
++            gd("GD98M", UInt(mask.rawValue))
++            gd("GD98P", UInt(priority.bitPattern))
+             return ContainsPointsResult(mask: mask, priority: priority, children: children)
+         }
+     }
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/ViewResponder.swift b/Sources/OpenSwiftUICore/Event/Responder/ViewResponder.swift
+index 332f48b..5d23611 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/ViewResponder.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/ViewResponder.swift
+@@ -86,11 +86,18 @@ open class ViewResponder: ResponderNode, CustomStringConvertible, CustomRecursiv
+             key: UInt32?,
+             _ body: () -> ContainsPointsResult
+         ) -> ContainsPointsResult {
++            gd("GD97K", key.map { UInt($0) } ?? UInt.max)
+             guard let storage, let storageKey = storage.key, let key, storageKey == key else {
++                gd("GD97H", 0)
+                 let result = body()
++                gd("GD97C", UInt(result.mask.rawValue))
++                gd("GD97Q", UInt(result.priority.bitPattern))
+                 storage = (key, result)
+                 return result
+             }
++            gd("GD97H", 1)
++            gd("GD97M", UInt(storage.value.mask.rawValue))
++            gd("GD97P", UInt(storage.value.priority.bitPattern))
+             return storage.value
+         }
+     }
+diff --git a/Sources/OpenSwiftUICore/Shape/ShapeStyle/ShapeStyledLeafView.swift b/Sources/OpenSwiftUICore/Shape/ShapeStyle/ShapeStyledLeafView.swift
+index 8a4235d..0ec4f02 100644
+--- a/Sources/OpenSwiftUICore/Shape/ShapeStyle/ShapeStyledLeafView.swift
++++ b/Sources/OpenSwiftUICore/Shape/ShapeStyle/ShapeStyledLeafView.swift
+@@ -55,18 +55,31 @@ extension ShapeStyledLeafView {
+         } else {
+             framedShape = shape(in: size)
+         }
++        gd("GD96W", UInt(size.width.bitPattern))
++        gd("GD96H", UInt(size.height.bitPattern))
++        gd("GD96F", UInt(framedShape.frame.origin.x.bitPattern))
++        gd("GD96G", UInt(framedShape.frame.origin.y.bitPattern))
++        gd("GD96S", UInt(framedShape.frame.size.width.bitPattern))
++        gd("GD96T", UInt(framedShape.frame.size.height.bitPattern))
+         switch framedShape.shape {
+         case let .path(path, style):
+             guard points.contains(where: { framedShape.frame.contains($0) }) else {
+                 return BitVector64()
+             }
+-            return path.contains(
++            let gdMask = path.contains(
+                 points: points,
+                 eoFill: style.isEOFilled,
+                 origin: framedShape.frame.origin
+             )
++            gd("GD96O", style.isEOFilled ? 1 : 0)
++            gd("GD96M", UInt(gdMask.rawValue))
++            gd("GD96B", (gdMask[2] ? 4 : 0) | (gdMask[6] ? 64 : 0) | (gdMask[7] ? 128 : 0))
++            return gdMask
+         default:
+-            return points.mapBool { framedShape.frame.contains($0) }
++            let gdMask = points.mapBool { framedShape.frame.contains($0) }
++            gd("GD96M", UInt(gdMask.rawValue))
++            gd("GD96B", (gdMask[2] ? 4 : 0) | (gdMask[6] ? 64 : 0) | (gdMask[7] ? 128 : 0))
++            return gdMask
+         }
+     }
+ 
