@@ -73,8 +73,8 @@ jobs:
       - name: Stage guest components image (pinned)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GUEST_COMPONENTS_RUN_ID: '50642476633'
-          GUEST_COMPONENTS_STAMP: '764123f59df508c294703098ea141a5e67daca3ddb018029a59c010c2b42975f'
+          GUEST_COMPONENTS_RUN_ID: '50657057781'
+          GUEST_COMPONENTS_STAMP: '57692085d09297830dfee06cb0d3e6e63c8f01253a6c58e52c728f107db0085a'
         run: |
           gh run download "$GUEST_COMPONENTS_RUN_ID" -n guest-components -D "$RUNNER_TEMP/guest-components"
           mkdir -p tools/guest-components/out
