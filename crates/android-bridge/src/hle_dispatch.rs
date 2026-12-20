@@ -1093,6 +1093,10 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSNumber" => "NSValue",
         "NSArray" => "NSObject",
         "NSMutableArray" => "NSArray",
+        "NSSet" => "NSObject",
+        "NSMutableSet" => "NSSet",
+        "NSCountedSet" => "NSMutableSet",
+        "NSEnumerator" => "NSObject",
         "NSDictionary" => "NSObject",
         "NSMutableDictionary" => "NSDictionary",
         "NSDate" => "NSObject",
@@ -1428,6 +1432,49 @@ impl DirectDispatcher for HleDispatcher {
         // with its result, so a tester TAPDIAG names the
         // exact value the guest graph read (phase, location,
         // timestamp, state) when it fails a began phase.
+        // Guest-originated collection dispatch during touch
+        // delivery: TOUCH_TRACE is only raised around the
+        // recognizer/responder guest IMP call, so TAPDIAG's
+        // own host probes (before delivery) never log COLL.
+        if TOUCH_TRACE.load(std::sync::atomic::Ordering::Relaxed) > 0
+            && matches!(
+                call.class.as_str(),
+                "NSSet"
+                    | "NSMutableSet"
+                    | "NSCountedSet"
+                    | "NSArray"
+                    | "NSMutableArray"
+                    | "NSEnumerator"
+                    | "NSOrderedSet"
+                    | "NSMutableOrderedSet"
+            )
+        {
+            let enum_note = if call.selector == "countByEnumeratingWithState:objects:count:" {
+                let state_ptr = call.args.ints[0];
+                let items_ptr = core.read_u64(state_ptr + 8).unwrap_or(0);
+                let mutations_ptr = core.read_u64(state_ptr + 16).unwrap_or(0);
+                let item0 = if items_ptr != 0 {
+                    core.read_u64(items_ptr).unwrap_or(0)
+                } else {
+                    0
+                };
+                format!(
+                    " enum_state={} itemsPtr={items_ptr:#x} item0={item0:#x} mutationsPtr={mutations_ptr:#x} mutations={}",
+                    core.read_u64(state_ptr).unwrap_or(0),
+                    if mutations_ptr != 0 {
+                        core.read_u64(mutations_ptr).unwrap_or(0)
+                    } else {
+                        0
+                    }
+                )
+            } else {
+                String::new()
+            };
+            tap_diag(format!(
+                "COLL class={} selector={} addr={:#x} args={:?} result={:?}{enum_note}",
+                call.class, call.selector, call.object_addr, call.args.ints, result
+            ));
+        }
         if TOUCH_TRACE.load(std::sync::atomic::Ordering::Relaxed) > 0
             && (call.class.contains("UITouch")
                 || call.class.contains("UIEvent")
@@ -4634,7 +4681,28 @@ fn uikit_value_result(
                     None => ids.push(foundation_alloc(state, "NSNull")),
                 }
             }
-            let id = state.foundation.nsarray(&ids);
+            // UIKit touch/press collections are NSSet by
+            // contract (allTouches, touchesForView:,
+            // touchesForWindow:, touchesForGestureRecognizer:,
+            // allPresses, pressesForGestureRecognizer:);
+            // returning NSArray broke Swift Set bridging
+            // parity even though count read 1. Any other
+            // Objects result whose declared return class is
+            // NSSet/NSMutableSet is a set too.
+            let is_set = matches!(
+                call.selector.as_str(),
+                "allTouches"
+                    | "touchesForView:"
+                    | "touchesForWindow:"
+                    | "touchesForGestureRecognizer:"
+                    | "allPresses"
+                    | "pressesForGestureRecognizer:"
+            ) || matches!(return_class.as_deref(), Some("NSSet" | "NSMutableSet"));
+            let id = if is_set {
+                state.foundation.nsset(&ids)
+            } else {
+                state.foundation.nsarray(&ids)
+            };
             state.object_result(core, id)
         }
         DispatchValue::Texts(texts) => {
@@ -6613,6 +6681,25 @@ fn foundation_interception(
             state.cf_runloop_addr = core.data_slot(&[0u8; 16]);
         }
         return Some(Ok(MsgSendResult::Value(state.cf_runloop_addr)));
+    }
+
+    // NSSet object-buffer extraction: getObjects:count:
+    // writes up to count member addresses (the touch
+    // singleton for UIEvent sets) into the guest buffer.
+    if selector == "getObjects:count:" && !call.is_class_method {
+        if let Some(id) = state.foundation_id_of(core, call.object_addr) {
+            let items = state.foundation.bridge_set_items(id);
+            let count = (ints[1] as usize).min(items.len());
+            let mut bytes = Vec::new();
+            for item in &items[..count] {
+                let addr = state.addr_of(core, *item);
+                bytes.extend_from_slice(&addr.to_le_bytes());
+            }
+            if ints[0] != 0 {
+                let _ = core.write_bytes(ints[0], &bytes);
+            }
+            return Some(Ok(MsgSendResult::Void));
+        }
     }
 
     // NSArray object-buffer extraction.
@@ -20747,6 +20834,81 @@ fn deliver_touch_responder(
                 })
                 .unwrap_or_else(|| "none".to_string())
         };
+        // Collection identity host probe (not COLL: runs
+        // before delivery): callback set and every UIEvent
+        // touch collection must be NSSet classed and carry
+        // the same touch pointer.
+        {
+            let probe_set = |cell: &HleCell,
+                             core: &mut BridgeCore,
+                             label: &str,
+                             result: &Result<MsgSendResult, BridgeError>|
+             -> String {
+                let addr = match result {
+                    Ok(r) => result_addr(core, r),
+                    Err(_) => 0,
+                };
+                if addr == 0 {
+                    return format!("{label}=none({result:?})");
+                }
+                let class = core
+                    .lookup_object(addr)
+                    .map(|(c, _)| c)
+                    .unwrap_or_else(|| "?".to_string());
+                let count = diag_call(cell, core, addr, "count", &[]);
+                let any = guest_call_full(cell, core, addr, "anyObject", &[], &[]);
+                let any_addr = match &any {
+                    Ok(r) => result_addr(core, r),
+                    Err(_) => 0,
+                };
+                let member = guest_call_full(cell, core, addr, "member:", &[touch_addr], &[]);
+                let member_addr = match &member {
+                    Ok(r) => result_addr(core, r),
+                    Err(_) => 0,
+                };
+                format!(
+                    "{label}={addr:#x} class={class} count={count} anyObject={any_addr:#x} member={member_addr:#x}"
+                )
+            };
+            let callback = probe_set(
+                cell,
+                core,
+                "callback_set",
+                &Ok(MsgSendResult::Value(set_addr)),
+            );
+            let all = probe_set(cell, core, "allTouches", &all_touches);
+            let for_view = guest_call_full(
+                cell,
+                core,
+                event_addr,
+                "touchesForView:",
+                &[hosting_addr],
+                &[],
+            );
+            let for_view = probe_set(cell, core, "touchesForView", &for_view);
+            let for_window = guest_call_full(
+                cell,
+                core,
+                event_addr,
+                "touchesForWindow:",
+                &[window_addr],
+                &[],
+            );
+            let for_window = probe_set(cell, core, "touchesForWindow", &for_window);
+            let first_rec = recognizers.first().copied().unwrap_or(0);
+            let for_rec = guest_call_full(
+                cell,
+                core,
+                event_addr,
+                "touchesForGestureRecognizer:",
+                &[first_rec],
+                &[],
+            );
+            let for_rec = probe_set(cell, core, "touchesForGestureRecognizer", &for_rec);
+            tap_diag(format!(
+                "coll_identity touch={touch_addr:#x} {callback} {all} {for_view} {for_window} {for_rec}"
+            ));
+        }
         tap_diag(format!(
             "down hosting={hosting_addr:#x} hosting_frame={hosting_frame} touch_location_in_hosting={location} loc_nil={loc_nil} loc_window={loc_window} window={window_addr:#x} event_type={ev_type} event_subtype={ev_subtype} event_ts={ev_ts} all_touches_count={all_count} all_touches_class={all_class} recognizer_number_of_touches=[{}] hosting_mirror={hosting_mirror}",
             rec_touches.join(",")
@@ -20941,8 +21103,22 @@ fn deliver_touch_responder(
                 .get(&addr)
                 .copied()
                 .unwrap_or(0);
+            // numberOfTouches after the pre-began sync (the
+            // Down line reads it before the mirror syncs, so
+            // a zero there says nothing about delivery).
+            let n_after = guest_call_full(cell, core, addr, "numberOfTouches", &[], &[]);
+            let touch_at_0 = match &n_after {
+                Ok(MsgSendResult::Value(n)) if *n > 0 => {
+                    let r = guest_call_full(cell, core, addr, "touchAtIndex:", &[0], &[]);
+                    match &r {
+                        Ok(v) => format!("{:#x}", result_addr(core, v)),
+                        Err(e) => format!("err:{e}"),
+                    }
+                }
+                _ => "none".to_string(),
+            };
             tap_diag(format!(
-                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} shouldReceiveEvent={sr:?} delegate={delegate:#x} updateForActiveEvents=skipped"
+                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} shouldReceiveEvent={sr:?} delegate={delegate:#x} numberOfTouches_after_sync={n_after:?} touchAtIndex0={touch_at_0} callback_touch={touch_addr:#x} updateForActiveEvents=skipped"
             ));
             // Admission rejection is final for this
             // touch: a recognizer that refused the event
@@ -20983,7 +21159,9 @@ fn deliver_touch_responder(
             _ => false,
         };
         if implements {
+            TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let _ = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
+            TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             return;
         }
     }
@@ -29857,6 +30035,118 @@ mod tests {
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         assert_eq!(String::from_utf16_lossy(&units), "éll");
+    }
+
+    #[test]
+    fn nsset_touch_collection_abi_parity() {
+        let (mut bridge, cell) = test_bridge();
+        let core = &mut bridge.core;
+        for selector in [
+            "allTouches",
+            "touchesForView:",
+            "touchesForWindow:",
+            "touchesForGestureRecognizer:",
+            "allPresses",
+            "pressesForGestureRecognizer:",
+        ] {
+            let msg = call("UIEvent", false, None, 0, selector, [0; 6]);
+            let result = {
+                let mut state = cell.borrow_mut();
+                uikit_value_result(
+                    &mut state,
+                    core,
+                    DispatchValue::Objects(vec![0x777001]),
+                    None,
+                    &msg,
+                )
+            };
+            assert!(
+                matches!(&result, MsgSendResult::Object { class, .. } if class == "NSSet"),
+                "{selector} must return NSSet, got {result:?}"
+            );
+        }
+        let touch_addr = core.object_addr_for("UITouch", 0x777001);
+        let set_addr = {
+            let mut state = cell.borrow_mut();
+            let touch_id = state.foundation.external_object(touch_addr, "UITouch");
+            let set_id = state.foundation.nsset(&[touch_id]);
+            state.addr_of(core, set_id)
+        };
+        assert_eq!(
+            core.lookup_object(set_addr).map(|(c, _)| c).as_deref(),
+            Some("NSSet")
+        );
+        let send = |core: &mut BridgeCore, selector: &str, ints: [u64; 6]| {
+            let msg = call("NSSet", false, None, set_addr, selector, ints);
+            foundation_dispatch(&cell, core, "NSSet", &msg).unwrap()
+        };
+        assert!(matches!(send(core, "count", [0; 6]), MsgSendResult::Value(1)));
+        let any = send(core, "anyObject", [0; 6]);
+        assert_eq!(result_addr(core, &any), touch_addr);
+        let member = send(core, "member:", [touch_addr, 0, 0, 0, 0, 0]);
+        assert_eq!(result_addr(core, &member), touch_addr);
+        assert!(matches!(
+            send(core, "containsObject:", [touch_addr, 0, 0, 0, 0, 0]),
+            MsgSendResult::Value(1)
+        ));
+        let copied = {
+            let mut state = cell.borrow_mut();
+            let msg = call("NSSet", false, None, set_addr, "copyWithZone:", [0; 6]);
+            copy_object(&mut state, core, &msg, false).unwrap()
+        };
+        assert_eq!(result_addr(core, &copied), set_addr);
+        let enumerator = send(core, "objectEnumerator", [0; 6]);
+        let enumerator_addr = result_addr(core, &enumerator);
+        let enumerator_class = match &enumerator {
+            MsgSendResult::Object { class, .. } => class.clone(),
+            other => panic!("enumerator {other:?}"),
+        };
+        let next = |core: &mut BridgeCore| {
+            let msg = call(&enumerator_class, false, None, enumerator_addr, "nextObject", [0; 6]);
+            foundation_dispatch(&cell, core, &enumerator_class, &msg).unwrap()
+        };
+        let first_next = next(core);
+        assert_eq!(result_addr(core, &first_next), touch_addr);
+        let second_next = next(core);
+        assert_eq!(result_addr(core, &second_next), 0);
+        let buffer = core.data_slot(&[0u8; 16]);
+        let _ = send(core, "getObjects:count:", [buffer, 1, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(buffer).unwrap(), touch_addr);
+        let state_ptr = core.data_slot(&[0u8; 40]);
+        let items = core.data_slot(&[0u8; 128]);
+        let first = send(
+            core,
+            "countByEnumeratingWithState:objects:count:",
+            [state_ptr, items, 16, 0, 0, 0],
+        );
+        assert!(matches!(first, MsgSendResult::Value(1)));
+        assert_eq!(core.read_u64(state_ptr + 8).unwrap(), items);
+        assert_eq!(core.read_u64(items).unwrap(), touch_addr);
+        let mutations_ptr = core.read_u64(state_ptr + 16).unwrap();
+        assert_ne!(mutations_ptr, 0);
+        let second = send(
+            core,
+            "countByEnumeratingWithState:objects:count:",
+            [state_ptr, items, 16, 0, 0, 0],
+        );
+        assert!(matches!(second, MsgSendResult::Value(0)));
+        assert_eq!(core.read_u64(state_ptr + 16).unwrap(), mutations_ptr);
+        for (class, expected) in [("NSSet", 1u64), ("NSArray", 0), ("NSObject", 1)] {
+            let class_addr = cell.borrow_mut().ensure_class(core, class);
+            let msg = call(
+                "NSSet",
+                false,
+                None,
+                set_addr,
+                "isKindOfClass:",
+                [class_addr, 0, 0, 0, 0, 0],
+            );
+            let result = dispatch_call(&cell, core, &msg).unwrap();
+            assert!(
+                matches!(result, MsgSendResult::Value(v) if v == expected),
+                "isKindOfClass {class}: {result:?}"
+            );
+        }
     }
 
     #[test]

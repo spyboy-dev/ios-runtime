@@ -2834,7 +2834,19 @@ impl FoundationRuntime {
                     self.alloc(O::Data(v))
                 }
             }
-            O::Set(v) | O::MutableSet(v) => {
+            // Immutable NSSet copy is retained self (real
+            // Foundation semantics; Swift Set bridging may
+            // copyWithZone: the touches set and must get the
+            // same object back). Mutable set copy is a new
+            // immutable set; mutableCopy is a new mutable set.
+            O::Set(v) => {
+                if mutable {
+                    self.alloc(O::MutableSet(v))
+                } else {
+                    id
+                }
+            }
+            O::MutableSet(v) => {
                 if mutable {
                     self.alloc(O::MutableSet(v))
                 } else {
