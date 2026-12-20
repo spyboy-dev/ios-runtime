@@ -29306,20 +29306,19 @@ mod tests {
         assert_eq!(at(0xaf1070), 0xd340_f713);
         assert_eq!(at(0xaf1074), 0xf940_1273);
         assert_eq!(at(0xaf1078), 0x17d4_941f);
-        assert_eq!(at(0x64d7f0), 0x14129330);
-        assert_eq!(at(0xaf24b0), 0xd340_f6c8);
-        assert_eq!(at(0xaf24b4), 0xf940_0908);
-        assert_eq!(at(0xaf24b8), 0x17ed6ccf);
-        // v0.183.0 setShadow fault site: ldp x10, x8,
-        // [x21, #0x10] replays through masked x10.
-        assert_eq!(at(0x661b68), 0x141243ea);
-        assert_eq!(at(0xaf2b10), 0xd340_f6aa);
-        assert_eq!(at(0xaf2b14), 0xa941_214a);
-        assert_eq!(at(0xaf2b18), 0x17edbc15);
-        assert_eq!(at(0x916244), 0x1407763b);
+        assert_eq!(at(0x6517f0), 0x14128378);
+        assert_eq!(at(0xaf25d0), 0xd340f688);
+        assert_eq!(at(0xaf25d4), 0xf9400908);
+        assert_eq!(at(0xaf25d8), 0x17ed7c87);
+        // setShadow-class site: ldp through masked temp.
+        assert_eq!(at(0x63bbe4), 0x1412d880);
+        assert_eq!(at(0xaf1de4), 0xd340f6a9);
+        assert_eq!(at(0xaf1de8), 0xa9412129);
+        assert_eq!(at(0xaf1dec), 0x17ed277f);
+        assert_eq!(at(0x916a18), 0x14077446);
         assert_eq!(at(0xaf3b30), 0xd340_f410);
         assert_eq!(at(0xaf3b34), 0xf900_121f);
-        assert_eq!(at(0xaf3b38), 0x17f889c4);
+        assert_eq!(at(0xaf3b38), 0x17f88bb9);
         // Second application refuses: sites no longer hold the
         // original load/store words.
         assert!(!patch_guest_swiftui_tagged_deref_sweep(
