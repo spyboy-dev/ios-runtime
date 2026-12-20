@@ -143,16 +143,133 @@ impl NSDecimalNumber {
         if !text.chars().all(|c| c.is_ascii_digit()) || text.is_empty() {
             return Err(ValueError::InvalidString(s.to_string()));
         }
-        let mantissa: i128 = text
-            .parse()
-            .map_err(|_| ValueError::InvalidString(s.to_string()))?;
-        let mantissa = if neg { -mantissa } else { mantissa };
-        Ok(Self {
-            mantissa,
+        Ok(Self::from_digits(neg, &text, exponent))
+    }
+
+    /// Build from a digit string, rounding to the 38
+    /// significant digits an NSDecimal mantissa holds
+    /// instead of failing on longer input.
+    fn from_digits(neg: bool, digits: &str, mut exponent: i32) -> Self {
+        let digits = digits.trim_start_matches('0');
+        if digits.is_empty() {
+            return Self::zero();
+        }
+        let mut kept: Vec<u8> = digits.bytes().map(|b| b - b'0').collect();
+        if kept.len() > 38 {
+            let dropped = kept.split_off(38);
+            exponent += dropped.len() as i32;
+            if dropped[0] >= 5 {
+                let mut i = kept.len();
+                loop {
+                    if i == 0 {
+                        kept.insert(0, 1);
+                        break;
+                    }
+                    i -= 1;
+                    if kept[i] == 9 {
+                        kept[i] = 0;
+                    } else {
+                        kept[i] += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        let mut mantissa: i128 = 0;
+        for d in kept {
+            mantissa = mantissa * 10 + d as i128;
+        }
+        Self {
+            mantissa: if neg { -mantissa } else { mantissa },
             exponent,
             nan: false,
         }
-        .normalized())
+        .normalized()
+    }
+
+    /// NSDecimalNumber string scanning: leading whitespace
+    /// and sign, digits, an optional locale decimal
+    /// separator and fraction, an optional exponent; the
+    /// scan stops at the first character that does not fit
+    /// ("12abc" is 12, "1.2.3" is 1.2). No digits at all
+    /// is not-a-number.
+    pub fn from_string_scanning(s: &str, separator: char) -> Self {
+        let chars: Vec<char> = s.chars().collect();
+        let mut i = 0;
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        let mut neg = false;
+        if i < chars.len() && (chars[i] == '-' || chars[i] == '+') {
+            neg = chars[i] == '-';
+            i += 1;
+        }
+        let mut digits = String::new();
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            digits.push(chars[i]);
+            i += 1;
+        }
+        let mut exponent: i32 = 0;
+        if i < chars.len() && chars[i] == separator {
+            let mut j = i + 1;
+            let mut frac = String::new();
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                frac.push(chars[j]);
+                j += 1;
+            }
+            if !frac.is_empty() || !digits.is_empty() {
+                exponent -= frac.len() as i32;
+                digits.push_str(&frac);
+                i = j;
+            }
+        }
+        if digits.is_empty() {
+            return Self::not_a_number();
+        }
+        if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+            let mut j = i + 1;
+            let mut exp_neg = false;
+            if j < chars.len() && (chars[j] == '-' || chars[j] == '+') {
+                exp_neg = chars[j] == '-';
+                j += 1;
+            }
+            let start = j;
+            let mut value: i64 = 0;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                value = (value * 10 + (chars[j] as i64 - '0' as i64)).min(100_000);
+                j += 1;
+            }
+            if j > start {
+                exponent += if exp_neg { -(value as i32) } else { value as i32 };
+            }
+        }
+        Self::from_digits(neg, &digits, exponent)
+    }
+
+    /// Exact truncation toward zero, saturating at the
+    /// i128 bounds. Integer accessors cast from this, so
+    /// values past f64 precision keep their low digits.
+    pub fn trunc_i128(&self) -> i128 {
+        if self.nan || self.mantissa == 0 {
+            return 0;
+        }
+        if self.exponent >= 0 {
+            match pow10(self.exponent as u32) {
+                Some(factor) => self.mantissa.saturating_mul(factor),
+                None => {
+                    if self.mantissa < 0 {
+                        i128::MIN
+                    } else {
+                        i128::MAX
+                    }
+                }
+            }
+        } else {
+            match pow10((-self.exponent) as u32) {
+                Some(divisor) => self.mantissa / divisor,
+                None => 0,
+            }
+        }
     }
 
     pub fn to_string(&self) -> String {
@@ -190,14 +307,65 @@ impl NSDecimalNumber {
         if self.nan || other.nan {
             return Ok(Self::not_a_number());
         }
-        let (a, b, exp) = align(*self, *other)?;
-        let mantissa = a.checked_add(b).ok_or(ValueError::Overflow)?;
-        Ok(Self {
+        if self.mantissa == 0 {
+            return Ok(*other);
+        }
+        if other.mantissa == 0 {
+            return Ok(*self);
+        }
+        // Exact digit-string addition, rounded to the 38
+        // digits an NSDecimal holds on the way back: sums
+        // spanning more digits than an i128 mantissa
+        // (1e30 + 1e-30) round like Apple's instead of
+        // overflowing. Past an 80-digit span the smaller
+        // operand cannot move the 38-digit result.
+        let span = (self.exponent - other.exponent).abs();
+        if span > 80 {
+            let mag = |n: &Self| n.mantissa.unsigned_abs().to_string().len() as i32 + n.exponent;
+            return Ok(if mag(self) >= mag(other) { *self } else { *other });
+        }
+        let common = self.exponent.min(other.exponent);
+        let digits = |n: &Self| {
+            let mut d = n.mantissa.unsigned_abs().to_string();
+            d.push_str(&"0".repeat((n.exponent - common) as usize));
+            d
+        };
+        let (da, db) = (digits(self), digits(other));
+        let (neg, result) = if (self.mantissa < 0) == (other.mantissa < 0) {
+            (self.mantissa < 0, add_digit_strings(&da, &db))
+        } else {
+            match compare_digit_strings(&da, &db) {
+                std::cmp::Ordering::Equal => return Ok(Self::zero()),
+                std::cmp::Ordering::Greater => {
+                    (self.mantissa < 0, subtract_digit_strings(&da, &db))
+                }
+                std::cmp::Ordering::Less => {
+                    (other.mantissa < 0, subtract_digit_strings(&db, &da))
+                }
+            }
+        };
+        Ok(Self::from_digits(neg, &result, common))
+    }
+
+    /// Drop the last mantissa digit, rounding half away
+    /// from zero, raising the exponent to compensate.
+    fn rounded_down_digit(&self) -> Self {
+        if self.mantissa == 0 {
+            return Self {
+                mantissa: 0,
+                exponent: self.exponent + 1,
+                nan: false,
+            };
+        }
+        let mut mantissa = self.mantissa / 10;
+        if (self.mantissa % 10).abs() >= 5 {
+            mantissa += self.mantissa.signum();
+        }
+        Self {
             mantissa,
-            exponent: exp,
+            exponent: self.exponent + 1,
             nan: false,
         }
-        .normalized())
     }
 
     pub fn subtract(&self, other: &Self) -> Result<Self, ValueError> {
@@ -213,23 +381,37 @@ impl NSDecimalNumber {
         if self.nan || other.nan {
             return Ok(Self::not_a_number());
         }
-        let mantissa = self
-            .mantissa
-            .checked_mul(other.mantissa)
-            .ok_or(ValueError::Overflow)?;
-        let exponent = self
-            .exponent
-            .checked_add(other.exponent)
-            .ok_or(ValueError::Overflow)?;
-        Ok(Self {
-            mantissa,
-            exponent,
-            nan: false,
+        // A product needing more than 38 digits rounds to
+        // 38 like Apple's: drop a rounded digit from the
+        // longer mantissa and retry instead of overflowing.
+        let mut a = *self;
+        let mut b = *other;
+        for _ in 0..80 {
+            if let Some(mantissa) = a.mantissa.checked_mul(b.mantissa) {
+                let exponent = a
+                    .exponent
+                    .checked_add(b.exponent)
+                    .ok_or(ValueError::Overflow)?;
+                return Ok(Self {
+                    mantissa,
+                    exponent,
+                    nan: false,
+                }
+                .normalized());
+            }
+            let digits = |n: &Self| n.mantissa.unsigned_abs().to_string().len();
+            if digits(&a) >= digits(&b) {
+                a = a.rounded_down_digit();
+            } else {
+                b = b.rounded_down_digit();
+            }
         }
-        .normalized())
+        Err(ValueError::Overflow)
     }
 
-    /// Divide with 10 fractional digits of precision.
+    /// Divide to the 38 significant digits an NSDecimal
+    /// mantissa holds (1/3 keeps 38 threes), rounding the
+    /// last kept digit half up.
     pub fn divide(&self, other: &Self) -> Result<Self, ValueError> {
         if self.nan || other.nan {
             return Ok(Self::not_a_number());
@@ -237,22 +419,56 @@ impl NSDecimalNumber {
         if other.mantissa == 0 {
             return Err(ValueError::Overflow);
         }
-        let scaled = self
-            .mantissa
-            .checked_mul(pow10(10).unwrap())
-            .ok_or(ValueError::Overflow)?;
-        let mantissa = scaled / other.mantissa;
+        if self.mantissa == 0 {
+            return Ok(Self::zero());
+        }
+        let neg = (self.mantissa < 0) != (other.mantissa < 0);
+        let dividend = self.mantissa.unsigned_abs().to_string();
+        let divisor = other.mantissa.unsigned_abs().to_string();
+        // Long division over the dividend digits, then
+        // zeros; each zero past the dividend lowers the
+        // quotient exponent by one.
+        let mut quotient = String::new();
+        let mut remainder = String::from("0");
+        let mut extra = 0i32;
+        let mut index = 0usize;
+        loop {
+            let digit = if index < dividend.len() {
+                dividend.as_bytes()[index] - b'0'
+            } else {
+                extra += 1;
+                0
+            };
+            index += 1;
+            remainder = format!("{remainder}{digit}");
+            let mut q = 0u8;
+            for candidate in (0..=9u8).rev() {
+                if compare_digit_strings(&multiply_digit_string(&divisor, candidate), &remainder)
+                    != std::cmp::Ordering::Greater
+                {
+                    q = candidate;
+                    break;
+                }
+            }
+            remainder = subtract_digit_strings(
+                &remainder,
+                &multiply_digit_string(&divisor, q),
+            );
+            quotient.push((b'0' + q) as char);
+            let significant = quotient.trim_start_matches('0').len();
+            if significant >= 39 {
+                break;
+            }
+            if remainder.trim_start_matches('0').is_empty() && index >= dividend.len() {
+                break;
+            }
+        }
         let exponent = self
             .exponent
             .checked_sub(other.exponent)
-            .and_then(|e| e.checked_sub(10))
+            .and_then(|e| e.checked_sub(extra))
             .ok_or(ValueError::Overflow)?;
-        Ok(Self {
-            mantissa,
-            exponent,
-            nan: false,
-        }
-        .normalized())
+        Ok(Self::from_digits(neg, &quotient, exponent))
     }
 
     pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
@@ -262,23 +478,106 @@ impl NSDecimalNumber {
             (false, true) => return std::cmp::Ordering::Less,
             (false, false) => {}
         }
-        // NSDecimalNumber compare continues below.
-        match self.subtract(other) {
-            Ok(diff) => diff.mantissa.cmp(&0),
-            Err(_) => self.double_value().partial_cmp(&other.double_value()).unwrap(),
+        // Exact comparison by sign, magnitude, then digits:
+        // no subtraction, so close values at any exponent
+        // order correctly.
+        let sign = |n: &Self| n.mantissa.signum();
+        if sign(self) != sign(other) {
+            return sign(self).cmp(&sign(other));
+        }
+        if self.mantissa == 0 {
+            return std::cmp::Ordering::Equal;
+        }
+        let magnitude = |n: &Self| {
+            n.mantissa.unsigned_abs().to_string().len() as i32 + n.exponent
+        };
+        let order = magnitude(self).cmp(&magnitude(other)).then_with(|| {
+            let da = self.mantissa.unsigned_abs().to_string();
+            let db = other.mantissa.unsigned_abs().to_string();
+            let width = da.len().max(db.len());
+            format!("{da:0<width$}").cmp(&format!("{db:0<width$}"))
+        });
+        if self.mantissa < 0 {
+            order.reverse()
+        } else {
+            order
         }
     }
 }
 
-/// Scale both numbers to the smaller exponent.
-fn align(a: NSDecimalNumber, b: NSDecimalNumber) -> Result<(i128, i128, i32), ValueError> {
-    let exp = a.exponent.min(b.exponent);
-    let scale = |n: NSDecimalNumber| -> Result<i128, ValueError> {
-        let shift = (n.exponent - exp) as u32;
-        let factor = pow10(shift).ok_or(ValueError::Overflow)?;
-        n.mantissa.checked_mul(factor).ok_or(ValueError::Overflow)
-    };
-    Ok((scale(a)?, scale(b)?, exp))
+/// Compare two non-negative digit strings numerically.
+fn compare_digit_strings(a: &str, b: &str) -> std::cmp::Ordering {
+    let a = a.trim_start_matches('0');
+    let b = b.trim_start_matches('0');
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+fn add_digit_strings(a: &str, b: &str) -> String {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut out = Vec::new();
+    let mut carry = 0u8;
+    for i in 0..a.len().max(b.len()) {
+        let da = if i < a.len() { a[a.len() - 1 - i] - b'0' } else { 0 };
+        let db = if i < b.len() { b[b.len() - 1 - i] - b'0' } else { 0 };
+        let sum = da + db + carry;
+        out.push(b'0' + sum % 10);
+        carry = sum / 10;
+    }
+    if carry > 0 {
+        out.push(b'0' + carry);
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_else(|_| "0".to_string())
+}
+
+/// Subtract b from a; caller guarantees a >= b.
+fn subtract_digit_strings(a: &str, b: &str) -> String {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut out = Vec::new();
+    let mut borrow = 0i16;
+    for i in 0..a.len() {
+        let da = a[a.len() - 1 - i] as i16 - '0' as i16 - borrow;
+        let db = if i < b.len() {
+            b[b.len() - 1 - i] as i16 - '0' as i16
+        } else {
+            0
+        };
+        if da < db {
+            out.push(b'0' + (da + 10 - db) as u8);
+            borrow = 1;
+        } else {
+            out.push(b'0' + (da - db) as u8);
+            borrow = 0;
+        }
+    }
+    out.reverse();
+    let text = String::from_utf8(out).unwrap_or_else(|_| "0".to_string());
+    let trimmed = text.trim_start_matches('0');
+    if trimmed.is_empty() {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn multiply_digit_string(a: &str, factor: u8) -> String {
+    if factor == 0 {
+        return "0".to_string();
+    }
+    let bytes = a.as_bytes();
+    let mut out = Vec::new();
+    let mut carry = 0u16;
+    for i in (0..bytes.len()).rev() {
+        let product = (bytes[i] - b'0') as u16 * factor as u16 + carry;
+        out.push(b'0' + (product % 10) as u8);
+        carry = product / 10;
+    }
+    while carry > 0 {
+        out.push(b'0' + (carry % 10) as u8);
+        carry /= 10;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_else(|_| "0".to_string())
 }
 
 /// The C `NSDecimal` struct: a signed magnitude decimal,
@@ -485,9 +784,18 @@ impl NSDecimalNumberHandler {
         }
     }
 
-    /// The default handler: plain rounding, scale 0.
+    /// The default handler: plain rounding, NSDecimalNoScale
+    /// (32767), raising on overflow, underflow and divide
+    /// by zero but not exactness.
     pub fn default_handler() -> Self {
-        Self::new(NSRoundingMode::Plain, 0)
+        Self {
+            rounding_mode: NSRoundingMode::Plain,
+            scale: 32767,
+            raise_on_exactness: false,
+            raise_on_overflow: true,
+            raise_on_underflow: true,
+            raise_on_divide_by_zero: true,
+        }
     }
 
     /// Round `decimal` to this handler's scale and mode.
@@ -945,8 +1253,44 @@ mod tests {
         assert!(NSDecimalNumber::from_string("abc").is_err());
         assert!(NSDecimalNumber::from_string("").is_err());
         assert!(NSDecimalNumber::from_string("1.2.3").is_err());
+        // Past 38 digits the sum rounds, it does not overflow.
         let big = NSDecimalNumber::new(i128::MAX, 0);
-        assert!(big.add(&NSDecimalNumber::one()).is_err());
+        assert_eq!(
+            big.add(&NSDecimalNumber::one()).unwrap().to_string(),
+            "170141183460469231731687303715884105730"
+        );
+        // Scanning parse stops at junk, honours the locale
+        // separator, and rounds past 38 digits.
+        assert_eq!(NSDecimalNumber::from_string_scanning("12abc", '.').to_string(), "12");
+        assert_eq!(NSDecimalNumber::from_string_scanning("1.2.3", '.').to_string(), "1.2");
+        assert_eq!(NSDecimalNumber::from_string_scanning("  -1,5x", ',').to_string(), "-1.5");
+        assert_eq!(NSDecimalNumber::from_string_scanning(".5", '.').to_string(), "0.5");
+        assert!(NSDecimalNumber::from_string_scanning("abc", '.').is_nan());
+        assert_eq!(
+            NSDecimalNumber::from_string_scanning("123456789012345678901234567890123456789", '.')
+                .to_string(),
+            "123456789012345678901234567890123456790"
+        );
+        // Division keeps 38 significant digits.
+        let third = NSDecimalNumber::one()
+            .divide(&NSDecimalNumber::from_i64(3))
+            .unwrap();
+        assert_eq!(third.to_string(), format!("0.{}", "3".repeat(38)));
+        let two_thirds = NSDecimalNumber::from_i64(2)
+            .divide(&NSDecimalNumber::from_i64(3))
+            .unwrap();
+        assert_eq!(two_thirds.to_string(), format!("0.{}7", "6".repeat(37)));
+        // A sum spanning 60 digits rounds to the big operand.
+        let huge = NSDecimalNumber::from_string("1e30").unwrap();
+        let tiny = NSDecimalNumber::from_string("1e-30").unwrap();
+        assert_eq!(huge.add(&tiny).unwrap().to_string(), format!("1{}", "0".repeat(30)));
+        assert_eq!(huge.compare(&tiny), std::cmp::Ordering::Greater);
+        assert_eq!(
+            NSDecimalNumber::from_string("-2").unwrap().compare(&NSDecimalNumber::from_string("-10").unwrap()),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(NSDecimalNumber::from_string("9007199254740993").unwrap().trunc_i128(), 9007199254740993);
+        assert_eq!(NSDecimalNumber::from_string("-1.9").unwrap().trunc_i128(), -1);
         assert!(NSDecimalNumber::from_i64(21)
             .multiply(&NSDecimalNumber::from_i64(2))
             .unwrap()
@@ -1105,7 +1449,9 @@ mod tests {
         assert_eq!(scale2.round(&pi).unwrap().to_string(), "3.14");
         let def = NSDecimalNumberHandler::default_handler();
         assert_eq!(def.rounding_mode, NSRoundingMode::Plain);
-        assert_eq!(def.scale, 0);
+        assert_eq!(def.scale, 32767);
+        assert!(!def.raise_on_exactness);
+        assert!(def.raise_on_overflow && def.raise_on_underflow && def.raise_on_divide_by_zero);
     }
 
     #[test]

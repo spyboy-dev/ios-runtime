@@ -3238,6 +3238,80 @@ fn app_gate() {
         }
     }
 
+    // Gate-decimal: NSDecimalNumber money shape. Fresh
+    // launch checks parsing and identity (trailing-zero
+    // normalization, equality/hash, mantissa construction,
+    // NaN ordering, scanning parse stopping at junk,
+    // locale separator as NSLocale and locale dictionary,
+    // 39-digit rounding). Math checks exact base-10
+    // arithmetic, a 60-digit-span sum, 38-significant-digit
+    // division, powers and NaN propagation. Round checks
+    // plain/down/up/bankers handlers, negative scale,
+    // behavior on arithmetic, NSDecimalNoScale stock
+    // handler, default behavior round-trip and lenient
+    // divide-by-zero. Value checks exact integer accessors
+    // past f64 precision, NSNumber interop and the
+    // NSDecimal struct round-trip. Swatch at 20,180,350,120
+    // is red ready/value, green math, blue round.
+    {
+        let path = fixture("gate-decimal-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-decimal SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-decimal", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("decimal render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Decimal Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Math") {
+                    return Err("tap Math not delivered".into());
+                }
+                expect(s, "Math Third F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Round") {
+                    return Err("tap Round not delivered".into());
+                }
+                expect(s, "Round Bankers F:0@0")?;
+                check_px(s, "blue")?;
+                if !tap_button(s, "Value") {
+                    return Err("tap Value not delivered".into());
+                }
+                expect(s, "Value Exact F:0@0")?;
+                check_px(s, "red")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

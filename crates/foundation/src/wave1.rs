@@ -1832,6 +1832,8 @@ fn value_classes() -> Vec<ObjCClass> {
             ("notANumber", "@@:"),
             ("defaultBehavior", "@@:"),
             ("setDefaultBehavior:", "v@:@"),
+            ("maximumDecimalNumber", "@@:"),
+            ("minimumDecimalNumber", "@@:"),
         ]),
         cls("NSDecimalNumberHandler", &[
             ("roundingMode", "Q@:"),
@@ -8169,11 +8171,28 @@ impl FoundationRuntime {
 
     fn set_number(&mut self, id: ObjectId, value: NumberValue) {
         if let Some(slot) = self.objects.get_mut(&id) {
-            *slot = FoundationObject::Number(value);
+            // An NSDecimalNumber receiver stays decimal
+            // through the NSNumber init family.
+            *slot = if matches!(slot, FoundationObject::DecimalNumber(_)) {
+                FoundationObject::DecimalNumber(decimal_from_number(value))
+            } else {
+                FoundationObject::Number(value)
+            };
         }
     }
 
     fn nsnumber_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
+        // NSNumber selectors defined on the superclass run
+        // against a decimal receiver with decimal semantics:
+        // exact integer accessors, decimal stringValue and
+        // compare, not the f64 rounding.
+        if matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::DecimalNumber(_))
+        ) && !selector.starts_with("initWith")
+        {
+            return self.nsdecimal_send(selector, receiver, args);
+        }
         let value = self.number_value(receiver)?;
         match selector {
             "objCType" => {
@@ -8323,14 +8342,30 @@ impl FoundationRuntime {
         let id = id.or(self.default_decimal_behavior);
         match id.and_then(|i| self.objects.get(&i)) {
             Some(FoundationObject::DecimalNumberHandler(h)) => h.clone(),
-            _ => NSDecimalNumberHandler {
-                rounding_mode: crate::values::NSRoundingMode::Plain,
-                scale: -1,
-                raise_on_exactness: false,
-                raise_on_overflow: true,
-                raise_on_underflow: true,
-                raise_on_divide_by_zero: true,
-            },
+            _ => NSDecimalNumberHandler::default_handler(),
+        }
+    }
+
+    /// Decimal separator from a locale argument: an
+    /// NSLocale, or the old locale dictionary carrying
+    /// NSLocaleDecimalSeparator. Anything else is a dot.
+    fn decimal_separator_of(&self, id: Option<ObjectId>) -> char {
+        match id.and_then(|i| self.objects.get(&i)) {
+            Some(FoundationObject::Locale { identifier }) => {
+                locale_decimal_separator(identifier)
+                    .chars()
+                    .next()
+                    .unwrap_or('.')
+            }
+            Some(FoundationObject::Dictionary { entries, .. }) => entries
+                .iter()
+                .find(|(key, _)| {
+                    self.string_value(*key).as_deref() == Some("NSLocaleDecimalSeparator")
+                })
+                .and_then(|(_, value)| self.string_value(*value))
+                .and_then(|text| text.chars().next())
+                .unwrap_or('.'),
+            _ => '.',
         }
     }
 
@@ -8444,8 +8479,14 @@ impl FoundationRuntime {
             }
             "descriptionWithLocale:" => {
                 let a = self.decimal_value(receiver)?;
+                let separator = self.decimal_separator_of(a_opt_obj(args, 0));
+                let text = if separator == '.' {
+                    a.to_string()
+                } else {
+                    a.to_string().replace('.', &separator.to_string())
+                };
                 Ok(FoundationValue::Object(
-                    self.alloc(FoundationObject::String(a.to_string())),
+                    self.alloc(FoundationObject::String(text)),
                 ))
             }
             "decimalValue" => {
@@ -8479,7 +8520,7 @@ impl FoundationRuntime {
             }
             "initWithString:" => {
                 let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let value = NSDecimalNumber::from_string(&s).unwrap_or_else(|_| NSDecimalNumber::not_a_number());
+                let value = NSDecimalNumber::from_string_scanning(&s, '.');
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::DecimalNumber(value);
                 }
@@ -8487,33 +8528,40 @@ impl FoundationRuntime {
             }
             "initWithString:locale:" => {
                 let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let value = NSDecimalNumber::from_string(&s).unwrap_or_else(|_| NSDecimalNumber::not_a_number());
+                let separator = self.decimal_separator_of(a_opt_obj(args, 1));
+                let value = NSDecimalNumber::from_string_scanning(&s, separator);
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::DecimalNumber(value);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
+            _ if selector.starts_with("initWith") => {
+                self.nsnumber_send(selector, receiver, args)
+            }
             _ => {
-                // NSNumber accessors ride through the number
-                // value of the decimal.
+                // NSNumber accessors ride through the exact
+                // decimal value.
                 let value = self.decimal_value(receiver)?;
-                let number = NumberValue::Double(value.double_value());
+                // Integer accessors truncate the exact
+                // decimal, not its f64 rounding, so values
+                // past 2^53 keep their low digits.
+                let exact = value.trunc_i128();
                 match selector {
-                    "doubleValue" => Ok(FoundationValue::Double(number.as_f64())),
-                    "floatValue" => Ok(FoundationValue::Double(number.as_f64() as f32 as f64)),
-                    "intValue" => Ok(FoundationValue::Int(number.as_i64() as i32 as i64)),
+                    "doubleValue" => Ok(FoundationValue::Double(value.double_value())),
+                    "floatValue" => Ok(FoundationValue::Double(value.double_value() as f32 as f64)),
+                    "intValue" => Ok(FoundationValue::Int(exact as i32 as i64)),
                     "integerValue" | "longValue" | "longLongValue" => {
-                        Ok(FoundationValue::Int(number.as_i64()))
+                        Ok(FoundationValue::Int(exact as i64))
                     }
-                    "unsignedIntValue" => Ok(FoundationValue::Int(number.as_u64() as u32 as i64)),
+                    "unsignedIntValue" => Ok(FoundationValue::Int(exact as u32 as i64)),
                     "unsignedLongValue" | "unsignedLongLongValue" | "unsignedIntegerValue" => {
-                        Ok(FoundationValue::Int(number.as_u64() as i64))
+                        Ok(FoundationValue::Int(exact as u64 as i64))
                     }
-                    "charValue" => Ok(FoundationValue::Int(number.as_i64() as i8 as i64)),
-                    "unsignedCharValue" => Ok(FoundationValue::Int(number.as_i64() as u8 as i64)),
-                    "shortValue" => Ok(FoundationValue::Int(number.as_i64() as i16 as i64)),
-                    "unsignedShortValue" => Ok(FoundationValue::Int(number.as_i64() as u16 as i64)),
-                    "boolValue" => Ok(FoundationValue::Bool(number.as_bool())),
+                    "charValue" => Ok(FoundationValue::Int(exact as i8 as i64)),
+                    "unsignedCharValue" => Ok(FoundationValue::Int(exact as u8 as i64)),
+                    "shortValue" => Ok(FoundationValue::Int(exact as i16 as i64)),
+                    "unsignedShortValue" => Ok(FoundationValue::Int(exact as u16 as i64)),
+                    "boolValue" => Ok(FoundationValue::Bool(value.is_nan() || value.mantissa != 0)),
                     "isEqualToNumber:" => {
                         let other = self.decimal_value(a_obj(args, 0, selector)?)?;
                         Ok(FoundationValue::Bool(value.compare(&other) == std::cmp::Ordering::Equal))
@@ -8542,12 +8590,13 @@ impl FoundationRuntime {
             }
             "decimalNumberWithString:" => {
                 let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let value = NSDecimalNumber::from_string(&s).unwrap_or_else(|_| NSDecimalNumber::not_a_number());
+                let value = NSDecimalNumber::from_string_scanning(&s, '.');
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::DecimalNumber(value))))
             }
             "decimalNumberWithString:locale:" => {
                 let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let value = NSDecimalNumber::from_string(&s).unwrap_or_else(|_| NSDecimalNumber::not_a_number());
+                let separator = self.decimal_separator_of(a_opt_obj(args, 1));
+                let value = NSDecimalNumber::from_string_scanning(&s, separator);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::DecimalNumber(value))))
             }
             "decimalNumberWithDecimal:" => {
@@ -8577,6 +8626,20 @@ impl FoundationRuntime {
             "minimumDecimalNumber" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::DecimalNumber(NSDecimalNumber::new(i128::MIN / 10, 127)),
             ))),
+            _ if selector.starts_with("numberWith") => {
+                // [NSDecimalNumber numberWithInt:] and kin
+                // build a decimal, not a plain NSNumber.
+                let made = self.nsnumber_class(selector, args)?;
+                match made {
+                    FoundationValue::Object(id) => {
+                        let value = self.number_value(id)?;
+                        Ok(FoundationValue::Object(self.alloc(
+                            FoundationObject::DecimalNumber(decimal_from_number(value)),
+                        )))
+                    }
+                    other => Ok(other),
+                }
+            }
             _ => Err(no_method("NSDecimalNumber", selector)),
         }
     }
@@ -8641,7 +8704,9 @@ impl FoundationRuntime {
                 ))
             }
             "defaultDecimalNumberHandler" => Ok(FoundationValue::Object(self.alloc(
-                FoundationObject::DecimalNumberHandler(self.handler_of(None)),
+                FoundationObject::DecimalNumberHandler(
+                    NSDecimalNumberHandler::default_handler(),
+                ),
             ))),
             _ => Err(no_method("NSDecimalNumberHandler", selector)),
         }
@@ -8739,7 +8804,7 @@ fn apply_decimal_behavior(
     handler: &NSDecimalNumberHandler,
     _call: &str,
 ) -> Result<NSDecimalNumber, FoundationError> {
-    if value.is_nan() || handler.scale < 0 {
+    if value.is_nan() || handler.scale >= 32767 {
         return Ok(value);
     }
     // Round to `scale` fractional digits: drop digits below
@@ -8749,6 +8814,17 @@ fn apply_decimal_behavior(
         return Ok(value);
     }
     let drop = (target_exponent - value.exponent) as u32;
+    if drop > 38 {
+        // Below half a unit of the target scale: only
+        // round-up (away from zero) moves it.
+        let rounded = match handler.rounding_mode {
+            crate::values::NSRoundingMode::Up if value.mantissa != 0 => {
+                value.mantissa.signum()
+            }
+            _ => 0,
+        };
+        return Ok(NSDecimalNumber::new(rounded, target_exponent));
+    }
     let divisor = 10i128.checked_pow(drop).ok_or_else(|| decimal_overflow("rounding"))?;
     let quotient = value.mantissa / divisor;
     let remainder = value.mantissa % divisor;

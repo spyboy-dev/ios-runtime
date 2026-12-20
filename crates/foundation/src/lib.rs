@@ -4262,6 +4262,55 @@ mod tests {
     }
 
     #[test]
+    fn wave1_decimal_scanning_locale_handler_accessors() {
+        let mut rt = FoundationRuntime::new();
+        let decimal = |rt: &mut FoundationRuntime, s: &str| {
+            let text = rt.nsstring(s);
+            obj(send_class(rt, "NSDecimalNumber", "decimalNumberWithString:", &[FoundationValue::Object(text)]))
+        };
+        let string_value = |rt: &mut FoundationRuntime, id: ObjectId| {
+            let value = obj(send(rt, "NSDecimalNumber", "stringValue", id, &[]));
+            text(rt, value)
+        };
+        // Scanning parse stops at junk; no digits is NaN.
+        let scanned = decimal(&mut rt, "12abc");
+        assert_eq!(string_value(&mut rt, scanned), "12");
+        let invalid = decimal(&mut rt, "abc");
+        assert_eq!(string_value(&mut rt, invalid), "NaN");
+        // Locale separator through NSLocale.
+        let german_id = rt.nsstring("de_DE");
+        let german = obj(send_class(&mut rt, "NSLocale", "localeWithLocaleIdentifier:", &[FoundationValue::Object(german_id)]));
+        let comma = rt.nsstring("1,5");
+        let localized = obj(send_class(&mut rt, "NSDecimalNumber", "decimalNumberWithString:locale:", &[FoundationValue::Object(comma), FoundationValue::Object(german)]));
+        assert_eq!(string_value(&mut rt, localized), "1.5");
+        let described = obj(send(&mut rt, "NSDecimalNumber", "descriptionWithLocale:", localized, &[FoundationValue::Object(german)]));
+        assert_eq!(text(&rt, described), "1,5");
+        // Division keeps 38 significant digits.
+        let one = obj(send_class(&mut rt, "NSDecimalNumber", "one", &[]));
+        let three = decimal(&mut rt, "3");
+        let third = obj(send(&mut rt, "NSDecimalNumber", "decimalNumberByDividingBy:", one, &[FoundationValue::Object(three)]));
+        assert_eq!(string_value(&mut rt, third), format!("0.{}", "3".repeat(38)));
+        // Stock handler is plain with NSDecimalNoScale;
+        // bankers and negative scale round as declared.
+        let stock = obj(send_class(&mut rt, "NSDecimalNumberHandler", "defaultDecimalNumberHandler", &[]));
+        assert_eq!(int(send(&mut rt, "NSDecimalNumberHandler", "scale", stock, &[])), 32767);
+        assert_eq!(int(send(&mut rt, "NSDecimalNumberHandler", "roundingMode", stock, &[])), 0);
+        let bankers = obj(send_class(&mut rt, "NSDecimalNumberHandler", "decimalNumberHandlerWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:", &[FoundationValue::Int(3), FoundationValue::Int(0), FoundationValue::Bool(false), FoundationValue::Bool(true), FoundationValue::Bool(true), FoundationValue::Bool(true)]));
+        let two_half = decimal(&mut rt, "2.5");
+        let rounded = obj(send(&mut rt, "NSDecimalNumber", "decimalNumberByRoundingAccordingToBehavior:", two_half, &[FoundationValue::Object(bankers)]));
+        assert_eq!(string_value(&mut rt, rounded), "2");
+        let hundreds = obj(send_class(&mut rt, "NSDecimalNumberHandler", "decimalNumberHandlerWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:", &[FoundationValue::Int(0), FoundationValue::Int(-2), FoundationValue::Bool(false), FoundationValue::Bool(true), FoundationValue::Bool(true), FoundationValue::Bool(true)]));
+        let big = decimal(&mut rt, "12350");
+        let rounded = obj(send(&mut rt, "NSDecimalNumber", "decimalNumberByRoundingAccordingToBehavior:", big, &[FoundationValue::Object(hundreds)]));
+        assert_eq!(string_value(&mut rt, rounded), "12400");
+        // Exact integer accessors past f64 precision.
+        let exact = decimal(&mut rt, "9007199254740993");
+        assert_eq!(int(send(&mut rt, "NSDecimalNumber", "longLongValue", exact, &[])), 9007199254740993);
+        let negative = decimal(&mut rt, "-1.9");
+        assert_eq!(int(send(&mut rt, "NSDecimalNumber", "intValue", negative, &[])), -1);
+    }
+
+    #[test]
     fn wave1_collections_predicates() {
         let mut rt = FoundationRuntime::new();
         let n3 = rt.nsnumber_int(3);
