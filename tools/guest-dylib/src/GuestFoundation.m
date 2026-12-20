@@ -1892,6 +1892,77 @@ static void gs_arr_reserve(id self, NSUInteger needed) {
     return [NSArray arrayWithObjects:objects count:take];
 }
 
+- (NSArray *)objectsAtIndexes:(NSIndexSet *)indexes {
+    NSMutableArray *result = [NSMutableArray array];
+    NSUInteger index = [indexes firstIndex];
+    while (index != NSNotFound) {
+        if (index < [self count]) {
+            [result addObject:[self objectAtIndex:index]];
+        }
+        index = [indexes indexGreaterThanIndex:index];
+    }
+    return result;
+}
+
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSUInteger)options
+                                passingTest:
+    (BOOL (^)(id object, NSUInteger index, BOOL *stop))predicate {
+    NSMutableIndexSet *kept = [NSMutableIndexSet indexSet];
+    BOOL reverse = (options & 2) != 0;
+    NSUInteger total = [self count];
+    for (NSUInteger n = 0; n < total; n++) {
+        NSUInteger index = reverse ? total - 1 - n : n;
+        BOOL stop = NO;
+        if (predicate([self objectAtIndex:index], index, &stop)) {
+            [kept addIndex:index];
+        }
+        if (stop) {
+            break;
+        }
+    }
+    return kept;
+}
+
+- (NSIndexSet *)indexesOfObjectsPassingTest:
+    (BOOL (^)(id object, NSUInteger index, BOOL *stop))predicate {
+    return [self indexesOfObjectsWithOptions:0 passingTest:predicate];
+}
+
+- (NSUInteger)indexOfObjectPassingTest:
+    (BOOL (^)(id object, NSUInteger index, BOOL *stop))predicate {
+    for (NSUInteger i = 0; i < [self count]; i++) {
+        BOOL stop = NO;
+        if (predicate([self objectAtIndex:i], i, &stop)) {
+            return i;
+        }
+        if (stop) {
+            break;
+        }
+    }
+    return NSNotFound;
+}
+
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes
+                          options:(NSUInteger)options
+                       usingBlock:
+    (void (^)(id object, NSUInteger index, BOOL *stop))block {
+    BOOL reverse = (options & 2) != 0;
+    NSUInteger index = reverse
+        ? [indexes lastIndex] : [indexes firstIndex];
+    while (index != NSNotFound) {
+        if (index < [self count]) {
+            BOOL stop = NO;
+            block([self objectAtIndex:index], index, &stop);
+            if (stop) {
+                break;
+            }
+        }
+        index = reverse
+            ? [indexes indexLessThanIndex:index]
+            : [indexes indexGreaterThanIndex:index];
+    }
+}
+
 - (NSString *)componentsJoinedByString:(NSString *)separator {
     NSMutableString *result = [NSMutableString stringWithString:@""];
     for (NSUInteger i = 0; i < [self count]; i++) {
@@ -2060,6 +2131,38 @@ static void gs_arr_reserve(id self, NSUInteger needed) {
 - (void)addObjectsFromArray:(NSArray *)array {
     for (NSUInteger i = 0; i < [array count]; i++) {
         [self addObject:[array objectAtIndex:i]];
+    }
+}
+
+- (void)insertObjects:(NSArray *)objects atIndexes:(NSIndexSet *)indexes {
+    NSUInteger index = [indexes firstIndex];
+    NSUInteger at = 0;
+    while (index != NSNotFound && at < [objects count]) {
+        [self insertObject:[objects objectAtIndex:at] atIndex:index];
+        at++;
+        index = [indexes indexGreaterThanIndex:index];
+    }
+}
+
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes {
+    NSUInteger index = [indexes lastIndex];
+    while (index != NSNotFound) {
+        if (index < [self count]) {
+            [self removeObjectAtIndex:index];
+        }
+        index = [indexes indexLessThanIndex:index];
+    }
+}
+
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes
+                    withObjects:(NSArray *)objects {
+    NSUInteger index = [indexes firstIndex];
+    NSUInteger at = 0;
+    while (index != NSNotFound && at < [objects count]) {
+        [self replaceObjectAtIndex:index
+                        withObject:[objects objectAtIndex:at]];
+        at++;
+        index = [indexes indexGreaterThanIndex:index];
     }
 }
 
@@ -3484,20 +3587,49 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed,
 @implementation NSIndexSet
 
 + (NSIndexSet *)indexSet {
-    NSIndexSet *set = [[NSIndexSet alloc] init];
-    set->_indexes = [NSMutableArray array];
-    return set;
+    return [[self alloc] init];
 }
 
 + (NSIndexSet *)indexSetWithIndex:(NSUInteger)index {
-    return [[NSIndexSet alloc] initWithIndex:index];
+    return [[self alloc] initWithIndex:index];
+}
+
++ (NSIndexSet *)indexSetWithIndexesInRange:(NSRange)range {
+    return [[self alloc] initWithIndexesInRange:range];
+}
+
+- (id)init {
+    self = [super init];
+    _indexes = [NSMutableArray array];
+    return self;
 }
 
 - (id)initWithIndex:(NSUInteger)index {
-    self = [super init];
-    _indexes = [NSMutableArray array];
+    self = [self init];
     [_indexes addObject:[NSNumber numberWithUnsignedInteger:index]];
     return self;
+}
+
+- (id)initWithIndexesInRange:(NSRange)range {
+    self = [self init];
+    for (NSUInteger i = 0; i < range.length; i++) {
+        [_indexes addObject:
+            [NSNumber numberWithUnsignedInteger:range.location + i]];
+    }
+    return self;
+}
+
+- (id)initWithIndexSet:(NSIndexSet *)indexSet {
+    self = [self init];
+    for (NSUInteger i = 0; i < [indexSet count]; i++) {
+        [_indexes addObject:[NSNumber numberWithUnsignedInteger:
+            [indexSet gu_indexAt:i]]];
+    }
+    return self;
+}
+
+- (NSUInteger)gu_indexAt:(NSUInteger)position {
+    return [[_indexes objectAtIndex:position] unsignedIntegerValue];
 }
 
 - (NSUInteger)count {
@@ -3506,18 +3638,65 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed,
 
 - (BOOL)containsIndex:(NSUInteger)index {
     for (NSUInteger i = 0; i < [_indexes count]; i++) {
-        if ([[_indexes objectAtIndex:i] unsignedIntegerValue] == index) {
+        if ([self gu_indexAt:i] == index) {
             return YES;
         }
     }
     return NO;
 }
 
+- (BOOL)containsIndexesInRange:(NSRange)range {
+    for (NSUInteger i = 0; i < range.length; i++) {
+        if (![self containsIndex:range.location + i]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+- (BOOL)containsIndexes:(NSIndexSet *)indexSet {
+    for (NSUInteger i = 0; i < [indexSet count]; i++) {
+        if (![self containsIndex:[indexSet gu_indexAt:i]]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+- (BOOL)intersectsIndexesInRange:(NSRange)range {
+    NSUInteger end = range.location + range.length;
+    if (end < range.location) {
+        end = (NSUInteger)-1;
+    }
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        NSUInteger value = [self gu_indexAt:i];
+        if (value >= range.location && value < end) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (NSUInteger)countOfIndexesInRange:(NSRange)range {
+    NSUInteger end = range.location + range.length;
+    if (end < range.location) {
+        end = (NSUInteger)-1;
+    }
+    NSUInteger total = 0;
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        NSUInteger value = [self gu_indexAt:i];
+        if (value >= range.location && value < end) {
+            total++;
+        }
+    }
+    return total;
+}
+
 - (NSUInteger)firstIndex {
     if ([_indexes count] == 0) {
         return NSNotFound;
     }
-    return [[_indexes objectAtIndex:0] unsignedIntegerValue];
+    return [self gu_indexAt:0];
 }
 
 - (NSUInteger)lastIndex {
@@ -3529,12 +3708,350 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed,
 
 - (NSUInteger)indexGreaterThanIndex:(NSUInteger)index {
     for (NSUInteger i = 0; i < [_indexes count]; i++) {
-        NSUInteger value = [[_indexes objectAtIndex:i] unsignedIntegerValue];
+        NSUInteger value = [self gu_indexAt:i];
         if (value > index) {
             return value;
         }
     }
     return NSNotFound;
+}
+
+- (NSUInteger)indexGreaterThanOrEqualToIndex:(NSUInteger)index {
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        NSUInteger value = [self gu_indexAt:i];
+        if (value >= index) {
+            return value;
+        }
+    }
+    return NSNotFound;
+}
+
+- (NSUInteger)indexLessThanIndex:(NSUInteger)index {
+    NSUInteger found = NSNotFound;
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        NSUInteger value = [self gu_indexAt:i];
+        if (value < index) {
+            found = value;
+        }
+    }
+    return found;
+}
+
+- (NSUInteger)indexLessThanOrEqualToIndex:(NSUInteger)index {
+    NSUInteger found = NSNotFound;
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        NSUInteger value = [self gu_indexAt:i];
+        if (value <= index) {
+            found = value;
+        }
+    }
+    return found;
+}
+
+- (BOOL)isEqualToIndexSet:(NSIndexSet *)indexSet {
+    if ([self count] != [indexSet count]) {
+        return NO;
+    }
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        if ([self gu_indexAt:i] != [indexSet gu_indexAt:i]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+- (BOOL)isEqual:(id)other {
+    if (other == self) {
+        return YES;
+    }
+    if (![other isKindOfClass:[NSIndexSet class]]) {
+        return NO;
+    }
+    return [self isEqualToIndexSet:(NSIndexSet *)other];
+}
+
+- (NSUInteger)hash {
+    // FNV-1a over the coalesced ranges, matching the host
+    // Foundation index-set hash so equal sets hash equal
+    // on both sides of the bridge.
+    unsigned long hash = 0xcbf29ce484222325UL;
+    NSUInteger i = 0;
+    while (i < [_indexes count]) {
+        NSUInteger start = [self gu_indexAt:i];
+        NSUInteger end = start;
+        while (i + 1 < [_indexes count] &&
+               [self gu_indexAt:i + 1] == end + 1) {
+            i++;
+            end = [self gu_indexAt:i];
+        }
+        unsigned long fields[2] = {start, end - start + 1};
+        unsigned char *bytes = (unsigned char *)fields;
+        for (int b = 0; b < 16; b++) {
+            hash ^= bytes[b];
+            hash *= 0x100000001b3UL;
+        }
+        i++;
+    }
+    return hash;
+}
+
+- (NSString *)description {
+    NSMutableString *ranges = (NSMutableString *)[NSMutableString string];
+    NSUInteger rangeCount = 0;
+    NSUInteger i = 0;
+    while (i < [_indexes count]) {
+        NSUInteger start = [self gu_indexAt:i];
+        NSUInteger end = start;
+        while (i + 1 < [_indexes count] &&
+               [self gu_indexAt:i + 1] == end + 1) {
+            i++;
+            end = [self gu_indexAt:i];
+        }
+        if (rangeCount > 0) {
+            [ranges appendString:@" "];
+        }
+        if (end > start) {
+            [ranges appendFormat:@"%lu-%lu",
+                (unsigned long)start, (unsigned long)end];
+        } else {
+            [ranges appendFormat:@"%lu", (unsigned long)start];
+        }
+        rangeCount++;
+        i++;
+    }
+    return [NSString stringWithFormat:
+        @"<%@: %p> [number of indexes: %lu (in %lu ranges), indexes: (%@)]",
+        [self isKindOfClass:[NSMutableIndexSet class]]
+            ? @"NSMutableIndexSet" : @"NSIndexSet", self, (unsigned long)[self count],
+        (unsigned long)rangeCount, ranges];
+}
+
+- (id)copy {
+    return [[NSIndexSet alloc] initWithIndexSet:self];
+}
+
+- (id)copyWithZone:(void *)zone {
+    return [self copy];
+}
+
+- (id)mutableCopy {
+    return [[NSMutableIndexSet alloc] initWithIndexSet:self];
+}
+
+- (id)mutableCopyWithZone:(void *)zone {
+    return [self mutableCopy];
+}
+
+- (NSUInteger)getIndexes:(NSUInteger *)buffer
+                maxCount:(NSUInteger)maxCount
+            inIndexRange:(NSRange *)range {
+    NSUInteger start = 0;
+    NSUInteger end = (NSUInteger)-1;
+    if (range) {
+        start = range->location;
+        end = range->location + range->length;
+        if (end < range->location) {
+            end = (NSUInteger)-1;
+        }
+    }
+    NSUInteger copied = 0;
+    for (NSUInteger i = 0; i < [_indexes count] && copied < maxCount; i++) {
+        NSUInteger value = [self gu_indexAt:i];
+        if (value >= start && value < end) {
+            buffer[copied++] = value;
+        }
+    }
+    if (range) {
+        if (copied == 0) {
+            range->location = NSNotFound;
+            range->length = 0;
+        } else {
+            range->location = buffer[copied - 1] + 1;
+            range->length = end - range->location;
+        }
+    }
+    return copied;
+}
+
+- (void)enumerateIndexesInRange:(NSRange)range
+                        options:(NSUInteger)options
+                     usingBlock:
+    (void (^)(NSUInteger index, BOOL *stop))block {
+    NSUInteger end = range.location + range.length;
+    if (end < range.location) {
+        end = (NSUInteger)-1;
+    }
+    BOOL reverse = (options & 2) != 0;
+    NSUInteger total = [_indexes count];
+    for (NSUInteger n = 0; n < total; n++) {
+        NSUInteger value = [self gu_indexAt:reverse ? total - 1 - n : n];
+        if (value < range.location || value >= end) {
+            continue;
+        }
+        BOOL stop = NO;
+        block(value, &stop);
+        if (stop) {
+            break;
+        }
+    }
+}
+
+- (void)enumerateIndexesWithOptions:(NSUInteger)options
+                         usingBlock:
+    (void (^)(NSUInteger index, BOOL *stop))block {
+    [self enumerateIndexesInRange:NSMakeRange(0, (NSUInteger)-1)
+                          options:options
+                       usingBlock:block];
+}
+
+- (void)enumerateIndexesUsingBlock:
+    (void (^)(NSUInteger index, BOOL *stop))block {
+    [self enumerateIndexesWithOptions:0 usingBlock:block];
+}
+
+- (void)enumerateRangesInRange:(NSRange)range
+                       options:(NSUInteger)options
+                    usingBlock:
+    (void (^)(NSRange range, BOOL *stop))block {
+    NSUInteger end = range.location + range.length;
+    if (end < range.location) {
+        end = (NSUInteger)-1;
+    }
+    // Collect clipped coalesced ranges, then walk in order.
+    NSMutableArray *starts = [NSMutableArray array];
+    NSMutableArray *lengths = [NSMutableArray array];
+    NSUInteger i = 0;
+    while (i < [_indexes count]) {
+        NSUInteger start = [self gu_indexAt:i];
+        NSUInteger last = start;
+        while (i + 1 < [_indexes count] &&
+               [self gu_indexAt:i + 1] == last + 1) {
+            i++;
+            last = [self gu_indexAt:i];
+        }
+        NSUInteger clippedStart = start < range.location
+            ? range.location : start;
+        NSUInteger clippedEnd = last + 1 > end ? end : last + 1;
+        if (clippedStart < clippedEnd) {
+            [starts addObject:
+                [NSNumber numberWithUnsignedInteger:clippedStart]];
+            [lengths addObject:[NSNumber numberWithUnsignedInteger:
+                clippedEnd - clippedStart]];
+        }
+        i++;
+    }
+    BOOL reverse = (options & 2) != 0;
+    NSUInteger total = [starts count];
+    for (NSUInteger n = 0; n < total; n++) {
+        NSUInteger at = reverse ? total - 1 - n : n;
+        BOOL stop = NO;
+        block(NSMakeRange(
+            [[starts objectAtIndex:at] unsignedIntegerValue],
+            [[lengths objectAtIndex:at] unsignedIntegerValue]), &stop);
+        if (stop) {
+            break;
+        }
+    }
+}
+
+- (void)enumerateRangesWithOptions:(NSUInteger)options
+                        usingBlock:
+    (void (^)(NSRange range, BOOL *stop))block {
+    [self enumerateRangesInRange:NSMakeRange(0, (NSUInteger)-1)
+                         options:options
+                      usingBlock:block];
+}
+
+- (void)enumerateRangesUsingBlock:
+    (void (^)(NSRange range, BOOL *stop))block {
+    [self enumerateRangesWithOptions:0 usingBlock:block];
+}
+
+- (NSIndexSet *)indexesInRange:(NSRange)range
+                       options:(NSUInteger)options
+                   passingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    NSMutableIndexSet *kept = [NSMutableIndexSet indexSet];
+    [self enumerateIndexesInRange:range
+                          options:options
+                       usingBlock:^(NSUInteger index, BOOL *stop) {
+        BOOL innerStop = NO;
+        if (predicate(index, &innerStop)) {
+            [kept addIndex:index];
+        }
+        if (innerStop) {
+            *stop = YES;
+        }
+    }];
+    return kept;
+}
+
+- (NSIndexSet *)indexesWithOptions:(NSUInteger)options
+                       passingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    return [self indexesInRange:NSMakeRange(0, (NSUInteger)-1)
+                        options:options
+                    passingTest:predicate];
+}
+
+- (NSIndexSet *)indexesPassingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    return [self indexesWithOptions:0 passingTest:predicate];
+}
+
+- (NSUInteger)indexInRange:(NSRange)range
+                   options:(NSUInteger)options
+               passingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    NSUInteger end = range.location + range.length;
+    if (end < range.location) {
+        end = (NSUInteger)-1;
+    }
+    BOOL reverse = (options & 2) != 0;
+    NSUInteger total = [_indexes count];
+    for (NSUInteger n = 0; n < total; n++) {
+        NSUInteger value = [self gu_indexAt:reverse ? total - 1 - n : n];
+        if (value < range.location || value >= end) {
+            continue;
+        }
+        BOOL stop = NO;
+        if (predicate(value, &stop)) {
+            return value;
+        }
+        if (stop) {
+            break;
+        }
+    }
+    return NSNotFound;
+}
+
+- (NSUInteger)indexWithOptions:(NSUInteger)options
+                   passingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    return [self indexInRange:NSMakeRange(0, (NSUInteger)-1)
+                      options:options
+                  passingTest:predicate];
+}
+
+- (NSUInteger)indexPassingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    return [self indexWithOptions:0 passingTest:predicate];
+}
+
+- (NSUInteger)countByEnumeratingWithState:(void *)state
+                                  objects:(id *)buffer
+                                    count:(NSUInteger)len {
+    unsigned long *fields = (unsigned long *)state;
+    if (fields[0] == 0) {
+        _boxed = [NSMutableArray array];
+        for (NSUInteger i = 0; i < [_indexes count]; i++) {
+            [_boxed addObject:[NSNumber numberWithUnsignedInteger:
+                [self gu_indexAt:i]]];
+        }
+    }
+    return [_boxed countByEnumeratingWithState:state
+                                       objects:buffer
+                                         count:len];
 }
 
 - (void)gu_addIndex:(NSUInteger)index {
@@ -3543,7 +4060,7 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed,
     }
     NSUInteger at = [_indexes count];
     for (NSUInteger i = 0; i < [_indexes count]; i++) {
-        if ([[_indexes objectAtIndex:i] unsignedIntegerValue] > index) {
+        if ([self gu_indexAt:i] > index) {
             at = i;
             break;
         }
@@ -3557,26 +4074,94 @@ static void gs_json_write(id obj, NSMutableString *out, int *failed,
 @implementation NSMutableIndexSet
 
 + (NSMutableIndexSet *)indexSet {
-    NSMutableIndexSet *set = [[NSMutableIndexSet alloc] init];
-    set->_indexes = [NSMutableArray array];
-    return set;
+    return [[self alloc] init];
+}
+
++ (NSMutableIndexSet *)indexSetWithIndex:(NSUInteger)index {
+    return [[self alloc] initWithIndex:index];
+}
+
++ (NSMutableIndexSet *)indexSetWithIndexesInRange:(NSRange)range {
+    return [[self alloc] initWithIndexesInRange:range];
 }
 
 - (void)addIndex:(NSUInteger)index {
     [self gu_addIndex:index];
 }
 
+- (void)addIndexes:(NSIndexSet *)indexSet {
+    for (NSUInteger i = 0; i < [indexSet count]; i++) {
+        [self gu_addIndex:[indexSet gu_indexAt:i]];
+    }
+}
+
+- (void)addIndexesInRange:(NSRange)range {
+    for (NSUInteger i = 0; i < range.length; i++) {
+        [self gu_addIndex:range.location + i];
+    }
+}
+
 - (void)removeIndex:(NSUInteger)index {
     for (NSUInteger i = 0; i < [_indexes count]; i++) {
-        if ([[_indexes objectAtIndex:i] unsignedIntegerValue] == index) {
+        if ([self gu_indexAt:i] == index) {
             [_indexes removeObjectAtIndex:i];
             return;
         }
     }
 }
 
+- (void)removeIndexes:(NSIndexSet *)indexSet {
+    for (NSUInteger i = 0; i < [indexSet count]; i++) {
+        [self removeIndex:[indexSet gu_indexAt:i]];
+    }
+}
+
+- (void)removeIndexesInRange:(NSRange)range {
+    NSUInteger end = range.location + range.length;
+    if (end < range.location) {
+        end = (NSUInteger)-1;
+    }
+    NSUInteger i = 0;
+    while (i < [_indexes count]) {
+        NSUInteger value = [self gu_indexAt:i];
+        if (value >= range.location && value < end) {
+            [_indexes removeObjectAtIndex:i];
+        } else {
+            i++;
+        }
+    }
+}
+
 - (void)removeAllIndexes {
     [_indexes removeAllObjects];
+}
+
+- (void)shiftIndexesStartingAtIndex:(NSUInteger)index
+                                 by:(NSInteger)delta {
+    if (delta == 0) {
+        return;
+    }
+    NSMutableArray *shifted = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [_indexes count]; i++) {
+        NSUInteger value = [self gu_indexAt:i];
+        if (value < index) {
+            [shifted addObject:
+                [NSNumber numberWithUnsignedInteger:value]];
+            continue;
+        }
+        NSInteger moved = (NSInteger)value + delta;
+        // A negative shift removes indexes that would land
+        // below the starting index; the rest move and merge.
+        if (moved < (NSInteger)index) {
+            continue;
+        }
+        NSNumber *boxed =
+            [NSNumber numberWithUnsignedInteger:(NSUInteger)moved];
+        if (![shifted containsObject:boxed]) {
+            [shifted addObject:boxed];
+        }
+    }
+    _indexes = shifted;
 }
 
 @end

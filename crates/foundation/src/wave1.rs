@@ -16156,7 +16156,7 @@ impl FoundationRuntime {
             "containsIndexesInRange:" => {
                 let (loc, len) = a_range(args, 0, selector)?;
                 Ok(FoundationValue::Bool(
-                    (loc..loc + len).all(|i| values.contains(&i)),
+                    (loc..loc.saturating_add(len)).all(|i| values.contains(&i)),
                 ))
             }
             "containsIndexes:" => {
@@ -16216,7 +16216,7 @@ impl FoundationRuntime {
             "countOfIndexesInRange:" => {
                 let (loc, len) = a_range(args, 0, selector)?;
                 Ok(FoundationValue::Int(
-                    values.iter().filter(|v| **v >= loc && **v < loc + len).count() as i64,
+                    values.iter().filter(|v| **v >= loc && **v < loc.saturating_add(len)).count() as i64,
                 ))
             }
             "isEqualToIndexSet:" => {
@@ -16226,7 +16226,7 @@ impl FoundationRuntime {
             "intersectsIndexesInRange:" => {
                 let (loc, len) = a_range(args, 0, selector)?;
                 Ok(FoundationValue::Bool(
-                    values.iter().any(|v| *v >= loc && *v < loc + len),
+                    values.iter().any(|v| *v >= loc && *v < loc.saturating_add(len)),
                 ))
             }
             "initWithIndex:" => {
@@ -16288,7 +16288,7 @@ impl FoundationRuntime {
                 let (loc, len) = a_range(args, 0, selector)?;
                 let out: Vec<u64> = values
                     .into_iter()
-                    .filter(|v| !(*v >= loc && *v < loc + len))
+                    .filter(|v| !(*v >= loc && *v < loc.saturating_add(len)))
                     .collect();
                 self.set_indexset_values(receiver, out);
                 Ok(FoundationValue::Void)
@@ -16300,13 +16300,17 @@ impl FoundationRuntime {
             "shiftIndexesStartingAtIndex:by:" if mutable => {
                 let start = a_int(args, 0, selector)?.max(0) as u64;
                 let delta = a_int(args, 1, selector)?;
+                // A negative shift removes indexes that would
+                // land below the starting index; the rest move
+                // and merge with any already there.
                 let mut out: Vec<u64> = values
                     .into_iter()
-                    .map(|v| {
-                        if v >= start {
-                            (v as i64 + delta).max(0) as u64
+                    .filter_map(|v| {
+                        if v < start {
+                            Some(v)
                         } else {
-                            v
+                            let moved = v as i64 + delta;
+                            (moved >= start as i64).then_some(moved as u64)
                         }
                     })
                     .collect();
@@ -41820,7 +41824,7 @@ impl FoundationRuntime {
         for (location, length) in ranges {
             for index in location..location + length {
                 if let Some((start, len)) = range {
-                    if index < start || index >= start + len {
+                    if index < start || index >= start.saturating_add(len) {
                         continue;
                     }
                 }

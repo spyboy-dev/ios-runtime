@@ -135,3 +135,4 @@ build_one regex GateRegexApp com.example.gate.regex
 build_one scanner GateScannerApp com.example.gate.scanner
 build_one decimal GateDecimalApp com.example.gate.decimal
 build_one orderedset GateOrderedSetApp com.example.gate.orderedset
+build_one indexset GateIndexSetApp com.example.gate.indexset

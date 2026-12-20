@@ -147,6 +147,8 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (id)initWithDouble:(double)value;
 @end
 
+@class NSIndexSet;
+
 @interface NSArray : NSObject
 + (NSArray *)array;
 + (NSArray *)arrayWithObject:(id)object;
@@ -166,6 +168,18 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (NSArray *)subarrayWithRange:(NSRange)range;
 - (NSString *)componentsJoinedByString:(NSString *)separator;
 - (NSArray *)arrayByAddingObject:(id)object;
+- (NSArray *)objectsAtIndexes:(NSIndexSet *)indexes;
+- (NSUInteger)indexOfObjectPassingTest:
+    (BOOL (^)(id object, NSUInteger index, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsPassingTest:
+    (BOOL (^)(id object, NSUInteger index, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSUInteger)options
+                                passingTest:
+    (BOOL (^)(id object, NSUInteger index, BOOL *stop))predicate;
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes
+                          options:(NSUInteger)options
+                       usingBlock:
+    (void (^)(id object, NSUInteger index, BOOL *stop))block;
 @end
 
 @interface NSMutableArray : NSArray
@@ -182,6 +196,10 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(id)object;
 - (void)setObject:(id)object atIndexedSubscript:(NSUInteger)index;
 - (void)addObjectsFromArray:(NSArray *)array;
+- (void)insertObjects:(NSArray *)objects atIndexes:(NSIndexSet *)indexes;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes
+                    withObjects:(NSArray *)objects;
 @end
 
 @interface NSDictionary : NSObject
@@ -333,23 +351,94 @@ long IOSGuestXPCBridge(long op, long a1, long a2, long a3, long a4,
 @interface NSIndexSet : NSObject {
 @public
     NSMutableArray *_indexes;
+    NSMutableArray *_boxed;
 }
 + (NSIndexSet *)indexSet;
 + (NSIndexSet *)indexSetWithIndex:(NSUInteger)index;
++ (NSIndexSet *)indexSetWithIndexesInRange:(NSRange)range;
+- (id)init;
 - (id)initWithIndex:(NSUInteger)index;
+- (id)initWithIndexesInRange:(NSRange)range;
+- (id)initWithIndexSet:(NSIndexSet *)indexSet;
 - (NSUInteger)count;
 - (BOOL)containsIndex:(NSUInteger)index;
+- (BOOL)containsIndexesInRange:(NSRange)range;
+- (BOOL)containsIndexes:(NSIndexSet *)indexSet;
+- (BOOL)intersectsIndexesInRange:(NSRange)range;
+- (NSUInteger)countOfIndexesInRange:(NSRange)range;
 - (NSUInteger)firstIndex;
 - (NSUInteger)lastIndex;
 - (NSUInteger)indexGreaterThanIndex:(NSUInteger)index;
+- (NSUInteger)indexGreaterThanOrEqualToIndex:(NSUInteger)index;
+- (NSUInteger)indexLessThanIndex:(NSUInteger)index;
+- (NSUInteger)indexLessThanOrEqualToIndex:(NSUInteger)index;
+- (BOOL)isEqualToIndexSet:(NSIndexSet *)indexSet;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+- (id)copy;
+- (id)copyWithZone:(void *)zone;
+- (id)mutableCopy;
+- (id)mutableCopyWithZone:(void *)zone;
+- (NSUInteger)getIndexes:(NSUInteger *)buffer
+                maxCount:(NSUInteger)maxCount
+            inIndexRange:(NSRange *)range;
+- (void)enumerateIndexesUsingBlock:
+    (void (^)(NSUInteger index, BOOL *stop))block;
+- (void)enumerateIndexesWithOptions:(NSUInteger)options
+                         usingBlock:
+    (void (^)(NSUInteger index, BOOL *stop))block;
+- (void)enumerateIndexesInRange:(NSRange)range
+                        options:(NSUInteger)options
+                     usingBlock:
+    (void (^)(NSUInteger index, BOOL *stop))block;
+- (void)enumerateRangesUsingBlock:
+    (void (^)(NSRange range, BOOL *stop))block;
+- (void)enumerateRangesWithOptions:(NSUInteger)options
+                        usingBlock:
+    (void (^)(NSRange range, BOOL *stop))block;
+- (void)enumerateRangesInRange:(NSRange)range
+                       options:(NSUInteger)options
+                    usingBlock:
+    (void (^)(NSRange range, BOOL *stop))block;
+- (NSUInteger)indexPassingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSIndexSet *)indexesPassingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSUInteger)indexWithOptions:(NSUInteger)options
+                   passingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSIndexSet *)indexesWithOptions:(NSUInteger)options
+                       passingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSUInteger)indexInRange:(NSRange)range
+                   options:(NSUInteger)options
+               passingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSIndexSet *)indexesInRange:(NSRange)range
+                       options:(NSUInteger)options
+                   passingTest:
+    (BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSUInteger)countByEnumeratingWithState:(void *)state
+                                  objects:(id *)buffer
+                                    count:(NSUInteger)len;
 - (void)gu_addIndex:(NSUInteger)index;
+- (NSUInteger)gu_indexAt:(NSUInteger)position;
 @end
 
 @interface NSMutableIndexSet : NSIndexSet
 + (NSMutableIndexSet *)indexSet;
++ (NSMutableIndexSet *)indexSetWithIndex:(NSUInteger)index;
++ (NSMutableIndexSet *)indexSetWithIndexesInRange:(NSRange)range;
 - (void)addIndex:(NSUInteger)index;
+- (void)addIndexes:(NSIndexSet *)indexSet;
+- (void)addIndexesInRange:(NSRange)range;
 - (void)removeIndex:(NSUInteger)index;
+- (void)removeIndexes:(NSIndexSet *)indexSet;
+- (void)removeIndexesInRange:(NSRange)range;
 - (void)removeAllIndexes;
+- (void)shiftIndexesStartingAtIndex:(NSUInteger)index
+                                 by:(NSInteger)delta;
 @end
 
 typedef NSString *NSNotificationName;

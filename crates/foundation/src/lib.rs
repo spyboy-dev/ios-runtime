@@ -2814,6 +2814,27 @@ impl FoundationRuntime {
                 let parts: Vec<String> = v.iter().map(|i| i.to_string()).collect();
                 format!("<NSIndexPath: {}>", parts.join(" "))
             }
+            O::IndexSet { ranges, mutable } => {
+                let count: u64 = ranges.iter().map(|(_, len)| *len).sum();
+                let parts: Vec<String> = ranges
+                    .iter()
+                    .map(|(loc, len)| {
+                        if *len > 1 {
+                            format!("{}-{}", loc, loc + len - 1)
+                        } else {
+                            format!("{loc}")
+                        }
+                    })
+                    .collect();
+                format!(
+                    "<{}: 0x{:x}> [number of indexes: {} (in {} ranges), indexes: ({})]",
+                    if *mutable { "NSMutableIndexSet" } else { "NSIndexSet" },
+                    id.0,
+                    count,
+                    ranges.len(),
+                    parts.join(" ")
+                )
+            }
             O::Value(p) => format!("<NSValue: {}>", p.objc_type()),
             O::External { addr, class } => format!("<{class}: 0x{addr:x}>"),
             other => {
@@ -4386,6 +4407,73 @@ mod tests {
         assert_eq!(int(send(&mut rt, "NSDecimalNumber", "longLongValue", exact, &[])), 9007199254740993);
         let negative = decimal(&mut rt, "-1.9");
         assert_eq!(int(send(&mut rt, "NSDecimalNumber", "intValue", negative, &[])), -1);
+    }
+
+    #[test]
+    fn wave1_index_set_semantics() {
+        let mut rt = FoundationRuntime::new();
+        let range = |location: u64, length: u64| FoundationValue::Range { location, length };
+        let set = obj(send_class(
+            &mut rt,
+            "NSMutableIndexSet",
+            "indexSetWithIndexesInRange:",
+            &[range(2, 3)],
+        ));
+        send(&mut rt, "NSMutableIndexSet", "addIndex:", set, &[FoundationValue::Int(7)]);
+        send(&mut rt, "NSMutableIndexSet", "addIndex:", set, &[FoundationValue::Int(7)]);
+        assert_eq!(int(send(&mut rt, "NSMutableIndexSet", "count", set, &[])), 4);
+        assert_eq!(int(send(&mut rt, "NSMutableIndexSet", "firstIndex", set, &[])), 2);
+        assert_eq!(int(send(&mut rt, "NSMutableIndexSet", "lastIndex", set, &[])), 7);
+        assert_eq!(
+            int(send(&mut rt, "NSMutableIndexSet", "indexLessThanIndex:", set, &[FoundationValue::Int(7)])),
+            4
+        );
+        assert_eq!(
+            int(send(&mut rt, "NSMutableIndexSet", "indexGreaterThanIndex:", set, &[FoundationValue::Int(7)])),
+            i64::MAX
+        );
+        // Equal sets hash equal; description names the ranges.
+        let same = obj(send_class(
+            &mut rt,
+            "NSIndexSet",
+            "indexSetWithIndexesInRange:",
+            &[range(2, 3)],
+        ));
+        let mutable_same = rt.copy_object(same, true).unwrap();
+        send(&mut rt, "NSMutableIndexSet", "addIndex:", mutable_same, &[FoundationValue::Int(7)]);
+        assert!(rt.objects_equal(set, mutable_same));
+        assert_eq!(rt.object_hash(set), rt.object_hash(mutable_same));
+        let description = rt.object_description(set);
+        assert!(description.contains("number of indexes: 4 (in 2 ranges)"), "{description}");
+        assert!(description.contains("indexes: (2-4 7)"), "{description}");
+        // Negative shift removes indexes landing below the
+        // starting index instead of clamping them to zero.
+        let shifted = obj(send_class(
+            &mut rt,
+            "NSMutableIndexSet",
+            "indexSetWithIndexesInRange:",
+            &[range(5, 3)],
+        ));
+        send(
+            &mut rt,
+            "NSMutableIndexSet",
+            "shiftIndexesStartingAtIndex:by:",
+            shifted,
+            &[FoundationValue::Int(5), FoundationValue::Int(-2)],
+        );
+        assert_eq!(int(send(&mut rt, "NSMutableIndexSet", "count", shifted, &[])), 1);
+        assert_eq!(int(send(&mut rt, "NSMutableIndexSet", "firstIndex", shifted, &[])), 5);
+        // A range ending at NSUIntegerMax does not wrap.
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSMutableIndexSet",
+                "countOfIndexesInRange:",
+                set,
+                &[range(0, u64::MAX)]
+            )),
+            4
+        );
     }
 
     #[test]

@@ -956,7 +956,7 @@ impl HleState {
             .call_guest_method(first_imp, addr, first_sel, &empty, 0)
             .ok()?
             .x0;
-        while current != u64::MAX && (indexes.len() as u64) < count {
+        while current != i64::MAX as u64 && (indexes.len() as u64) < count {
             indexes.push(current);
             let mut args = empty.clone();
             args.ints[0] = current;
@@ -6425,15 +6425,35 @@ fn foundation_interception(
     }
     if selector == "getIndexes:maxCount:inIndexRange:" {
         if let Some(id) = state.foundation_id_of(core, call.object_addr) {
-            let indexes = state
-                .foundation
-                .index_set_indexes(id, Some((ints[2], ints[3])));
+            // The third argument is an NSRange pointer, not an
+            // inline range: on input it bounds the indexes, on
+            // return it holds the range not yet returned
+            // (NSNotFound/0 once drained). NULL means all.
+            let range_ptr = ints[2];
+            let (range, end) = if range_ptr == 0 {
+                (None, u64::MAX)
+            } else {
+                let location = core.read_u64(range_ptr).unwrap_or(0);
+                let length = core.read_u64(range_ptr + 8).unwrap_or(0);
+                (Some((location, length)), location.saturating_add(length))
+            };
+            let indexes = state.foundation.index_set_indexes(id, range);
             let count = (ints[1] as usize).min(indexes.len());
             let mut bytes = Vec::new();
             for index in &indexes[..count] {
                 bytes.extend_from_slice(&index.to_le_bytes());
             }
             let _ = core.write_bytes(ints[0], &bytes);
+            if range_ptr != 0 {
+                let (location, length) = if count == 0 {
+                    (i64::MAX as u64, 0)
+                } else {
+                    let next = indexes[count - 1] + 1;
+                    (next, end.saturating_sub(next))
+                };
+                core.write_u64(range_ptr, location);
+                core.write_u64(range_ptr + 8, length);
+            }
             return Some(Ok(MsgSendResult::Value(count as u64)));
         }
     }
@@ -7879,6 +7899,12 @@ fn fast_enumeration(
         }
         "NSHashTable" => state.foundation.bridge_hash_table_items(id),
         "NSMapTable" => state.foundation.bridge_map_table_keys(id),
+        "NSIndexSet" | "NSMutableIndexSet" => state
+            .foundation
+            .index_set_indexes(id, None)
+            .into_iter()
+            .map(|index| state.foundation.nsnumber_int(index as i64))
+            .collect(),
         "NSEnumerator" | "NSDirectoryEnumerator" => {
             if !state.enum_items.contains_key(&id) {
                 let drained = state.foundation.bridge_enumerator_remaining(id);
@@ -8356,6 +8382,7 @@ fn block_enumeration(
         "enumerateIndexesWithOptions:usingBlock:"
         | "enumerateRangesUsingBlock:"
         | "enumerateRangesWithOptions:usingBlock:"
+        | "enumerateRangesInRange:options:usingBlock:"
         | "indexPassingTest:"
         | "indexesPassingTest:"
         | "indexWithOptions:passingTest:"
@@ -8382,7 +8409,21 @@ fn block_enumeration(
             };
             let reverse = options & 2 != 0;
             if ranges_form {
-                let mut order: Vec<(u64, u64)> = ranges;
+                let mut order: Vec<(u64, u64)> = match range {
+                    Some((start, length)) => {
+                        let end = start.saturating_add(length);
+                        ranges
+                            .into_iter()
+                            .filter_map(|(location, len)| {
+                                let clipped_start = location.max(start);
+                                let clipped_end = location.saturating_add(len).min(end);
+                                (clipped_start < clipped_end)
+                                    .then_some((clipped_start, clipped_end - clipped_start))
+                            })
+                            .collect()
+                    }
+                    None => ranges,
+                };
                 if reverse {
                     order.reverse();
                 }
@@ -8435,7 +8476,7 @@ fn block_enumeration(
                 let set_id = state.foundation.make_index_set(&kept);
                 return Some(Ok(state.object_result(core, set_id)));
             }
-            Some(Ok(MsgSendResult::Value(first.unwrap_or(u64::MAX))))
+            Some(Ok(MsgSendResult::Value(first.unwrap_or(i64::MAX as u64))))
         }
         "enumerateObjectsUsingBlock:" | "enumerateObjectsWithOptions:usingBlock:" => {
             let with_options = selector.contains("WithOptions:");
@@ -8680,16 +8721,19 @@ fn block_enumeration(
             Some(Ok(state.object_result(core, id)))
         }
         "enumerateIndexesUsingBlock:" | "enumerateIndexesInRange:options:usingBlock:" => {
-            let (range, block) = if selector.contains("InRange:") {
-                (Some((ints[0], ints[1])), ints[3])
+            let (range, options, block) = if selector.contains("InRange:") {
+                (Some((ints[0], ints[1])), ints[2], ints[3])
             } else {
-                (None, ints[0])
+                (None, 0, ints[0])
             };
-            let indexes = {
+            let mut indexes = {
                 let mut state = cell.borrow_mut();
                 let id = state.foundation_id_of(core, call.object_addr)?;
                 state.foundation.index_set_indexes(id, range)
             };
+            if options & 2 != 0 {
+                indexes.reverse();
+            }
             for index in indexes {
                 stop.reset(core);
                 let _ = core.call_guest_block(block, &[index, stop.ptr], &[]);
