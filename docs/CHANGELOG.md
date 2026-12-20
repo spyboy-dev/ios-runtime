@@ -2,6 +2,12 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## v0.205.0 (2026-12-20)
+
+Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
+
+SwiftUI tap phase 13: guest diagnostic rebuild (GD02), zero behavior change. `tools/guest-components/patches/openswiftui-0.26.0-gd02.patch` layers on GD01 in the macOS guest build: ViewGraph.sendEvents entry count/incoming phase/local+global XY bit patterns (GD50/GD51/GD54-GD57, second GD54/GD55 pair is the EventListenerPhase converted local point), graph dispatch host (GD58), MultiViewResponder bindEvent child count (GD60), child admission (GD62), hitTest contains mask (GD63), DependentPhase inheritedPhase raw value at its existing read (GD64), SpatialEvent EventListenerPhase entry/previous/computed phase (GD66/GD67/GD68), failure branch ids (GD69: 1 rebound, 2 midstream, 3 multiple, 4 unexpected, 5 eventFailed, 6 failIfActive+active, 7 failIfActive paused, 8 reset-terminal, 9 no-match hasValue, 11 hitTest priority 0, 12 single-point mask miss, 20 gesture container disabled, 21 non-hit-testable), graph update enter/complete (GD70/GD71), sendEvents return phase (GD72). Existing values only, no extra graph reads. New pinned image: Build guest components run 50642476633, stamp 764123f5, SwiftUI 17296504 bytes; guarded patch tables regenerated (913-site sweep, caves 0xaf1000..0xaf3b3c) and `verify-pinned-image.py` passes with 931 patch sites matching. Qemu (cortex-a57, device-root probe, GD02 image): began GD64 inherited raw 0, GD69 7 (failIfActive paused), GD66 listener GD68 active, GD72 root possible; ended GD68 ended, GD64 0, GD69 7, GD72 possible, Count stays 0, changed bytes 0. No tap proof claimed; emulator GD02 trace pending tester.
+
 ## v0.204.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (unchanged, not re-audited).
