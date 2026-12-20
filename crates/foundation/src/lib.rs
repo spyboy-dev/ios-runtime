@@ -1805,7 +1805,7 @@ impl FoundationRuntime {
     pub fn nsnumber_int_value(&self, id: ObjectId) -> Result<i64, FoundationError> {
         match self.get(id)? {
             FoundationObject::Number(v) => Ok(v.as_i64()),
-            FoundationObject::DecimalNumber(d) => Ok(d.double_value() as i64),
+            FoundationObject::DecimalNumber(d) => Ok(d.trunc_i128() as i64),
             _ => Err(FoundationError::TypeMismatch {
                 expected: "NSNumber",
                 value: format!("{:?}", self.get(id)?),
@@ -3316,7 +3316,13 @@ impl FoundationRuntime {
                 self.nsnumber_double_value(receiver)?,
             )),
             ("NSNumber", "boolValue") => Ok(FoundationValue::Bool(
-                self.nsnumber_int_value(receiver)? != 0,
+                // Not int truncation: 0.1 and NaN are true.
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::DecimalNumber(d)) => {
+                        d.is_nan() || d.mantissa != 0
+                    }
+                    _ => self.nsnumber_double_value(receiver)? != 0.0,
+                },
             )),
             ("NSArray", "count") | ("NSMutableArray", "count") => Ok(FoundationValue::Int(
                 self.nsarray_count(receiver)? as i64,
@@ -4327,6 +4333,29 @@ mod tests {
         let comma_two = rt.nsstring("2,5");
         let dict_localized = obj(send_class(&mut rt, "NSDecimalNumber", "decimalNumberWithString:locale:", &[FoundationValue::Object(comma_two), FoundationValue::Object(locale_dict)]));
         assert_eq!(string_value(&mut rt, dict_localized), "2.5");
+        // boolValue is not int truncation; NSDecimal struct
+        // is 20 bytes with the bitfield word at byte 1 and
+        // mantissa limbs at byte 4.
+        let tenth = decimal(&mut rt, "0.1");
+        assert!(matches!(
+            send(&mut rt, "NSDecimalNumber", "boolValue", tenth, &[]),
+            FoundationValue::Bool(true)
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSDecimalNumber", "boolValue", nan, &[]),
+            FoundationValue::Bool(true)
+        ));
+        let negative = decimal(&mut rt, "-1.25");
+        match send(&mut rt, "NSDecimalNumber", "decimalValue", negative, &[]) {
+            FoundationValue::StructBytes(bytes) => {
+                assert_eq!(bytes.len(), 20);
+                assert_eq!(bytes[0] as i8, -2);
+                assert_eq!(bytes[1] & 0xf, 1);
+                assert_ne!(bytes[1] & (1 << 4), 0);
+                assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 125);
+            }
+            other => panic!("decimalValue: {other:?}"),
+        }
         // Exact integer accessors past f64 precision.
         let exact = decimal(&mut rt, "9007199254740993");
         assert_eq!(int(send(&mut rt, "NSDecimalNumber", "longLongValue", exact, &[])), 9007199254740993);

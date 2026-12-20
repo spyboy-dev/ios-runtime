@@ -29392,7 +29392,7 @@ mod tests {
         assert_eq!(args, vec!["*", "^@"]);
         assert_eq!(type_size("{_NSRange=QQ}"), 16);
         assert_eq!(type_size("{CGRect={CGPoint=dd}{CGSize=dd}}"), 32);
-        assert_eq!(type_size("{NSDecimal=cI[8S]}"), 24);
+        assert_eq!(type_size("{NSDecimal=c[3C][8S]}"), 20);
         assert_eq!(type_size("{NSOperatingSystemVersion=qqq}"), 24);
         assert_eq!(type_size("[4i]"), 16);
         assert_eq!(hfa_info("{CGRect={CGPoint=dd}{CGSize=dd}}"), Some((true, 4)));
@@ -29464,18 +29464,18 @@ mod tests {
             other => panic!("expected value, got {other:?}"),
         }
         // StructBytes through stret.
-        let dest = core.data_slot(&[0u8; 24]);
+        let dest = core.data_slot(&[0u8; 20]);
         let mut stret_msg = call("X", false, None, 0, "decimalValue", [0; 6]);
         stret_msg.stret_dest = dest;
         let result = foundation_result(
             &mut state,
             core,
-            FoundationValue::StructBytes(vec![7u8; 24]),
-            Some("{NSDecimal=cI[8S]}@:"),
+            FoundationValue::StructBytes(vec![7u8; 20]),
+            Some("{NSDecimal=c[3C][8S]}@:"),
             &stret_msg,
         );
         assert!(matches!(result, MsgSendResult::StructWritten));
-        assert_eq!(core.read_bytes(dest, 24).unwrap(), vec![7u8; 24]);
+        assert_eq!(core.read_bytes(dest, 20).unwrap(), vec![7u8; 20]);
         // Zero result for NSRange failure is {NSNotFound, 0}.
         assert!(matches!(
             zero_result(core, Some("{_NSRange=QQ}@:"), &msg),
