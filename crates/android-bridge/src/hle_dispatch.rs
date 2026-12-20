@@ -27550,7 +27550,7 @@ impl RealAppSession {
     /// experiment): before the first guest touch delivery
     /// of the session, complete window + hosting layout
     /// (host equivalents of setNeedsLayout/layoutIfNeeded)
-    /// and allow two display-frame/run-loop turns, so the
+    /// and allow two run-loop turns, so the
     /// SwiftUI responder subtree can publish before
     /// bindEvent hit-tests. Coordinates, masks, gesture
     /// and dependency behavior are untouched; the original
@@ -27584,12 +27584,16 @@ impl RealAppSession {
             }
         }
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
-        // Two display-frame/run-loop turns.
+        // Two run-loop turns (CFRunLoop drain + hosting
+        // layout each). Display links are deliberately not
+        // ticked here: the pacer gates link fires by mode
+        // and wall time, so barrier link ticks would shift
+        // guest animation state asymmetrically across
+        // pacing modes (commit_vsync_probe final-frame
+        // differential). Responder publication is layout +
+        // run-loop work; link callbacks keep their normal
+        // present-driven cadence.
         for _ in 0..2 {
-            crate::guest_quartzcore::tick_display_links(
-                &self.state,
-                &mut self.bridge.core,
-            );
             self.run_loop_turn();
         }
         tap_diag(format!(
