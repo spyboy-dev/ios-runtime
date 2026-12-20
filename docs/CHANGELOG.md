@@ -2,6 +2,10 @@
 
 Per-version history for ios-runtime. Newest first.
 
+## Unreleased
+
+SwiftUI tap phase 6: pre-began delivery no longer calls _updateForActiveEvents before shouldReceiveEvent:. SwiftUI's _updateForActiveEvents forwards inherited phase .failed whenever _hasUnmetFailureRequirements is false (the normal no-blocker case), poisoning lastInheritedPhase so shouldReceiveEvent: never forwards the possible phase and the gesture graph fails began (v0.196.0/v0.197.0 tester: shouldReceiveEvent allowed=true, then setState:5 in touchesBegan and touchesEnded, Count stuck at 0). SwiftUI subclass-driven recognizers (including hover) now get a plain UIGestureRecognizer host mirror instead of a tap-classed one, so the host tap machine no longer fires/resets them on touch up (gesture_fired state=3 targets=0); their graph drives state through setState:. A recognizer that refuses shouldReceiveEvent: no longer receives the touch sequence. Reviewed with ChatGPT (GPT-6.3 via Kaggle, task iosruntime-swiftui-tap-phase6): ship-with-changes, hover predicate and admission rejection applied.
+
 ## v0.196.0 (2026-12-20)
 
 Coverage 34.4% host / 35.0% guest-adjusted (registry re-audit v195, +0.7/+0.8 vs v177 33.7/34.2; docs/REGISTRY-AUDIT-2026-12-20-v195.md).

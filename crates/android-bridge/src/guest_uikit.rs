@@ -562,7 +562,8 @@ fn gesture_bridge(state: &mut HleState, core: &mut BridgeCore, gate: &DirectGate
                 .map(|class| {
                     class.contains("SwiftUI")
                         && (class.contains("UIKitGestureRecognizer")
-                            || class.contains("UIKitResponderGestureRecognizer"))
+                            || class.contains("UIKitResponderGestureRecognizer")
+                            || class.contains("UIKitHoverGestureRecognizer"))
                 })
                 .unwrap_or(false);
             if subclass_driven {

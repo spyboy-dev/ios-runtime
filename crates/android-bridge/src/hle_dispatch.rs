@@ -1513,7 +1513,8 @@ pub(crate) fn dispatch_call(
                     .map(|class| {
                         class.contains("SwiftUI")
                             && (class.contains("UIKitGestureRecognizer")
-                                || class.contains("UIKitResponderGestureRecognizer"))
+                                || class.contains("UIKitResponderGestureRecognizer")
+                                || class.contains("UIKitHoverGestureRecognizer"))
                     })
                     .unwrap_or(false);
                 if subclass_driven {
@@ -20611,6 +20612,17 @@ fn deliver_touch_responder(
             tap_diag(format!(
                 "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} shouldReceiveEvent={sr:?} delegate={delegate:#x} updateForActiveEvents=skipped"
             ));
+            // Admission rejection is final for this
+            // touch: a recognizer that refused the event
+            // must not receive began/moved/ended.
+            // Errors are not rejection; delivery proceeds
+            // and the error stays in the diag line.
+            if matches!(sr, Ok(MsgSendResult::Value(0))) {
+                tap_diag(format!(
+                    "recognizer admission rejected addr={addr:#x} selector={selector}"
+                ));
+                continue;
+            }
         }
         TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let r = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
