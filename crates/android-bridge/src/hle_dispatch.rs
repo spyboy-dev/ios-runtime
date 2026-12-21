@@ -1408,12 +1408,20 @@ static TOUCH_TRACE: std::sync::atomic::AtomicUsize =
 static FIRST_TOUCH_READINESS_DONE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Phase 23 lifecycle reconciliation reentrancy guard: a
+/// guest callback during _updateForActiveEvents/flush/reset
+/// must not start a second reconciliation (and a second
+/// action flush) for the same touch sequence.
+static LIFECYCLE_RECONCILING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Cold-launch isolation: clear process-global touch state
 /// that belongs to one guest session. Called from bridge
 /// teardown before a fresh session loads.
 pub fn reset_touch_session_globals() {
     FIRST_TOUCH_READINESS_DONE.store(false, std::sync::atomic::Ordering::Relaxed);
     TOUCH_TRACE.store(0, std::sync::atomic::Ordering::Relaxed);
+    LIFECYCLE_RECONCILING.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub struct HleDispatcher {
@@ -20675,7 +20683,7 @@ fn deliver_touch_responder(
     phase: i64,
     point: (f32, f32),
     touch_handle: u64,
-) {
+) -> usize {
     let (set_addr, event_addr, touch_addr, touch_timestamp) = {
         let mut state = cell.borrow_mut();
         // UITouch/UIEvent timestamps share the CACurrentMediaTime
@@ -20763,7 +20771,7 @@ fn deliver_touch_responder(
         (set_addr, event_addr, touch_addr, timestamp)
     };
     if set_addr == 0 {
-        return;
+        return 0;
     }
     // Responder chain: guest views up the chain, then the
     // owning guest controller, then the app delegate.
@@ -21095,6 +21103,7 @@ fn deliver_touch_responder(
             ));
         }
     }
+    let mut eligible_recognizers: Vec<u64> = Vec::new();
     for addr in recognizers {
         // Phase 7: a direct-touch sequence is not a hover
         // event. Delivering touchesBegan/Moved/Ended to
@@ -21329,6 +21338,7 @@ fn deliver_touch_responder(
                 Err(e) => format!("err:{e}"),
             }
         ));
+        eligible_recognizers.push(addr);
     }
     if recognizers_empty {
         tap_diag(format!("deliver {selector} recognizers=[] candidates={candidates:?}"));
@@ -21344,9 +21354,130 @@ fn deliver_touch_responder(
             TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let _ = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
             TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-            return;
+            break;
         }
     }
+    // Phase 23 (GPT round 16): post-dispatch lifecycle
+    // reconciliation only. Dispatch above is unchanged and
+    // coherent (GD08); _updateForActiveEvents was never
+    // called, so inherited stayed [] and the dependency
+    // converted ended back to possible. Now, for began and
+    // ended/cancelled only: guest _updateForActiveEvents on
+    // each eligible recognizer (hover already excluded, no
+    // pre-began call, no forced state/inherited), then one
+    // flush/runloop turn so pending listener reevaluation
+    // and action delivery run, then terminal cleanup.
+    // No reset between began and ended.
+    if !matches!(phase, 0 | 3 | 4) || eligible_recognizers.is_empty() {
+        return 0;
+    }
+    if LIFECYCLE_RECONCILING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        tap_diag(format!(
+            "lifecycle skipped reentrant phase={phase} selector={selector} touch_handle={touch_handle} recognizers={eligible_recognizers:#x?}"
+        ));
+        return 0;
+    }
+    let mirror_of = |cell: &HleCell, addr: u64| -> Option<(i64, usize, bool)> {
+        let state = cell.borrow();
+        let handle = state.guest_gestures.get(&addr).copied()?;
+        let gid = uikit::GestureId(handle as u32);
+        let pending = state
+            .uikit
+            .wave2
+            .pending_tap_failures
+            .iter()
+            .any(|(p, _)| *p == gid);
+        state
+            .uikit
+            .wave2
+            .gesture_ext
+            .get(&gid)
+            .map(|ext| (ext.state, ext.active_touch_handles.len(), pending))
+    };
+    for addr in &eligible_recognizers {
+        tap_diag(format!(
+            "lifecycle update before recognizer={addr:#x} phase={phase} selector={selector} touch_handle={touch_handle} mirror={:?}",
+            mirror_of(cell, *addr)
+        ));
+        TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let r = guest_call_full(cell, core, *addr, "_updateForActiveEvents", &[], &[]);
+        TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        tap_diag(format!(
+            "lifecycle update after recognizer={addr:#x} phase={phase} result={} mirror={:?}",
+            match &r {
+                Ok(_) => "ok".to_string(),
+                Err(e) => format!("err:{e}"),
+            },
+            mirror_of(cell, *addr)
+        ));
+    }
+    // One flush/runloop turn: CFRunLoop drain (observers,
+    // blocks, transaction flush) then pending UIKit actions.
+    // drain_uikit_pending consumes its queue and is itself
+    // reentrancy-guarded, so the caller's later drain cannot
+    // deliver the same action twice; its count is returned
+    // so the host presses accounting stays exact.
+    let runloop_drained =
+        crate::guest_libsystem::drain_cf_runloop(cell, core).unwrap_or(0);
+    let presses = drain_uikit_pending(cell, core);
+    tap_diag(format!(
+        "lifecycle flush phase={phase} selector={selector} touch_handle={touch_handle} runloop_drained={runloop_drained} presses_drained={presses}"
+    ));
+    if matches!(phase, 3 | 4) {
+        // Terminal sequence: reset each eligible recognizer
+        // and clear its host sequence, unless a deferred tap
+        // still waits on a failure requirement or other
+        // touches remain active on it. State is logged
+        // before reset so a still-possible recognizer is
+        // visible, not silently reset away.
+        for addr in &eligible_recognizers {
+            let mirror = mirror_of(cell, *addr);
+            let (state_before, active_before, pending) =
+                mirror.unwrap_or((-1, 0, false));
+            if pending {
+                tap_diag(format!(
+                    "lifecycle reset deferred recognizer={addr:#x} phase={phase} state={state_before} active={active_before} pending_tap_failure=1"
+                ));
+                continue;
+            }
+            if active_before > 1 {
+                tap_diag(format!(
+                    "lifecycle reset skipped recognizer={addr:#x} phase={phase} state={state_before} active={active_before} reason=other-touches-active"
+                ));
+                continue;
+            }
+            TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let r = guest_call_full(cell, core, *addr, "reset", &[], &[]);
+            TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            {
+                let mut state = cell.borrow_mut();
+                if let Some(handle) = state.guest_gestures.get(addr).copied() {
+                    if let Some(ext) = state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get_mut(&uikit::GestureId(handle as u32))
+                    {
+                        ext.state = 0;
+                        ext.begun_fired = false;
+                        ext.active_touch_handles
+                            .retain(|h| *h != touch_handle);
+                        ext.touch_count = ext.active_touch_handles.len();
+                    }
+                }
+            }
+            tap_diag(format!(
+                "lifecycle reset recognizer={addr:#x} phase={phase} state_before={state_before} active_before={active_before} result={} mirror_after={:?} sequence_cleared=1",
+                match &r {
+                    Ok(_) => "ok".to_string(),
+                    Err(e) => format!("err:{e}"),
+                },
+                mirror_of(cell, *addr)
+            ));
+        }
+    }
+    LIFECYCLE_RECONCILING.store(false, std::sync::atomic::Ordering::SeqCst);
+    presses
 }
 
 /// Delegate gate: true when the delegate does not implement
@@ -22326,7 +22457,7 @@ fn bridge_touch(
                     &[],
                 );
             }
-            deliver_touch_responder(cell, core, &chain, "touchesBegan:withEvent:", 0, point, touch_handle);
+            presses += deliver_touch_responder(cell, core, &chain, "touchesBegan:withEvent:", 0, point, touch_handle);
             presses += drain_uikit_pending(cell, core);
         }
         TouchPhase::Move => {
@@ -22459,7 +22590,7 @@ fn bridge_touch(
                 .as_ref()
                 .map(|t| t.touch_handle)
                 .unwrap_or(0);
-            deliver_touch_responder(cell, core, &chain, "touchesMoved:withEvent:", 1, point, touch_handle);
+            presses += deliver_touch_responder(cell, core, &chain, "touchesMoved:withEvent:", 1, point, touch_handle);
             presses += drain_uikit_pending(cell, core);
         }
         TouchPhase::Up | TouchPhase::Cancel => {
@@ -23221,7 +23352,7 @@ fn bridge_touch(
             // delivery so a guest retaining the UITouch can
             // still read phase/location; it is cleared when
             // the identity is recycled at the next began.
-            deliver_touch_responder(
+            presses += deliver_touch_responder(
                 cell,
                 core,
                 &chain,
