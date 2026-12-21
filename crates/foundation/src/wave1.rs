@@ -19470,7 +19470,16 @@ impl FoundationRuntime {
             let mut out = Vec::new();
             if let Some(PlistValue::Array(items)) = value {
                 for item in items {
-                    if let Some(id) = decode_uid(rt, item, objects, decoded)? {
+                    // UID 0 is "$null": in a collection that is
+                    // an NSNull element, not a missing slot.
+                    // Dropping it shrank archived arrays and
+                    // misaligned dictionary keys/values
+                    // (gate-archive F:166 count, F:169 NSNull).
+                    // Optional single fields keep reading UID 0
+                    // as nil through decode_uid.
+                    if matches!(item, PlistValue::Uid(0)) {
+                        out.push(rt.nsnull());
+                    } else if let Some(id) = decode_uid(rt, item, objects, decoded)? {
                         out.push(id);
                     }
                 }

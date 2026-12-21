@@ -5012,6 +5012,25 @@ mod tests {
             .nsdictionary(&[(name_key, name_value), (guest_key, guest)])
             .unwrap();
         assert_eq!(rt.encode_candidates(dict), vec![guest]);
+        // NSNull in a collection archives as UID 0 and must
+        // read back as an element, not a dropped slot.
+        let null = rt.nsnull();
+        let shared = rt.nsarray(&[name_value, null]);
+        let data = obj(send_class(
+            &mut rt,
+            "NSKeyedArchiver",
+            "archivedDataWithRootObject:",
+            &[FoundationValue::Object(shared)],
+        ));
+        let restored = obj(send_class(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "unarchiveObjectWithData:",
+            &[FoundationValue::Object(data)],
+        ));
+        let items = rt.bridge_array_items(restored);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1], null);
     }
 
     #[test]
