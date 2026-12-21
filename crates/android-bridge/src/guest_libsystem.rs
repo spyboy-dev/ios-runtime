@@ -3448,7 +3448,7 @@ fn guest_send(
     let mut args = objc_runtime::bridge::MsgSendArgs {
         ints: [0; 6],
         floats: [0; 8],
-        stack: [0; 8],
+        stack: [0; 32],
     };
     for (i, a) in int_args.iter().enumerate().take(6) {
         args.ints[i] = *a;

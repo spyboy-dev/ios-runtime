@@ -60,7 +60,7 @@ fn empty_args() -> MsgSendArgs {
     MsgSendArgs {
         ints: [0; 6],
         floats: [0; 8],
-        stack: [0; 8],
+        stack: [0; 32],
     }
 }
 

@@ -29,6 +29,16 @@ fn guest_system() -> PathBuf {
         })
 }
 
+
+/// GATE_ONLY=<app> runs one fixture locally; CI leaves it
+/// unset and runs the full gate.
+fn gate_only(app: &str) -> bool {
+    match std::env::var("GATE_ONLY") {
+        Ok(only) => only == app,
+        Err(_) => true,
+    }
+}
+
 fn clean_sandbox() {
     let base = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -90,6 +100,9 @@ fn gate_session_app(
     system: Option<&Path>,
     interact: &dyn Fn(&mut Session) -> Result<(), String>,
 ) {
+    if !gate_only(app) {
+        return;
+    }
     eprintln!("GATE {app} launching");
     clean_sandbox();
     let launched = match system {
@@ -271,6 +284,9 @@ fn merged_root() -> Option<PathBuf> {
 }
 
 fn gate_report_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, expect_line: &str) {
+    if !gate_only(app) {
+        return;
+    }
     eprintln!("GATE {app} launching");
     clean_sandbox();
     let ipa = std::fs::read(fixture(ipa_name)).expect("fixture ipa present");
@@ -329,6 +345,9 @@ fn gate_report_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, 
 /// app/service pair is excluded: neither half runs alone,
 /// guest_xpc_probe covers them together.
 fn gate_wide_app(rows: &mut Vec<Row>, app: &str, ipa_name: &str, root: &Path, hard: bool) {
+    if !gate_only(app) {
+        return;
+    }
     eprintln!("GATE {app} launching");
     clean_sandbox();
     let path = fixture(ipa_name);

@@ -422,7 +422,7 @@ mod tests {
             args: MsgSendArgs {
                 ints: [int_arg, 0, 0, 0, 0, 0],
                 floats,
-                stack: [0; 8],
+                stack: [0; 32],
             },
             super_class: None,
             stret_dest: 0,

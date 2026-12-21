@@ -893,7 +893,7 @@ fn serve(
             args: MsgSendArgs {
                 ints,
                 floats: [0; 8],
-                stack: [0; 8],
+                stack: [0; 32],
             },
             super_class: None,
             stret_dest: 0,
@@ -943,7 +943,7 @@ fn result_value_text(
                             args: MsgSendArgs {
                                 ints: [0; 6],
                                 floats: [0; 8],
-                                stack: [0; 8],
+                                stack: [0; 32],
                             },
                             super_class: None,
                             stret_dest: 0,

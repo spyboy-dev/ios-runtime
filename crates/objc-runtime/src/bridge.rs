@@ -199,7 +199,7 @@ impl From<ExecutorError> for BridgeError {
 pub struct MsgSendArgs {
     pub ints: [u64; 6],
     pub floats: [u128; 8],
-    pub stack: [u64; 8],
+    pub stack: [u64; 32],
 }
 
 impl MsgSendArgs {
@@ -213,7 +213,7 @@ impl MsgSendArgs {
         f32::from_bits(self.floats[n] as u32)
     }
 
-    /// Variadic stack argument `n` (0-7), or 0 when the guest
+    /// Variadic stack argument `n` (0-31), or 0 when the guest
     /// passed fewer.
     pub fn stack(&self, n: usize) -> u64 {
         self.stack.get(n).copied().unwrap_or(0)
@@ -951,8 +951,8 @@ impl MsgSendBridge {
             // 16-byte frame holds the saved link register at [sp]
             // and the first variadic argument at [sp, #8]. An
             // unreadable slot reads as 0.
-            let mut stack = [0u64; 8];
-            for i in 0..8 {
+            let mut stack = [0u64; 32];
+            for i in 0..32 {
                 if let Some(host) = resolve(rec.sp + 8 + (i as u64) * 8) {
                     stack[i] = unsafe { std::ptr::read_unaligned(host as *const u64) };
                 }

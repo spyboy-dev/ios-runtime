@@ -597,7 +597,7 @@ mod tests {
             args: MsgSendArgs {
                 ints,
                 floats: floats.map(|f| f.to_bits() as u128),
-                stack: [0; 8],
+                stack: [0; 32],
             },
             super_class: None,
             stret_dest: 0,

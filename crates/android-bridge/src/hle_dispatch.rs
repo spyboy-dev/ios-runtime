@@ -457,6 +457,14 @@ pub struct HleState {
     /// Guest controllers whose view finished loading.
     guest_views_loaded: HashSet<u64>,
     cf_ids: HashMap<u64, ObjectId>,
+    /// Conversion-scoped guest-to-host materialization cache:
+    /// a shared guest container referenced twice in one graph
+    /// (archive root a/b) must materialize to one host object
+    /// so identity survives. Cleared at the outermost
+    /// foundation_id_of entry; a persistent cache would serve
+    /// stale snapshots for reused guest slots.
+    materialize_cache: HashMap<u64, ObjectId>,
+    materialize_depth: usize,
     cstr_cache: HashMap<ObjectId, u64>,
     string_constants: HashMap<String, u64>,
     data_constants: HashMap<String, u64>,
@@ -678,6 +686,8 @@ impl HleState {
             guest_views_loading: HashSet::new(),
             guest_views_loaded: HashSet::new(),
             cf_ids: HashMap::new(),
+            materialize_cache: HashMap::new(),
+            materialize_depth: 0,
             cstr_cache: HashMap::new(),
             string_constants: HashMap::new(),
             data_constants: HashMap::new(),
@@ -830,15 +840,20 @@ impl HleState {
         if let Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) =
             core.resolve_receiver(addr)
         {
-            // No address cache for guest objects: a freed
-            // guest array/dictionary/string slot is reused by
-            // the guest allocator, and a cached snapshot then
-            // serves the previous object's contents for the
-            // new object at the same address (an ordered set
-            // built from a reused empty-array slot read as
-            // empty). Materialize fresh every time; value
-            // equality in Foundation keeps identity semantics
-            // for the materialized copies.
+            // No persistent address cache for guest objects: a
+            // freed guest slot is reused by the guest
+            // allocator, and a cached snapshot then serves the
+            // previous object's contents. The cache below is
+            // scoped to one outermost conversion, so a shared
+            // container in one graph keeps identity (archive
+            // a == b) without surviving into the next call.
+            if self.materialize_depth == 0 {
+                self.materialize_cache.clear();
+            }
+            if let Some(&id) = self.materialize_cache.get(&addr) {
+                return Some(id);
+            }
+            self.materialize_depth += 1;
             let materialized = match class.as_str() {
                 "NSString" | "NSMutableString" => guest_string_value(core, addr)
                     .map(|value| self.foundation.nsstring(&value)),
@@ -852,9 +867,17 @@ impl HleState {
                 }
                 "NSUUID" => self.materialize_guest_uuid(core, addr),
                 "NSIndexSet" | "NSMutableIndexSet" => self.materialize_guest_index_set(core, addr),
+                // Guest NSNull must become the host Null
+                // singleton: as an External it archives as a
+                // class dict instead of UID 0 and never reads
+                // back as [NSNull null].
+                "NSNull" => Some(self.foundation.nsnull()),
+                "NSSet" | "NSMutableSet" => self.materialize_guest_set(core, addr),
                 _ => None,
             };
+            self.materialize_depth -= 1;
             if let Some(id) = materialized {
+                self.materialize_cache.insert(addr, id);
                 return Some(id);
             }
         }
@@ -888,7 +911,7 @@ impl HleState {
         let empty = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         let keys_array = core
             .call_guest_method(keys_imp, addr, keys_sel, &empty, 0)
@@ -934,6 +957,37 @@ impl HleState {
         Some(self.foundation.nsarray(&ids))
     }
 
+    /// Materialize a guest NSSet into a host Foundation set
+    /// through its allObjects IMP, so host consumers such as
+    /// unarchivedObjectOfClasses: read the guest elements
+    /// (class objects included) instead of an empty External.
+    fn materialize_guest_set(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 32],
+        };
+        let imp = core.guest_imp("NSSet", "allObjects", false)?.imp;
+        let sel = core.intern_selector("allObjects");
+        let array_addr = core
+            .call_guest_method(imp, addr, sel, &empty, 0)
+            .ok()?
+            .x0;
+        if array_addr == 0 {
+            return None;
+        }
+        let elements = guest_array_elements(core, array_addr)?;
+        let mut ids = Vec::new();
+        for elem in elements {
+            ids.push(self.foundation_id_or_external(core, elem)?);
+        }
+        Some(self.foundation.nsset(&ids))
+    }
+
     /// Materialize a guest NSIndexSet into a host Foundation
     /// index set, walking firstIndex/indexGreaterThanIndex:
     /// so host consumers (objectsAtIndexes:,
@@ -949,7 +1003,7 @@ impl HleState {
         let empty = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         let count_imp = core.guest_imp("NSIndexSet", "count", false)?.imp;
         let count_sel = core.intern_selector("count");
@@ -998,7 +1052,7 @@ impl HleState {
         let empty = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         let ret = core.call_guest_method(imp, addr, sel, &empty, 0).ok()?;
         let value = f64::from_bits(ret.v[0] as u64);
@@ -1017,7 +1071,7 @@ impl HleState {
         let empty = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         let length_imp = core.guest_imp("NSData", "length", false)?.imp;
         let length_sel = core.intern_selector("length");
@@ -1055,7 +1109,7 @@ impl HleState {
         let empty = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         let imp = core.guest_imp("NSUUID", "UUIDString", false)?.imp;
         let sel = core.intern_selector("UUIDString");
@@ -2278,7 +2332,7 @@ pub(crate) fn dispatch_call(
                     let mut guest_args = MsgSendArgs {
                         ints: [0; 6],
                         floats: [0; 8],
-                        stack: [0; 8],
+                        stack: [0; 32],
                     };
                     guest_args.ints[0] = cstr;
                     let ret = core
@@ -2812,7 +2866,7 @@ pub(crate) fn drive_guest_view_load(
     let empty = MsgSendArgs {
         ints: [0; 6],
         floats: [0; 8],
-        stack: [0; 8],
+        stack: [0; 32],
     };
     if let Some(method) = core.guest_imp(&class, "loadView", false) {
         let imp = method.imp;
@@ -3059,7 +3113,7 @@ fn basics(
             args: objc_runtime::bridge::MsgSendArgs {
                 ints,
                 floats: [0; 8],
-                stack: [0; 8],
+                stack: [0; 32],
             },
             super_class: None,
             stret_dest: 0,
@@ -3850,7 +3904,7 @@ fn guest_string_value(core: &mut BridgeCore, addr: u64) -> Option<String> {
     let args = MsgSendArgs {
         ints: [0; 6],
         floats: [0; 8],
-        stack: [0; 8],
+        stack: [0; 32],
     };
     let ret = core.call_guest_method(imp, addr, sel, &args, 0).ok()?;
     if ret.x0 == 0 {
@@ -3875,7 +3929,7 @@ fn guest_array_elements(core: &mut BridgeCore, addr: u64) -> Option<Vec<u64>> {
     let empty = MsgSendArgs {
         ints: [0; 6],
         floats: [0; 8],
-        stack: [0; 8],
+        stack: [0; 32],
     };
     let count = core
         .call_guest_method(count_imp, addr, count_sel, &empty, 0)
@@ -6179,7 +6233,7 @@ fn foundation_state_dispatch(
                             let mut guest_args = MsgSendArgs {
                                 ints: [0; 6],
                                 floats: [0; 8],
-                                stack: [0; 8],
+                                stack: [0; 32],
                             };
                             guest_args.ints[0] = cstr;
                             let ret = core
@@ -6196,7 +6250,7 @@ fn foundation_state_dispatch(
                             let mut guest_args = MsgSendArgs {
                                 ints: [0; 6],
                                 floats: [0; 8],
-                                stack: [0; 8],
+                                stack: [0; 32],
                             };
                             guest_args.ints[0] = text_addr;
                             let _ = core.call_guest_method(
@@ -7274,7 +7328,7 @@ fn expand_variadic_objects(
     // The first object is the named argument (x2); the
     // remaining variadic objects live on the stack.
     let mut addrs: Vec<u64> = vec![call.args.ints[0]];
-    for i in 0..8 {
+    for i in 0..32 {
         addrs.push(call.args.stack(i));
     }
     let mut args = Vec::new();
@@ -8309,7 +8363,7 @@ fn foundation_guest_interception(
                         let mut args = MsgSendArgs {
                             ints: [0; 6],
                             floats: [0; 8],
-                            stack: [0; 8],
+                            stack: [0; 32],
                         };
                         args.ints[0] = text_addr;
                         let _ = core.call_guest_method(set_imp, string_addr, sel, &args, 0);
@@ -8475,7 +8529,7 @@ fn guest_call(
         args: objc_runtime::bridge::MsgSendArgs {
             ints,
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         },
         super_class: None,
         stret_dest: 0,
@@ -9758,7 +9812,7 @@ fn dummy_call(addr: u64) -> MsgCall {
         args: objc_runtime::bridge::MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         },
         super_class: None,
         stret_dest: 0,
@@ -9951,11 +10005,11 @@ fn invocation_guest_invoke(
         0
     };
     let mut ints = [0u64; 6];
-    let mut stack = [0u64; 8];
+    let mut stack = [0u64; 32];
     for (i, arg) in int_args.iter().enumerate() {
         if i < 6 {
             ints[i] = *arg;
-        } else if i - 6 < 8 {
+        } else if i - 6 < 32 {
             stack[i - 6] = *arg;
         }
     }
@@ -12968,7 +13022,7 @@ fn call_delegate_method_ret(
     let args = MsgSendArgs {
         ints,
         floats: [0; 8],
-        stack: [0; 8],
+        stack: [0; 32],
     };
     let ret = core.call_guest_method(imp, delegate, sel, &args, 0)?;
     Ok(Some(ret.x0))
@@ -13138,7 +13192,7 @@ fn connect_scene(
         let args = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         let ret = core.call_guest_method(imp, scene_delegate, sel, &args, 0)?;
         if ret.x0 != 0 {
@@ -13268,7 +13322,7 @@ fn ui_application_main(
                 let args = MsgSendArgs {
                     ints: [0; 6],
                     floats: [0; 8],
-                    stack: [0; 8],
+                    stack: [0; 32],
                 };
                 let ret = core.call_guest_method(imp, guest_app, sel, &args, 0)?;
                 if ret.x0 != 0 {
@@ -13294,7 +13348,7 @@ fn ui_application_main(
                 let args = MsgSendArgs {
                     ints: [0; 6],
                     floats: [0; 8],
-                    stack: [0; 8],
+                    stack: [0; 32],
                 };
                 let ret = core.call_guest_method(imp, delegate, sel, &args, 0)?;
                 if ret.x0 != 0 {
@@ -21394,7 +21448,7 @@ fn deliver_touch_responder(
                     args: MsgSendArgs {
                         ints: [0; 6],
                         floats: [0; 8],
-                        stack: [0; 8],
+                        stack: [0; 32],
                     },
                     super_class: None,
                     stret_dest: 0,
@@ -25770,7 +25824,7 @@ pub(crate) fn guest_call_full(
         args: MsgSendArgs {
             ints,
             floats,
-            stack: [0; 8],
+            stack: [0; 32],
         },
         super_class: None,
         stret_dest: 0,
@@ -25896,7 +25950,7 @@ fn deliver_action_to(
         args: MsgSendArgs {
             ints: [sender_addr, 0, 0, 0, 0, 0],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         },
         super_class: None,
         stret_dest: 0,
@@ -28885,7 +28939,7 @@ mod tests {
             args: MsgSendArgs {
                 ints,
                 floats: [0; 8],
-                stack: [0; 8],
+                stack: [0; 32],
             },
             super_class: None,
             stret_dest: 0,

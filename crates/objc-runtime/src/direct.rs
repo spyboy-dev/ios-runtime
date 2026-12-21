@@ -2088,7 +2088,7 @@ impl BridgeCore {
             let args = MsgSendArgs {
                 ints: [0; 6],
                 floats: [0; 8],
-                stack: [0; 8],
+                stack: [0; 32],
             };
             let ret = self.call_guest_method(imp, storage, sel, &args, 0).ok()?;
             if ret.x0 == 0 {
@@ -2116,7 +2116,7 @@ impl BridgeCore {
         let mut args = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         args.ints[0] = cstr;
         match self.call_guest_method(imp, class_addr, sel, &args, 0) {
@@ -2207,7 +2207,7 @@ impl BridgeCore {
         let mut args = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         args.ints[0] = arg;
         if let Some(f) = float_arg {
@@ -2380,7 +2380,7 @@ impl BridgeCore {
         let mut args = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         args.ints[0] = objects_addr;
         args.ints[1] = keys_addr;
@@ -2454,7 +2454,7 @@ impl BridgeCore {
         let mut args = MsgSendArgs {
             ints: [0; 6],
             floats: [0; 8],
-            stack: [0; 8],
+            stack: [0; 32],
         };
         args.ints[0] = objects_addr;
         args.ints[1] = objects.len() as u64;
@@ -6271,8 +6271,11 @@ impl BridgeCore {
             .callback_slice()
             .ok_or_else(|| BridgeError::InvalidState("callback stack exhausted".into()))?;
         // Stack arguments sit at the call-time SP in 8-byte
-        // slots; reserve 64 bytes for them below the slice top.
-        let sp = stack_top - 64;
+        // slots; reserve 256 bytes (32 slots) below the top.
+        // Eight slots truncated variadic factories such as
+        // dictionaryWithObjectsAndKeys: past four pairs, and
+        // the guest va_arg then read past the written slots.
+        let sp = stack_top - 256;
         for (i, slot) in args.stack.iter().enumerate() {
             self.write_u64(sp + (i as u64) * 8, *slot);
         }
@@ -6714,7 +6717,7 @@ impl DirectBridge {
                             let args = MsgSendArgs {
                                 ints: [0; 6],
                                 floats: [0; 8],
-                                stack: [0; 8],
+                                stack: [0; 32],
                             };
                             if let Ok(ret) =
                                 self.core.call_guest_method(imp, source, sel, &args, 0)
@@ -6910,7 +6913,7 @@ impl DirectBridge {
         };
         // Variadic arguments: Darwin arm64 passes them on the
         // stack starting at the call-time stack pointer.
-        let mut stack = [0u64; 8];
+        let mut stack = [0u64; 32];
         for (i, slot) in stack.iter_mut().enumerate() {
             *slot = self.core.read_u64(gate.sp + (i as u64) * 8).unwrap_or(0);
         }
@@ -7116,7 +7119,7 @@ impl DirectBridge {
             args: MsgSendArgs {
                 ints: [0; 6],
                 floats: [0; 8],
-                stack: [0; 8],
+                stack: [0; 32],
             },
             super_class: None,
             stret_dest: 0,
@@ -7205,7 +7208,7 @@ impl DirectBridge {
             args: MsgSendArgs {
                 ints: [selector, 0, 0, 0, 0, 0],
                 floats: [0; 8],
-                stack: [0; 8],
+                stack: [0; 32],
             },
             super_class: None,
             stret_dest: 0,
