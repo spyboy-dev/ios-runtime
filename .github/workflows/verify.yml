@@ -91,6 +91,14 @@ jobs:
 
   qemu-probes:
     runs-on: ubuntu-latest
+    # Hard cap: without it a hung probe holds the job to the
+    # 6h GitHub default (app_gate_probe hung 1.5-2.5h on
+    # widen41/42/v215 while the other 59 jobs finished).
+    # Normal longest probe job is ~11m (app_gate_probe);
+    # 40m leaves room for a cold cache plus the one retry
+    # below. The per-attempt deadline in the run step is
+    # what actually fails a hang fast.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -175,6 +183,7 @@ jobs:
           sudo install -m 755 /tmp/qemu-aarch64-static /usr/local/bin/qemu-aarch64-static
           qemu-aarch64-static --version
       - name: Run probe under qemu
+        timeout-minutes: 35
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -202,10 +211,39 @@ jobs:
           # qemu-aarch64-static on CI runners (guest_dylib_probe
           # run 50087962335, parallel_damage_hash_probe run
           # 50060822160). A real probe failure fails both attempts.
+          # Per-attempt deadline 900s: the longest normal probe
+          # step is ~11m (app_gate_probe, compile included), so
+          # 15m is headroom, not a tight bound. A timeout is NOT
+          # retried: a guest hang would just hang again and
+          # double the cost (widen41/42/v215 app_gate hangs ran
+          # 35m-2.5h before manual cancel+rerun-failed). Fail
+          # fast instead, naming where it stopped: app_gate
+          # prints "GATE <app> launching" per fixture, so the
+          # last GATE lines identify the hanging fixture.
           for attempt in 1 2; do
-            cargo test --release --target aarch64-linux-android -p android-bridge --test ${{ matrix.probe }} -- --nocapture 2>&1 | tee probe.log
-            if test ${PIPESTATUS[0]} -eq 0; then exit 0; fi
-            echo "probe attempt $attempt failed; retrying once"
+            # Redirect to file + background tail instead of a
+            # pipe: timeout kills cargo, but an orphaned qemu
+            # child holding the stdout pipe would keep tee (and
+            # the step) hanging past the deadline.
+            timeout --signal=TERM --kill-after=30s 900s \
+              cargo test --release --target aarch64-linux-android -p android-bridge --test ${{ matrix.probe }} -- --nocapture > probe.log 2>&1 &
+            cpid=$!
+            tail -n +1 -f probe.log &
+            tpid=$!
+            rc=0
+            wait "$cpid" || rc=$?
+            kill "$tpid" 2>/dev/null || true
+            wait "$tpid" 2>/dev/null || true
+            if test "$rc" -eq 0; then exit 0; fi
+            if test "$rc" -eq 124 || test "$rc" -eq 137; then
+              echo "PROBE TIMEOUT: ${{ matrix.probe }} exceeded 900s on attempt $attempt (rc=$rc); not retrying a hang"
+              echo "Last GATE lines (hanging fixture is the last one launched):"
+              grep -a '^GATE ' probe.log | tail -5 || true
+              echo "probe.log tail:"
+              tail -20 probe.log || true
+              exit 124
+            fi
+            echo "probe attempt $attempt failed (rc=$rc); retrying once"
           done
           exit 1
       - uses: actions/upload-artifact@v4
