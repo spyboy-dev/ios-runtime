@@ -3923,6 +3923,71 @@ fn app_gate() {
     }
 
 
+
+    // NSCharacterSet: predefined membership, URL allowed
+    // sets (percent never a member, path vs query on ?),
+    // string/range/init construction, equality and hash,
+    // inverted/superset, immutable copy identity, bitmap
+    // round-trip with a plane-1 member. Mutate checks
+    // mutable algebra and copy independence. Encode checks
+    // percent-encoding, trimming, splitting and range
+    // search driven by a set. Swatch at 20,180,350,120 is
+    // red ready, green mutate, blue encode.
+    {
+        let path = fixture("gate-charset-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-charset SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-charset", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("charset render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Charset Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Mutate") {
+                    return Err("tap Mutate not delivered".into());
+                }
+                expect(s, "Mutate Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Encode") {
+                    return Err("tap Encode not delivered".into());
+                }
+                expect(s, "Encode Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

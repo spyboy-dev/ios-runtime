@@ -3114,10 +3114,16 @@ impl FoundationRuntime {
                 ranges,
                 mutable,
             }),
-            O::CharacterSet { ranges, .. } => self.alloc(O::CharacterSet {
-                ranges,
-                mutable,
-            }),
+            // Immutable character sets copy to themselves;
+            // mutableCopy (and copying a mutable set) is a
+            // distinct set with the requested mutability.
+            O::CharacterSet { ranges, mutable: was } => {
+                if !mutable && !was {
+                    id
+                } else {
+                    self.alloc(O::CharacterSet { ranges, mutable })
+                }
+            }
             O::AttributedString { text, runs, .. } => self.alloc(O::AttributedString {
                 text,
                 runs,
@@ -6876,6 +6882,60 @@ mod tests {
             send_class(&mut rt, "NSCharacterSet", "characterSetWithContentsOfFile:", &[FoundationValue::Object(missing_path)]),
             FoundationValue::Null
         );
+        // Widen47: URL allowed sets never contain % (it must
+        // itself be percent-encoded); path/query differ on
+        // ? and /; host keeps [] for IP literals.
+        assert!(!member(&mut rt, query, "characterIsMember:", '%' as i64));
+        let path_set = obj(send_class(&mut rt, "NSCharacterSet", "URLPathAllowedCharacterSet", &[]));
+        assert!(member(&mut rt, path_set, "characterIsMember:", '/' as i64));
+        assert!(!member(&mut rt, path_set, "characterIsMember:", '?' as i64));
+        assert!(!member(&mut rt, path_set, "characterIsMember:", '%' as i64));
+        let host_set = obj(send_class(&mut rt, "NSCharacterSet", "URLHostAllowedCharacterSet", &[]));
+        assert!(member(&mut rt, host_set, "characterIsMember:", '[' as i64));
+        assert!(!member(&mut rt, host_set, "characterIsMember:", '/' as i64));
+        assert!(!member(&mut rt, host_set, "characterIsMember:", '%' as i64));
+        let user_set = obj(send_class(&mut rt, "NSCharacterSet", "URLUserAllowedCharacterSet", &[]));
+        assert!(!member(&mut rt, user_set, "characterIsMember:", '@' as i64));
+        assert!(!member(&mut rt, user_set, "characterIsMember:", '%' as i64));
+        // Immutable copy is self; mutableCopy is distinct and
+        // mutable; copying a mutable set is distinct.
+        assert_eq!(rt.copy_object(abc_a, false).unwrap(), abc_a);
+        let abc_mutable = rt.copy_object(abc_a, true).unwrap();
+        assert_ne!(abc_mutable, abc_a);
+        let d_text = rt.nsstring("d");
+        let _ = send(&mut rt, "NSMutableCharacterSet", "addCharactersInString:", abc_mutable, &[FoundationValue::Object(d_text)]);
+        assert!(member(&mut rt, abc_mutable, "characterIsMember:", 'd' as i64));
+        assert!(!member(&mut rt, abc_a, "characterIsMember:", 'd' as i64));
+        assert_ne!(rt.copy_object(abc_mutable, false).unwrap(), abc_mutable);
+        // Nil arguments raise invalid-argument, never a
+        // silent empty set.
+        assert!(rt.send_class_message("NSCharacterSet", "characterSetWithCharactersInString:", &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message("NSCharacterSet", "isSupersetOfSet:", abc_a, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message("NSMutableCharacterSet", "formUnionWithCharacterSet:", abc_mutable, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message("NSMutableCharacterSet", "addCharactersInString:", abc_mutable, &[FoundationValue::Null]).is_err());
+        // initWithContentsOfFile: missing file is nil, like
+        // the class factory.
+        let allocd = rt.alloc_default("NSCharacterSet").unwrap();
+        assert_eq!(
+            send(&mut rt, "NSCharacterSet", "initWithContentsOfFile:", allocd, &[FoundationValue::Object(missing_path)]),
+            FoundationValue::Null
+        );
+        // Empty set: superset of empty only; inverted is all.
+        let empty = rt.alloc_default("NSCharacterSet").unwrap();
+        assert!(matches!(send(&mut rt, "NSCharacterSet", "isSupersetOfSet:", abc_a, &[FoundationValue::Object(empty)]), FoundationValue::Bool(true)));
+        assert!(matches!(send(&mut rt, "NSCharacterSet", "isSupersetOfSet:", empty, &[FoundationValue::Object(abc_a)]), FoundationValue::Bool(false)));
+        // Swift-bridged aliases answer the real sets, not
+        // batch stubs.
+        let swift_letters = obj(send_class(&mut rt, "NSCharacterSet", "letters", &[]));
+        assert!(member(&mut rt, swift_letters, "characterIsMember:", 'a' as i64));
+        let swift_query = obj(send_class(&mut rt, "NSCharacterSet", "urlQueryAllowed", &[]));
+        assert!(!member(&mut rt, swift_query, "characterIsMember:", '%' as i64));
+        let swift_inverted = obj(send(&mut rt, "NSCharacterSet", "inverted", abc_a, &[]));
+        assert!(member(&mut rt, swift_inverted, "characterIsMember:", 'd' as i64));
+        assert!(matches!(send(&mut rt, "NSCharacterSet", "isSupersetOf:", abc_a, &[FoundationValue::Object(empty)]), FoundationValue::Bool(true)));
+        let all = obj(send(&mut rt, "NSCharacterSet", "invertedSet", empty, &[]));
+        assert!(member(&mut rt, all, "longCharacterIsMember:", 0x10FFFF));
+        assert!(!member(&mut rt, all, "longCharacterIsMember:", 0x110000));
     }
 
     #[test]

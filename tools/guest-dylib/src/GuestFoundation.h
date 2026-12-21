@@ -287,6 +287,58 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (void)setDelegate:(id)delegate;
 @end
 
+@interface NSCharacterSet : NSObject
++ (NSCharacterSet *)alphanumericCharacterSet;
++ (NSCharacterSet *)capitalizedLetterCharacterSet;
++ (NSCharacterSet *)controlCharacterSet;
++ (NSCharacterSet *)decimalDigitCharacterSet;
++ (NSCharacterSet *)decomposableCharacterSet;
++ (NSCharacterSet *)illegalCharacterSet;
++ (NSCharacterSet *)letterCharacterSet;
++ (NSCharacterSet *)lowercaseLetterCharacterSet;
++ (NSCharacterSet *)newlineCharacterSet;
++ (NSCharacterSet *)nonBaseCharacterSet;
++ (NSCharacterSet *)punctuationCharacterSet;
++ (NSCharacterSet *)symbolCharacterSet;
++ (NSCharacterSet *)uppercaseLetterCharacterSet;
++ (NSCharacterSet *)whitespaceAndNewlineCharacterSet;
++ (NSCharacterSet *)whitespaceCharacterSet;
++ (NSCharacterSet *)URLFragmentAllowedCharacterSet;
++ (NSCharacterSet *)URLHostAllowedCharacterSet;
++ (NSCharacterSet *)URLPasswordAllowedCharacterSet;
++ (NSCharacterSet *)URLPathAllowedCharacterSet;
++ (NSCharacterSet *)URLQueryAllowedCharacterSet;
++ (NSCharacterSet *)URLUserAllowedCharacterSet;
++ (NSCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data;
++ (NSCharacterSet *)characterSetWithCharactersInString:(NSString *)string;
++ (NSCharacterSet *)characterSetWithContentsOfFile:(NSString *)path;
++ (NSCharacterSet *)characterSetWithRange:(NSRange)range;
+- (id)initWithBitmapRepresentation:(NSData *)data;
+- (id)initWithCharactersInString:(NSString *)string;
+- (id)initWithContentsOfFile:(NSString *)path;
+- (id)initWithRange:(NSRange)range;
+- (NSData *)bitmapRepresentation;
+- (BOOL)characterIsMember:(unichar)character;
+- (BOOL)hasMemberInPlane:(unsigned char)plane;
+- (NSCharacterSet *)invertedSet;
+- (BOOL)isSupersetOfSet:(NSCharacterSet *)set;
+- (BOOL)longCharacterIsMember:(unsigned int)character;
+- (BOOL)isEqual:(id)object;
+- (NSUInteger)hash;
+- (id)copy;
+- (id)mutableCopy;
+@end
+
+@interface NSMutableCharacterSet : NSCharacterSet
+- (void)addCharactersInRange:(NSRange)range;
+- (void)addCharactersInString:(NSString *)string;
+- (void)formIntersectionWithCharacterSet:(NSCharacterSet *)set;
+- (void)formUnionWithCharacterSet:(NSCharacterSet *)set;
+- (void)invert;
+- (void)removeCharactersInRange:(NSRange)range;
+- (void)removeCharactersInString:(NSString *)string;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

@@ -171,3 +171,4 @@ build_one attributed GateAttributedApp com.example.gate.attributed
 build_one measurement GateMeasurementApp com.example.gate.measurement
 build_one indexpath GateIndexPathApp com.example.gate.indexpath
 build_one cache GateCacheApp com.example.gate.cache
+build_one charset GateCharsetApp com.example.gate.charset

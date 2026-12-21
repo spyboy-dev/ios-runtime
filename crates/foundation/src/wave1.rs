@@ -2646,6 +2646,10 @@ fn value_classes() -> Vec<ObjCClass> {
             ("characterSetWithCharactersInString:", "@@:@"),
             ("characterSetWithBitmapRepresentation:", "@@:@"),
             ("characterSetWithContentsOfFile:", "@@:@"),
+            ("initWithCharactersInString:", "@@:@"),
+            ("initWithRange:", &format!("@@:{R}")),
+            ("initWithBitmapRepresentation:", "@@:@"),
+            ("initWithContentsOfFile:", "@@:@"),
         ]),
         cls("NSMutableCharacterSet", &[
             ("addCharactersInRange:", &format!("v@:{R}")),
@@ -15523,7 +15527,37 @@ impl FoundationRuntime {
         }
     }
 
+    fn charset_nil_error(selector: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!(
+                "*** -[NSCharacterSet {selector}]: argument cannot be nil"
+            ),
+        }
+    }
+
+    fn charset_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        a_opt_obj(args, 0).ok_or_else(|| Self::charset_nil_error(selector))
+    }
+
     fn nscharset_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue], mutable: bool) -> FResult {
+        // Swift-bridged names answer the same as the ObjC
+        // selectors they bridge.
+        let selector = match selector {
+            "inverted" => "invertedSet",
+            "isSupersetOf:" => "isSupersetOfSet:",
+            "initWithCharactersIn:" => "initWithCharactersInString:",
+            "addCharactersIn:" => "addCharactersInString:",
+            "removeCharactersIn:" => "removeCharactersInString:",
+            "formUnionWith:" => "formUnionWithCharacterSet:",
+            "formIntersectionWith:" => "formIntersectionWithCharacterSet:",
+            other => other,
+        };
         let ranges = self.charset_ranges(receiver)?;
         match selector {
             "hasMemberInPlane:" => {
@@ -15557,20 +15591,20 @@ impl FoundationRuntime {
                 })))
             }
             "isSupersetOfSet:" => {
-                let other = self.charset_ranges(a_obj(args, 0, selector)?)?;
+                let other = self.charset_ranges(self.charset_arg(args, selector)?)?;
                 Ok(FoundationValue::Bool(
                     other.iter().all(|(lo, hi)| range_covered(&ranges, *lo, *hi)),
                 ))
             }
             "initWithBitmapRepresentation:" => {
-                let data_id = a_obj(args, 0, selector)?;
+                let data_id = self.charset_arg(args, selector)?;
                 let bytes = self.data_value(data_id).ok_or_else(|| missing(selector))?;
                 let ranges = charset_ranges_from_bitmap(&bytes);
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithCharactersInString:" => {
-                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let s = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 let ranges: Vec<(u32, u32)> = s.chars().map(|c| (c as u32, c as u32)).collect();
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Object(receiver))
@@ -15581,8 +15615,22 @@ impl FoundationRuntime {
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Object(receiver))
             }
+            "initWithContentsOfFile:" => {
+                let path = self.string_of(self.charset_arg(args, selector)?, selector)?;
+                let full = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                let bytes = match std::fs::read(&full) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                let ranges = charset_ranges_from_bitmap(&bytes);
+                self.set_charset_ranges(receiver, ranges);
+                Ok(FoundationValue::Object(receiver))
+            }
             "addCharactersInString:" if mutable => {
-                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let s = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 let mut ranges = ranges;
                 for ch in s.chars() {
                     ranges.push((ch as u32, ch as u32));
@@ -15600,7 +15648,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "removeCharactersInString:" if mutable => {
-                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let s = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 let mut ranges = ranges;
                 for ch in s.chars() {
                     ranges = subtract_range(&ranges, ch as u32, ch as u32);
@@ -15617,14 +15665,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "formUnionWithCharacterSet:" if mutable => {
-                let other = self.charset_ranges(a_obj(args, 0, selector)?)?;
+                let other = self.charset_ranges(self.charset_arg(args, selector)?)?;
                 let mut ranges = ranges;
                 ranges.extend(other);
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Void)
             }
             "formIntersectionWithCharacterSet:" if mutable => {
-                let other = self.charset_ranges(a_obj(args, 0, selector)?)?;
+                let other = self.charset_ranges(self.charset_arg(args, selector)?)?;
                 let ranges = intersect_ranges(&ranges, &other);
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Void)
@@ -15642,6 +15690,40 @@ impl FoundationRuntime {
     }
 
     fn nscharset_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
+        let selector = match selector {
+            "alphanumerics" | "alphanumeric" => "alphanumericCharacterSet",
+            "capitalizedLetters" | "capitalizedLetter" => {
+                "capitalizedLetterCharacterSet"
+            }
+            "controlCharacters" | "control" => "controlCharacterSet",
+            "decimalDigits" | "decimalDigit" => "decimalDigitCharacterSet",
+            "decomposables" | "decomposable" => "decomposableCharacterSet",
+            "illegalCharacters" | "illegal" => "illegalCharacterSet",
+            "letters" | "letter" => "letterCharacterSet",
+            "lowercaseLetters" | "lowercaseLetter" => {
+                "lowercaseLetterCharacterSet"
+            }
+            "newlines" | "newline" => "newlineCharacterSet",
+            "nonBaseCharacters" | "nonBase" => "nonBaseCharacterSet",
+            "punctuationCharacters" | "punctuation" => {
+                "punctuationCharacterSet"
+            }
+            "symbols" | "symbol" => "symbolCharacterSet",
+            "uppercaseLetters" | "uppercaseLetter" => {
+                "uppercaseLetterCharacterSet"
+            }
+            "whitespaces" | "whitespace" => "whitespaceCharacterSet",
+            "whitespacesAndNewlines" | "whitespaceAndNewline" => {
+                "whitespaceAndNewlineCharacterSet"
+            }
+            "urlFragmentAllowed" => "URLFragmentAllowedCharacterSet",
+            "urlHostAllowed" => "URLHostAllowedCharacterSet",
+            "urlPasswordAllowed" => "URLPasswordAllowedCharacterSet",
+            "urlPathAllowed" => "URLPathAllowedCharacterSet",
+            "urlQueryAllowed" => "URLQueryAllowedCharacterSet",
+            "urlUserAllowed" => "URLUserAllowedCharacterSet",
+            other => other,
+        };
         let ranges = match selector {
             "decomposableCharacterSet" => {
                 let mut ranges: Vec<(u32, u32)> = Vec::new();
@@ -15665,14 +15747,14 @@ impl FoundationRuntime {
             "illegalCharacterSet" => vec![(0xD800, 0xDFFF), (0xFFFE, 0xFFFF)],
             "punctuationCharacterSet" => vec![(0x21, 0x23), (0x25, 0x2A), (0x2C, 0x2F), (0x3A, 0x3B), (0x3F, 0x40), (0x5B, 0x5D), (0x5F, 0x5F), (0x7B, 0x7D), (0xA1, 0xA1), (0xA7, 0xA7), (0xAB, 0xAB), (0xB7, 0xB7), (0xBB, 0xBB), (0xBF, 0xBF), (0x2010, 0x2027), (0x2030, 0x205E), (0x3001, 0x3003), (0x3008, 0x3011), (0x3014, 0x301F), (0xFE10, 0xFE19), (0xFE30, 0xFE52), (0xFE54, 0xFE61), (0xFE68, 0xFE68), (0xFF01, 0xFF03), (0xFF05, 0xFF0A), (0xFF0C, 0xFF0F), (0xFF1A, 0xFF1B), (0xFF1F, 0xFF20), (0xFF3B, 0xFF3D), (0xFF3F, 0xFF3F), (0xFF5B, 0xFF5D), (0xFF5F, 0xFF65)],
             "symbolCharacterSet" => vec![(0x24, 0x24), (0x2B, 0x2B), (0x3C, 0x3E), (0x5E, 0x5E), (0x60, 0x60), (0x7C, 0x7C), (0x7E, 0x7E), (0xA2, 0xA6), (0xA9, 0xA9), (0xAC, 0xAE), (0xB0, 0xB6), (0xB8, 0xBA), (0xBC, 0xBE), (0xD7, 0xD7), (0xF7, 0xF7), (0x2000, 0x2BFF), (0xFF04, 0xFF04), (0xFF0B, 0xFF0B), (0xFF1C, 0xFF1E), (0xFF3E, 0xFF3E), (0xFF40, 0xFF40), (0xFF5C, 0xFF5C), (0xFF5E, 0xFF5E), (0xFFE0, 0xFFEF)],
-            "URLUserAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:%"),
-            "URLPasswordAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:%"),
-            "URLHostAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:%[]"),
-            "URLPathAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/%"),
-            "URLQueryAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/?%"),
-            "URLFragmentAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/?%"),
+            "URLUserAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:"),
+            "URLPasswordAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:"),
+            "URLHostAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:[]"),
+            "URLPathAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/"),
+            "URLQueryAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/?"),
+            "URLFragmentAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/?"),
             "characterSetWithCharactersInString:" => {
-                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let s = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 s.chars().map(|c| (c as u32, c as u32)).collect()
             }
             "characterSetWithRange:" => {
@@ -15680,13 +15762,13 @@ impl FoundationRuntime {
                 charset_codepoint_range(loc, len).into_iter().collect()
             }
             "characterSetWithBitmapRepresentation:" => {
-                let data_id = a_obj(args, 0, selector)?;
+                let data_id = self.charset_arg(args, selector)?;
                 let bytes = self.data_value(data_id).ok_or_else(|| missing(selector))?;
                 let ranges = charset_ranges_from_bitmap(&bytes);
                 ranges
             }
             "characterSetWithContentsOfFile:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let path = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 let full = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
                 let bytes = match std::fs::read(&full) {
                     Ok(bytes) => bytes,
