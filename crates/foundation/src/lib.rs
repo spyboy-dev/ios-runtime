@@ -2561,6 +2561,9 @@ impl FoundationRuntime {
                 O::QueryItem { name: m, value: w },
             ) => n == m && v == w,
             (O::UrlComponents(s), O::UrlComponents(u)) => s == u,
+            (O::Regex(r), O::Regex(t)) => {
+                r.pattern == t.pattern && r.options == t.options
+            }
             (O::Value(p), O::Value(q)) => p == q,
             (O::Null, O::Null) => true,
             (O::IndexPath(v), O::IndexPath(w)) => v == w,
@@ -2675,6 +2678,11 @@ impl FoundationRuntime {
                 fnv(&bytes)
             }
             Some(O::UrlComponents(s)) => fnv(format!("{s:?}").as_bytes()),
+            Some(O::Regex(r)) => {
+                let mut bytes = r.pattern.as_bytes().to_vec();
+                bytes.extend_from_slice(&r.options.to_le_bytes());
+                fnv(&bytes)
+            }
             Some(O::IndexPath(v)) => {
                 let mut bytes = Vec::new();
                 for index in v {
@@ -2810,6 +2818,7 @@ impl FoundationRuntime {
                 None => name.clone(),
             },
             O::UrlComponents(s) => crate::wave1::components_description(s),
+            O::Regex(r) => r.pattern.clone(),
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
                 format!("Error Domain={domain} Code={code}")
