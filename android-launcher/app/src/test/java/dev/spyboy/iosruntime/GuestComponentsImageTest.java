@@ -137,4 +137,76 @@ public class GuestComponentsImageTest {
         assertEquals("core-v2", readText(new File(root, "usr/lib/swift/libswiftCore.dylib")));
         assertEquals("stamp-2", readText(new File(root, GuestComponentsImage.STAMP_FILE)));
     }
+
+    @Test
+    public void updateRemovesFilesTheNewImageDropped() throws IOException {
+        File root = newRoot();
+        GuestComponentsImage.install(root, components("stamp-1"), null);
+        assertTrue(new File(root, "usr/share/icu/icudt76l.dat").isFile());
+
+        FakeAssets updated = components("stamp-2");
+        updated.files.remove("guest-components/usr/share/icu/icudt76l.dat");
+        GuestComponentsImage.Result refreshed = GuestComponentsImage.install(
+                root, updated, null);
+        assertTrue(refreshed.ok);
+        assertTrue(refreshed.extracted);
+        assertFalse(new File(root, "usr/share/icu/icudt76l.dat").exists());
+        assertEquals("swiftui-bytes", readText(new File(root,
+                "System/Library/Frameworks/SwiftUI.framework/SwiftUI")));
+        assertEquals("uikit-bytes", readText(new File(root,
+                "System/Library/Frameworks/UIKit.framework/UIKit")));
+    }
+
+    @Test
+    public void absentStampRemovesPreviousOverlayAndRestoresShadowedSystemFile()
+            throws IOException {
+        File root = newRoot();
+        FakeAssets withCombine = components("stamp-1")
+                .with("guest-components/System/Library/Frameworks/Combine.framework/Combine",
+                        "real-combine");
+        GuestComponentsImage.install(root, withCombine, null);
+        assertEquals("real-combine", readText(new File(root,
+                "System/Library/Frameworks/Combine.framework/Combine")));
+
+        FakeAssets absent = components(GuestComponentsImage.ABSENT_STAMP)
+                .with("guest-system/System/Library/Frameworks/Combine.framework/Combine",
+                        "stub-combine");
+        GuestComponentsImage.Result result = GuestComponentsImage.install(
+                root, absent, null);
+        assertTrue(result.ok);
+        assertTrue(result.absent);
+        assertFalse(new File(root,
+                "System/Library/Frameworks/SwiftUI.framework/SwiftUI").exists());
+        assertFalse(new File(root, "usr/lib/swift/libswiftCore.dylib").exists());
+        assertEquals("stub-combine", readText(new File(root,
+                "System/Library/Frameworks/Combine.framework/Combine")));
+        assertEquals("uikit-bytes", readText(new File(root,
+                "System/Library/Frameworks/UIKit.framework/UIKit")));
+        assertFalse(new File(root, GuestComponentsImage.STAMP_FILE).exists());
+        assertFalse(new File(root, GuestComponentsImage.FILES_FILE).exists());
+    }
+
+    @Test
+    public void sameStampReinstallsWhenRecordedFileIsMissing() throws IOException {
+        File root = newRoot();
+        GuestComponentsImage.install(root, components("stamp-1"), null);
+        File core = new File(root, "usr/lib/swift/libswiftCore.dylib");
+        assertTrue(core.delete());
+
+        GuestComponentsImage.Result again = GuestComponentsImage.install(
+                root, components("stamp-1"), null);
+        assertTrue(again.ok);
+        assertTrue(again.extracted);
+        assertEquals("core-bytes", readText(core));
+    }
+
+    @Test
+    public void stampWithoutTreeIsFailureNotCrash() throws IOException {
+        File root = newRoot();
+        FakeAssets broken = new FakeAssets()
+                .with(GuestComponentsImage.ASSET_STAMP, "stamp-1\n");
+        GuestComponentsImage.Result result = GuestComponentsImage.install(
+                root, broken, null);
+        assertFalse(result.ok);
+    }
 }
