@@ -1,0 +1,225 @@
+diff --git a/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift b/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
+index a1cc69c..efe0cc2 100644
+--- a/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
++++ b/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
+@@ -113,6 +113,7 @@ final public class EventBindingManager {
+         var nextUpdateTime: Time = .infinity
+         var gestureCategory: GestureCategory = []
+         if isActive, let rootResponder {
++            gd("GD58", UInt(bitPattern: Unmanaged.passUnretained(host as AnyObject).toOpaque()))
+             phase = host.sendEvents(
+                 downstreamEvents,
+                 rootNode: rootResponder,
+diff --git a/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift b/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
+index cf2f5e1..b48ce4f 100644
+--- a/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
++++ b/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
+@@ -22,7 +22,7 @@ internal func gd(_ tag: StaticString, _ value: UInt = 0) {
+     }
+ }
+ 
+-internal func gdPhaseCode(_ phase: GesturePhase<Void>) -> UInt {
++internal func gdPhaseCode<T>(_ phase: GesturePhase<T>) -> UInt {
+     switch phase {
+     case .possible: return 0
+     case .active: return 1
+diff --git a/Sources/OpenSwiftUICore/Event/Gesture/EventListener.swift b/Sources/OpenSwiftUICore/Event/Gesture/EventListener.swift
+index 2ea84f3..8ed39e7 100644
+--- a/Sources/OpenSwiftUICore/Event/Gesture/EventListener.swift
++++ b/Sources/OpenSwiftUICore/Event/Gesture/EventListener.swift
+@@ -97,7 +97,13 @@ private struct EventListenerPhase<Event>: ResettableGestureRule, CustomStringCon
+     }
+ 
+     mutating func updateValue() {
++        let gdSpatial = ObjectIdentifier(Event.self) == ObjectIdentifier(SpatialEvent.self)
++        if gdSpatial {
++            gd("GD66", 1)
++            gd("GD67", hasValue ? gdPhaseCode(phaseValue) : 9)
++        }
+         guard resetIfNeeded() else {
++            if gdSpatial { gd("GD69", 8) }
+             return
+         }
+         var matchedEvent: (any EventType)?
+@@ -136,6 +142,10 @@ private struct EventListenerPhase<Event>: ResettableGestureRule, CustomStringCon
+             matchedEvent = rawEvent
+         }
+         guard failureReason == nil else {
++            if gdSpatial {
++                gd("GD69", failureReason == .rebound ? 1 : failureReason == .eventArrivedMidstream ? 2 : failureReason == .multipleMatchingEvents ? 3 : failureReason == .unexpectedEvent ? 4 : 5)
++                gd("GD68", 3)
++            }
+             value = Value(
+                 phase: .failed,
+                 trackingID: trackingID,
+@@ -145,8 +155,10 @@ private struct EventListenerPhase<Event>: ResettableGestureRule, CustomStringCon
+         }
+         guard var matchedEvent else {
+             guard !hasValue else {
++                if gdSpatial { gd("GD69", 9) }
+                 return
+             }
++            if gdSpatial { gd("GD68", 0) }
+             value = Value(
+                 phase: .possible(nil),
+                 trackingID: trackingID,
+@@ -167,22 +179,30 @@ private struct EventListenerPhase<Event>: ResettableGestureRule, CustomStringCon
+             matchedEvent = events[trackingID]!
+         }
+         guard let event = Event(matchedEvent) else {
++            if gdSpatial { gd("GD69", 4) }
+             return
+         }
++        if gdSpatial, let spatial = matchedEvent as? any SpatialEventType {
++            gd("GD54", UInt(spatial.location.x.bitPattern))
++            gd("GD55", UInt(spatial.location.y.bitPattern))
++        }
+         switch matchedEvent.phase {
+         case .began, .active:
++            if gdSpatial { gd("GD68", 1) }
+             value = Value(
+                 phase: .active(event),
+                 trackingID: trackingID,
+                 failureReason: nil
+             )
+         case .ended:
++            if gdSpatial { gd("GD68", 2) }
+             value = Value(
+                 phase: .ended(event),
+                 trackingID: trackingID,
+                 failureReason: nil
+             )
+         case .failed:
++            if gdSpatial { gd("GD69", 5); gd("GD68", 3) }
+             value = Value(
+                 phase: .failed,
+                 trackingID: trackingID,
+diff --git a/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift b/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift
+index 152881f..4bd0ba0 100644
+--- a/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift
++++ b/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift
+@@ -71,7 +71,15 @@ private struct DependentPhase<V>: Rule {
+     @Attribute var inheritedPhase: _GestureInputs.InheritedPhase
+ 
+     var value: GesturePhase<V> {
+-        phase.applyingDependency(modifier.dependency, inheritedPhase: inheritedPhase)
++        gd("GD64", UInt(bitPattern: inheritedPhase.rawValue))
++        if modifier.dependency == .failIfActive {
++            if inheritedPhase.contains(.active) {
++                gd("GD69", 6)
++            } else if !inheritedPhase.contains(.failed) {
++                gd("GD69", 7)
++            }
++        }
++        return phase.applyingDependency(modifier.dependency, inheritedPhase: inheritedPhase)
+     }
+ }
+ 
+diff --git a/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift b/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
+index 6217e7a..b846cdd 100644
+--- a/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
++++ b/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
+@@ -364,15 +364,20 @@ private class GestureResponder<Modifier>: DefaultLayoutViewResponder, AnyGesture
+ 
+     override func bindEvent(_ event: any EventType) -> ResponderNode? {
+         guard GestureContainerFeature.isEnabled else {
++            gd("GD69", 20)
+             return super.bindEvent(event)
+         }
+         guard let hitTestableEvent = HitTestableEvent(event) else {
++            gd("GD69", 21)
++            gd("GD62", 0)
+             return nil
+         }
+-        return hitTest(
++        let result = hitTest(
+             globalPoint: hitTestableEvent.hitTestLocation,
+             radius: hitTestableEvent.hitTestRadius
+         )
++        gd("GD62", result != nil ? 1 : 0)
++        return result
+     }
+ 
+     override func makeGesture(inputs: _GestureInputs) -> _GestureOutputs<Void> {
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift b/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
+index 0cb6dd8..8461ca1 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
+@@ -134,7 +134,9 @@ extension ViewResponder {
+             return nil
+         }
+         let result = containsGlobalPoints([globalPoint], cacheKey: cacheKey, options: options)
++        gd("GD63", UInt(result.mask.rawValue))
+         guard result.mask[0] else {
++            gd("GD69", 12)
+             return nil
+         }
+         var currentHit: ViewResponder? = nil
+@@ -192,8 +194,10 @@ extension ViewResponder {
+                 childMask[index] = true
+             }
+         }
++        gd("GD63", UInt(result.mask.rawValue))
+         let priority = result.priority * (opacity * weight)
+         guard priority != 0 else {
++            gd("GD69", 11)
+             return nil
+         }
+         var currentHit: ViewResponder? = nil
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift b/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
+index b9100a1..7d86c61 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
+@@ -82,10 +82,13 @@ open class MultiViewResponder: ViewResponder {
+     }
+ 
+     override open func bindEvent(_ event: any EventType) -> ResponderNode? {
++        gd("GD60", UInt(children.count))
+         for child in children {
+             guard let result = child.bindEvent(event) else {
++                gd("GD62", 0)
+                 continue
+             }
++            gd("GD62", 1)
+             return result
+         }
+         return nil
+diff --git a/Sources/OpenSwiftUICore/View/Graph/ViewGraph.swift b/Sources/OpenSwiftUICore/View/Graph/ViewGraph.swift
+index 98c5679..09742f1 100644
+--- a/Sources/OpenSwiftUICore/View/Graph/ViewGraph.swift
++++ b/Sources/OpenSwiftUICore/View/Graph/ViewGraph.swift
+@@ -732,6 +732,16 @@ extension ViewGraph {
+         rootNode: ResponderNode,
+         at time: Time
+     ) -> GesturePhase<Void> {
++        gd("GD50", UInt(events.count))
++        if let first = events.values.first {
++            gd("GD51", first.phase == .began ? 0 : first.phase == .active ? 1 : first.phase == .ended ? 2 : 3)
++            if let spatial = first as? any SpatialEventType {
++                gd("GD54", UInt(spatial.location.x.bitPattern))
++                gd("GD55", UInt(spatial.location.y.bitPattern))
++                gd("GD56", UInt(spatial.globalLocation.x.bitPattern))
++                gd("GD57", UInt(spatial.globalLocation.y.bitPattern))
++            }
++        }
+         startTransactionUpdate()
+         if gestureTime != time {
+             gestureTime = time
+@@ -771,6 +781,7 @@ extension ViewGraph {
+         }
+         var pendingEvents = events
+         var phase: GesturePhase<Void> = .failed
++        gd("GD70", 1)
+         finishTransactionUpdate(in: eventSubgraph!) { again in
+             if again {
+                 if !pendingEvents.isEmpty {
+@@ -781,7 +792,9 @@ extension ViewGraph {
+                 phase = rootPhase!
+             }
+         }
++        gd("GD71", 1)
+         printGestures(data: gestureDebug, host: delegate)
++        gd("GD72", gdPhaseCode(phase))
+         return phase
+     }
+ 

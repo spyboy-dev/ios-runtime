@@ -1,0 +1,263 @@
+diff --git a/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift b/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
+index 0c0eb53e..0e9f73c3 100644
+--- a/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
++++ b/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
+@@ -87,7 +87,26 @@ final public class EventBindingManager {
+                 if let focusedResponder, event.isFocusEvent {
+                     responder = focusedResponder.bindEvent(event) ?? focusedResponder
+                 } else {
++                    gd04Seq += 1
++                    gd04Depth = 0
++                    gd04Visited = 0
++                    gd04Eligible = 0
++                    gd("GD90S", gd04Seq)
++                    if let gdEvent = HitTestableEvent(event) {
++                        gd("GD90X", UInt(gdEvent.hitTestLocation.x.bitPattern))
++                        gd("GD90Y", UInt(gdEvent.hitTestLocation.y.bitPattern))
++                    } else {
++                        gd("GD90X", UInt.max)
++                        gd("GD90Y", UInt.max)
++                    }
++                    gd("GD90R", rootResponder.map { gd04Id($0) } ?? 0)
+                     responder = rootResponder?.bindEvent(event)
++                    gd("GD93S", gd04Seq)
++                    gd("GD93R", responder.map { gd04Id($0) } ?? 0)
++                    gd("GD93E", responder != nil && responder === rootResponder ? 1 : 0)
++                    gd("GD93V", gd04Visited)
++                    gd("GD93L", gd04Eligible)
++                    gd("GD93F", responder == nil ? 9 : (responder === rootResponder ? 8 : 0))
+                 }
+                 binding = responder.map(EventBinding.init(responder:))
+                 createdBinding = binding != nil
+diff --git a/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift b/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
+index b48ce4f4..3a25582f 100644
+--- a/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
++++ b/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
+@@ -22,6 +22,35 @@ internal func gd(_ tag: StaticString, _ value: UInt = 0) {
+     }
+ }
+ 
++// GD04 bindEvent responder-selection trace state. Counters only;
++// no weak loads, retains, enumeration, or descriptions added.
++// GD92 branch codes: 0 accept, 1 no_children, 2 no_region,
++// 3 outside, 4 disabled, 5 mask, 6 weak_nil (no weak load exists
++// in this traversal, so no branch emits it), 7 lower_priority,
++// 8 root_fallback (node returns itself / falls back to super).
++internal var gd04Seq: UInt = 0
++internal var gd04Depth: UInt = 0
++internal var gd04Visited: UInt = 0
++internal var gd04Eligible: UInt = 0
++
++internal func gd04Id(_ object: AnyObject) -> UInt {
++    UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque())
++}
++
++internal func gd04Visit(_ node: AnyObject) {
++    gd04Visited += 1
++    gd("GD91D", gd04Depth)
++    gd("GD91N", gd04Id(node))
++}
++
++internal func gd04Decide(_ node: AnyObject, _ branch: UInt) {
++    if branch == 0 || branch == 8 {
++        gd04Eligible += 1
++    }
++    gd("GD92N", gd04Id(node))
++    gd("GD92B", branch)
++}
++
+ internal func gdPhaseCode<T>(_ phase: GesturePhase<T>) -> UInt {
+     switch phase {
+     case .possible: return 0
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift b/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
+index 8461ca15..0110091f 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/HitTestBindingModifier.swift
+@@ -42,6 +42,7 @@ private class HitTestBindingResponder: DefaultLayoutViewResponder {
+                 globalPoint: event.hitTestLocation,
+                 radius: event.hitTestRadius
+               ) else {
++            gd04Decide(self, 8)
+             return super.bindEvent(event)
+         }
+         return responder
+@@ -130,32 +131,55 @@ extension ViewResponder {
+         cacheKey: UInt32?,
+         options: ContainsPointsOptions
+     ) -> (ViewResponder, Double)? {
+-        guard opacity >= Self.minOpacityForHitTest else {
++        gd04Visit(self)
++        gd04Depth += 1
++        defer { gd04Depth -= 1 }
++        let gdOpacity = opacity
++        guard gdOpacity >= Self.minOpacityForHitTest else {
++            gd("GD92O", UInt(gdOpacity.bitPattern))
++            gd04Decide(self, 4)
+             return nil
+         }
+         let result = containsGlobalPoints([globalPoint], cacheKey: cacheKey, options: options)
+         gd("GD63", UInt(result.mask.rawValue))
++        gd("GD91C", UInt(result.children.count))
++        gd("GD92M", UInt(result.mask.rawValue))
++        gd("GD92R", UInt(result.priority.bitPattern))
+         guard result.mask[0] else {
+             gd("GD69", 12)
++            gd04Decide(self, 3)
+             return nil
+         }
+         var currentHit: ViewResponder? = nil
+         var currentPriority: Double = 0.0
+-        for child in result.children.reversed() where child.allowsHitTesting {
++        for child in result.children.reversed() {
++            guard child.allowsHitTesting else {
++                gd04Decide(child, 4)
++                continue
++            }
+             guard let candidate = child.singlePointHitTest(
+                 globalPoint: globalPoint,
+                 cacheKey: cacheKey,
+                 options: options
+-            ), currentPriority < candidate.1 else {
++            ) else {
++                continue
++            }
++            guard currentPriority < candidate.1 else {
++                gd("GD92Q", UInt(candidate.1.bitPattern))
++                gd04Decide(candidate.0, 7)
+                 continue
+             }
+             currentPriority = currentHit === candidate.0 ? currentPriority : candidate.1
+             currentHit = currentHit === candidate.0 ? currentHit : candidate.0
+         }
+         if let currentHit, currentPriority > 0.0 {
++            gd("GD92Q", UInt(currentPriority.bitPattern))
++            gd04Decide(currentHit, 0)
+             return (currentHit, currentPriority)
+         }
+-        return allowsHitTesting ? (self, result.priority) : nil
++        let gdAllows = allowsHitTesting
++        gd04Decide(self, gdAllows ? 8 : 4)
++        return gdAllows ? (self, result.priority) : nil
+     }
+ 
+     /// Selects a hit-testing target using weighted sample points.
+@@ -178,8 +202,13 @@ extension ViewResponder {
+         cacheKey: UInt32?,
+         options: ContainsPointsOptions
+     ) -> (ViewResponder, Double, BitVector64)? {
++        gd04Visit(self)
++        gd04Depth += 1
++        defer { gd04Depth -= 1 }
+         let opacity = opacity
+         guard opacity >= Self.minOpacityForHitTest else {
++            gd("GD92O", UInt(opacity.bitPattern))
++            gd04Decide(self, 4)
+             return nil
+         }
+         let result = containsGlobalPoints(globalPoints, cacheKey: cacheKey, options: options)
+@@ -195,15 +224,26 @@ extension ViewResponder {
+             }
+         }
+         gd("GD63", UInt(result.mask.rawValue))
++        gd("GD91C", UInt(result.children.count))
++        gd("GD92M", UInt(result.mask.rawValue))
++        gd("GD92R", UInt(result.priority.bitPattern))
++        gd("GD92W", UInt(weight.bitPattern))
++        gd("GD92O", UInt(opacity.bitPattern))
+         let priority = result.priority * (opacity * weight)
++        gd("GD92P", UInt(priority.bitPattern))
+         guard priority != 0 else {
+             gd("GD69", 11)
++            gd04Decide(self, result.mask.rawValue == 0 ? 3 : (weight == 0 ? 5 : 2))
+             return nil
+         }
+         var currentHit: ViewResponder? = nil
+         var nextPriority: Double = 0.0
+         var currentPriority: Double = 0.0
+-        for child in result.children.reversed() where child.allowsHitTesting {
++        for child in result.children.reversed() {
++            guard child.allowsHitTesting else {
++                gd04Decide(child, 4)
++                continue
++            }
+             guard let candidate = child.hitTest(
+                 globalPoints: globalPoints,
+                 weights: weights,
+@@ -215,9 +255,15 @@ extension ViewResponder {
+             }
+             childMask = candidate.2
+             guard nextPriority < candidate.1 else {
++                gd("GD92Q", UInt(candidate.1.bitPattern))
++                gd("GD92T", UInt(nextPriority.bitPattern))
++                gd04Decide(candidate.0, 7)
+                 continue
+             }
+             if currentPriority >= candidate.1 {
++                gd("GD92Q", UInt(candidate.1.bitPattern))
++                gd("GD92T", UInt(currentPriority.bitPattern))
++                gd04Decide(candidate.0, 7)
+                 nextPriority = candidate.1
+             } else {
+                 nextPriority = candidate.0 === currentHit ? nextPriority : currentPriority
+@@ -225,10 +271,15 @@ extension ViewResponder {
+                 currentHit = candidate.0
+             }
+         }
++        gd("GD92Q", UInt(currentPriority.bitPattern))
++        gd("GD92T", UInt(nextPriority.bitPattern))
+         if let currentHit, currentPriority >= max(nextPriority * 1.2, 8) {
++            gd04Decide(currentHit, 0)
+             return (currentHit, priority, coveredMask)
+         }
+-        return allowsHitTesting ? (self, priority, coveredMask) : nil
++        let gdAllows = allowsHitTesting
++        gd04Decide(self, gdAllows ? 8 : 4)
++        return gdAllows ? (self, priority, coveredMask) : nil
+     }
+ }
+ 
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift b/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
+index 7d86c616..ef3c93d6 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/MultiViewResponder.swift
+@@ -82,13 +82,22 @@ open class MultiViewResponder: ViewResponder {
+     }
+ 
+     override open func bindEvent(_ event: any EventType) -> ResponderNode? {
+-        gd("GD60", UInt(children.count))
+-        for child in children {
++        gd04Visit(self)
++        gd04Depth += 1
++        defer { gd04Depth -= 1 }
++        let gdChildren = children
++        gd("GD60", UInt(gdChildren.count))
++        gd("GD91C", UInt(gdChildren.count))
++        if gdChildren.isEmpty {
++            gd04Decide(self, 1)
++        }
++        for child in gdChildren {
+             guard let result = child.bindEvent(event) else {
+                 gd("GD62", 0)
+                 continue
+             }
+             gd("GD62", 1)
++            gd04Decide(result, 0)
+             return result
+         }
+         return nil
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/ResponderNode.swift b/Sources/OpenSwiftUICore/Event/Responder/ResponderNode.swift
+index 3df71dc7..fc86c119 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/ResponderNode.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/ResponderNode.swift
+@@ -19,7 +19,10 @@ open class ResponderNode {
+     }
+ 
+     open func bindEvent(_ event: any EventType) -> ResponderNode? {
+-        nil
++        gd04Visit(self)
++        gd("GD91C", 0)
++        gd04Decide(self, 1)
++        return nil
+     }
+ 
+     @discardableResult

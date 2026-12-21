@@ -225,8 +225,19 @@ fn run_device_sequence() {
             "gesture recognizers attached to hosting view"
         );
         let button = clusters.last().expect("Increment cluster");
-        let cx = (button.0 + button.2) as f32 / 2.0 * (390.0 / w as f32);
-        let cy = (button.1 + button.3) as f32 / 2.0 * (844.0 / h as f32);
+        let (mut cx, mut cy) = (
+            (button.0 + button.2) as f32 / 2.0 * (390.0 / w as f32),
+            (button.1 + button.3) as f32 / 2.0 * (844.0 / h as f32),
+        );
+        // GD07 centre-tap override: SWIFTUI_PROBE_TAP_GUEST=195,457
+        // taps that exact guest point instead of the cluster centre.
+        let tap_override = std::env::var("SWIFTUI_PROBE_TAP_GUEST").ok();
+        if let Some(spec) = &tap_override {
+            let mut parts = spec.split(',');
+            cx = parts.next().unwrap_or("195").parse().unwrap_or(195.0);
+            cy = parts.next().unwrap_or("457").parse().unwrap_or(457.0);
+            eprintln!("tap override guest=({cx:.1},{cy:.1})");
+        }
         // The launcher maps the screen tap (455,1277 on the
         // 1080x2400 tester panel, Increment text center)
         // through GuestFrameTransform.screenToSquareInRect
@@ -243,10 +254,12 @@ fn run_device_sequence() {
             "recognizer targets recorded: {}",
             session.gesture_target_count()
         );
-        assert!(
-            (sx - 92.7).abs() < 3.0 && (sy - 106.6).abs() < 3.0,
-            "square point matches tester screen tap mapping (got {sx:.2},{sy:.2})"
-        );
+        if tap_override.is_none() {
+            assert!(
+                (sx - 92.7).abs() < 3.0 && (sy - 106.6).abs() < 3.0,
+                "square point matches tester screen tap mapping (got {sx:.2},{sy:.2})"
+            );
+        }
         use android_bridge::touch::TouchPhase;
         // Emulator first-tap shape: seconds of idle wait
         // (vsync present polls, no renders, no ticks)

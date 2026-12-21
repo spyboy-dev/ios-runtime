@@ -41,6 +41,28 @@ HEAD_SHA="$(git rev-parse HEAD)"
 echo "OpenSwiftUI HEAD: $HEAD_SHA (pin $PIN_SHA)"
 [ "$HEAD_SHA" = "$PIN_SHA" ] || { echo "FAIL: pin mismatch"; exit 1; }
 
+# GD01+GD02+GD03+GD04+GD05+GD06+GD07+GD08 guest diagnostic patches (phase12-22): GD markers
+# to stderr, zero behavior change.
+# Applied on the pristine pinned checkout, before module rename.
+for GD_PATCH in "$GC_DIR/patches/openswiftui-0.26.0-gd01.patch" \
+                "$GC_DIR/patches/openswiftui-0.26.0-gd02.patch" \
+                "$GC_DIR/patches/openswiftui-0.26.0-gd03.patch" \
+                "$GC_DIR/patches/openswiftui-0.26.0-gd04.patch" \
+                "$GC_DIR/patches/openswiftui-0.26.0-gd05.patch" \
+                "$GC_DIR/patches/openswiftui-0.26.0-gd06.patch" \
+                "$GC_DIR/patches/openswiftui-0.26.0-gd07.patch" \
+                "$GC_DIR/patches/openswiftui-0.26.0-gd08.patch"; do
+  echo "GD patch $GD_PATCH sha256: $(shasum -a 256 "$GD_PATCH" | cut -d' ' -f1)"
+  if git apply --check "$GD_PATCH" 2>/dev/null; then
+    git apply "$GD_PATCH"
+    echo "GD patch applied: $GD_PATCH"
+  elif git apply --reverse --check "$GD_PATCH" 2>/dev/null; then
+    echo "GD patch already applied: $GD_PATCH"
+  else
+    echo "FAIL: GD patch does not apply: $GD_PATCH"; exit 1
+  fi
+done
+
 SWIFT_VER="$(swift --version | head -1)"
 echo "toolchain: $SWIFT_VER"
 # Lower the manifest tools-version unconditionally: xcodebuild's
@@ -207,6 +229,10 @@ for fw in SwiftUI; do
   echo "$fw UIKitGestureRecognizer strings: $(strings "$OUT/swiftui/$fw" | grep -c 'UIKitGestureRecognizer' || true)"
   [ "$(strings "$OUT/swiftui/$fw" | grep -c 'ButtonGesture' || true)" -gt 0 ] || { echo "FAIL: ButtonGesture missing from $fw (Button stub build)"; exit 1; }
   [ "$(strings "$OUT/swiftui/$fw" | grep -c 'UIKitGestureRecognizer' || true)" -gt 0 ] || { echo "FAIL: UIKitGestureRecognizer missing from $fw (gesture hosting unwired)"; exit 1; }
+  for gdtag in GD00 GD10 GD20 GD30 GD50 GD60 GD66 GD70 GD73S GD74X GD75I GD76I GD77F GD78 GD90S GD91D GD92B GD93E; do
+    echo "$fw $gdtag strings: $(strings "$OUT/swiftui/$fw" | grep -c "$gdtag" || true)"
+    [ "$(strings "$OUT/swiftui/$fw" | grep -c "$gdtag" || true)" -gt 0 ] || { echo "FAIL: $gdtag missing from $fw (GD patch not linked)"; exit 1; }
+  done
 done
 
 # Compile-time modules for fixture/client builds: SwiftUI's public

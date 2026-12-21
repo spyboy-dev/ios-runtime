@@ -469,6 +469,30 @@ pub fn registered_eh_frame_count() -> usize {
     registry().lock().map(|r| r.len()).unwrap_or(0)
 }
 
+/// Deregister every guest `__eh_frame` range. Session
+/// teardown calls this before the guest mappings unmap:
+/// ranges register at fixed guest slides, so a stale entry
+/// would make the next session's identical range read as
+/// already registered and keep the host unwinder pointing
+/// at the previous session's bytes. Returns ranges removed.
+pub fn deregister_all_guest_eh_frames() -> usize {
+    let abi = match forwarding_state() {
+        ForwardState::Ready(abi) => *abi,
+        _ => return 0,
+    };
+    let Ok(mut reg) = registry().lock() else {
+        return 0;
+    };
+    let ranges: Vec<EhFrameRange> = reg.registered.iter().copied().collect();
+    let mut removed = 0;
+    for range in ranges {
+        if reg.deregister(&abi, range) {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// The ABI to forward through right now, or `None` for the
 /// legacy path. This is the single gate dispatch consults.
 pub fn forwarding_abi() -> Option<HostCxxAbi> {

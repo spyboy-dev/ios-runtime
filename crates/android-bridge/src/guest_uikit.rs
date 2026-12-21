@@ -550,6 +550,29 @@ fn gesture_bridge(state: &mut HleState, core: &mut BridgeCore, gate: &DirectGate
         }
         8 => {
             let handle = gesture_mirror(state, b, 0);
+            // Subclass-driven SwiftUI recognizers report
+            // kind 0 like a tap recognizer; keep their
+            // mirror plain so the host tap machine does
+            // not fire/reset it around touchesEnded (the
+            // addGestureRecognizer: dispatch reclasses
+            // too, this covers a mirror created here).
+            let subclass_driven = state
+                .guest_object_classes
+                .get(&b)
+                .map(|class| {
+                    class.contains("SwiftUI")
+                        && (class.contains("UIKitGestureRecognizer")
+                            || class.contains("UIKitResponderGestureRecognizer")
+                            || class.contains("UIKitHoverGestureRecognizer"))
+                })
+                .unwrap_or(false);
+            if subclass_driven {
+                state
+                    .uikit
+                    .wave2
+                    .aux_class
+                    .insert(handle, "UIGestureRecognizer".to_string());
+            }
             if let Some((view_handle, _)) = mirror(state, core, a) {
                 let _ = uikit::wave2::misc::attach_gesture(
                     &mut state.uikit,

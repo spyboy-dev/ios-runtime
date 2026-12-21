@@ -99,9 +99,27 @@ public final class GpuCheck {
         }
 
         /**
+         * One short plain line for the launcher home card.
+         * The full technical detail lives in Settings
+         * (detailLine), not stacked on the home screen.
+         */
+        public String homeLine() {
+            switch (verdict) {
+                case READY:
+                    return "GPU ready";
+                case LIMITED:
+                    return gpuUsable()
+                            ? "GPU ready \u00b7 CPU depth"
+                            : "GPU limited \u00b7 details in Settings";
+                default:
+                    return "GPU check unavailable";
+            }
+        }
+
+        /**
          * Short verdict for the About row, where it sits
-         * beside the device name on one line; the full
-         * sentence stays on the home card via verdictLine.
+         * beside the GPU label on one line; the full
+         * sentence stays available via verdictLine.
          */
         public String shortVerdict() {
             switch (verdict) {
@@ -115,7 +133,7 @@ public final class GpuCheck {
         }
 
         /**
-         * The self-diagnosing second line: device, Vulkan
+         * The self-diagnosing detail line for Settings: device, Vulkan
          * version, depth format, tier, and missing features,
          * so a screenshot names the exact condition.
          */
@@ -142,7 +160,7 @@ public final class GpuCheck {
                 return;
             }
             if (out.length() > 0) {
-                out.append("\u00A0\u00b7 ");
+                out.append(" \u00b7 ");
             }
             out.append(part);
         }

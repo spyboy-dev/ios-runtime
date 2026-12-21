@@ -141,6 +141,11 @@ struct BridgeState {
     /// The share export carries it verbatim; empty before
     /// the first load that reached binding.
     import_report: String,
+    /// Cold-launch session generation: incremented on every
+    /// explicit teardown before a fresh load or inspect, so
+    /// LAUNCHDIAG/TAPDIAG lines name which guest execution
+    /// universe they belong to.
+    session_generation: u64,
 }
 
 static STATE: Mutex<BridgeState> = Mutex::new(BridgeState {
@@ -157,7 +162,42 @@ static STATE: Mutex<BridgeState> = Mutex::new(BridgeState {
     load_failure: String::new(),
     load_error: String::new(),
     import_report: String::new(),
+    session_generation: 0,
 });
+
+/// Cold-launch isolation (phase 8): destroy the previous
+/// guest execution universe before any fresh load. Drops
+/// the live session (unmapping guest image, shipped/system
+/// images, heap/object/stub arenas and the guest stack;
+/// mirrors, registries and run-loop queues live inside the
+/// session state and die with it), clears placeholder UI
+/// and touch state, deregisters guest `__eh_frame` ranges
+/// from the host unwinder, and resets process-global touch
+/// flags. Returns the new session generation and whether a
+/// live session was destroyed. Import no longer executes
+/// the guest at all (inspect only), so open always loads
+/// from clean bytes into a fresh universe.
+fn teardown_previous_session(reason: &str) -> (u64, bool) {
+    let (generation, had_session) = {
+        let mut state = STATE.lock().unwrap();
+        let had_session = state.real_session.is_some();
+        state.real_session = None;
+        state.window_is_guest = false;
+        state.ui = None;
+        state.demo_window = None;
+        state.demo_button = None;
+        state.touch = TouchInjector::new();
+        state.session_generation += 1;
+        (state.session_generation, had_session)
+    };
+    let eh_removed = crate::cxx_eh::deregister_all_guest_eh_frames();
+    crate::hle_dispatch::reset_touch_session_globals();
+    crate::audio_out::reset();
+    log_load(&format!(
+        "LAUNCHDIAG fresh-load generation={generation} reason={reason} previous_session_destroyed={had_session} eh_frames_deregistered={eh_removed}"
+    ));
+    (generation, had_session)
+}
 
 /// Negative return codes. Positive values from `launch` are the
 /// guest program's return value.
@@ -567,18 +607,15 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
         log_load(&format!("load failed: {}", state.load_failure));
         return ERR_IPA_FAILED;
     }
-    crate::audio_out::reset();
-    // One live session at a time: drop the previous session
-    // before launching, unmapping its shipped and system
-    // images. They materialize at fixed guest slides, so a
-    // second launch in this process (import, then open the
-    // app) otherwise fails mmap with EEXIST on the first
-    // system framework and falls back to the placeholder.
-    {
-        let mut state = STATE.lock().unwrap();
-        state.real_session = None;
-        state.window_is_guest = false;
-    }
+    // One live session at a time, cold-launch isolated:
+    // destroy the previous guest execution universe before
+    // launching from clean bytes. Images materialize at
+    // fixed guest slides, so a second launch in this
+    // process (reopen, or open after another app) otherwise
+    // fails mmap with EEXIST on the first system framework
+    // and falls back to the placeholder; stale eh_frame
+    // registrations and touch globals would also survive.
+    teardown_previous_session("open");
     // The launcher installs the packaged guest system image
     // and points us at it before any load, so guest dylibs
     // (UIKit, QuartzCore, Combine, Metal, ...) execute on
@@ -698,6 +735,61 @@ pub extern "C" fn ios_runtime_load_ipa_file(path: *const c_char) -> c_int {
         }
     };
     load_ipa_bytes_inner(&bytes)
+}
+
+/// Inspect an .ipa without executing the guest: parse only,
+/// record bundle name/version/id for the launcher library,
+/// and destroy any previous session so import never retains
+/// an executed guest for launch (phase 8 cold-launch
+/// isolation). Open (`load_ipa_bytes_inner`) is the only
+/// path that runs guest code, always from clean bytes.
+fn inspect_ipa_bytes_inner(bytes: &[u8]) -> c_int {
+    ensure_initialized();
+    match ipa_loader::parse_ipa(bytes) {
+        Ok(parsed) => {
+            teardown_previous_session("import-inspect");
+            let mut state = STATE.lock().unwrap();
+            state.loaded_ipa = Some(LoadedIpa {
+                bundle_id: parsed.bundle_id,
+                bundle_name: parsed.bundle_name,
+                version: parsed.version,
+                log: vec!["import inspect: guest not executed".to_string()],
+            });
+            state.load_failure =
+                "import inspect: guest not executed; open loads fresh".to_string();
+            state.import_report.clear();
+            state.load_error.clear();
+            0
+        }
+        Err(e) => {
+            let mut state = STATE.lock().unwrap();
+            state.load_error = e.user_facing();
+            state.import_report.clear();
+            state.load_failure = format!("ipa parse failed: {e}");
+            log_load(&format!("inspect failed: {}", state.load_failure));
+            ERR_IPA_FAILED
+        }
+    }
+}
+
+/// Inspect an .ipa from a file path. See
+/// `inspect_ipa_bytes_inner`.
+#[no_mangle]
+pub extern "C" fn ios_runtime_inspect_ipa_file(path: *const c_char) -> c_int {
+    if path.is_null() {
+        return ERR_INVALID_ARG;
+    }
+    let path = unsafe { CStr::from_ptr(path).to_string_lossy().into_owned() };
+    match std::fs::read(&path) {
+        Ok(bytes) => inspect_ipa_bytes_inner(&bytes),
+        Err(e) => {
+            let mut state = STATE.lock().unwrap();
+            state.load_error = format!("The IPA file could not be read ({path}): {e}");
+            state.load_failure = format!("ipa file read failed: {e}");
+            log_load(&format!("inspect failed: {}", state.load_failure));
+            ERR_IPA_FAILED
+        }
+    }
 }
 
 /// Render the demo window at `width` x `height` and deliver the
@@ -1314,6 +1406,23 @@ pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeLoadIpaFile<'lo
     match jni_string(&mut env, &path) {
         Some(path) => match std::ffi::CString::new(path) {
             Ok(c_path) => ios_runtime_load_ipa_file(c_path.as_ptr()),
+            Err(_) => ERR_INVALID_ARG,
+        },
+        None => ERR_INVALID_ARG,
+    }
+}
+
+/// Inspect an .ipa from an app-owned file path without
+/// executing the guest (import path). Returns 0 on success.
+#[no_mangle]
+pub extern "C" fn Java_dev_spyboy_iosruntime_RuntimeBridge_nativeInspectIpaFile<'local>(
+    mut env: jni::JNIEnv<'local>,
+    _class: jni::objects::JObject<'local>,
+    path: jni::objects::JString<'local>,
+) -> jni::sys::jint {
+    match jni_string(&mut env, &path) {
+        Some(path) => match std::ffi::CString::new(path) {
+            Ok(c_path) => ios_runtime_inspect_ipa_file(c_path.as_ptr()),
             Err(_) => ERR_INVALID_ARG,
         },
         None => ERR_INVALID_ARG,

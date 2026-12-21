@@ -2461,7 +2461,15 @@ impl LibSysState {
         partial.push_str(&text);
         while let Some(pos) = partial.find('\n') {
             let line: String = partial.drain(..=pos).collect();
-            log_lines.push(line.trim_end_matches('\n').to_string());
+            let line = line.trim_end_matches('\n').to_string();
+            // GD01 guest diagnostic markers: tap-time guest
+            // stderr only lands in log_lines (launch snapshot),
+            // so mirror GD lines to logcat + startup trail.
+            if line.starts_with("GD") {
+                eprintln!("IosRuntime {line}");
+                crate::startup_trail::append_line(&line);
+            }
+            log_lines.push(line);
         }
     }
 

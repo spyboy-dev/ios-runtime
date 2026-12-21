@@ -1,0 +1,256 @@
+GD07 (phase20) zero-behavior diagnostics, layered on gd01-gd06.
+Centre tap (195,457) weights [69,66,66,66,3] descendant then
+SIGSEGV fault 0x100085 in libswiftCore conformance lookup
+(getMatchingType <- swift_conformsToProtocol) called from
+SwiftUI DynamicPropertyCache field walk (DynamicProperty
+protocol descriptor). Markers: GD07A button ended/action,
+GD07B ButtonAction call enter/exit + case, GD07C State getter,
+GD07D State setter, GD07E StoredLocation get/set old/new/
+shouldCommit/stored-write/commit, GD07F signal invalidate,
+GD07G graphInvalidation, GD07H DynamicPropertyCache.fields
+type/kind/field offset+type/cast result/cache, GD07I setBody.
+Existing values only (first 8 bytes), no descriptions.
+diff --git a/Sources/OpenSwiftUI/View/Control/Button/Button.swift b/Sources/OpenSwiftUI/View/Control/Button/Button.swift
+index 63d840e..f47ed56 100644
+--- a/Sources/OpenSwiftUI/View/Control/Button/Button.swift
++++ b/Sources/OpenSwiftUI/View/Control/Button/Button.swift
+@@ -602,13 +602,19 @@ enum ButtonAction: DynamicProperty {
+     func callAsFunction() {
+         switch self {
+         case let .closure(action):
++            gd("GD07B0", 0)
+             MainActor.assumeIsolated {
+                 action()
+             }
++            gd("GD07B1", 0)
+         case let .url(destination):
++            gd("GD07B0", 1)
+             destination.open()
++            gd("GD07B1", 1)
+         case let .appIntent(action):
++            gd("GD07B0", 2)
+             action.perform()
++            gd("GD07B1", 2)
+         }
+     }
+ }
+diff --git a/Sources/OpenSwiftUI/View/Control/Button/ButtonStyle.swift b/Sources/OpenSwiftUI/View/Control/Button/ButtonStyle.swift
+index 3909294..e04d951 100644
+--- a/Sources/OpenSwiftUI/View/Control/Button/ButtonStyle.swift
++++ b/Sources/OpenSwiftUI/View/Control/Button/ButtonStyle.swift
+@@ -373,6 +373,7 @@ struct ButtonBehavior<Content>: View where Content: View {
+     }
+ 
+     private func ended() {
++        gd("GD07A0", 1)
+         if case .inactive = state.interactionPhase {
+             pressing(true)
+             Transaction._core_barrier()
+@@ -381,9 +382,12 @@ struct ButtonBehavior<Content>: View where Content: View {
+         case .active(isPressed: _, hasTriggeredInitialAction: true):
+             break
+         default:
++            gd("GD07A1", 1)
+             action()
++            gd("GD07A2", 1)
+         }
+         state.interactionPhase = .inactive
++        gd("GD07A3", 1)
+     }
+ 
+     private func pressing(_ isPressed: Bool) {
+diff --git a/Sources/OpenSwiftUICore/Data/DynamicProperty/DynamicProperty.swift b/Sources/OpenSwiftUICore/Data/DynamicProperty/DynamicProperty.swift
+index 2ac036b..17ac916 100644
+--- a/Sources/OpenSwiftUICore/Data/DynamicProperty/DynamicProperty.swift
++++ b/Sources/OpenSwiftUICore/Data/DynamicProperty/DynamicProperty.swift
+@@ -196,10 +196,12 @@ package struct DynamicPropertyCache {
+     private static var cache = MutableBox([ObjectIdentifier: Fields]())
+     
+     package static func fields(of type: any Any.Type) -> Fields {
++        gd("GD07H0", gd07TypeId(type))
+         let identifier = ObjectIdentifier(type)
+         guard let fields = cache.wrappedValue[identifier] else {
+             var fields: Fields
+             let typeID = Metadata(type)
++            gd("GD07H1", gd07Bits(typeID.kind))
+             switch typeID.kind {
+             case .enum, .optional:
+                 var taggedFields: [TaggedFields] = []
+@@ -207,9 +209,13 @@ package struct DynamicPropertyCache {
+                     var fields: [Field] = []
+                     let tupleType = TupleType(fieldType)
+                     for index in tupleType.indices {
++                        gd("GD07H5", UInt(bitPattern: offset))
++                        gd("GD07H6", gd07TypeId(tupleType.type(at: index)))
+                         guard let dynamicPropertyType = tupleType.type(at: index) as? DynamicProperty.Type else {
++                            gd("GD07H7", 0)
+                             continue
+                         }
++                        gd("GD07H7", 1)
+                         let offset = tupleType.elementOffset(at: index)
+                         let field = Field(type: dynamicPropertyType, offset: offset, name: name)
+                         fields.append(field)
+@@ -224,9 +230,13 @@ package struct DynamicPropertyCache {
+             case .struct, .tuple:
+                 var fieldArray: [Field] = []
+                 _ = typeID.forEachField(options: [.continueAfterUnknownField]) { name, offset, fieldType in
++                    gd("GD07H2", UInt(bitPattern: offset))
++                    gd("GD07H3", gd07TypeId(fieldType))
+                     guard let dynamicPropertyType = fieldType as? DynamicProperty.Type else {
++                        gd("GD07H4", 0)
+                         return true
+                     }
++                    gd("GD07H4", 1)
+                     let field = Field(type: dynamicPropertyType, offset: offset, name: name)
+                     fieldArray.append(field)
+                     return true
+@@ -243,8 +253,10 @@ package struct DynamicPropertyCache {
+                 fields.behaviors.subtract(.allowsAsync)
+             }
+             cache.wrappedValue[identifier] = fields
++            gd("GD07H8", 1)
+             return fields
+         }
++        gd("GD07H8", 0)
+         return fields
+     }
+ }
+@@ -363,9 +375,11 @@ extension BodyAccessor {
+ 
+     @inline(__always)
+     package func setBody(_ body: () -> Body) {
++        gd("GD07I0", gd07TypeId(Container.self))
+         let value = traceRuleBody(Container.self) {
+             Graph.withoutUpdate(body)
+         }
++        gd("GD07I1", gd07TypeId(Body.self))
+         withUnsafePointer(to: value) { value in
+             Graph.setOutputValue(value)
+         }
+diff --git a/Sources/OpenSwiftUICore/Data/State/State.swift b/Sources/OpenSwiftUICore/Data/State/State.swift
+index 55a7597..f6bba8d 100644
+--- a/Sources/OpenSwiftUICore/Data/State/State.swift
++++ b/Sources/OpenSwiftUICore/Data/State/State.swift
+@@ -339,13 +339,20 @@ public struct State<Value>: DynamicProperty {
+     ///
+     public var wrappedValue: Value {
+         get {
+-            getValue(forReading: true)
++            gd("GD07C0", gd07Bits(_value))
++            let gdValue = getValue(forReading: true)
++            gd("GD07C1", gd07Bits(gdValue))
++            return gdValue
+         }
+         nonmutating set {
++            gd("GD07D0", gd07Bits(newValue))
+             guard let _location else {
++                gd("GD07D1", 0)
+                 return
+             }
++            gd("GD07D1", 1)
+             _location.set(newValue, transaction: Transaction())
++            gd("GD07D2", gd07Bits(newValue))
+         }
+     }
+ 
+diff --git a/Sources/OpenSwiftUICore/Data/State/StoredLocation.swift b/Sources/OpenSwiftUICore/Data/State/StoredLocation.swift
+index 9666871..1ceacdf 100644
+--- a/Sources/OpenSwiftUICore/Data/State/StoredLocation.swift
++++ b/Sources/OpenSwiftUICore/Data/State/StoredLocation.swift
+@@ -105,7 +105,8 @@ package class StoredLocationBase<Value>: AnyLocation<Value>, Location, @unchecke
+     }
+ 
+     override final package func get() -> Value {
+-        data.currentValue
++        gd("GD07E5", gd07Bits(data.currentValue))
++        return data.currentValue
+     }
+ 
+     override final package func projecting<P: Projection>(
+@@ -117,6 +118,8 @@ package class StoredLocationBase<Value>: AnyLocation<Value>, Location, @unchecke
+     }
+ 
+     override final package func set(_ value: Value, transaction: Transaction) {
++        gd("GD07E0", gd07Bits(value))
++        gd("GD07E1", gd07Bits(data.currentValue))
+         guard !isUpdating else {
+             Log.runtimeIssues("Modifying state during view update, this will cause undefined behavior.")
+             return
+@@ -135,9 +138,11 @@ package class StoredLocationBase<Value>: AnyLocation<Value>, Location, @unchecke
+             data.currentValue = value
+             return true
+         }
++        gd("GD07E2", shouldCommit ? 1 : 0)
+         guard shouldCommit else {
+             return
+         }
++        gd("GD07E3", gd07Bits(data.currentValue))
+         let transaction = transaction.current
+         let id = Transaction.id
+         onMainThread { [weak self] in
+@@ -145,7 +150,9 @@ package class StoredLocationBase<Value>: AnyLocation<Value>, Location, @unchecke
+                 return
+             }
+             let update = BeginUpdate(box: self)
++            gd("GD07E4", 1)
+             commit(transaction: transaction, id: id, mutation: update)
++            gd("GD07E4", 2)
+         }
+     }
+ 
+@@ -188,7 +195,9 @@ final package class StoredLocation<Value>: StoredLocationBase<Value>, @unchecked
+     }
+ 
+     override fileprivate func notifyObservers() {
++        gd("GD07F0", 1)
+         $signal?.invalidateValue()
++        gd("GD07F1", 1)
+     }
+ }
+ 
+diff --git a/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift b/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
+index 3a25582..7e9fc38 100644
+--- a/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
++++ b/Sources/OpenSwiftUICore/Event/Event/GuestDiagnostic.swift
+@@ -28,6 +28,21 @@ internal func gd(_ tag: StaticString, _ value: UInt = 0) {
+ // 3 outside, 4 disabled, 5 mask, 6 weak_nil (no weak load exists
+ // in this traversal, so no branch emits it), 7 lower_priority,
+ // 8 root_fallback (node returns itself / falls back to super).
++// GD07 action-path helpers: existing values only, no descriptions.
++internal func gd07Bits<T>(_ value: T) -> UInt {
++    withUnsafeBytes(of: value) { bytes in
++        var result: UInt = 0
++        for i in 0..<min(bytes.count, 8) {
++            result |= UInt(bytes[i]) << UInt(i * 8)
++        }
++        return result
++    }
++}
++
++internal func gd07TypeId(_ type: Any.Type) -> UInt {
++    gd07Bits(ObjectIdentifier(type))
++}
++
+ internal var gd04Seq: UInt = 0
+ internal var gd04Depth: UInt = 0
+ internal var gd04Visited: UInt = 0
+diff --git a/Sources/OpenSwiftUICore/Graph/GraphHost.swift b/Sources/OpenSwiftUICore/Graph/GraphHost.swift
+index 008aa5b..06ad7d4 100644
+--- a/Sources/OpenSwiftUICore/Graph/GraphHost.swift
++++ b/Sources/OpenSwiftUICore/Graph/GraphHost.swift
+@@ -298,6 +298,7 @@ extension GraphHost: Sendable {}
+ @_spi(ForOpenSwiftUIOnly)
+ extension GraphHost {
+     package final func graphInvalidation(from src: AnyAttribute?) {
++        gd("GD07G0", src == nil ? 0 : 1)
+         if let src {
+             let srcHost = src.graph.graphHost()
+             let transaction = srcHost.data.transaction
+@@ -307,6 +308,7 @@ extension GraphHost {
+             }
+         }
+         graphDelegate?.graphDidChange()
++        gd("GD07G1", 1)
+     }
+ 
+     package final func instantiate() {

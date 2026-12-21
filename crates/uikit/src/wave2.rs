@@ -1935,6 +1935,10 @@ pub struct GestureExt {
     pub name: String,
     pub fail_requirements: Vec<u64>,
     pub touch_count: usize,
+    /// Authoritative active touches (host UITouch handles)
+    /// for this recognizer; touch_count mirrors its length
+    /// so numberOfTouches and touchAtIndex: always agree.
+    pub active_touch_handles: Vec<u64>,
     pub location: (f32, f32),
     pub start_location: (f32, f32),
     pub start_ms: u64,
@@ -1995,6 +1999,7 @@ impl Default for GestureExt {
             name: String::new(),
             fail_requirements: Vec::new(),
             touch_count: 0,
+            active_touch_handles: Vec::new(),
             location: (0.0, 0.0),
             start_location: (0.0, 0.0),
             start_ms: 0,
@@ -4276,10 +4281,20 @@ impl UIKitRuntime {
             // --- UIView geometry ---
             "setBounds:" if is_view => Some((|| {
                 let bounds = arg::rect_at(args, 0, selector)?;
-                let frame = self.view(view)?.frame;
+                // Resizing bounds keeps the layer position
+                // (anchor point of the frame) fixed. With
+                // anchorPoint zero, as SwiftUI display-list
+                // views set, the origin stays at position;
+                // with the default 0.5 the centre stays.
+                let (frame, anchor) = {
+                    let state = self.view(view)?;
+                    (state.frame, state.layer.anchor_point)
+                };
+                let position_x = frame.x() + anchor.x * frame.width();
+                let position_y = frame.y() + anchor.y * frame.height();
                 self.view_mut(view)?.set_frame(CGRect::new(
-                    frame.x(),
-                    frame.y(),
+                    position_x - anchor.x * bounds.width(),
+                    position_y - anchor.y * bounds.height(),
                     bounds.width(),
                     bounds.height(),
                 ));
@@ -4288,18 +4303,20 @@ impl UIKitRuntime {
             })()),
             "setCenter:" if is_view => Some((|| {
                 let center = arg::point_at(args, 0, selector)?;
-                let frame = self.view(view)?.frame;
+                let (frame, anchor) = {
+                    let state = self.view(view)?;
+                    (state.frame, state.layer.anchor_point)
+                };
                 self.view_mut(view)?.set_frame(CGRect::new(
-                    center.x - frame.width() / 2.0,
-                    center.y - frame.height() / 2.0,
+                    center.x - anchor.x * frame.width(),
+                    center.y - anchor.y * frame.height(),
                     frame.width(),
                     frame.height(),
                 ));
                 Ok(DispatchValue::Void)
             })()),
             "center" if is_view => Some((|| {
-                let frame = self.view(view)?.frame;
-                Ok(DispatchValue::Point(frame.center()))
+                Ok(DispatchValue::Point(self.view(view)?.center()))
             })()),
             "setTransform:" if is_view => Some((|| {
                 let transform = arg::transform_at(args, 0, selector)?;

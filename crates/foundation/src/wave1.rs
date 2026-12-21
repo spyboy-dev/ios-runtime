@@ -36405,18 +36405,37 @@ pub(crate) fn regex_matches(
 ) -> Vec<crate::regex::RegexMatch> {
     // NSMatchingOptions: Anchored 4, WithTransparentBounds 8,
     // WithoutAnchoringBounds 16. ReportProgress/Completion
-    // only affect enumerateMatches callbacks.
+    // only affect enumerateMatches callbacks. Anchored limits
+    // matches to a consecutive run starting at the range
+    // start; a gap ends the run.
     let matching = MatchingOptions {
-        anchored: matching_options & 4 != 0,
+        anchored: false,
         transparent_bounds: matching_options & 8 != 0,
         without_anchoring_bounds: matching_options & 16 != 0,
     };
-    state.compiled.matches_in_range_with_options(
+    let matches = state.compiled.matches_in_range_with_options(
         text,
         range.0 as usize,
         range.1 as usize,
         matching,
-    )
+    );
+    if matching_options & 4 == 0 {
+        return matches;
+    }
+    let mut anchored = Vec::new();
+    let mut cursor = range.0;
+    for m in matches {
+        if m.range.0 != cursor {
+            break;
+        }
+        cursor = if m.range.1 == m.range.0 {
+            m.range.1 + 1
+        } else {
+            m.range.1
+        };
+        anchored.push(m);
+    }
+    anchored
 }
 
 pub(crate) fn regex_replace(

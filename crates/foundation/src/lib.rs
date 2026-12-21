@@ -6069,6 +6069,114 @@ mod tests {
     }
 
     #[test]
+    fn wave1_regex_anchored_template_offset_equality() {
+        let mut rt = FoundationRuntime::new();
+        let make = |rt: &mut FoundationRuntime, pattern: &str, options: i64| {
+            let pattern = rt.nsstring(pattern);
+            obj(send_class(
+                rt,
+                "NSRegularExpression",
+                "regularExpressionWithPattern:options:error:",
+                &[
+                    FoundationValue::Object(pattern),
+                    FoundationValue::Int(options),
+                    FoundationValue::GuestAddr(0),
+                ],
+            ))
+        };
+        // Anchored: matches must start at the range start
+        // and continue consecutively; a gap ends the run.
+        let digits = make(&mut rt, "\\d", 0);
+        let digits_text = rt.nsstring("12a34");
+        let count = |rt: &mut FoundationRuntime, options: i64, location: u64, length: u64| {
+            int(send(
+                rt,
+                "NSRegularExpression",
+                "numberOfMatchesInString:options:range:",
+                digits,
+                &[
+                    FoundationValue::Object(digits_text),
+                    FoundationValue::Int(options),
+                    FoundationValue::Range { location, length },
+                ],
+            ))
+        };
+        assert_eq!(count(&mut rt, 0, 0, 5), 4);
+        assert_eq!(count(&mut rt, 4, 0, 5), 2);
+        assert_eq!(count(&mut rt, 4, 2, 3), 0);
+        assert_eq!(count(&mut rt, 4, 3, 2), 2);
+        // Anchored replace only touches the anchored run.
+        let template = rt.nsstring("[$0]");
+        let replaced = obj(send(
+            &mut rt,
+            "NSRegularExpression",
+            "stringByReplacingMatchesInString:options:range:withTemplate:",
+            digits,
+            &[
+                FoundationValue::Object(digits_text),
+                FoundationValue::Int(4),
+                FoundationValue::Range { location: 0, length: 5 },
+                FoundationValue::Object(template),
+            ],
+        ));
+        assert_eq!(text(&rt, replaced), "[1][2]a34");
+        // Template $10 with one group is group 1 plus "0".
+        let one = make(&mut rt, "(\\d+)", 0);
+        let source = rt.nsstring("a12");
+        let template = rt.nsstring("$10");
+        let replaced = obj(send(
+            &mut rt,
+            "NSRegularExpression",
+            "stringByReplacingMatchesInString:options:range:withTemplate:",
+            one,
+            &[
+                FoundationValue::Object(source),
+                FoundationValue::Int(0),
+                FoundationValue::Range { location: 0, length: 3 },
+                FoundationValue::Object(template),
+            ],
+        ));
+        assert_eq!(text(&rt, replaced), "a120");
+        // replacementStringForResult offset shifts ranges
+        // into an edited string.
+        let first = obj(send(
+            &mut rt,
+            "NSRegularExpression",
+            "firstMatchInString:options:range:",
+            one,
+            &[
+                FoundationValue::Object(source),
+                FoundationValue::Int(0),
+                FoundationValue::Range { location: 0, length: 3 },
+            ],
+        ));
+        let edited = rt.nsstring("xxa12");
+        let template = rt.nsstring("<$1>");
+        let replacement = obj(send(
+            &mut rt,
+            "NSRegularExpression",
+            "replacementStringForResult:inString:offset:template:",
+            one,
+            &[
+                FoundationValue::Object(first),
+                FoundationValue::Object(edited),
+                FoundationValue::Int(2),
+                FoundationValue::Object(template),
+            ],
+        ));
+        assert_eq!(text(&rt, replacement), "<12>");
+        // Equality and hash by pattern + options; the
+        // description is the pattern.
+        let same = make(&mut rt, "(\\d+)", 0);
+        let other_options = make(&mut rt, "(\\d+)", 1);
+        assert!(rt.objects_equal(one, same));
+        assert_eq!(rt.object_hash(one), rt.object_hash(same));
+        assert!(!rt.objects_equal(one, other_options));
+        assert_eq!(rt.object_description(one), "(\\d+)");
+    }
+
+
+    #[test]
     fn wave1_defaults_measurements_xml_network() {
         let mut rt = FoundationRuntime::new();
         let defaults = obj(send_class(&mut rt, "NSUserDefaults", "standardUserDefaults", &[]));

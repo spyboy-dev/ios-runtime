@@ -1,0 +1,388 @@
+diff --git a/Sources/OpenSwiftUI/Event/Platform/UIKit/UIKitEventBindingBridge.swift b/Sources/OpenSwiftUI/Event/Platform/UIKit/UIKitEventBindingBridge.swift
+index 3dac818..633e45f 100644
+--- a/Sources/OpenSwiftUI/Event/Platform/UIKit/UIKitEventBindingBridge.swift
++++ b/Sources/OpenSwiftUI/Event/Platform/UIKit/UIKitEventBindingBridge.swift
+@@ -24,7 +24,10 @@ class UIKitEventBindingBridge: EventBindingBridge {
+     }
+     
+     override init(eventBindingManager: EventBindingManager) {
++        gd("GD77C", GestureContainerFeature.isEnabled ? 1 : 0)
++        gd("GD77L", isLinkedOnOrAfter(.v6) ? 1 : 0)
+         gestureRecognizer = GestureContainerFeature.isEnabled ? nil : UIKitGestureRecognizer()
++        gd("GD77F", gestureRecognizer == nil ? 0 : 1)
+         hoverGestureRecognizer = UIKitHoverGestureRecognizer()
+         keyPressResponder = nil
+         super.init(eventBindingManager: eventBindingManager)
+diff --git a/Sources/OpenSwiftUI/Event/Platform/UIKit/UIKitGestureRecognizer.swift b/Sources/OpenSwiftUI/Event/Platform/UIKit/UIKitGestureRecognizer.swift
+index 989c86f..8e6f2d4 100644
+--- a/Sources/OpenSwiftUI/Event/Platform/UIKit/UIKitGestureRecognizer.swift
++++ b/Sources/OpenSwiftUI/Event/Platform/UIKit/UIKitGestureRecognizer.swift
+@@ -40,6 +40,12 @@ class UIKitGestureRecognizer: UIGestureRecognizer {
+     }
+ 
+     private func updateInheritedPhase(_ phase: _GestureInputs.InheritedPhase) {
++        gd("GD77F", shouldForwardInheritedPhase ? 1 : 0)
++        gd("GD77L", isLinkedOnOrAfter(.v6) ? 1 : 0)
++        gd("GD77C", GestureContainerFeature.isEnabled ? 1 : 0)
++        gd("GD77P", UInt(bitPattern: phase.rawValue))
++        gd("GD77Q", lastInheritedPhase.map { UInt(bitPattern: $0.rawValue) } ?? 99)
++        gd("GD78", 4)
+         guard shouldForwardInheritedPhase, phase != lastInheritedPhase else {
+             gd("GD28", 7)
+             return
+@@ -89,6 +95,7 @@ class UIKitGestureRecognizer: UIGestureRecognizer {
+ 
+     private func send(touches: Set<UITouch>, event: UIEvent) {
+         let events = convert(touches: touches, with: event)
++        gd("GD78", 0)
+         gd("GD14", UInt(events.count))
+         if eventBridge == nil { gd("GD28", 6) }
+         eventBridge?.send(events, source: self)
+@@ -124,6 +131,8 @@ class UIKitGestureRecognizer: UIGestureRecognizer {
+         phase: GesturePhase<Void>,
+         in eventBridge: EventBindingBridge
+     ) {
++        gd("GD78", 8)
++        gd("GD74Q", gdPhaseCode(phase))
+         gd("GD15", gdPhaseCode(phase))
+         let nextState = state.nextState(for: phase)
+         state = nextState
+@@ -156,6 +165,10 @@ class UIKitGestureRecognizer: UIGestureRecognizer {
+     }
+ 
+     override func shouldReceive(_ event: UIEvent) -> Bool {
++        gd("GD77F", shouldForwardInheritedPhase ? 1 : 0)
++        gd("GD77L", isLinkedOnOrAfter(.v6) ? 1 : 0)
++        gd("GD77C", GestureContainerFeature.isEnabled ? 1 : 0)
++        gd("GD77Q", lastInheritedPhase.map { UInt(bitPattern: $0.rawValue) } ?? 99)
+         if shouldForwardInheritedPhase, lastInheritedPhase == nil {
+             updateInheritedPhase([])
+         }
+@@ -163,7 +176,14 @@ class UIKitGestureRecognizer: UIGestureRecognizer {
+     }
+ 
+     override func _updateForActiveEvents() {
++        gd("GD78", 2)
++        gd("GD77F", shouldForwardInheritedPhase ? 1 : 0)
++        gd("GD77L", isLinkedOnOrAfter(.v6) ? 1 : 0)
++        gd("GD77C", GestureContainerFeature.isEnabled ? 1 : 0)
++        gd("GD77A", _hasUnmetFailureRequirements ? 1 : 0)
++        gd("GD77B", UInt(state.rawValue))
+         guard shouldForwardInheritedPhase else {
++            gd("GD78", 3)
+             return
+         }
+ 
+@@ -176,10 +196,16 @@ class UIKitGestureRecognizer: UIGestureRecognizer {
+         } else {
+             inheritedPhase = _hasUnmetFailureRequirements ? [] : .failed
+         }
++        gd("GD77P", UInt(bitPattern: inheritedPhase.rawValue))
+         updateInheritedPhase(inheritedPhase)
++        gd("GD78", 3)
+     }
+ 
+     override func reset() {
++        gd("GD74X", 4)
++        gd("GD74A", UInt(state.rawValue))
++        gd("GD77Q", lastInheritedPhase.map { UInt(bitPattern: $0.rawValue) } ?? 99)
++        gd("GD78", 9)
+         gd("GD40", UInt(state.rawValue))
+         eventBridge?.reset(
+             eventSource: self,
+diff --git a/Sources/OpenSwiftUICore/Event/Event/EventBindingBridge.swift b/Sources/OpenSwiftUICore/Event/Event/EventBindingBridge.swift
+index 95aa7a3..dfe26b7 100644
+--- a/Sources/OpenSwiftUICore/Event/Event/EventBindingBridge.swift
++++ b/Sources/OpenSwiftUICore/Event/Event/EventBindingBridge.swift
+@@ -78,6 +78,8 @@ open class EventBindingBridge {
+             gd("GD28", 4)
+             return []
+         }
++        gd("GD78", 0)
++        gd("GD73H", UInt(bitPattern: Unmanaged.passUnretained(eventBindingManager).toOpaque()))
+         return eventBindingManager.send(downstreamEvents)
+     }
+ 
+@@ -87,6 +89,8 @@ open class EventBindingBridge {
+         eventSource: any EventBindingSource,
+         resetForwardedEventDispatchers: Bool = false
+     ) {
++        gd("GD74X", 3)
++        gd("GD74N", UInt(trackedEvents.count))
+         gd("GD40", UInt(trackedEvents.count))
+         let sourceID = ObjectIdentifier(eventSource)
+         var hasActiveEvent = false
+@@ -114,6 +118,8 @@ open class EventBindingBridge {
+     }
+ 
+     open func setInheritedPhase(_ phase: _GestureInputs.InheritedPhase) {
++        gd("GD77S", 0)
++        gd("GD77R", UInt(bitPattern: phase.rawValue))
+         gd("GD33", UInt(bitPattern: phase.rawValue))
+         eventBindingManager?.setInheritedPhase(phase)
+     }
+diff --git a/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift b/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
+index efe0cc2..0c0eb53 100644
+--- a/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
++++ b/Sources/OpenSwiftUICore/Event/Event/EventBindingManager.swift
+@@ -93,6 +93,11 @@ final public class EventBindingManager {
+                 createdBinding = binding != nil
+             }
+             if let binding {
++                gd("GD73S", 1)
++                gd("GD73R", UInt(bitPattern: Unmanaged.passUnretained(binding.responder).toOpaque()))
++                gd("GD73T", rootResponder.map { UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0)
++                gd("GD73H", UInt(bitPattern: Unmanaged.passUnretained(host as AnyObject).toOpaque()))
++                gd("GD73A", createdBinding ? 1 : 0)
+                 var event = event
+                 event.binding = binding
+                 eventBindings[id] = binding
+@@ -113,6 +118,13 @@ final public class EventBindingManager {
+         var nextUpdateTime: Time = .infinity
+         var gestureCategory: GestureCategory = []
+         if isActive, let rootResponder {
++            gd("GD73S", 2)
++            gd("GD73R", downstreamEvents.values.first?.binding.map { UInt(bitPattern: Unmanaged.passUnretained($0.responder).toOpaque()) } ?? 0)
++            gd("GD73T", UInt(bitPattern: Unmanaged.passUnretained(rootResponder).toOpaque()))
++            gd("GD73H", UInt(bitPattern: Unmanaged.passUnretained(host as AnyObject).toOpaque()))
++            gd("GD73A", isActive ? 1 : 0)
++            gd("GD74P", gdPhaseCode(phase))
++            gd("GD78", 1)
+             gd("GD58", UInt(bitPattern: Unmanaged.passUnretained(host as AnyObject).toOpaque()))
+             phase = host.sendEvents(
+                 downstreamEvents,
+@@ -128,6 +140,7 @@ final public class EventBindingManager {
+         if _eventDebugTriggers.contains(.eventPhases), let rootResponder {
+             rootResponder.log(action: "root-phase", data: phase)
+         }
++        gd("GD74Q", gdPhaseCode(phase))
+         gd("GD25", gdPhaseCode(phase))
+         gd("GD24", isActive ? 1 : 0)
+         delegate?.didUpdate(phase: phase, in: self)
+@@ -193,6 +206,9 @@ final public class EventBindingManager {
+     }
+ 
+     package func setInheritedPhase(_ phase: _GestureInputs.InheritedPhase) {
++        gd("GD77S", 1)
++        gd("GD77R", UInt(bitPattern: phase.rawValue))
++        gd("GD78", 4)
+         gd("GD33", UInt(bitPattern: phase.rawValue))
+         guard let host else {
+             gd("GD28", 5)
+@@ -223,6 +239,10 @@ final public class EventBindingManager {
+     package var focusedResponder: ResponderNode? { host?.focusedResponder }
+ 
+     package func reset(resetForwardedEventDispatchers: Bool = false) {
++        gd("GD74X", 2)
++        gd("GD74A", isActive ? 1 : 0)
++        gd("GD74N", UInt(eventBindings.count))
++        gd("GD78", 9)
+         gd("GD40", isActive ? 1 : 0)
+         Update.enqueueAction(reason: nil) { [weak self] in
+             guard let self,
+diff --git a/Sources/OpenSwiftUICore/Event/Gesture/EventListener.swift b/Sources/OpenSwiftUICore/Event/Gesture/EventListener.swift
+index 8ed39e7..a5a1c79 100644
+--- a/Sources/OpenSwiftUICore/Event/Gesture/EventListener.swift
++++ b/Sources/OpenSwiftUICore/Event/Gesture/EventListener.swift
+@@ -101,6 +101,9 @@ private struct EventListenerPhase<Event>: ResettableGestureRule, CustomStringCon
+         if gdSpatial {
+             gd("GD66", 1)
+             gd("GD67", hasValue ? gdPhaseCode(phaseValue) : 9)
++            gd("GD74L", UInt(lastResetSeed))
++            gd("GD74H", hasValue ? 1 : 0)
++            gd("GD75I", UInt($events.identifier.rawValue))
+         }
+         guard resetIfNeeded() else {
+             if gdSpatial { gd("GD69", 8) }
+diff --git a/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift b/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift
+index 8c392c8..f0c1a67 100644
+--- a/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift
++++ b/Sources/OpenSwiftUICore/Event/Gesture/GestureDependency.swift
+@@ -71,15 +71,26 @@ private struct DependentPhase<V>: Rule {
+     @Attribute var inheritedPhase: _GestureInputs.InheritedPhase
+ 
+     var value: GesturePhase<V> {
+-        gd("GD64", UInt(bitPattern: inheritedPhase.rawValue))
+-        if modifier.dependency == .failIfActive {
+-            if inheritedPhase.contains(.active) {
++        let gdInherited = inheritedPhase
++        let gdDependency = modifier.dependency
++        let gdInput = phase
++        let gdOutput = gdInput.applyingDependency(gdDependency, inheritedPhase: gdInherited)
++        gd("GD64", UInt(bitPattern: gdInherited.rawValue))
++        gd("GD76I", UInt(bitPattern: gdInherited.rawValue))
++        gd("GD76D", gdDependency == .none ? 0 : gdDependency == .pausedWhileActive ? 1 : gdDependency == .pausedUntilFailed ? 2 : 3)
++        gd("GD76P", gdPhaseCode(gdInput))
++        gd("GD76O", gdPhaseCode(gdOutput))
++        gd("GD76Z", gdPhaseCode(gdOutput) == 0 && gdPhaseCode(gdInput) != 0 ? 1 : 0)
++        gd("GD76H", UInt($inheritedPhase.identifier.rawValue))
++        gd("GD76E", UInt($phase.identifier.rawValue))
++        if gdDependency == .failIfActive {
++            if gdInherited.contains(.active) {
+                 gd("GD69", 6)
+-            } else if !inheritedPhase.contains(.failed) {
++            } else if !gdInherited.contains(.failed) {
+                 gd("GD69", 7)
+             }
+         }
+-        return phase.applyingDependency(modifier.dependency, inheritedPhase: inheritedPhase)
++        return gdOutput
+     }
+ }
+ 
+diff --git a/Sources/OpenSwiftUICore/Event/Gesture/GestureGraph.swift b/Sources/OpenSwiftUICore/Event/Gesture/GestureGraph.swift
+index d40697e..4553e6a 100644
+--- a/Sources/OpenSwiftUICore/Event/Gesture/GestureGraph.swift
++++ b/Sources/OpenSwiftUICore/Event/Gesture/GestureGraph.swift
+@@ -125,6 +125,10 @@ final package class GestureGraph: GraphHost, EventGraphHost, CustomStringConvert
+     }
+ 
+     package func setInheritedPhase(_ phase: _GestureInputs.InheritedPhase) {
++        gd("GD77S", 3)
++        gd("GD77R", UInt(bitPattern: phase.rawValue))
++        gd("GD77G", UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
++        gd("GD75H", UInt($inheritedPhase.identifier.rawValue))
+         inheritedPhase = phase
+     }
+ 
+@@ -136,6 +140,13 @@ final package class GestureGraph: GraphHost, EventGraphHost, CustomStringConvert
+         guard let rootResponder, rootResponder.isValid else {
+             return .failed
+         }
++        gd("GD73S", 4)
++        gd("GD73T", UInt(bitPattern: Unmanaged.passUnretained(rootNode).toOpaque()))
++        gd("GD73G", UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
++        gd("GD73R", events.values.first?.binding.map { UInt(bitPattern: Unmanaged.passUnretained($0.responder).toOpaque()) } ?? 0)
++        gd("GD74R", $rootPhase == nil ? 9 : 8)
++        gd("GD75I", UInt($gestureEvents.identifier.rawValue))
++        gd("GD75N", UInt(events.count))
+         instantiateIfNeeded()
+         startTransactionUpdate()
+         if data.time != time {
+@@ -144,8 +155,11 @@ final package class GestureGraph: GraphHost, EventGraphHost, CustomStringConvert
+             timeDidChange()
+         }
+         gestureEvents = events
++        gd("GD75V", 1)
+         var phase: GesturePhase<Void> = .failed
++        gd("GD78", 5)
+         finishTransactionUpdate(in: globalSubgraph) { again in
++            gd("GD75A", again ? 1 : 0)
+             guard rootResponder.isValid else {
+                 return
+             }
+@@ -157,7 +171,10 @@ final package class GestureGraph: GraphHost, EventGraphHost, CustomStringConvert
+                 phase = rootPhase!
+             }
+         }
++        gd("GD78", 6)
+         printGestures(data: gestureDebug, host: self)
++        gd("GD74Q", gdPhaseCode(phase))
++        gd("GD78", 7)
+         return phase
+     }
+ 
+diff --git a/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift b/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
+index b846cdd..15a54a4 100644
+--- a/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
++++ b/Sources/OpenSwiftUICore/Event/Gesture/GestureViewModifier.swift
+@@ -377,6 +377,9 @@ private class GestureResponder<Modifier>: DefaultLayoutViewResponder, AnyGesture
+             radius: hitTestableEvent.hitTestRadius
+         )
+         gd("GD62", result != nil ? 1 : 0)
++        gd("GD73S", 5)
++        gd("GD73R", UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
++        gd("GD73B", result.map { UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0)
+         return result
+     }
+ 
+diff --git a/Sources/OpenSwiftUICore/View/Graph/ViewGraph.swift b/Sources/OpenSwiftUICore/View/Graph/ViewGraph.swift
+index 09742f1..83b6c00 100644
+--- a/Sources/OpenSwiftUICore/View/Graph/ViewGraph.swift
++++ b/Sources/OpenSwiftUICore/View/Graph/ViewGraph.swift
+@@ -724,6 +724,10 @@ extension ViewGraph {
+     }
+ 
+     package func setInheritedPhase(_ phase: _GestureInputs.InheritedPhase) {
++        gd("GD77S", 2)
++        gd("GD77R", UInt(bitPattern: phase.rawValue))
++        gd("GD77G", UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
++        gd("GD75H", UInt($inheritedPhase.identifier.rawValue))
+         inheritedPhase = phase
+     }
+ 
+@@ -742,14 +746,27 @@ extension ViewGraph {
+                 gd("GD57", UInt(spatial.globalLocation.y.bitPattern))
+             }
+         }
++        gd("GD73S", 3)
++        gd("GD73T", UInt(bitPattern: Unmanaged.passUnretained(rootNode).toOpaque()))
++        gd("GD73G", UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
++        gd("GD73R", events.values.first?.binding.map { UInt(bitPattern: Unmanaged.passUnretained($0.responder).toOpaque()) } ?? 0)
++        gd("GD74R", $rootPhase == nil ? 9 : 8)
++        gd("GD75I", UInt($gestureEvents.identifier.rawValue))
++        gd("GD75N", UInt(events.count))
++        gd("GD75H", UInt($inheritedPhase.identifier.rawValue))
++        gd("GD75U", UInt(data.$updateSeed.identifier.rawValue))
+         startTransactionUpdate()
+-        if gestureTime != time {
++        let gdTimeChanged = gestureTime != time
++        gd("GD75T", gdTimeChanged ? 1 : 0)
++        if gdTimeChanged {
+             gestureTime = time
+             data.updateSeed.unsafeIncrement()
+             nextUpdate.gestures = .init()
+         }
+         gestureEvents = events
++        gd("GD75V", 1)
+         if $rootPhase == nil {
++            gd("GD75C", 1)
+             eventSubgraph = Subgraph(graph: graph)
+             var viewInputs = _ViewInputs(
+                 graphInputs,
+@@ -781,8 +798,10 @@ extension ViewGraph {
+         }
+         var pendingEvents = events
+         var phase: GesturePhase<Void> = .failed
++        gd("GD78", 5)
+         gd("GD70", 1)
+         finishTransactionUpdate(in: eventSubgraph!) { again in
++            gd("GD75A", again ? 1 : 0)
+             if again {
+                 if !pendingEvents.isEmpty {
+                     gestureEvents = [:]
+@@ -792,13 +811,20 @@ extension ViewGraph {
+                 phase = rootPhase!
+             }
+         }
++        gd("GD78", 6)
+         gd("GD71", 1)
+         printGestures(data: gestureDebug, host: delegate)
++        gd("GD74Q", gdPhaseCode(phase))
++        gd("GD78", 7)
+         gd("GD72", gdPhaseCode(phase))
+         return phase
+     }
+ 
+     package func resetEvents() {
++        gd("GD74X", 1)
++        gd("GD74A", eventSubgraph == nil ? 0 : 1)
++        gd("GD73G", UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque()))
++        gd("GD73T", responderNode.map { UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0)
+         guard let subgraph = eventSubgraph else {
+             return
+         }
+diff --git a/Sources/OpenSwiftUICore/View/Graph/ViewRendererHost.swift b/Sources/OpenSwiftUICore/View/Graph/ViewRendererHost.swift
+index f29b3b6..2377114 100644
+--- a/Sources/OpenSwiftUICore/View/Graph/ViewRendererHost.swift
++++ b/Sources/OpenSwiftUICore/View/Graph/ViewRendererHost.swift
+@@ -473,6 +473,9 @@ extension ViewRendererHost {
+     }
+ 
+     package func setInheritedPhase(_ phase: _GestureInputs.InheritedPhase) {
++        gd("GD77S", 4)
++        gd("GD77R", UInt(bitPattern: phase.rawValue))
++        gd("GD77G", UInt(bitPattern: Unmanaged.passUnretained(viewGraph).toOpaque()))
+         viewGraph.inheritedPhase = phase
+     }
+ }

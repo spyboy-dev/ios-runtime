@@ -140,6 +140,23 @@ pub(crate) fn damage_present_enabled() -> bool {
     })
 }
 
+/// Guest warmup turns at launch: qemu probes tick the
+/// session four times (100 ms each) before first render,
+/// while the Android launcher rendered once with no tick,
+/// so SwiftUI's ViewGraph/event binding met the first tap
+/// after one frame and no run-loop progression
+/// (setState:5 on began, emulator only). Warmup replays
+/// the qemu turns inside launch, before any Android
+/// presentation. `IOS_RUNTIME_WARMUP_TICKS` overrides;
+/// 0 disables for A/B.
+pub(crate) fn warmup_ticks_config() -> u32 {
+    std::env::var("IOS_RUNTIME_WARMUP_TICKS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(4)
+        .min(16)
+}
+
 /// Launch phase timer: `mark(name)` records the microseconds
 /// since the previous mark under `name`. Cheap when timing
 /// is off (marks still record; the vec stays tiny).
@@ -487,7 +504,7 @@ pub struct HleState {
     /// saw for it. Swift guest objects in the bridge address
     /// range are not in the host object table, so touch
     /// delivery needs this to find their IMPs.
-    guest_object_classes: HashMap<u64, String>,
+    pub(crate) guest_object_classes: HashMap<u64, String>,
     /// Registered guest cell classes by (table or collection
     /// handle, reuse identifier).
     cell_registrations: HashMap<(u64, String), String>,
@@ -1169,6 +1186,10 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSNumber" => "NSValue",
         "NSArray" => "NSObject",
         "NSMutableArray" => "NSArray",
+        "NSSet" => "NSObject",
+        "NSMutableSet" => "NSSet",
+        "NSCountedSet" => "NSMutableSet",
+        "NSEnumerator" => "NSObject",
         "NSDictionary" => "NSObject",
         "NSMutableDictionary" => "NSDictionary",
         "NSDate" => "NSObject",
@@ -1471,6 +1492,31 @@ fn foundation_extra(class: &str, selector: &str) -> bool {
 static TOUCH_TRACE: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// Phase 7 first-touch readiness barrier runs once per
+/// guest session. Phase 8: session teardown resets it (and
+/// the touch trace counter) through
+/// `reset_touch_session_globals`, so a reopened app gets
+/// the barrier again instead of inheriting the previous
+/// session's consumed flag.
+static FIRST_TOUCH_READINESS_DONE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Phase 23 lifecycle reconciliation reentrancy guard: a
+/// guest callback during _updateForActiveEvents/flush/reset
+/// must not start a second reconciliation (and a second
+/// action flush) for the same touch sequence.
+static LIFECYCLE_RECONCILING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Cold-launch isolation: clear process-global touch state
+/// that belongs to one guest session. Called from bridge
+/// teardown before a fresh session loads.
+pub fn reset_touch_session_globals() {
+    FIRST_TOUCH_READINESS_DONE.store(false, std::sync::atomic::Ordering::Relaxed);
+    TOUCH_TRACE.store(0, std::sync::atomic::Ordering::Relaxed);
+    LIFECYCLE_RECONCILING.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub struct HleDispatcher {
     state: HleCell,
 }
@@ -1487,6 +1533,49 @@ impl DirectDispatcher for HleDispatcher {
         // with its result, so a tester TAPDIAG names the
         // exact value the guest graph read (phase, location,
         // timestamp, state) when it fails a began phase.
+        // Guest-originated collection dispatch during touch
+        // delivery: TOUCH_TRACE is only raised around the
+        // recognizer/responder guest IMP call, so TAPDIAG's
+        // own host probes (before delivery) never log COLL.
+        if TOUCH_TRACE.load(std::sync::atomic::Ordering::Relaxed) > 0
+            && matches!(
+                call.class.as_str(),
+                "NSSet"
+                    | "NSMutableSet"
+                    | "NSCountedSet"
+                    | "NSArray"
+                    | "NSMutableArray"
+                    | "NSEnumerator"
+                    | "NSOrderedSet"
+                    | "NSMutableOrderedSet"
+            )
+        {
+            let enum_note = if call.selector == "countByEnumeratingWithState:objects:count:" {
+                let state_ptr = call.args.ints[0];
+                let items_ptr = core.read_u64(state_ptr + 8).unwrap_or(0);
+                let mutations_ptr = core.read_u64(state_ptr + 16).unwrap_or(0);
+                let item0 = if items_ptr != 0 {
+                    core.read_u64(items_ptr).unwrap_or(0)
+                } else {
+                    0
+                };
+                format!(
+                    " enum_state={} itemsPtr={items_ptr:#x} item0={item0:#x} mutationsPtr={mutations_ptr:#x} mutations={}",
+                    core.read_u64(state_ptr).unwrap_or(0),
+                    if mutations_ptr != 0 {
+                        core.read_u64(mutations_ptr).unwrap_or(0)
+                    } else {
+                        0
+                    }
+                )
+            } else {
+                String::new()
+            };
+            tap_diag(format!(
+                "COLL class={} selector={} addr={:#x} args={:?} result={:?}{enum_note}",
+                call.class, call.selector, call.object_addr, call.args.ints, result
+            ));
+        }
         if TOUCH_TRACE.load(std::sync::atomic::Ordering::Relaxed) > 0
             && (call.class.contains("UITouch")
                 || call.class.contains("UIEvent")
@@ -1587,6 +1676,40 @@ pub(crate) fn dispatch_call(
                     core.retain(recognizer);
                 }
                 core.pin_guest_swift(recognizer, 8);
+            }
+            // SwiftUI's subclass-driven recognizers report
+            // guest kind 0, the same code as
+            // UITapGestureRecognizer, so their host mirror
+            // is tap-classed: on touch up the host tap
+            // machine fired it (gesture_fired state=3
+            // targets=0, v196 tester) and reset the
+            // mirror to possible before the guest
+            // touchesEnded read state. Their graph drives
+            // state through setState: (targets fire from
+            // there), so reclass the mirror as a plain
+            // recognizer the host machine only tracks.
+            if call.selector == "addGestureRecognizer:" {
+                let subclass_driven = state
+                    .guest_object_classes
+                    .get(&recognizer)
+                    .map(|class| {
+                        class.contains("SwiftUI")
+                            && (class.contains("UIKitGestureRecognizer")
+                                || class.contains("UIKitResponderGestureRecognizer")
+                                || class.contains("UIKitHoverGestureRecognizer"))
+                    })
+                    .unwrap_or(false);
+                if subclass_driven {
+                    if let Some(handle) =
+                        state.guest_gestures.get(&recognizer).copied()
+                    {
+                        state
+                            .uikit
+                            .wave2
+                            .aux_class
+                            .insert(handle, "UIGestureRecognizer".to_string());
+                    }
+                }
             }
             // Mirror into host gesture state so recognizer
             // location/touch tracking follows the touch.
@@ -1804,6 +1927,37 @@ pub(crate) fn dispatch_call(
             ));
             return Ok(MsgSendResult::Value(u64::from(unmet)));
         }
+        "numberOfTouches" | "touchAtIndex:"
+            if call.class.contains("GestureRecognizer") && !call.is_class_method =>
+        {
+            // Host mirror active-touch storage is authoritative:
+            // guest _numberOfTouches is only a synced copy and
+            // the guest shim has no touchAtIndex: at all, so
+            // count and indexed retrieval read the same list.
+            let active = {
+                let state = cell.borrow();
+                state.guest_gestures.get(&call.object_addr).and_then(|h| {
+                    state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get(&uikit::GestureId(*h as u32))
+                        .map(|ext| ext.active_touch_handles.clone())
+                })
+            };
+            if let Some(active) = active {
+                if call.selector == "numberOfTouches" {
+                    return Ok(MsgSendResult::Value(active.len() as u64));
+                }
+                let index = call.args.ints.first().copied().unwrap_or(0) as usize;
+                return Ok(MsgSendResult::Value(
+                    active
+                        .get(index)
+                        .map(|handle| core.object_addr_for("UITouch", *handle))
+                        .unwrap_or(0),
+                ));
+            }
+        }
         "state" if call.class.contains("SwiftUI") && call.class.contains("GestureRecognizer") && !call.is_class_method => {
             // The guest state getter can return a tagged
             // word (v192 tester: 219043332113 =
@@ -1872,21 +2026,40 @@ pub(crate) fn dispatch_call(
                         .gesture_ext
                         .get_mut(&uikit::GestureId(h as u32))
                         .map(|ext| {
+                            let old_state = ext.state;
                             ext.state = new_state;
+                            tap_diag(format!(
+                                "GD08B host setState addr={:#x} class={} old={old_state} new={new_state}",
+                                call.object_addr, call.class
+                            ));
                             (
                                 ext.location,
                                 ext.translation,
                                 ext.velocity,
                                 ext.scale,
                                 ext.rotation,
-                                ext.touch_count,
+                                ext.active_touch_handles.len(),
                             )
                         })
                 })
             };
+            // Guest entry recorder: pc/lr/sp/fp of the
+            // trampoline entry running this dispatch. lr
+            // is the entry link register (host return
+            // label or 0 nested), not the guest caller
+            // inside touchesBegan, and no image-base
+            // registry is reachable here, so no
+            // image offset is claimed.
+            let entry = native_executor::guest_pc_recorder::last_entry();
             tap_diag(format!(
-                "recognizer setState:{new_state} raw={raw_state:#x} addr={:#x} class={}",
-                call.object_addr, call.class
+                "recognizer setState:{new_state} raw={raw_state:#x} addr={:#x} class={} guest_entry_pc={:#x} guest_entry_lr={:#x} guest_entry_sp={:#x} guest_entry_fp={:#x} guest_entry_depth={}",
+                call.object_addr,
+                call.class,
+                entry.map(|e| e.pc).unwrap_or(0),
+                entry.map(|e| e.lr).unwrap_or(0),
+                entry.map(|e| e.sp).unwrap_or(0),
+                entry.map(|e| e.fp).unwrap_or(0),
+                entry.map(|e| e.depth).unwrap_or(0)
             ));
             if let Some((location, translation, velocity, scale, rotation, touch_count)) = snap {
                 let _ = guest_call_full(
@@ -1940,7 +2113,7 @@ pub(crate) fn dispatch_call(
                             ext.fired_velocity = ext.velocity;
                             ext.fired_scale = ext.scale;
                             ext.fired_rotation = ext.rotation;
-                            ext.fired_touch_count = ext.touch_count;
+                            ext.fired_touch_count = ext.active_touch_handles.len();
                         }
                         state
                             .uikit
@@ -4675,14 +4848,20 @@ fn uikit_value_result(
                 MsgSendResult::Double(d)
             }
         }
-        DispatchValue::Object(handle) => uikit_object_result(
-            state,
-            core,
-            handle,
-            return_class.as_deref(),
-            &call.selector,
-            &call.class,
-        ),
+        DispatchValue::Object(handle) => {
+            if call.selector == "touchAtIndex:" && handle != 0 {
+                MsgSendResult::Value(core.object_addr_for("UITouch", handle))
+            } else {
+                uikit_object_result(
+                    state,
+                    core,
+                    handle,
+                    return_class.as_deref(),
+                    &call.selector,
+                    &call.class,
+                )
+            }
+        }
         DispatchValue::Rect(r) => MsgSendResult::Rect(
             r.origin.x as f64,
             r.origin.y as f64,
@@ -4706,10 +4885,27 @@ fn uikit_value_result(
             state.object_result(core, id)
         }
         DispatchValue::Objects(handles) => {
+            // Touch/press collection items are typed handles:
+            // touch identity 1 collides with guest view handle
+            // 1, so resolve through object_addr_for(UITouch /
+            // UIPress, handle) and bypass the generic
+            // guest-view lookup. Never prioritize touches in
+            // the generic resolver; that reverses the collision.
+            let typed_class = match call.selector.as_str() {
+                "allTouches" | "touchesForView:" | "touchesForWindow:"
+                | "touchesForGestureRecognizer:" => Some("UITouch"),
+                "allPresses" | "pressesForGestureRecognizer:" => Some("UIPress"),
+                _ => None,
+            };
             let mut ids = Vec::new();
             for handle in handles {
                 if handle == 0 {
                     ids.push(foundation_alloc(state, "NSNull"));
+                    continue;
+                }
+                if let Some(class) = typed_class {
+                    let addr = core.object_addr_for(class, handle);
+                    ids.push(state.foundation.external_object(addr, class));
                     continue;
                 }
                 let result = uikit_object_result(
@@ -4726,7 +4922,28 @@ fn uikit_value_result(
                     None => ids.push(foundation_alloc(state, "NSNull")),
                 }
             }
-            let id = state.foundation.nsarray(&ids);
+            // UIKit touch/press collections are NSSet by
+            // contract (allTouches, touchesForView:,
+            // touchesForWindow:, touchesForGestureRecognizer:,
+            // allPresses, pressesForGestureRecognizer:);
+            // returning NSArray broke Swift Set bridging
+            // parity even though count read 1. Any other
+            // Objects result whose declared return class is
+            // NSSet/NSMutableSet is a set too.
+            let is_set = matches!(
+                call.selector.as_str(),
+                "allTouches"
+                    | "touchesForView:"
+                    | "touchesForWindow:"
+                    | "touchesForGestureRecognizer:"
+                    | "allPresses"
+                    | "pressesForGestureRecognizer:"
+            ) || matches!(return_class.as_deref(), Some("NSSet" | "NSMutableSet"));
+            let id = if is_set {
+                state.foundation.nsset(&ids)
+            } else {
+                state.foundation.nsarray(&ids)
+            };
             state.object_result(core, id)
         }
         DispatchValue::Texts(texts) => {
@@ -6809,6 +7026,25 @@ fn foundation_interception(
         return Some(Ok(MsgSendResult::Value(state.cf_runloop_addr)));
     }
 
+    // NSSet object-buffer extraction: getObjects:count:
+    // writes up to count member addresses (the touch
+    // singleton for UIEvent sets) into the guest buffer.
+    if selector == "getObjects:count:" && !call.is_class_method {
+        if let Some(id) = state.foundation_id_of(core, call.object_addr) {
+            let items = state.foundation.bridge_set_items(id);
+            let count = (ints[1] as usize).min(items.len());
+            let mut bytes = Vec::new();
+            for item in &items[..count] {
+                let addr = state.addr_of(core, *item);
+                bytes.extend_from_slice(&addr.to_le_bytes());
+            }
+            if ints[0] != 0 {
+                let _ = core.write_bytes(ints[0], &bytes);
+            }
+            return Some(Ok(MsgSendResult::Void));
+        }
+    }
+
     // NSArray object-buffer extraction.
     if matches!(selector, "getObjects:range:" | "getObjects:") && !call.is_class_method {
         if let Some(id) = state.foundation_id_of(core, call.object_addr) {
@@ -8017,6 +8253,70 @@ fn foundation_guest_interception(
         }
         "writeData:timeout:completionHandler:" => {
             return Some(stream_task_write(cell, core, call));
+        }
+        "replaceMatchesInString:options:range:withTemplate:"
+            if class == "NSRegularExpression" && !call.is_class_method =>
+        {
+            // The mutable string argument is a guest object
+            // materialized into a host snapshot; Foundation
+            // mutates the snapshot, so write the result back
+            // into the guest NSMutableString afterwards.
+            let string_addr = call.args.ints[0];
+            let result = {
+                let mut state = cell.borrow_mut();
+                foundation_state_dispatch(&mut state, core, class, call)
+            };
+            if result.is_ok() {
+                let is_guest_mutable = matches!(
+                    core.resolve_receiver(string_addr),
+                    Ok(objc_runtime::direct::ResolvedReceiver::GuestObject {
+                        class: ref guest_class,
+                        ..
+                    }) if guest_class == "NSMutableString"
+                );
+                if is_guest_mutable {
+                    let mutated = {
+                        let mut state = cell.borrow_mut();
+                        state
+                            .foundation_id_of(core, string_addr)
+                            .and_then(|id| state.foundation.string_value(id))
+                    };
+                    let set_imp = core
+                        .guest_imp("NSMutableString", "setString:", false)
+                        .map(|imp| imp.imp);
+                    if let (Some(text), Some(set_imp)) = (mutated, set_imp) {
+                        // Guest setString: reads the argument's
+                        // NSString ivars directly (flags/bytes/
+                        // length at +8/+16/+24), so a bridge
+                        // object address reads garbage there.
+                        // Hand it a CF-constant-string-shaped
+                        // struct in UTF-16 form instead.
+                        let units: Vec<u8> = text
+                            .encode_utf16()
+                            .chain(std::iter::once(0))
+                            .flat_map(|unit| unit.to_le_bytes())
+                            .collect();
+                        let bytes_addr = core.data_slot(&units);
+                        let text_addr = core.data_alloc(32, 8);
+                        core.write_u64(text_addr, core.cfstring_isa());
+                        core.write_u64(text_addr + 8, 0x7d0);
+                        core.write_u64(text_addr + 16, bytes_addr);
+                        core.write_u64(
+                            text_addr + 24,
+                            text.encode_utf16().count() as u64,
+                        );
+                        let sel = core.intern_selector("setString:");
+                        let mut args = MsgSendArgs {
+                            ints: [0; 6],
+                            floats: [0; 8],
+                            stack: [0; 8],
+                        };
+                        args.ints[0] = text_addr;
+                        let _ = core.call_guest_method(set_imp, string_addr, sel, &args, 0);
+                    }
+                }
+            }
+            return Some(result);
         }
         "sendMessage:completionHandler:" => return Some(ws_send(cell, core, call)),
         "receiveMessageWithCompletionHandler:" => return Some(ws_receive(cell, core, call)),
@@ -18583,7 +18883,7 @@ fn resolve_hle_or_bulk(
 }
 
 /// Guest Compute `LayoutDescriptor::find_partial` equality
-/// repair for the pinned guest SwiftUI image (stamp 7929474c).
+/// repair for the pinned guest SwiftUI image (stamp fd7f3842).
 /// At file offset 0x323b54 the loop tail is
 /// `cmp x21, x20; b.lo loop; b exit`: when the running
 /// offset lands exactly on the requested partial offset at
@@ -18595,8 +18895,8 @@ fn resolve_hle_or_bulk(
 /// which the caller already handles. Guarded on the exact
 /// instruction words so other guest builds stay untouched.
 fn patch_guest_swiftui_find_partial(install_name: &str, bytes: &mut [u8]) -> bool {
-    const OFF: usize = 0x323b54;
-    const EXPECT: [u32; 3] = [0xeb14_02bf, 0x54ff_fe43, 0x1400_0060];
+    const OFF: usize = 0x324994;
+    const EXPECT: [u32; 3] = [0xeb1402bf, 0x54fffe43, 0x14000060];
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < OFF + 12 {
         return false;
     }
@@ -18622,8 +18922,8 @@ fn patch_guest_swiftui_find_partial(install_name: &str, bytes: &mut [u8]) -> boo
 /// execution falls through to the normal cleanup.
 /// Guarded on the exact instruction words.
 fn patch_guest_swiftui_render_assert(install_name: &str, bytes: &mut [u8]) -> bool {
-    const OFF: usize = 0x15732c;
-    const EXPECT: [u32; 3] = [0x3700_0276, 0xb000_5b68, 0xf941_4d15];
+    const OFF: usize = 0x158824;
+    const EXPECT: [u32; 3] = [0x37000276, 0x90005ba8, 0xf9414d15];
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < OFF + 12 {
         return false;
     }
@@ -18639,7 +18939,7 @@ fn patch_guest_swiftui_render_assert(install_name: &str, bytes: &mut [u8]) -> bo
 
 /// Guest SwiftUI IAG enum-projection helper tagged-box
 /// dereference repair for the pinned guest SwiftUI image
-/// (stamp 7929474c, Combine and LongPress included; tables
+/// (stamp fd7f3842, Combine and LongPress included; tables
 /// regenerated by regen-patch-tables.py). The helper
 /// reads a Swift enum box word, extracts the tag from
 /// bits 63:62, and in the tag 1 and tag 2 paths loads
@@ -18660,8 +18960,8 @@ fn patch_guest_swiftui_render_assert(install_name: &str, bytes: &mut [u8]) -> bo
 fn patch_guest_swiftui_box_deref(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave, cave-back target)
     const SITES: [(usize, u32, usize); 2] = [
-        (0x6b4c88, 0xa9415100, 0xaf1000),
-        (0x6b4d00, 0xa9412900, 0xaf1010),
+    (0x6b9e94, 0xa9415100, 0xaf9000),
+    (0x6b9f0c, 0xa9412900, 0xaf9010),
     ];
     const LSL2_X8: u32 = 0xd37e_f508;
     const LSR2_X8: u32 = 0xd342_fd08;
@@ -18729,10 +19029,10 @@ fn patch_guest_swiftui_box_deref(install_name: &str, bytes: &mut [u8]) -> bool {
 fn patch_guest_swiftui_box_deref_x4x23(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave, lsl word, lsr word)
     const SITES: [(usize, u32, usize, u32, u32); 4] = [
-        (0x6b4abc, 0xa9416080, 0xaf1020, 0xd37ef484, 0xd342fc84),
-        (0x6b4b2c, 0xa9416480, 0xaf1030, 0xd37ef484, 0xd342fc84),
-        (0x6b4d3c, 0xa94126e8, 0xaf1040, 0xd37ef6f7, 0xd342fef7),
-        (0x6b4d8c, 0xa94122e7, 0xaf1050, 0xd37ef6f7, 0xd342fef7),
+    (0x6b9cc8, 0xa9416080, 0xaf9020, 0xd37ef484, 0xd342fc84),
+    (0x6b9d38, 0xa9416480, 0xaf9030, 0xd37ef484, 0xd342fc84),
+    (0x6b9f48, 0xa94126e8, 0xaf9040, 0xd37ef6f7, 0xd342fef7),
+    (0x6b9f98, 0xa94122e7, 0xaf9050, 0xd37ef6f7, 0xd342fef7),
     ];
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
         return false;
@@ -18790,7 +19090,7 @@ fn patch_guest_swiftui_box_deref_x4x23(install_name: &str, bytes: &mut [u8]) -> 
 /// instruction word at the site and the cave.
 fn patch_guest_swiftui_box_deref_x21(install_name: &str, bytes: &mut [u8]) -> bool {
     const SITES: [(usize, u32, usize); 1] = [
-        (0x6356a8, 0xd37cfea9, 0xaf1060),
+    (0x63a6d0, 0xd37cfea9, 0xaf9060),
     ];
     const LSL2_X21: u32 = 0xd37e_f6b5;
     const LSR2_X21: u32 = 0xd342_feb5;
@@ -18828,11 +19128,11 @@ fn patch_guest_swiftui_box_deref_x21(install_name: &str, bytes: &mut [u8]) -> bo
 }
 
 /// Systematic tagged-box dereference sweep for the
-/// pinned guest SwiftUI image (stamp 7929474c). The
+/// pinned guest SwiftUI image (stamp fd7f3842). The
 /// helper repairs above cover the IAG projection paths;
 /// this sweep covers every other load/store in __text
 /// whose base register may hold a tagged enum box:
-/// 913 sites in the OpenSwiftUI 0.26.0 image (the
+/// 913 sites in the OpenSwiftUI 0.26.0 GD03 image (the
 /// 0.20.0 image needed 604, including the v0.172.0
 /// SwiftUI+0x48aff4 and v0.177.0 SwiftUI+0x4babac
 /// tester crash sites, and the v0.183.0
@@ -18877,920 +19177,924 @@ fn patch_guest_swiftui_box_deref_x21(install_name: &str, bytes: &mut [u8]) -> bo
 /// whenever the pinned guest image moves.
 fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave, scratch register)
-    const SITES: [(usize, u32, usize, u32); 913] = [
-        (0x160f0, 0xf9401313, 0xaf1070, 19),
-        (0x161cc, 0xf9401313, 0xaf107c, 19),
-        (0x18d30, 0xf9401294, 0xaf1088, 20),
-        (0x19668, 0xf9401038, 0xaf1094, 24),
-        (0x1a27c, 0xf9401395, 0xaf10a0, 21),
-        (0x1c378, 0xf94012f7, 0xaf10ac, 23),
-        (0x1fe94, 0xf94012d4, 0xaf10b8, 20),
-        (0x1ffa8, 0xf94012d6, 0xaf10c4, 22),
-        (0x2aa98, 0xf9401299, 0xaf10d0, 25),
-        (0x387f0, 0xf9400288, 0xaf10dc, 8),
-        (0x38830, 0xf9400288, 0xaf10e8, 8),
-        (0x3e9ac, 0xf9400814, 0xaf10f4, 20),
-        (0x3ec4c, 0xf9401394, 0xaf1100, 20),
-        (0x40054, 0xf9401260, 0xaf110c, 0),
-        (0x4561c, 0xf87a7ab7, 0xaf1118, 23),
-        (0x4563c, 0xf87a7a78, 0xaf1124, 24),
-        (0x47f60, 0xf8686ac0, 0xaf1130, 0),
-        (0x48140, 0xf8686ac0, 0xaf113c, 0),
-        (0x48144, 0xf8286ad7, 0xaf1148, 16),
-        (0x4841c, 0xb98016c9, 0xaf1154, 9),
-        (0x48450, 0xb98016c9, 0xaf1160, 9),
-        (0x52da4, 0xf87b7b80, 0xaf116c, 0),
-        (0x5a52c, 0xf9401273, 0xaf1178, 19),
-        (0x5ab88, 0xf9401260, 0xaf1184, 0),
-        (0x854cc, 0x39408388, 0xaf1190, 8),
-        (0x85548, 0xf87b7b88, 0xaf119c, 8),
-        (0x85564, 0xf9401aa8, 0xaf11a8, 8),
-        (0xca0ac, 0xf8767a60, 0xaf11b4, 0),
-        (0xcb05c, 0xf9401275, 0xaf11c0, 21),
-        (0xedbbc, 0xf940129b, 0xaf11cc, 27),
-        (0xefbbc, 0xf9401354, 0xaf11d8, 20),
-        (0xf09b4, 0xf9401314, 0xaf11e4, 20),
-        (0x121300, 0x39408288, 0xaf11f0, 8),
-        (0x1214ac, 0xf9401a88, 0xaf11fc, 8),
-        (0x1236a0, 0x39408368, 0xaf1208, 8),
-        (0x123930, 0xf9401b68, 0xaf1214, 8),
-        (0x1252f0, 0x394082e8, 0xaf1220, 8),
-        (0x12540c, 0xf9401ae8, 0xaf122c, 8),
-        (0x1266bc, 0x39408348, 0xaf1238, 8),
-        (0x126774, 0xf9401b48, 0xaf1244, 8),
-        (0x137d48, 0xb9400009, 0xaf1250, 9),
-        (0x16bb20, 0xf9400100, 0xaf125c, 0),
-        (0x170574, 0xf9401908, 0xaf1268, 8),
-        (0x170620, 0xb9801b08, 0xaf1274, 8),
-        (0x170694, 0xb9801f08, 0xaf1280, 8),
-        (0x1707bc, 0xb9802708, 0xaf128c, 8),
-        (0x170878, 0xb9802b08, 0xaf1298, 8),
-        (0x170930, 0xb9802f08, 0xaf12a4, 8),
-        (0x1918c8, 0xf94012d7, 0xaf12b0, 23),
-        (0x1a8890, 0xf8646a8e, 0xaf12bc, 14),
-        (0x1a88a4, 0x394141a8, 0xaf12c8, 8),
-        (0x1a88bc, 0xf94025be, 0xaf12d4, 30),
-        (0x1a8e60, 0xb98026e8, 0xaf12e0, 8),
-        (0x1a8ec4, 0x6945a6e8, 0xaf12ec, 8),
-        (0x1a9080, 0xb9802114, 0xaf12f8, 20),
-        (0x1a95f0, 0x3941418a, 0xaf1304, 10),
-        (0x1a9600, 0xf940258a, 0xaf1310, 10),
-        (0x1a9708, 0x39414108, 0xaf131c, 8),
-        (0x1a9750, 0xf9402529, 0xaf1328, 9),
-        (0x1a97c4, 0xb9802288, 0xaf1334, 8),
-        (0x1a9b34, 0x3941418a, 0xaf1340, 10),
-        (0x1a9b44, 0xf940258a, 0xaf134c, 10),
-        (0x1a9dd8, 0x39414148, 0xaf1358, 8),
-        (0x1a9dec, 0xf9402549, 0xaf1364, 9),
-        (0x1a9ff8, 0xb9802328, 0xaf1370, 8),
-        (0x1aa048, 0xb9802328, 0xaf137c, 8),
-        (0x1aa7d0, 0xf8686a99, 0xaf1388, 25),
-        (0x1ab5a8, 0xf94002b7, 0xaf1394, 23),
-        (0x1ab5b4, 0xf90002b7, 0xaf13a0, 16),
-        (0x1baadc, 0xf9400289, 0xaf13ac, 9),
-        (0x1baae0, 0xb9400a81, 0xaf13b8, 1),
-        (0x1f9418, 0xf9400814, 0xaf13c4, 20),
-        (0x30d6a4, 0xf9400100, 0xaf13d0, 0),
-        (0x31de88, 0xf9400801, 0xaf13dc, 1),
-        (0x329ca8, 0xf8297914, 0xaf13e8, 16),
-        (0x32e36c, 0xf9400009, 0xaf13f4, 9),
-        (0x32e380, 0xa946300b, 0xaf1400, 11),
-        (0x32eddc, 0xf9400008, 0xaf140c, 8),
-        (0x32ef44, 0xf9400008, 0xaf1418, 8),
-        (0x32fa7c, 0xf8297914, 0xaf1424, 16),
-        (0x33c8dc, 0xf9400008, 0xaf1430, 8),
-        (0x33d4d8, 0xf9400008, 0xaf143c, 8),
-        (0x33d4e0, 0xa9462c0a, 0xaf1448, 10),
-        (0x33e09c, 0xf9403408, 0xaf1454, 8),
-        (0x33e0a8, 0xf940300a, 0xaf1460, 10),
-        (0x33e114, 0xa9462809, 0xaf146c, 9),
-        (0x33e180, 0xa9462809, 0xaf1478, 9),
-        (0x33e190, 0xf9400000, 0xaf1484, 0),
-        (0x33e1ec, 0xa9462809, 0xaf1490, 9),
-        (0x33e1fc, 0xf9400000, 0xaf149c, 0),
-        (0x33e268, 0xa9462809, 0xaf14a8, 9),
-        (0x3418a4, 0xb9400008, 0xaf14b4, 8),
-        (0x350e68, 0x39408348, 0xaf14c0, 8),
-        (0x350f38, 0xf9401b48, 0xaf14cc, 8),
-        (0x3511e0, 0x39408348, 0xaf14d8, 8),
-        (0x3512b0, 0xf9401b48, 0xaf14e4, 8),
-        (0x351544, 0x39408268, 0xaf14f0, 8),
-        (0x3515c4, 0xf8777b48, 0xaf14fc, 8),
-        (0x3515e0, 0xf9401a68, 0xaf1508, 8),
-        (0x3542d0, 0xf9401a69, 0xaf1514, 9),
-        (0x355774, 0xf94016e0, 0xaf1520, 0),
-        (0x355790, 0x394082e8, 0xaf152c, 8),
-        (0x3557bc, 0xf9401ae8, 0xaf1538, 8),
-        (0x3558a0, 0xf9401ae8, 0xaf1544, 8),
-        (0x35729c, 0xa9404c19, 0xaf1550, 25),
-        (0x38d0d8, 0xf9400833, 0xaf155c, 19),
-        (0x38d5d4, 0xf9400813, 0xaf1568, 19),
-        (0x3a7344, 0xf9400813, 0xaf1574, 19),
-        (0x3a88a8, 0xf9400813, 0xaf1580, 19),
-        (0x3adf94, 0xf94016e0, 0xaf158c, 0),
-        (0x3adfb0, 0x394082e8, 0xaf1598, 8),
-        (0x3adfdc, 0xf9401ae8, 0xaf15a4, 8),
-        (0x3ae0c0, 0xf9401ae8, 0xaf15b0, 8),
-        (0x3aea68, 0xf94016e0, 0xaf15bc, 0),
-        (0x3aeac0, 0x394082e8, 0xaf15c8, 8),
-        (0x3aeae4, 0xf9401ae8, 0xaf15d4, 8),
-        (0x3aebf4, 0xf9401ae8, 0xaf15e0, 8),
-        (0x3b58a4, 0xa9422c0a, 0xaf15ec, 10),
-        (0x3b58a8, 0x3940c018, 0xaf15f8, 24),
-        (0x3b58ac, 0xf9401c09, 0xaf1604, 9),
-        (0x3b58bc, 0xa9407014, 0xaf1610, 20),
-        (0x3b58c0, 0xf9400816, 0xaf161c, 22),
-        (0x3b8354, 0xf9400000, 0xaf1628, 0),
-        (0x3ca114, 0xf8787ab4, 0xaf1634, 20),
-        (0x3ca130, 0xf8787a77, 0xaf1640, 23),
-        (0x3caf7c, 0xf8787ab4, 0xaf164c, 20),
-        (0x3caf98, 0xf8787a77, 0xaf1658, 23),
-        (0x3cc340, 0xf87a7ab7, 0xaf1664, 23),
-        (0x3cc360, 0xf87a7a78, 0xaf1670, 24),
-        (0x3cc5cc, 0xf8767b1a, 0xaf167c, 26),
-        (0x3cc5ec, 0xf8767afb, 0xaf1688, 27),
-        (0x3db1c0, 0xa940cc09, 0xaf1694, 9),
-        (0x3db548, 0xf9400808, 0xaf16a0, 8),
-        (0x46588c, 0xa940cc09, 0xaf16ac, 9),
-        (0x497b84, 0xf9401a69, 0xaf16b8, 9),
-        (0x4a0f88, 0xf8797ab3, 0xaf16c4, 19),
-        (0x4a1224, 0xf8797ab4, 0xaf16d0, 20),
-        (0x4a1670, 0xf87a7a78, 0xaf16dc, 24),
-        (0x4a16ec, 0xf87a7a79, 0xaf16e8, 25),
-        (0x4a1c70, 0xf87a7a78, 0xaf16f4, 24),
-        (0x4a1cec, 0xf87a7a79, 0xaf1700, 25),
-        (0x4c3fa8, 0xf9400008, 0xaf170c, 8),
-        (0x4c4238, 0xf9400013, 0xaf1718, 19),
-        (0x4c42e0, 0xf9400013, 0xaf1724, 19),
-        (0x4c436c, 0xf9400009, 0xaf1730, 9),
-        (0x4c446c, 0xf9400013, 0xaf173c, 19),
-        (0x4c4504, 0xf9400013, 0xaf1748, 19),
-        (0x4c45ac, 0xf9400008, 0xaf1754, 8),
-        (0x4c4a88, 0xf9400013, 0xaf1760, 19),
-        (0x4c4b20, 0xf9400013, 0xaf176c, 19),
-        (0x4c4bb8, 0xf9400013, 0xaf1778, 19),
-        (0x4c4c50, 0xf9400013, 0xaf1784, 19),
-        (0x4c4cf8, 0xf9400008, 0xaf1790, 8),
-        (0x4d1700, 0x39400015, 0xaf179c, 21),
-        (0x4d1e2c, 0xf9000109, 0xaf17a8, 16),
-        (0x4d1e84, 0xf9000109, 0xaf17b4, 16),
-        (0x4e6d5c, 0xb9400008, 0xaf17c0, 8),
-        (0x4efa60, 0xf84282d4, 0xaf17cc, 20),
-        (0x4efd3c, 0xf80282c8, 0xaf17d8, 16),
-        (0x52ab20, 0xf9404e80, 0xaf17e4, 0),
-        (0x52ab28, 0xf9405280, 0xaf17f0, 0),
-        (0x52e48c, 0xf9405288, 0xaf17fc, 8),
-        (0x545610, 0xf9400b08, 0xaf1808, 8),
-        (0x545e9c, 0x3d801280, 0xaf1814, 16),
-        (0x545eec, 0xf9402680, 0xaf1820, 0),
-        (0x545ef8, 0x3d801280, 0xaf182c, 16),
-        (0x545f20, 0xf9000e9f, 0xaf1838, 16),
-        (0x545fa0, 0xf9000e93, 0xaf1844, 16),
-        (0x56a1a8, 0xf87b7834, 0xaf1850, 20),
-        (0x56a1cc, 0xf87b7b9a, 0xaf185c, 26),
-        (0x56a294, 0xb9400ad3, 0xaf1868, 19),
-        (0x56a39c, 0xb9400ac8, 0xaf1874, 8),
-        (0x56a3a4, 0xb9000ad4, 0xaf1880, 16),
-        (0x56a3d0, 0xf90002d8, 0xaf188c, 16),
-        (0x5a74d4, 0xb9402c08, 0xaf1898, 8),
-        (0x5a8dd8, 0xb9004f53, 0xaf18a4, 16),
-        (0x5a8ddc, 0xb9401f57, 0xaf18b0, 23),
-        (0x5ab4ec, 0xf94002c8, 0xaf18bc, 8),
-        (0x5ab4f4, 0xf90002c8, 0xaf18c8, 16),
-        (0x5ab5b4, 0xb9803428, 0xaf18d4, 8),
-        (0x5ab8a8, 0xb9803428, 0xaf18e0, 8),
-        (0x5ae7e8, 0xf9400b88, 0xaf18ec, 8),
-        (0x5ae970, 0xf9400801, 0xaf18f8, 1),
-        (0x5aeaac, 0xf9400448, 0xaf1904, 8),
-        (0x5bfe9c, 0x29406698, 0xaf1910, 24),
-        (0x5bfea0, 0x29416a96, 0xaf191c, 22),
-        (0x5bfea4, 0xad408680, 0xaf1928, 16),
-        (0x5bfeb0, 0xb9403288, 0xaf1934, 8),
-        (0x5cd5f0, 0xad400c22, 0xaf1940, 16),
-        (0x5d9684, 0xf9400018, 0xaf194c, 24),
-        (0x5d9688, 0x39402019, 0xaf1958, 25),
-        (0x5d968c, 0xf9400816, 0xaf1964, 22),
-        (0x5d9690, 0x39406017, 0xaf1970, 23),
-        (0x5f830c, 0xf9400328, 0xaf197c, 8),
-        (0x5f83e8, 0xf940032a, 0xaf1988, 10),
-        (0x5f8410, 0xf9400728, 0xaf1994, 8),
-        (0x5f8458, 0xf9400328, 0xaf19a0, 8),
-        (0x5f8d2c, 0xf9400733, 0xaf19ac, 19),
-        (0x5f8da4, 0xf9400328, 0xaf19b8, 8),
-        (0x600c90, 0xf9400295, 0xaf19c4, 21),
-        (0x600c9c, 0xfd40128b, 0xaf19d0, 16),
-        (0x600ce4, 0xf9000280, 0xaf19dc, 16),
-        (0x6024d0, 0xad400680, 0xaf19e8, 16),
-        (0x6024d8, 0xf9401288, 0xaf19f4, 8),
-        (0x62ebd4, 0xf9400008, 0xaf1a00, 8),
-        (0x6354d0, 0x39406ab4, 0xaf1a0c, 20),
-        (0x6354e0, 0xf9400aa8, 0xaf1a18, 8),
-        (0x635544, 0xf94002a8, 0xaf1a24, 8),
-        (0x63560c, 0x39406ab4, 0xaf1a30, 20),
-        (0x6356cc, 0x794032a9, 0xaf1a3c, 9),
-        (0x6356e4, 0xf9400aa9, 0xaf1a48, 9),
-        (0x63594c, 0xf9400aba, 0xaf1a54, 26),
-        (0x635a00, 0x794032b4, 0xaf1a60, 20),
-        (0x635c10, 0x39406ae8, 0xaf1a6c, 8),
-        (0x635c20, 0xf9400ae8, 0xaf1a78, 8),
-        (0x635c84, 0xf94002e8, 0xaf1a84, 8),
-        (0x635d18, 0x39406af4, 0xaf1a90, 20),
-        (0x635e7c, 0xf9400a88, 0xaf1a9c, 8),
-        (0x635ed8, 0xf9400288, 0xaf1aa8, 8),
-        (0x635f20, 0x39406a95, 0xaf1ab4, 21),
-        (0x635fc0, 0x39406a97, 0xaf1ac0, 23),
-        (0x6360b4, 0xf9400294, 0xaf1acc, 20),
-        (0x63616c, 0x39406ab4, 0xaf1ad8, 20),
-        (0x63617c, 0xf9400aa8, 0xaf1ae4, 8),
-        (0x6361d0, 0xf94002a8, 0xaf1af0, 8),
-        (0x6362b4, 0x39406ab7, 0xaf1afc, 23),
-        (0x6364d4, 0x39406ab4, 0xaf1b08, 20),
-        (0x6364e4, 0xf9400aa8, 0xaf1b14, 8),
-        (0x636538, 0xf94002a8, 0xaf1b20, 8),
-        (0x6365ec, 0x39406ab7, 0xaf1b2c, 23),
-        (0x63685c, 0x39406a9a, 0xaf1b38, 26),
-        (0x63686c, 0xf9400a88, 0xaf1b44, 8),
-        (0x6368e8, 0xf9400288, 0xaf1b50, 8),
-        (0x636b78, 0x39406a9a, 0xaf1b5c, 26),
-        (0x636b88, 0xf9400a88, 0xaf1b68, 8),
-        (0x636c04, 0xf9400288, 0xaf1b74, 8),
-        (0x637060, 0xf9400ab3, 0xaf1b80, 19),
-        (0x637104, 0xf9400ab8, 0xaf1b8c, 24),
-        (0x637140, 0xf9400aa8, 0xaf1b98, 8),
-        (0x637350, 0x794032a8, 0xaf1ba4, 8),
-        (0x63735c, 0xf9400ab8, 0xaf1bb0, 24),
-        (0x6377ec, 0xf9400ad7, 0xaf1bbc, 23),
-        (0x6377f0, 0x794032c8, 0xaf1bc8, 8),
-        (0x6377f4, 0x39406ac9, 0xaf1bd4, 9),
-        (0x637854, 0xf9400ad4, 0xaf1be0, 20),
-        (0x63787c, 0xf9400ac9, 0xaf1bec, 9),
-        (0x6378f0, 0xf9400ad9, 0xaf1bf8, 25),
-        (0x6378f4, 0x794032c8, 0xaf1c04, 8),
-        (0x6378f8, 0x39406ac9, 0xaf1c10, 9),
-        (0x637ac8, 0xf9400ac8, 0xaf1c1c, 8),
-        (0x637acc, 0x794032c9, 0xaf1c28, 9),
-        (0x637ad0, 0x39406aca, 0xaf1c34, 10),
-        (0x637b08, 0xf9400ad7, 0xaf1c40, 23),
-        (0x637b88, 0xf9400ad9, 0xaf1c4c, 25),
-        (0x637b8c, 0x794032c8, 0xaf1c58, 8),
-        (0x637b90, 0x39406ac9, 0xaf1c64, 9),
-        (0x637c4c, 0xf9400ad4, 0xaf1c70, 20),
-        (0x638ce8, 0xf9400a73, 0xaf1c7c, 19),
-        (0x639130, 0xf9400b5a, 0xaf1c88, 26),
-        (0x639238, 0xf9400996, 0xaf1c94, 22),
-        (0x639364, 0xad408600, 0xaf1ca0, 16),
-        (0x639368, 0x3dc00e02, 0xaf1cac, 16),
-        (0x63936c, 0x39410208, 0xaf1cb8, 8),
-        (0x639550, 0xf9400b56, 0xaf1cc4, 22),
-        (0x639830, 0xad408520, 0xaf1cd0, 16),
-        (0x639834, 0x3dc00d22, 0xaf1cdc, 16),
-        (0x639838, 0x39410128, 0xaf1ce8, 8),
-        (0x639ab8, 0xf9400b59, 0xaf1cf4, 25),
-        (0x639cf8, 0xad408700, 0xaf1d00, 16),
-        (0x639cfc, 0x3dc00f02, 0xaf1d0c, 16),
-        (0x639d00, 0x39410308, 0xaf1d18, 8),
-        (0x639d14, 0xf9400915, 0xaf1d24, 21),
-        (0x639e4c, 0xf9400b7a, 0xaf1d30, 26),
-        (0x63aa4c, 0xf9400aa8, 0xaf1d3c, 8),
-        (0x63ab3c, 0xad4086a0, 0xaf1d48, 16),
-        (0x63ab44, 0x3940c2a8, 0xaf1d54, 8),
-        (0x63aba8, 0xad4086a0, 0xaf1d60, 16),
-        (0x63abb0, 0x3940c2a8, 0xaf1d6c, 8),
-        (0x63abb8, 0xbd4046a8, 0xaf1d78, 16),
-        (0x63ac38, 0xf9400aa8, 0xaf1d84, 8),
-        (0x63ac58, 0xbd4012a0, 0xaf1d90, 16),
-        (0x63ac74, 0xbd401aa0, 0xaf1d9c, 16),
-        (0x63ac80, 0xbd401ea0, 0xaf1da8, 16),
-        (0x63ad74, 0x394162a8, 0xaf1db4, 8),
-        (0x63ad80, 0xad4086a0, 0xaf1dc0, 16),
-        (0x63ad88, 0x3dc00ea0, 0xaf1dcc, 16),
-        (0x63ae28, 0xb94036a8, 0xaf1dd8, 8),
-        (0x63ae3c, 0xa94122a9, 0xaf1de4, 9),
-        (0x63ae44, 0xa94262a8, 0xaf1df0, 8),
-        (0x63ae4c, 0x3940c2b7, 0xaf1dfc, 23),
-        (0x63ae50, 0x3940c6a9, 0xaf1e08, 9),
-        (0x63ae54, 0x3940caa8, 0xaf1e14, 8),
-        (0x63af34, 0xad4286a0, 0xaf1e20, 16),
-        (0x63af3c, 0x3dc01ea0, 0xaf1e2c, 16),
-        (0x63af44, 0xf847d2a8, 0xaf1e38, 8),
-        (0x63af4c, 0xad4086a0, 0xaf1e44, 16),
-        (0x63af54, 0xad4186a0, 0xaf1e50, 16),
-        (0x63af5c, 0xad4286a0, 0xaf1e5c, 16),
-        (0x63af64, 0x3dc01ea0, 0xaf1e68, 16),
-        (0x63af6c, 0xf847d2a8, 0xaf1e74, 8),
-        (0x63af74, 0xad4086a0, 0xaf1e80, 16),
-        (0x63af7c, 0xad4186a0, 0xaf1e8c, 16),
-        (0x63b0d8, 0x794032b9, 0xaf1e98, 25),
-        (0x63b490, 0xad4086a0, 0xaf1ea4, 16),
-        (0x63b4a0, 0x3940c2a8, 0xaf1eb0, 8),
-        (0x63b4f8, 0xf9400aa8, 0xaf1ebc, 8),
-        (0x63b8e4, 0x3dc00704, 0xaf1ec8, 16),
-        (0x63b938, 0xad409704, 0xaf1ed4, 16),
-        (0x63b940, 0x3940c308, 0xaf1ee0, 8),
-        (0x63b948, 0xf9401f14, 0xaf1eec, 20),
-        (0x63bc90, 0xbd4022a8, 0xaf1ef8, 16),
-        (0x63bdb8, 0xbd401ea2, 0xaf1f04, 16),
-        (0x63be6c, 0x3dc00aa1, 0xaf1f10, 16),
-        (0x63be70, 0x3940c2bb, 0xaf1f1c, 27),
-        (0x63be7c, 0x3dc00aa1, 0xaf1f28, 16),
-        (0x63be88, 0xf9401eb4, 0xaf1f34, 20),
-        (0x63be8c, 0x394102ba, 0xaf1f40, 26),
-        (0x63be90, 0x394106b9, 0xaf1f4c, 25),
-        (0x63f314, 0xf9400ab6, 0xaf1f58, 22),
-        (0x63f318, 0x794032a8, 0xaf1f64, 8),
-        (0x63f31c, 0x39406aa9, 0xaf1f70, 9),
-        (0x63f37c, 0xf9400ab6, 0xaf1f7c, 22),
-        (0x63f3a4, 0xf9400aa9, 0xaf1f88, 9),
-        (0x63f418, 0xf9400aa8, 0xaf1f94, 8),
-        (0x63f41c, 0x794032a9, 0xaf1fa0, 9),
-        (0x63f420, 0x39406aaa, 0xaf1fac, 10),
-        (0x642714, 0xf9400295, 0xaf1fb8, 21),
-        (0x642834, 0xf9400293, 0xaf1fc4, 19),
-        (0x64327c, 0xa942de80, 0xaf1fd0, 0),
-        (0x643280, 0xf9401e99, 0xaf1fdc, 25),
-        (0x643284, 0x39410a88, 0xaf1fe8, 8),
-        (0x643288, 0x79408289, 0xaf1ff4, 9),
-        (0x6438c8, 0x2d42210c, 0xaf2000, 16),
-        (0x6438cc, 0x2d432909, 0xaf200c, 16),
-        (0x6438d0, 0xbd40210b, 0xaf2018, 16),
-        (0x6438d4, 0xf9401515, 0xaf2024, 21),
-        (0x643a2c, 0xad408500, 0xaf2030, 16),
-        (0x643a34, 0x3940c109, 0xaf203c, 9),
-        (0x643a3c, 0xf9401d1a, 0xaf2048, 26),
-        (0x643a40, 0x39410118, 0xaf2054, 24),
-        (0x643a44, 0x39410519, 0xaf2060, 25),
-        (0x643b74, 0xf9400917, 0xaf206c, 23),
-        (0x643b84, 0x6d422109, 0xaf2078, 16),
-        (0x643cdc, 0x2d422508, 0xaf2084, 16),
-        (0x643ce0, 0x2d432d0a, 0xaf2090, 16),
-        (0x643ce4, 0xf9401115, 0xaf209c, 21),
-        (0x643d84, 0xad420500, 0xaf20a8, 16),
-        (0x643d8c, 0x3dc01900, 0xaf20b4, 16),
-        (0x643d94, 0xb9407109, 0xaf20c0, 9),
-        (0x643d9c, 0xad408500, 0xaf20cc, 16),
-        (0x643da4, 0x3dc00d00, 0xaf20d8, 16),
-        (0x643e64, 0x2d420500, 0xaf20e4, 16),
-        (0x643e68, 0x2d430d02, 0xaf20f0, 16),
-        (0x643ed0, 0xad408500, 0xaf20fc, 16),
-        (0x643ed8, 0x3940c109, 0xaf2108, 9),
-        (0x643ee0, 0x3cc38100, 0xaf2114, 16),
-        (0x643ee4, 0x3cc48101, 0xaf2120, 16),
-        (0x643eec, 0x3cc55100, 0xaf212c, 16),
-        (0x643fe0, 0x6d41a109, 0xaf2138, 16),
-        (0x643fe4, 0xb9403517, 0xaf2144, 23),
-        (0x644028, 0xf9400916, 0xaf2150, 22),
-        (0x64402c, 0x6d42a508, 0xaf215c, 16),
-        (0x645ce0, 0xf9400915, 0xaf2168, 21),
-        (0x649cd8, 0x29426116, 0xaf2174, 22),
-        (0x649cdc, 0xb9401917, 0xaf2180, 23),
-        (0x649ce0, 0xbd401d0d, 0xaf218c, 16),
-        (0x649ce8, 0xf9401d14, 0xaf2198, 20),
-        (0x649db8, 0xf9400915, 0xaf21a4, 21),
-        (0x649dbc, 0x6d42390d, 0xaf21b0, 16),
-        (0x649f10, 0xf9400b48, 0xaf21bc, 8),
-        (0x64a040, 0xf9400ae8, 0xaf21c8, 8),
-        (0x64a160, 0xf9400b08, 0xaf21d4, 8),
-        (0x64a188, 0xf9400b08, 0xaf21e0, 8),
-        (0x64a268, 0xf9400b3a, 0xaf21ec, 26),
-        (0x64a27c, 0xf9400b28, 0xaf21f8, 8),
-        (0x64a320, 0xf9400b28, 0xaf2204, 8),
-        (0x64a404, 0xf9400b08, 0xaf2210, 8),
-        (0x64a8b8, 0xf9400ac8, 0xaf221c, 8),
-        (0x64a9f4, 0xfd400aed, 0xaf2228, 16),
-        (0x64a9f8, 0xb9401af6, 0xaf2234, 22),
-        (0x64a9fc, 0xbd401eee, 0xaf2240, 16),
-        (0x64aa70, 0xf9400ae8, 0xaf224c, 8),
-        (0x64aa98, 0xf9400ae8, 0xaf2258, 8),
-        (0x64aad0, 0xf9400b48, 0xaf2264, 8),
-        (0x64aaec, 0xf9400b48, 0xaf2270, 8),
-        (0x64ab88, 0xfd400b6d, 0xaf227c, 16),
-        (0x64ab8c, 0xb9401b76, 0xaf2288, 22),
-        (0x64ab90, 0xbd401f6e, 0xaf2294, 16),
-        (0x64ac04, 0xf9400b76, 0xaf22a0, 22),
-        (0x64ad38, 0xf9401f74, 0xaf22ac, 20),
-        (0x64adec, 0xf9400b74, 0xaf22b8, 20),
-        (0x64adf0, 0x6d423b6d, 0xaf22c4, 16),
-        (0x64aedc, 0xf9400b48, 0xaf22d0, 8),
-        (0x64af94, 0xf9400ae8, 0xaf22dc, 8),
-        (0x64b044, 0xf9401ef4, 0xaf22e8, 20),
-        (0x64b0f4, 0xf9400af4, 0xaf22f4, 20),
-        (0x64b0f8, 0x6d423aed, 0xaf2300, 16),
-        (0x64b558, 0xfd400b2d, 0xaf230c, 16),
-        (0x64b55c, 0xb9401b37, 0xaf2318, 23),
-        (0x64b560, 0xbd401f2e, 0xaf2324, 16),
-        (0x64b6f4, 0xf9401f34, 0xaf2330, 20),
-        (0x64b7a4, 0xf9400b34, 0xaf233c, 20),
-        (0x64b7a8, 0x6d423b2d, 0xaf2348, 16),
-        (0x64bb60, 0xf9400ac8, 0xaf2354, 8),
-        (0x64bc9c, 0xfd400aed, 0xaf2360, 16),
-        (0x64bca0, 0xb9401af6, 0xaf236c, 22),
-        (0x64bca4, 0xbd401eee, 0xaf2378, 16),
-        (0x64bd18, 0xf9400ae8, 0xaf2384, 8),
-        (0x64bd40, 0xf9400ae8, 0xaf2390, 8),
-        (0x64bd78, 0xf9400b48, 0xaf239c, 8),
-        (0x64bd94, 0xf9400b48, 0xaf23a8, 8),
-        (0x64be30, 0xfd400b6d, 0xaf23b4, 16),
-        (0x64be34, 0xb9401b76, 0xaf23c0, 22),
-        (0x64be38, 0xbd401f6e, 0xaf23cc, 16),
-        (0x64beac, 0xf9400b76, 0xaf23d8, 22),
-        (0x64bfe0, 0xf9401f74, 0xaf23e4, 20),
-        (0x64c094, 0xf9400b74, 0xaf23f0, 20),
-        (0x64c098, 0x6d423b6d, 0xaf23fc, 16),
-        (0x64c184, 0xf9400b48, 0xaf2408, 8),
-        (0x64c23c, 0xf9400ae8, 0xaf2414, 8),
-        (0x64c2ec, 0xf9401ef4, 0xaf2420, 20),
-        (0x64c39c, 0xf9400af4, 0xaf242c, 20),
-        (0x64c3a0, 0x6d423aed, 0xaf2438, 16),
-        (0x64c800, 0xfd400b2d, 0xaf2444, 16),
-        (0x64c804, 0xb9401b37, 0xaf2450, 23),
-        (0x64c808, 0xbd401f2e, 0xaf245c, 16),
-        (0x64c99c, 0xf9401f34, 0xaf2468, 20),
-        (0x64ca4c, 0xf9400b34, 0xaf2474, 20),
-        (0x64ca50, 0x6d423b2d, 0xaf2480, 16),
-        (0x64cdf0, 0xfd400acd, 0xaf248c, 16),
-        (0x64cdf4, 0xb9401ad5, 0xaf2498, 21),
-        (0x64cdf8, 0xbd401ece, 0xaf24a4, 16),
-        (0x64ce70, 0xf9400ac8, 0xaf24b0, 8),
-        (0x64ce98, 0xf9400ac8, 0xaf24bc, 8),
-        (0x64cecc, 0xf9400b17, 0xaf24c8, 23),
-        (0x64cee4, 0xf9400b08, 0xaf24d4, 8),
-        (0x64cf8c, 0xfd400b2d, 0xaf24e0, 16),
-        (0x64cf90, 0xb9401b3a, 0xaf24ec, 26),
-        (0x64cf94, 0xbd401f2e, 0xaf24f8, 16),
-        (0x64d008, 0xf9400b3a, 0xaf2504, 26),
-        (0x64d140, 0xf9401f34, 0xaf2510, 20),
-        (0x64d1fc, 0xf9400b34, 0xaf251c, 20),
-        (0x64d200, 0x6d423b2d, 0xaf2528, 16),
-        (0x64d2e8, 0xf9400b08, 0xaf2534, 8),
-        (0x64d3a0, 0xf9400ac8, 0xaf2540, 8),
-        (0x64d430, 0xf9401ed4, 0xaf254c, 20),
-        (0x64d4e0, 0xf9400ac8, 0xaf2558, 8),
-        (0x64d4e4, 0x6d423acd, 0xaf2564, 16),
-        (0x64d668, 0xfd400b0d, 0xaf2570, 16),
-        (0x64d66c, 0xb9401b15, 0xaf257c, 21),
-        (0x64d670, 0xbd401f0e, 0xaf2588, 16),
-        (0x64d6e4, 0xf9400b15, 0xaf2594, 21),
-        (0x64d80c, 0xf9401f14, 0xaf25a0, 20),
-        (0x64d864, 0xf9400b14, 0xaf25ac, 20),
-        (0x64d868, 0x6d423b0d, 0xaf25b8, 16),
-        (0x650a38, 0x39406a93, 0xaf25c4, 19),
-        (0x650a48, 0xf9400a88, 0xaf25d0, 8),
-        (0x650ad0, 0xf9400288, 0xaf25dc, 8),
-        (0x650b70, 0x39406a98, 0xaf25e8, 24),
-        (0x650f80, 0xf9400a88, 0xaf25f4, 8),
-        (0x650ff0, 0xf9400288, 0xaf2600, 8),
-        (0x651024, 0x39406a9c, 0xaf260c, 28),
-        (0x6510c4, 0x39406a9c, 0xaf2618, 28),
-        (0x651220, 0xf9400ada, 0xaf2624, 26),
-        (0x651224, 0x794032c8, 0xaf2630, 8),
-        (0x651228, 0x39406ac9, 0xaf263c, 9),
-        (0x65122c, 0x6d4226c8, 0xaf2648, 16),
-        (0x651230, 0x3940c2d3, 0xaf2654, 19),
-        (0x651234, 0xb94036d7, 0xaf2660, 23),
-        (0x651238, 0x3940e2ca, 0xaf266c, 10),
-        (0x651244, 0xb9403edc, 0xaf2678, 28),
-        (0x651248, 0x394102ca, 0xaf2684, 10),
-        (0x651b30, 0xf9400a88, 0xaf2690, 8),
-        (0x651b8c, 0xf9400288, 0xaf269c, 8),
-        (0x651bcc, 0x39406a97, 0xaf26a8, 23),
-        (0x651c6c, 0x39406a97, 0xaf26b4, 23),
-        (0x651e74, 0xf9400ac8, 0xaf26c0, 8),
-        (0x652080, 0xf9400ad4, 0xaf26cc, 20),
-        (0x652084, 0x794032c8, 0xaf26d8, 8),
-        (0x652088, 0x39406ac9, 0xaf26e4, 9),
-        (0x65208c, 0x6d4226c8, 0xaf26f0, 16),
-        (0x652090, 0x3940c2d9, 0xaf26fc, 25),
-        (0x652094, 0xb94036da, 0xaf2708, 26),
-        (0x652098, 0x3940e2db, 0xaf2714, 27),
-        (0x65209c, 0xb9403edc, 0xaf2720, 28),
-        (0x6520a0, 0x394102d0, 0xaf272c, 16),
-        (0x6521dc, 0xf9400ac8, 0xaf2738, 8),
-        (0x652378, 0x3dc006c0, 0xaf2744, 16),
-        (0x652380, 0xb94022c8, 0xaf2750, 8),
-        (0x652440, 0xf9400ad4, 0xaf275c, 20),
-        (0x652444, 0x794032da, 0xaf2768, 26),
-        (0x652448, 0x39406adb, 0xaf2774, 27),
-        (0x65244c, 0xb9401ed9, 0xaf2780, 25),
-        (0x6566bc, 0xf9401e88, 0xaf278c, 8),
-        (0x656920, 0xf9401e88, 0xaf2798, 8),
-        (0x657cfc, 0xf9400260, 0xaf27a4, 0),
-        (0x657d08, 0xf9400268, 0xaf27b0, 8),
-        (0x657d34, 0xf9000268, 0xaf27bc, 16),
-        (0x658538, 0xf9400008, 0xaf27c8, 8),
-        (0x65853c, 0xb9400802, 0xaf27d4, 2),
-        (0x658594, 0xb9400002, 0xaf27e0, 2),
-        (0x65b5f0, 0x39406afb, 0xaf27ec, 27),
-        (0x65c3c8, 0x3dc00662, 0xaf27f8, 16),
-        (0x65c3cc, 0xfd401268, 0xaf2804, 16),
-        (0x65c3d0, 0x39416268, 0xaf2810, 8),
-        (0x65c3e0, 0xfd401e60, 0xaf281c, 16),
-        (0x65c3e4, 0x3cc28261, 0xaf2828, 16),
-        (0x65c3f0, 0x38686a68, 0xaf2834, 16),
-        (0x65c7c8, 0x3940c268, 0xaf2840, 8),
-        (0x65c824, 0x39421268, 0xaf284c, 8),
-        (0x65cb74, 0x6d41226a, 0xaf2858, 16),
-        (0x65cb78, 0xfd401269, 0xaf2864, 16),
-        (0x65cb7c, 0x39416268, 0xaf2870, 8),
-        (0x65cb8c, 0xfd40166b, 0xaf287c, 16),
-        (0x65cba8, 0x39421268, 0xaf2888, 8),
-        (0x65ce68, 0xf9401673, 0xaf2894, 19),
-        (0x65ced0, 0xf9401273, 0xaf28a0, 19),
-        (0x65f224, 0xf9401680, 0xaf28ac, 0),
-        (0x6608d8, 0x2d422ace, 0xaf28b8, 16),
-        (0x6608dc, 0x2d4332cb, 0xaf28c4, 16),
-        (0x6608e0, 0xbd4022cd, 0xaf28d0, 16),
-        (0x660990, 0x394162e8, 0xaf28dc, 8),
-        (0x660b20, 0x394162e8, 0xaf28e8, 8),
-        (0x660b30, 0xad4186e0, 0xaf28f4, 16),
-        (0x660b38, 0xf84502e8, 0xaf2900, 8),
-        (0x660b40, 0xad4082e1, 0xaf290c, 16),
-        (0x660b6c, 0xf9402ae8, 0xaf2918, 8),
-        (0x660b70, 0xad4086e0, 0xaf2924, 16),
-        (0x660b78, 0xad4186e0, 0xaf2930, 16),
-        (0x660bf4, 0xad4106e0, 0xaf293c, 16),
-        (0x660bfc, 0x3cc402e0, 0xaf2948, 16),
-        (0x660c04, 0xf84502e8, 0xaf2954, 8),
-        (0x660c0c, 0x3cc102e0, 0xaf2960, 16),
-        (0x660d4c, 0x3dc00ae1, 0xaf296c, 16),
-        (0x660d50, 0x3940c2e9, 0xaf2978, 9),
-        (0x660d64, 0xa941a2ea, 0xaf2984, 10),
-        (0x660d6c, 0xf94016f6, 0xaf2990, 22),
-        (0x660d70, 0xf9401ee8, 0xaf299c, 8),
-        (0x660d78, 0x394102ea, 0xaf29a8, 10),
-        (0x660d7c, 0x394106e8, 0xaf29b4, 8),
-        (0x660de8, 0xf9400ad7, 0xaf29c0, 23),
-        (0x660dec, 0x794032dc, 0xaf29cc, 28),
-        (0x660df0, 0x39406ac8, 0xaf29d8, 8),
-        (0x660df8, 0xa94222c9, 0xaf29e4, 9),
-        (0x660e04, 0x3940c2c8, 0xaf29f0, 8),
-        (0x660e0c, 0xb94036c8, 0xaf29fc, 8),
-        (0x660e14, 0x3940e2c8, 0xaf2a08, 8),
-        (0x660e1c, 0xb9403ec8, 0xaf2a14, 8),
-        (0x660e24, 0x394102c8, 0xaf2a20, 8),
-        (0x660ed4, 0xad420700, 0xaf2a2c, 16),
-        (0x660edc, 0x3dc01b00, 0xaf2a38, 16),
-        (0x660ee4, 0xb9407308, 0xaf2a44, 8),
-        (0x660eec, 0xad408700, 0xaf2a50, 16),
-        (0x660ef4, 0x3dc00f00, 0xaf2a5c, 16),
-        (0x660fe0, 0x2d422f0a, 0xaf2a68, 16),
-        (0x660fe4, 0x2d43370c, 0xaf2a74, 16),
-        (0x661048, 0xad408700, 0xaf2a80, 16),
-        (0x661050, 0x3940c308, 0xaf2a8c, 8),
-        (0x661058, 0x3cc38300, 0xaf2a98, 16),
-        (0x66105c, 0x3cc48301, 0xaf2aa4, 16),
-        (0x661064, 0x3cc55300, 0xaf2ab0, 16),
-        (0x66114c, 0xa94122d7, 0xaf2abc, 23),
-        (0x661154, 0xf94012c8, 0xaf2ac8, 8),
-        (0x66115c, 0x3940a2c8, 0xaf2ad4, 8),
-        (0x661164, 0xb9402ec8, 0xaf2ae0, 8),
-        (0x66116c, 0x3940c2c8, 0xaf2aec, 8),
-        (0x661174, 0xb94036c8, 0xaf2af8, 8),
-        (0x66117c, 0x3940e2c8, 0xaf2b04, 8),
-        (0x6611e8, 0xa94122aa, 0xaf2b10, 10),
-        (0x6611f4, 0x394082a8, 0xaf2b1c, 8),
-        (0x6611fc, 0x6d42b2ab, 0xaf2b28, 16),
-        (0x663434, 0xad408740, 0xaf2b34, 16),
-        (0x663438, 0xad418f42, 0xaf2b40, 16),
-        (0x663440, 0xad428f42, 0xaf2b4c, 16),
-        (0x663448, 0xb9407348, 0xaf2b58, 8),
-        (0x663498, 0xa9415b55, 0xaf2b64, 21),
-        (0x66349c, 0xa9426357, 0xaf2b70, 23),
-        (0x663fc4, 0xf9401748, 0xaf2b7c, 8),
-        (0x664034, 0x394162c8, 0xaf2b88, 8),
-        (0x6642ec, 0xad4086c0, 0xaf2b94, 16),
-        (0x6642f4, 0x3940c2c8, 0xaf2ba0, 8),
-        (0x6642fc, 0xf9401ed9, 0xaf2bac, 25),
-        (0x664788, 0x38686ac8, 0xaf2bb8, 16),
-        (0x66478c, 0xb8696ac9, 0xaf2bc4, 16),
-        (0x664790, 0x386a6aca, 0xaf2bd0, 16),
-        (0x664794, 0xb86b6acb, 0xaf2bdc, 16),
-        (0x664798, 0x386c6acc, 0xaf2be8, 16),
-        (0x664850, 0x394082d4, 0xaf2bf4, 20),
-        (0x665a50, 0x3940e2a8, 0xaf2c00, 8),
-        (0x665a54, 0xb94036a9, 0xaf2c0c, 9),
-        (0x665a58, 0x3940c2aa, 0xaf2c18, 10),
-        (0x665a5c, 0xb9402eab, 0xaf2c24, 11),
-        (0x665a60, 0x3940a2ac, 0xaf2c30, 12),
-        (0x665a64, 0xa9416276, 0xaf2c3c, 22),
-        (0x665a68, 0xf9401277, 0xaf2c48, 23),
-        (0x665a6c, 0x3940a26d, 0xaf2c54, 13),
-        (0x665a70, 0xb9402e6e, 0xaf2c60, 14),
-        (0x665a74, 0x3940c26f, 0xaf2c6c, 15),
-        (0x665a78, 0xb9403670, 0xaf2c78, 16),
-        (0x665a7c, 0x3940e271, 0xaf2c84, 17),
-        (0x665ecc, 0xf9400abb, 0xaf2c90, 27),
-        (0x665ed0, 0x394062bc, 0xaf2c9c, 28),
-        (0x665ed4, 0x3cc192a0, 0xaf2ca8, 16),
-        (0x665edc, 0x3cc282a0, 0xaf2cb4, 16),
-        (0x665ee4, 0x3940e2ba, 0xaf2cc0, 26),
-        (0x665ee8, 0x3cc392a0, 0xaf2ccc, 16),
-        (0x665eec, 0x3cc492a1, 0xaf2cd8, 16),
-        (0x665ef4, 0x3cc592a0, 0xaf2ce4, 16),
-        (0x665efc, 0x3cc642a0, 0xaf2cf0, 16),
-        (0x666154, 0xa94126b8, 0xaf2cfc, 24),
-        (0x666158, 0xa9425ea8, 0xaf2d08, 8),
-        (0x666160, 0x3940c2bc, 0xaf2d14, 28),
-        (0x666164, 0xf9401ea8, 0xaf2d20, 8),
-        (0x66616c, 0x394102a9, 0xaf2d2c, 9),
-        (0x666170, 0x394106a8, 0xaf2d38, 8),
-        (0x66617c, 0xa9412a69, 0xaf2d44, 9),
-        (0x666184, 0xa9422269, 0xaf2d50, 9),
-        (0x666190, 0x3940c268, 0xaf2d5c, 8),
-        (0x666198, 0xf9401e68, 0xaf2d68, 8),
-        (0x6661a0, 0x39410269, 0xaf2d74, 9),
-        (0x6661a4, 0x39410668, 0xaf2d80, 8),
-        (0x666288, 0x394102a8, 0xaf2d8c, 8),
-        (0x66628c, 0xb9403ea9, 0xaf2d98, 9),
-        (0x666290, 0x3940e2aa, 0xaf2da4, 10),
-        (0x666294, 0xb94036ab, 0xaf2db0, 11),
-        (0x666298, 0x3940c2ac, 0xaf2dbc, 12),
-        (0x66629c, 0xf9400a76, 0xaf2dc8, 22),
-        (0x6662a0, 0x79403277, 0xaf2dd4, 23),
-        (0x6662a4, 0x39406a7c, 0xaf2de0, 28),
-        (0x6662a8, 0xa942367b, 0xaf2dec, 27),
-        (0x6662b0, 0x3940c26d, 0xaf2df8, 13),
-        (0x6662b4, 0xb940366e, 0xaf2e04, 14),
-        (0x6662b8, 0x3940e26f, 0xaf2e10, 15),
-        (0x6662bc, 0xb9403e70, 0xaf2e1c, 16),
-        (0x6662c0, 0x39410271, 0xaf2e28, 17),
-        (0x66667c, 0x3dc006a0, 0xaf2e34, 16),
-        (0x666680, 0x3dc00661, 0xaf2e40, 16),
-        (0x66687c, 0xf9402aa8, 0xaf2e4c, 8),
-        (0x666880, 0xad4086a0, 0xaf2e58, 16),
-        (0x66688c, 0xad4186a0, 0xaf2e64, 16),
-        (0x66695c, 0x394162a8, 0xaf2e70, 8),
-        (0x666960, 0xad418660, 0xaf2e7c, 16),
-        (0x66696c, 0xf9402a69, 0xaf2e88, 9),
-        (0x666974, 0xad408261, 0xaf2e94, 16),
-        (0x666980, 0x3941627c, 0xaf2ea0, 28),
-        (0x666984, 0xad4106a0, 0xaf2eac, 16),
-        (0x66698c, 0x3cc402a0, 0xaf2eb8, 16),
-        (0x666994, 0xf84502a9, 0xaf2ec4, 9),
-        (0x66699c, 0x3cc102a0, 0xaf2ed0, 16),
-        (0x666b7c, 0xad4106a0, 0xaf2edc, 16),
-        (0x666b88, 0x3cc402a0, 0xaf2ee8, 16),
-        (0x666b90, 0xf84502a8, 0xaf2ef4, 8),
-        (0x666b98, 0x3cc102a0, 0xaf2f00, 16),
-        (0x6682e4, 0xf9400aa8, 0xaf2f0c, 8),
-        (0x6682e8, 0x3940e2b7, 0xaf2f18, 23),
-        (0x6682f0, 0xad420660, 0xaf2f24, 16),
-        (0x6682f8, 0x3dc01a60, 0xaf2f30, 16),
-        (0x668300, 0xb940726a, 0xaf2f3c, 10),
-        (0x668308, 0xad408660, 0xaf2f48, 16),
-        (0x668310, 0x3dc00e60, 0xaf2f54, 16),
-        (0x668468, 0xa94162b4, 0xaf2f60, 20),
-        (0x66846c, 0xa9426eb9, 0xaf2f6c, 25),
-        (0x668470, 0x3940c2bc, 0xaf2f78, 28),
-        (0x668478, 0xa9412a69, 0xaf2f84, 9),
-        (0x66847c, 0xa942226b, 0xaf2f90, 11),
-        (0x668488, 0x3940c268, 0xaf2f9c, 8),
-        (0x66849c, 0xfd400eed, 0xaf2fa8, 16),
-        (0x6697b0, 0xf8367b00, 0xaf2fb4, 16),
-        (0x6697d4, 0xf8367b00, 0xaf2fc0, 16),
-        (0x66a1b8, 0xbd401ec0, 0xaf2fcc, 16),
-        (0x66a324, 0xa94152c9, 0xaf2fd8, 9),
-        (0x66a328, 0xa9422eca, 0xaf2fe4, 10),
-        (0x66a330, 0x3940c2d8, 0xaf2ff0, 24),
-        (0x66a334, 0xf9401ec8, 0xaf2ffc, 8),
-        (0x66b940, 0xbd401e60, 0xaf3008, 16),
-        (0x66e610, 0x3940e2a8, 0xaf3014, 8),
-        (0x66e614, 0x794042a9, 0xaf3020, 9),
-        (0x66e618, 0x3dc006a0, 0xaf302c, 16),
-        (0x66e61c, 0x3cc282a1, 0xaf3038, 16),
-        (0x66e6e8, 0x39406eb6, 0xaf3044, 22),
-        (0x66e6ec, 0xf841c2a8, 0xaf3050, 8),
-        (0x66e6f4, 0xb94026a8, 0xaf305c, 8),
-        (0x66e714, 0xf9400aa8, 0xaf3068, 8),
-        (0x66e718, 0x794032a9, 0xaf3074, 9),
-        (0x66e71c, 0x39406aaa, 0xaf3080, 10),
-        (0x66e7d0, 0x6d4126c8, 0xaf308c, 16),
-        (0x66e7d4, 0x394082c8, 0xaf3098, 8),
-        (0x66e7dc, 0x394086d8, 0xaf30a4, 24),
-        (0x66e7e0, 0xa942ead9, 0xaf30b0, 25),
-        (0x66e7e4, 0x3940e2db, 0xaf30bc, 27),
-        (0x66ea30, 0x3dc006c0, 0xaf30c8, 16),
-        (0x66ea38, 0xf94012c8, 0xaf30d4, 8),
-        (0x66f874, 0xf9401c14, 0xaf30e0, 20),
-        (0x66fdbc, 0xf9401e88, 0xaf30ec, 8),
-        (0x66fecc, 0xf9401e88, 0xaf30f8, 8),
-        (0x6701b8, 0xf9401e88, 0xaf3104, 8),
-        (0x670208, 0xf9401e88, 0xaf3110, 8),
-        (0x670298, 0xf9401a88, 0xaf311c, 8),
-        (0x6702b4, 0xf9401e88, 0xaf3128, 8),
-        (0x6702f4, 0xf9400a88, 0xaf3134, 8),
-        (0x670300, 0xf9000a88, 0xaf3140, 16),
-        (0x670368, 0xf9401a88, 0xaf314c, 8),
-        (0x670384, 0xf9401e88, 0xaf3158, 8),
-        (0x6703bc, 0xf9400a88, 0xaf3164, 8),
-        (0x6703c8, 0xf9000a88, 0xaf3170, 16),
-        (0x6704bc, 0xb9400a88, 0xaf317c, 8),
-        (0x6704c0, 0xf9400281, 0xaf3188, 1),
-        (0x67050c, 0xf9401296, 0xaf3194, 22),
-        (0x671188, 0xf9401f94, 0xaf31a0, 20),
-        (0x671318, 0xf9401f94, 0xaf31ac, 20),
-        (0x671d90, 0x3941e288, 0xaf31b8, 8),
-        (0x671e50, 0x3dc00280, 0xaf31c4, 16),
-        (0x6736e4, 0xb9000b48, 0xaf31d0, 16),
-        (0x673734, 0xf9400b54, 0xaf31dc, 20),
-        (0x673738, 0xf9000b40, 0xaf31e8, 16),
-        (0x673740, 0x39406358, 0xaf31f4, 24),
-        (0x673744, 0x39006341, 0xaf3200, 16),
-        (0x67375c, 0xa9027f5c, 0xaf320c, 16),
-        (0x673760, 0xa903735f, 0xaf3218, 16),
-        (0x673764, 0xa9047f5f, 0xaf3224, 16),
-        (0x673768, 0xf9402b40, 0xaf3230, 0),
-        (0x673778, 0xf9002b53, 0xaf323c, 16),
-        (0x673780, 0xf9402f40, 0xaf3248, 0),
-        (0x673784, 0xf9002f53, 0xaf3254, 16),
-        (0x67378c, 0xf9403340, 0xaf3260, 0),
-        (0x673790, 0xf900335f, 0xaf326c, 16),
-        (0x673798, 0x3901a35f, 0xaf3278, 16),
-        (0x67379c, 0xf9403b40, 0xaf3284, 0),
-        (0x6737a0, 0xf9003b53, 0xaf3290, 16),
-        (0x6737a8, 0xf900575f, 0xaf329c, 16),
-        (0x6737b0, 0x3c898340, 0xaf32a8, 16),
-        (0x6737b4, 0x3c888340, 0xaf32b4, 16),
-        (0x6737b8, 0x3c878340, 0xaf32c0, 16),
-        (0x6737c4, 0xb9000b28, 0xaf32cc, 16),
-        (0x6737cc, 0xf9400b34, 0xaf32d8, 20),
-        (0x6737d0, 0xf9000b20, 0xaf32e4, 16),
-        (0x6737d8, 0x39406338, 0xaf32f0, 24),
-        (0x6737dc, 0x39006321, 0xaf32fc, 16),
-        (0x6737f0, 0xa9027f3c, 0xaf3308, 16),
-        (0x6737f4, 0xa903733f, 0xaf3314, 16),
-        (0x6737f8, 0xa9047f3f, 0xaf3320, 16),
-        (0x6737fc, 0xf9402b20, 0xaf332c, 0),
-        (0x673800, 0xf9002b33, 0xaf3338, 16),
-        (0x673808, 0xf9402f20, 0xaf3344, 0),
-        (0x67380c, 0xf9002f33, 0xaf3350, 16),
-        (0x673814, 0xf9403320, 0xaf335c, 0),
-        (0x673818, 0xf900333f, 0xaf3368, 16),
-        (0x673820, 0x3901a33f, 0xaf3374, 16),
-        (0x673824, 0xf9403b20, 0xaf3380, 0),
-        (0x673828, 0xf9003b33, 0xaf338c, 16),
-        (0x673830, 0xf900573f, 0xaf3398, 16),
-        (0x673838, 0x3c898320, 0xaf33a4, 16),
-        (0x67383c, 0x3c888320, 0xaf33b0, 16),
-        (0x673840, 0x3c878320, 0xaf33bc, 16),
-        (0x673920, 0xf9400b5b, 0xaf33c8, 27),
-        (0x673924, 0x7940334a, 0xaf33d4, 10),
-        (0x673928, 0x39406b4b, 0xaf33e0, 11),
-        (0x67dbf4, 0x39406b34, 0xaf33ec, 20),
-        (0x67dc2c, 0xf9400b28, 0xaf33f8, 8),
-        (0x67dca8, 0xf9400328, 0xaf3404, 8),
-        (0x67dd64, 0x39406b34, 0xaf3410, 20),
-        (0x681eb4, 0x39406ab4, 0xaf341c, 20),
-        (0x681ec4, 0xf9400aa8, 0xaf3428, 8),
-        (0x681f30, 0xf94002a8, 0xaf3434, 8),
-        (0x681fec, 0x39406ab4, 0xaf3440, 20),
-        (0x683478, 0xf9003a93, 0xaf344c, 16),
-        (0x6a26e8, 0x39406ac8, 0xaf3458, 8),
-        (0x6a26f8, 0xf9400ac8, 0xaf3464, 8),
-        (0x6a2724, 0xf90002f8, 0xaf3470, 16),
-        (0x6a2728, 0x790012ff, 0xaf347c, 16),
-        (0x6a272c, 0x39002aff, 0xaf3488, 16),
-        (0x6a276c, 0xf94002c8, 0xaf3494, 8),
-        (0x6a2800, 0x39406ad3, 0xaf34a0, 19),
-        (0x6a5bcc, 0x39406b48, 0xaf34ac, 8),
-        (0x6a5be4, 0xf9400b48, 0xaf34b8, 8),
-        (0x6a5c40, 0xf9400348, 0xaf34c4, 8),
-        (0x6a5cf4, 0x39406b54, 0xaf34d0, 20),
-        (0x6a6604, 0xf94002a8, 0xaf34dc, 8),
-        (0x6a8a64, 0xf9400288, 0xaf34e8, 8),
-        (0x6ab7e8, 0xf9400288, 0xaf34f4, 8),
-        (0x6af854, 0xf9400288, 0xaf3500, 8),
-        (0x6b4ac0, 0xa9426899, 0xaf350c, 25),
-        (0x6b4b30, 0xa942709a, 0xaf3518, 26),
-        (0x6b4b34, 0xa9432089, 0xaf3524, 9),
-        (0x6b4b3c, 0xf940209b, 0xaf3530, 27),
-        (0x6b4c8c, 0xa942711b, 0xaf353c, 27),
-        (0x6b4d04, 0xa942250b, 0xaf3548, 11),
-        (0x6b4d10, 0xa9436514, 0xaf3554, 20),
-        (0x6b4d14, 0xf940211b, 0xaf3560, 27),
-        (0x6bdf68, 0x79400408, 0xaf356c, 8),
-        (0x6bdf80, 0xb8402008, 0xaf3578, 8),
-        (0x6bdf88, 0x79400009, 0xaf3584, 9),
-        (0x6bdfa0, 0x39400808, 0xaf3590, 8),
-        (0x6bdfa8, 0x39400008, 0xaf359c, 8),
-        (0x6cd8bc, 0xf94012b4, 0xaf35a8, 20),
-        (0x6ce2bc, 0xf940129c, 0xaf35b4, 28),
-        (0x6ce418, 0xf940129c, 0xaf35c0, 28),
-        (0x6ce56c, 0xf940129b, 0xaf35cc, 27),
-        (0x6ce6d4, 0xf940129c, 0xaf35d8, 28),
-        (0x6d015c, 0xf94012d5, 0xaf35e4, 21),
-        (0x6d0634, 0xf94006da, 0xaf35f0, 26),
-        (0x6d0658, 0xf94002d7, 0xaf35fc, 23),
-        (0x6d0c8c, 0xf9400515, 0xaf3608, 21),
-        (0x6d0cb4, 0xf9400118, 0xaf3614, 24),
-        (0x6d0f08, 0xf94002d4, 0xaf3620, 20),
-        (0x6d0f24, 0xf94006da, 0xaf362c, 26),
-        (0x6d0f90, 0xf94012b6, 0xaf3638, 22),
-        (0x6d18ec, 0xf94006ba, 0xaf3644, 26),
-        (0x6d18fc, 0xf94002b7, 0xaf3650, 23),
-        (0x6d2d10, 0xf94002b5, 0xaf365c, 21),
-        (0x6d313c, 0xf94012b4, 0xaf3668, 20),
-        (0x6f7bd0, 0xf9400295, 0xaf3674, 21),
-        (0x6f7be4, 0x39400019, 0xaf3680, 25),
-        (0x6f7c8c, 0xf9400288, 0xaf368c, 8),
-        (0x6feb94, 0xf9400a88, 0xaf3698, 8),
-        (0x6febbc, 0xf9400a89, 0xaf36a4, 9),
-        (0x705a10, 0x39406b1a, 0xaf36b0, 26),
-        (0x705a20, 0xf9400b08, 0xaf36bc, 8),
-        (0x705a80, 0xf9400308, 0xaf36c8, 8),
-        (0x705b9c, 0x39406b1a, 0xaf36d4, 26),
-        (0x706468, 0x39406ac8, 0xaf36e0, 8),
-        (0x706cbc, 0xf9400a88, 0xaf36ec, 8),
-        (0x706d18, 0xf9400288, 0xaf36f8, 8),
-        (0x706d60, 0x39406a9b, 0xaf3704, 27),
-        (0x706e00, 0x39406a9b, 0xaf3710, 27),
-        (0x707070, 0xf9000b00, 0xaf371c, 16),
-        (0x7070c8, 0x39406b68, 0xaf3728, 8),
-        (0x7071b0, 0x39406af9, 0xaf3734, 25),
-        (0x7071c0, 0xf9400b68, 0xaf3740, 8),
-        (0x7071ec, 0xf9400ae8, 0xaf374c, 8),
-        (0x70724c, 0xf9400368, 0xaf3758, 8),
-        (0x7072c0, 0xf94002e8, 0xaf3764, 8),
-        (0x707498, 0x39406b74, 0xaf3770, 20),
-        (0x7075ac, 0x39406b79, 0xaf377c, 25),
-        (0x7075c8, 0xf9400b68, 0xaf3788, 8),
-        (0x70765c, 0xf9400368, 0xaf3794, 8),
-        (0x707844, 0x39406b76, 0xaf37a0, 22),
-        (0x7078bc, 0x39406af6, 0xaf37ac, 22),
-        (0x707f88, 0x39406afa, 0xaf37b8, 26),
-        (0x707f98, 0xf9400ae8, 0xaf37c4, 8),
-        (0x7081cc, 0x39406afa, 0xaf37d0, 26),
-        (0x7081dc, 0xf9400ae8, 0xaf37dc, 8),
-        (0x70832c, 0xf94002e8, 0xaf37e8, 8),
-        (0x708390, 0xf94002e8, 0xaf37f4, 8),
-        (0x708424, 0x39406afa, 0xaf3800, 26),
-        (0x7084c8, 0x39406afa, 0xaf380c, 26),
-        (0x708938, 0x39406b1b, 0xaf3818, 27),
-        (0x708948, 0xf9400b08, 0xaf3824, 8),
-        (0x708b78, 0x39406b1b, 0xaf3830, 27),
-        (0x708b88, 0xf9400b08, 0xaf383c, 8),
-        (0x708ce0, 0xf9400308, 0xaf3848, 8),
-        (0x708d44, 0xf9400308, 0xaf3854, 8),
-        (0x708dd8, 0x39406b1b, 0xaf3860, 27),
-        (0x708e7c, 0x39406b1b, 0xaf386c, 27),
-        (0x709080, 0xf9400a88, 0xaf3878, 8),
-        (0x7090e8, 0xf9400288, 0xaf3884, 8),
-        (0x70911c, 0x39406a97, 0xaf3890, 23),
-        (0x7091bc, 0x39406a97, 0xaf389c, 23),
-        (0x709388, 0x39406ad5, 0xaf38a8, 21),
-        (0x70951c, 0x39406ac8, 0xaf38b4, 8),
-        (0x70952c, 0xf9400ac8, 0xaf38c0, 8),
-        (0x709550, 0xf9400ac8, 0xaf38cc, 8),
-        (0x7095b8, 0xf94002c8, 0xaf38d8, 8),
-        (0x709628, 0xf94002c8, 0xaf38e4, 8),
-        (0x709748, 0x39406ad4, 0xaf38f0, 20),
-        (0x709790, 0x39406ad4, 0xaf38fc, 20),
-        (0x73a054, 0xb9400009, 0xaf3908, 9),
-        (0x741944, 0xf9400813, 0xaf3914, 19),
-        (0x75134c, 0x39408308, 0xaf3920, 8),
-        (0x75146c, 0xf9401ae8, 0xaf392c, 8),
-        (0x751490, 0xf9401ee9, 0xaf3938, 9),
-        (0x7517fc, 0xf9401968, 0xaf3944, 8),
-        (0x77861c, 0xad410680, 0xaf3950, 16),
-        (0x778624, 0xad420680, 0xaf395c, 16),
-        (0x77862c, 0x3dc00680, 0xaf3968, 16),
-        (0x778650, 0x3dc00680, 0xaf3974, 16),
-        (0x778658, 0xad420680, 0xaf3980, 16),
-        (0x77865c, 0xad410a83, 0xaf398c, 16),
-        (0x7828cc, 0x39408288, 0xaf3998, 8),
-        (0x7829a8, 0xf9401b88, 0xaf39a4, 8),
-        (0x783124, 0xf940029a, 0xaf39b0, 26),
-        (0x783e1c, 0xf9401776, 0xaf39bc, 22),
-        (0x786cb4, 0x39408288, 0xaf39c8, 8),
-        (0x786e48, 0xf9401b88, 0xaf39d4, 8),
-        (0x786e74, 0xf9401f89, 0xaf39e0, 9),
-        (0x788da0, 0xf9400b28, 0xaf39ec, 8),
-        (0x788dd8, 0xb940273c, 0xaf39f8, 28),
-        (0x797f14, 0xf9401274, 0xaf3a04, 20),
-        (0x7988d0, 0xf9401295, 0xaf3a10, 21),
-        (0x79894c, 0xb9400280, 0xaf3a1c, 0),
-        (0x7a2f28, 0xf9401295, 0xaf3a28, 21),
-        (0x7b32cc, 0xf9400afa, 0xaf3a34, 26),
-        (0x7b32d0, 0x394062e8, 0xaf3a40, 8),
-        (0x7b32d8, 0xf94012f9, 0xaf3a4c, 25),
-        (0x7b32dc, 0x3940b2e8, 0xaf3a58, 8),
-        (0x7b32e4, 0x3940b6e8, 0xaf3a64, 8),
-        (0x7b32ec, 0xf9401af5, 0xaf3a70, 21),
-        (0x7d8ff0, 0xa9410a81, 0xaf3a7c, 1),
-        (0x7e72a8, 0xb9400000, 0xaf3a88, 0),
-        (0x7edd6c, 0xf9000109, 0xaf3a94, 16),
-        (0x7ede88, 0xfd000100, 0xaf3aa0, 16),
-        (0x7ede8c, 0xa900a909, 0xaf3aac, 16),
-        (0x7ede90, 0xf9000d1f, 0xaf3ab8, 16),
-        (0x80d134, 0xa941da95, 0xaf3ac4, 21),
-        (0x8d4fcc, 0x39408268, 0xaf3ad0, 8),
-        (0x8d5024, 0xf9401ae8, 0xaf3adc, 8),
-        (0x8f0504, 0x39000109, 0xaf3ae8, 16),
-        (0x90392c, 0xa941de96, 0xaf3af4, 22),
-        (0x9039c8, 0xa941da95, 0xaf3b00, 21),
-        (0x9158b4, 0xa906fc1f, 0xaf3b0c, 16),
-        (0x9158b8, 0xf9003c1f, 0xaf3b18, 16),
-        (0x9158c0, 0xad000000, 0xaf3b24, 16),
-        (0x9158c4, 0xf900101f, 0xaf3b30, 16),
+    const SITES: [(usize, u32, usize, u32); 917] = [
+    (0x160f0, 0xf9401313, 0xaf9070, 19),
+    (0x161cc, 0xf9401313, 0xaf907c, 19),
+    (0x18d30, 0xf9401294, 0xaf9088, 20),
+    (0x19668, 0xf9401038, 0xaf9094, 24),
+    (0x1a27c, 0xf9401395, 0xaf90a0, 21),
+    (0x1c378, 0xf94012f7, 0xaf90ac, 23),
+    (0x1fe94, 0xf94012d4, 0xaf90b8, 20),
+    (0x1ffa8, 0xf94012d6, 0xaf90c4, 22),
+    (0x2aa98, 0xf9401299, 0xaf90d0, 25),
+    (0x387f0, 0xf9400288, 0xaf90dc, 8),
+    (0x38830, 0xf9400288, 0xaf90e8, 8),
+    (0x3e9ac, 0xf9400814, 0xaf90f4, 20),
+    (0x3ec4c, 0xf9401394, 0xaf9100, 20),
+    (0x40054, 0xf9401260, 0xaf910c, 0),
+    (0x4561c, 0xf87a7ab7, 0xaf9118, 23),
+    (0x4563c, 0xf87a7a78, 0xaf9124, 24),
+    (0x47f60, 0xf8686ac0, 0xaf9130, 0),
+    (0x48140, 0xf8686ac0, 0xaf913c, 0),
+    (0x48144, 0xf8286ad7, 0xaf9148, 16),
+    (0x4841c, 0xb98016c9, 0xaf9154, 9),
+    (0x48450, 0xb98016c9, 0xaf9160, 9),
+    (0x52da4, 0xf87b7b80, 0xaf916c, 0),
+    (0x5a52c, 0xf9401273, 0xaf9178, 19),
+    (0x5ab88, 0xf9401260, 0xaf9184, 0),
+    (0x854cc, 0x39408388, 0xaf9190, 8),
+    (0x85548, 0xf87b7b88, 0xaf919c, 8),
+    (0x85564, 0xf9401aa8, 0xaf91a8, 8),
+    (0xca0ac, 0xf8767a60, 0xaf91b4, 0),
+    (0xcb05c, 0xf9401275, 0xaf91c0, 21),
+    (0xedbbc, 0xf940129b, 0xaf91cc, 27),
+    (0xefbbc, 0xf9401354, 0xaf91d8, 20),
+    (0xf09b4, 0xf9401314, 0xaf91e4, 20),
+    (0x12173c, 0x39408288, 0xaf91f0, 8),
+    (0x1218e8, 0xf9401a88, 0xaf91fc, 8),
+    (0x121f84, 0xf9401b28, 0xaf9208, 8),
+    (0x124214, 0x39408368, 0xaf9214, 8),
+    (0x1244a4, 0xf9401b68, 0xaf9220, 8),
+    (0x1262c4, 0x394082e8, 0xaf922c, 8),
+    (0x1263e0, 0xf9401ae8, 0xaf9238, 8),
+    (0x127690, 0x39408348, 0xaf9244, 8),
+    (0x127748, 0xf9401b48, 0xaf9250, 8),
+    (0x139240, 0xb9400009, 0xaf925c, 9),
+    (0x16d018, 0xf9400100, 0xaf9268, 0),
+    (0x171a6c, 0xf9401908, 0xaf9274, 8),
+    (0x171b18, 0xb9801b08, 0xaf9280, 8),
+    (0x171b8c, 0xb9801f08, 0xaf928c, 8),
+    (0x171cb4, 0xb9802708, 0xaf9298, 8),
+    (0x171d70, 0xb9802b08, 0xaf92a4, 8),
+    (0x171e28, 0xb9802f08, 0xaf92b0, 8),
+    (0x192dc0, 0xf94012d7, 0xaf92bc, 23),
+    (0x1a9d88, 0xf8646a8e, 0xaf92c8, 14),
+    (0x1a9d9c, 0x394141a8, 0xaf92d4, 8),
+    (0x1a9db4, 0xf94025be, 0xaf92e0, 30),
+    (0x1aa358, 0xb98026e8, 0xaf92ec, 8),
+    (0x1aa3bc, 0x6945a6e8, 0xaf92f8, 8),
+    (0x1aa578, 0xb9802114, 0xaf9304, 20),
+    (0x1aaae8, 0x3941418a, 0xaf9310, 10),
+    (0x1aaaf8, 0xf940258a, 0xaf931c, 10),
+    (0x1aac00, 0x39414108, 0xaf9328, 8),
+    (0x1aac48, 0xf9402529, 0xaf9334, 9),
+    (0x1aacbc, 0xb9802288, 0xaf9340, 8),
+    (0x1ab02c, 0x3941418a, 0xaf934c, 10),
+    (0x1ab03c, 0xf940258a, 0xaf9358, 10),
+    (0x1ab2d0, 0x39414148, 0xaf9364, 8),
+    (0x1ab2e4, 0xf9402549, 0xaf9370, 9),
+    (0x1ab4f0, 0xb9802328, 0xaf937c, 8),
+    (0x1ab540, 0xb9802328, 0xaf9388, 8),
+    (0x1abcc8, 0xf8686a99, 0xaf9394, 25),
+    (0x1acaa0, 0xf94002b7, 0xaf93a0, 23),
+    (0x1acaac, 0xf90002b7, 0xaf93ac, 16),
+    (0x1bbfd4, 0xf9400289, 0xaf93b8, 9),
+    (0x1bbfd8, 0xb9400a81, 0xaf93c4, 1),
+    (0x1fa910, 0xf9400814, 0xaf93d0, 20),
+    (0x30e4e4, 0xf9400100, 0xaf93dc, 0),
+    (0x31ecc8, 0xf9400801, 0xaf93e8, 1),
+    (0x32aae8, 0xf8297914, 0xaf93f4, 16),
+    (0x32f1ac, 0xf9400009, 0xaf9400, 9),
+    (0x32f1c0, 0xa946300b, 0xaf940c, 11),
+    (0x32fc1c, 0xf9400008, 0xaf9418, 8),
+    (0x32fd84, 0xf9400008, 0xaf9424, 8),
+    (0x3308bc, 0xf8297914, 0xaf9430, 16),
+    (0x33d71c, 0xf9400008, 0xaf943c, 8),
+    (0x33e318, 0xf9400008, 0xaf9448, 8),
+    (0x33e320, 0xa9462c0a, 0xaf9454, 10),
+    (0x33eedc, 0xf9403408, 0xaf9460, 8),
+    (0x33eee8, 0xf940300a, 0xaf946c, 10),
+    (0x33ef54, 0xa9462809, 0xaf9478, 9),
+    (0x33efc0, 0xa9462809, 0xaf9484, 9),
+    (0x33efd0, 0xf9400000, 0xaf9490, 0),
+    (0x33f02c, 0xa9462809, 0xaf949c, 9),
+    (0x33f03c, 0xf9400000, 0xaf94a8, 0),
+    (0x33f0a8, 0xa9462809, 0xaf94b4, 9),
+    (0x3426e4, 0xb9400008, 0xaf94c0, 8),
+    (0x351ca8, 0x39408348, 0xaf94cc, 8),
+    (0x351d78, 0xf9401b48, 0xaf94d8, 8),
+    (0x352020, 0x39408348, 0xaf94e4, 8),
+    (0x3520f0, 0xf9401b48, 0xaf94f0, 8),
+    (0x352384, 0x39408268, 0xaf94fc, 8),
+    (0x352404, 0xf8777b48, 0xaf9508, 8),
+    (0x352420, 0xf9401a68, 0xaf9514, 8),
+    (0x355110, 0xf9401a69, 0xaf9520, 9),
+    (0x3565b4, 0xf94016e0, 0xaf952c, 0),
+    (0x3565d0, 0x394082e8, 0xaf9538, 8),
+    (0x3565fc, 0xf9401ae8, 0xaf9544, 8),
+    (0x3566e0, 0xf9401ae8, 0xaf9550, 8),
+    (0x3580dc, 0xa9404c19, 0xaf955c, 25),
+    (0x38df18, 0xf9400833, 0xaf9568, 19),
+    (0x38e414, 0xf9400813, 0xaf9574, 19),
+    (0x3a8184, 0xf9400813, 0xaf9580, 19),
+    (0x3a96e8, 0xf9400813, 0xaf958c, 19),
+    (0x3aedd4, 0xf94016e0, 0xaf9598, 0),
+    (0x3aedf0, 0x394082e8, 0xaf95a4, 8),
+    (0x3aee1c, 0xf9401ae8, 0xaf95b0, 8),
+    (0x3aef00, 0xf9401ae8, 0xaf95bc, 8),
+    (0x3af8a8, 0xf94016e0, 0xaf95c8, 0),
+    (0x3af900, 0x394082e8, 0xaf95d4, 8),
+    (0x3af924, 0xf9401ae8, 0xaf95e0, 8),
+    (0x3afa34, 0xf9401ae8, 0xaf95ec, 8),
+    (0x3b66e4, 0xa9422c0a, 0xaf95f8, 10),
+    (0x3b66e8, 0x3940c018, 0xaf9604, 24),
+    (0x3b66ec, 0xf9401c09, 0xaf9610, 9),
+    (0x3b66fc, 0xa9407014, 0xaf961c, 20),
+    (0x3b6700, 0xf9400816, 0xaf9628, 22),
+    (0x3b9194, 0xf9400000, 0xaf9634, 0),
+    (0x3caf54, 0xf8787ab4, 0xaf9640, 20),
+    (0x3caf70, 0xf8787a77, 0xaf964c, 23),
+    (0x3cbdbc, 0xf8787ab4, 0xaf9658, 20),
+    (0x3cbdd8, 0xf8787a77, 0xaf9664, 23),
+    (0x3cd180, 0xf87a7ab7, 0xaf9670, 23),
+    (0x3cd1a0, 0xf87a7a78, 0xaf967c, 24),
+    (0x3cd40c, 0xf8767b1a, 0xaf9688, 26),
+    (0x3cd42c, 0xf8767afb, 0xaf9694, 27),
+    (0x3dc000, 0xa940cc09, 0xaf96a0, 9),
+    (0x3dc388, 0xf9400808, 0xaf96ac, 8),
+    (0x4666cc, 0xa940cc09, 0xaf96b8, 9),
+    (0x498c68, 0xf9401a69, 0xaf96c4, 9),
+    (0x4a206c, 0xf8797ab3, 0xaf96d0, 19),
+    (0x4a2308, 0xf8797ab4, 0xaf96dc, 20),
+    (0x4a2754, 0xf87a7a78, 0xaf96e8, 24),
+    (0x4a27d0, 0xf87a7a79, 0xaf96f4, 25),
+    (0x4a2d54, 0xf87a7a78, 0xaf9700, 24),
+    (0x4a2dd0, 0xf87a7a79, 0xaf970c, 25),
+    (0x4c5104, 0xf9400008, 0xaf9718, 8),
+    (0x4c5394, 0xf9400013, 0xaf9724, 19),
+    (0x4c543c, 0xf9400013, 0xaf9730, 19),
+    (0x4c54c8, 0xf9400009, 0xaf973c, 9),
+    (0x4c55c8, 0xf9400013, 0xaf9748, 19),
+    (0x4c5660, 0xf9400013, 0xaf9754, 19),
+    (0x4c5708, 0xf9400008, 0xaf9760, 8),
+    (0x4c5be4, 0xf9400013, 0xaf976c, 19),
+    (0x4c5c7c, 0xf9400013, 0xaf9778, 19),
+    (0x4c5d14, 0xf9400013, 0xaf9784, 19),
+    (0x4c5dac, 0xf9400013, 0xaf9790, 19),
+    (0x4c5e54, 0xf9400008, 0xaf979c, 8),
+    (0x4d2a90, 0x39400015, 0xaf97a8, 21),
+    (0x4d31bc, 0xf9000109, 0xaf97b4, 16),
+    (0x4d3214, 0xf9000109, 0xaf97c0, 16),
+    (0x4e80ec, 0xb9400008, 0xaf97cc, 8),
+    (0x52d7cc, 0xf9404e80, 0xaf97d8, 0),
+    (0x52d7d4, 0xf9405280, 0xaf97e4, 0),
+    (0x53110c, 0xf9405288, 0xaf97f0, 8),
+    (0x549348, 0xf942c728, 0xaf97fc, 8),
+    (0x5493dc, 0xf942c728, 0xaf9808, 8),
+    (0x5493ec, 0xf902c728, 0xaf9814, 16),
+    (0x5497b0, 0xf9400b08, 0xaf9820, 8),
+    (0x54a03c, 0x3d801280, 0xaf982c, 16),
+    (0x54a08c, 0xf9402680, 0xaf9838, 0),
+    (0x54a098, 0x3d801280, 0xaf9844, 16),
+    (0x54a0c0, 0xf9000e9f, 0xaf9850, 16),
+    (0x54a140, 0xf9000e93, 0xaf985c, 16),
+    (0x54d338, 0xf9400ec3, 0xaf9868, 3),
+    (0x54d554, 0xf9400ad8, 0xaf9874, 24),
+    (0x56ead4, 0xf87b7834, 0xaf9880, 20),
+    (0x56eaf8, 0xf87b7b9a, 0xaf988c, 26),
+    (0x56ebc0, 0xb9400ad3, 0xaf9898, 19),
+    (0x56ecc8, 0xb9400ac8, 0xaf98a4, 8),
+    (0x56ecd0, 0xb9000ad4, 0xaf98b0, 16),
+    (0x56ecfc, 0xf90002d8, 0xaf98bc, 16),
+    (0x5abe00, 0xb9402c08, 0xaf98c8, 8),
+    (0x5ad704, 0xb9004f53, 0xaf98d4, 16),
+    (0x5ad708, 0xb9401f57, 0xaf98e0, 23),
+    (0x5afe18, 0xf94002c8, 0xaf98ec, 8),
+    (0x5afe20, 0xf90002c8, 0xaf98f8, 16),
+    (0x5afee0, 0xb9803428, 0xaf9904, 8),
+    (0x5b01d4, 0xb9803428, 0xaf9910, 8),
+    (0x5b3114, 0xf9400b88, 0xaf991c, 8),
+    (0x5b329c, 0xf9400801, 0xaf9928, 1),
+    (0x5b33d8, 0xf9400448, 0xaf9934, 8),
+    (0x5c47c8, 0x29406698, 0xaf9940, 24),
+    (0x5c47cc, 0x29416a96, 0xaf994c, 22),
+    (0x5c47d0, 0xad408680, 0xaf9958, 16),
+    (0x5c47dc, 0xb9403288, 0xaf9964, 8),
+    (0x5d2054, 0xad400c22, 0xaf9970, 16),
+    (0x5de25c, 0xf9400018, 0xaf997c, 24),
+    (0x5de260, 0x39402019, 0xaf9988, 25),
+    (0x5de264, 0xf9400816, 0xaf9994, 22),
+    (0x5de268, 0x39406017, 0xaf99a0, 23),
+    (0x5fd1a4, 0xf9400328, 0xaf99ac, 8),
+    (0x5fd280, 0xf940032a, 0xaf99b8, 10),
+    (0x5fd2a8, 0xf9400728, 0xaf99c4, 8),
+    (0x5fd2f0, 0xf9400328, 0xaf99d0, 8),
+    (0x5fdbc4, 0xf9400733, 0xaf99dc, 19),
+    (0x5fdc3c, 0xf9400328, 0xaf99e8, 8),
+    (0x605b88, 0xf9400295, 0xaf99f4, 21),
+    (0x605b94, 0xfd40128b, 0xaf9a00, 16),
+    (0x605bdc, 0xf9000280, 0xaf9a0c, 16),
+    (0x6073c8, 0xad400680, 0xaf9a18, 16),
+    (0x6073d0, 0xf9401288, 0xaf9a24, 8),
+    (0x633bcc, 0xf9400008, 0xaf9a30, 8),
+    (0x63a4f8, 0x39406ab4, 0xaf9a3c, 20),
+    (0x63a508, 0xf9400aa8, 0xaf9a48, 8),
+    (0x63a56c, 0xf94002a8, 0xaf9a54, 8),
+    (0x63a634, 0x39406ab4, 0xaf9a60, 20),
+    (0x63a6f4, 0x794032a9, 0xaf9a6c, 9),
+    (0x63a70c, 0xf9400aa9, 0xaf9a78, 9),
+    (0x63a974, 0xf9400aba, 0xaf9a84, 26),
+    (0x63aa28, 0x794032b4, 0xaf9a90, 20),
+    (0x63ac38, 0x39406ae8, 0xaf9a9c, 8),
+    (0x63ac48, 0xf9400ae8, 0xaf9aa8, 8),
+    (0x63acac, 0xf94002e8, 0xaf9ab4, 8),
+    (0x63ad40, 0x39406af4, 0xaf9ac0, 20),
+    (0x63aea4, 0xf9400a88, 0xaf9acc, 8),
+    (0x63af00, 0xf9400288, 0xaf9ad8, 8),
+    (0x63af48, 0x39406a95, 0xaf9ae4, 21),
+    (0x63afe8, 0x39406a97, 0xaf9af0, 23),
+    (0x63b0dc, 0xf9400294, 0xaf9afc, 20),
+    (0x63b194, 0x39406ab4, 0xaf9b08, 20),
+    (0x63b1a4, 0xf9400aa8, 0xaf9b14, 8),
+    (0x63b1f8, 0xf94002a8, 0xaf9b20, 8),
+    (0x63b2dc, 0x39406ab7, 0xaf9b2c, 23),
+    (0x63b4fc, 0x39406ab4, 0xaf9b38, 20),
+    (0x63b50c, 0xf9400aa8, 0xaf9b44, 8),
+    (0x63b560, 0xf94002a8, 0xaf9b50, 8),
+    (0x63b614, 0x39406ab7, 0xaf9b5c, 23),
+    (0x63b884, 0x39406a9a, 0xaf9b68, 26),
+    (0x63b894, 0xf9400a88, 0xaf9b74, 8),
+    (0x63b910, 0xf9400288, 0xaf9b80, 8),
+    (0x63bba0, 0x39406a9a, 0xaf9b8c, 26),
+    (0x63bbb0, 0xf9400a88, 0xaf9b98, 8),
+    (0x63bc2c, 0xf9400288, 0xaf9ba4, 8),
+    (0x63c088, 0xf9400ab3, 0xaf9bb0, 19),
+    (0x63c12c, 0xf9400ab8, 0xaf9bbc, 24),
+    (0x63c168, 0xf9400aa8, 0xaf9bc8, 8),
+    (0x63c378, 0x794032a8, 0xaf9bd4, 8),
+    (0x63c384, 0xf9400ab8, 0xaf9be0, 24),
+    (0x63c814, 0xf9400ad7, 0xaf9bec, 23),
+    (0x63c818, 0x794032c8, 0xaf9bf8, 8),
+    (0x63c81c, 0x39406ac9, 0xaf9c04, 9),
+    (0x63c87c, 0xf9400ad4, 0xaf9c10, 20),
+    (0x63c8a4, 0xf9400ac9, 0xaf9c1c, 9),
+    (0x63c918, 0xf9400ad9, 0xaf9c28, 25),
+    (0x63c91c, 0x794032c8, 0xaf9c34, 8),
+    (0x63c920, 0x39406ac9, 0xaf9c40, 9),
+    (0x63caf0, 0xf9400ac8, 0xaf9c4c, 8),
+    (0x63caf4, 0x794032c9, 0xaf9c58, 9),
+    (0x63caf8, 0x39406aca, 0xaf9c64, 10),
+    (0x63cb30, 0xf9400ad7, 0xaf9c70, 23),
+    (0x63cbb0, 0xf9400ad9, 0xaf9c7c, 25),
+    (0x63cbb4, 0x794032c8, 0xaf9c88, 8),
+    (0x63cbb8, 0x39406ac9, 0xaf9c94, 9),
+    (0x63cc74, 0xf9400ad4, 0xaf9ca0, 20),
+    (0x63dd10, 0xf9400a73, 0xaf9cac, 19),
+    (0x63e158, 0xf9400b5a, 0xaf9cb8, 26),
+    (0x63e260, 0xf9400996, 0xaf9cc4, 22),
+    (0x63e38c, 0xad408600, 0xaf9cd0, 16),
+    (0x63e390, 0x3dc00e02, 0xaf9cdc, 16),
+    (0x63e394, 0x39410208, 0xaf9ce8, 8),
+    (0x63e578, 0xf9400b56, 0xaf9cf4, 22),
+    (0x63e858, 0xad408520, 0xaf9d00, 16),
+    (0x63e85c, 0x3dc00d22, 0xaf9d0c, 16),
+    (0x63e860, 0x39410128, 0xaf9d18, 8),
+    (0x63eae0, 0xf9400b59, 0xaf9d24, 25),
+    (0x63ed20, 0xad408700, 0xaf9d30, 16),
+    (0x63ed24, 0x3dc00f02, 0xaf9d3c, 16),
+    (0x63ed28, 0x39410308, 0xaf9d48, 8),
+    (0x63ed3c, 0xf9400915, 0xaf9d54, 21),
+    (0x63ee74, 0xf9400b7a, 0xaf9d60, 26),
+    (0x63fa74, 0xf9400aa8, 0xaf9d6c, 8),
+    (0x63fb64, 0xad4086a0, 0xaf9d78, 16),
+    (0x63fb6c, 0x3940c2a8, 0xaf9d84, 8),
+    (0x63fbd0, 0xad4086a0, 0xaf9d90, 16),
+    (0x63fbd8, 0x3940c2a8, 0xaf9d9c, 8),
+    (0x63fbe0, 0xbd4046a8, 0xaf9da8, 16),
+    (0x63fc60, 0xf9400aa8, 0xaf9db4, 8),
+    (0x63fc80, 0xbd4012a0, 0xaf9dc0, 16),
+    (0x63fc9c, 0xbd401aa0, 0xaf9dcc, 16),
+    (0x63fca8, 0xbd401ea0, 0xaf9dd8, 16),
+    (0x63fd9c, 0x394162a8, 0xaf9de4, 8),
+    (0x63fda8, 0xad4086a0, 0xaf9df0, 16),
+    (0x63fdb0, 0x3dc00ea0, 0xaf9dfc, 16),
+    (0x63fe50, 0xb94036a8, 0xaf9e08, 8),
+    (0x63fe64, 0xa94122a9, 0xaf9e14, 9),
+    (0x63fe6c, 0xa94262a8, 0xaf9e20, 8),
+    (0x63fe74, 0x3940c2b7, 0xaf9e2c, 23),
+    (0x63fe78, 0x3940c6a9, 0xaf9e38, 9),
+    (0x63fe7c, 0x3940caa8, 0xaf9e44, 8),
+    (0x63ff5c, 0xad4286a0, 0xaf9e50, 16),
+    (0x63ff64, 0x3dc01ea0, 0xaf9e5c, 16),
+    (0x63ff6c, 0xf847d2a8, 0xaf9e68, 8),
+    (0x63ff74, 0xad4086a0, 0xaf9e74, 16),
+    (0x63ff7c, 0xad4186a0, 0xaf9e80, 16),
+    (0x63ff84, 0xad4286a0, 0xaf9e8c, 16),
+    (0x63ff8c, 0x3dc01ea0, 0xaf9e98, 16),
+    (0x63ff94, 0xf847d2a8, 0xaf9ea4, 8),
+    (0x63ff9c, 0xad4086a0, 0xaf9eb0, 16),
+    (0x63ffa4, 0xad4186a0, 0xaf9ebc, 16),
+    (0x640100, 0x794032b9, 0xaf9ec8, 25),
+    (0x6404b8, 0xad4086a0, 0xaf9ed4, 16),
+    (0x6404c8, 0x3940c2a8, 0xaf9ee0, 8),
+    (0x640520, 0xf9400aa8, 0xaf9eec, 8),
+    (0x64090c, 0x3dc00704, 0xaf9ef8, 16),
+    (0x640960, 0xad409704, 0xaf9f04, 16),
+    (0x640968, 0x3940c308, 0xaf9f10, 8),
+    (0x640970, 0xf9401f14, 0xaf9f1c, 20),
+    (0x640cb8, 0xbd4022a8, 0xaf9f28, 16),
+    (0x640de0, 0xbd401ea2, 0xaf9f34, 16),
+    (0x640e94, 0x3dc00aa1, 0xaf9f40, 16),
+    (0x640e98, 0x3940c2bb, 0xaf9f4c, 27),
+    (0x640ea4, 0x3dc00aa1, 0xaf9f58, 16),
+    (0x640eb0, 0xf9401eb4, 0xaf9f64, 20),
+    (0x640eb4, 0x394102ba, 0xaf9f70, 26),
+    (0x640eb8, 0x394106b9, 0xaf9f7c, 25),
+    (0x64433c, 0xf9400ab6, 0xaf9f88, 22),
+    (0x644340, 0x794032a8, 0xaf9f94, 8),
+    (0x644344, 0x39406aa9, 0xaf9fa0, 9),
+    (0x6443a4, 0xf9400ab6, 0xaf9fac, 22),
+    (0x6443cc, 0xf9400aa9, 0xaf9fb8, 9),
+    (0x644440, 0xf9400aa8, 0xaf9fc4, 8),
+    (0x644444, 0x794032a9, 0xaf9fd0, 9),
+    (0x644448, 0x39406aaa, 0xaf9fdc, 10),
+    (0x64773c, 0xf9400295, 0xaf9fe8, 21),
+    (0x64785c, 0xf9400293, 0xaf9ff4, 19),
+    (0x6482a4, 0xa942de80, 0xafa000, 0),
+    (0x6482a8, 0xf9401e99, 0xafa00c, 25),
+    (0x6482ac, 0x39410a88, 0xafa018, 8),
+    (0x6482b0, 0x79408289, 0xafa024, 9),
+    (0x6488f0, 0x2d42210c, 0xafa030, 16),
+    (0x6488f4, 0x2d432909, 0xafa03c, 16),
+    (0x6488f8, 0xbd40210b, 0xafa048, 16),
+    (0x6488fc, 0xf9401515, 0xafa054, 21),
+    (0x648a54, 0xad408500, 0xafa060, 16),
+    (0x648a5c, 0x3940c109, 0xafa06c, 9),
+    (0x648a64, 0xf9401d1a, 0xafa078, 26),
+    (0x648a68, 0x39410118, 0xafa084, 24),
+    (0x648a6c, 0x39410519, 0xafa090, 25),
+    (0x648b9c, 0xf9400917, 0xafa09c, 23),
+    (0x648bac, 0x6d422109, 0xafa0a8, 16),
+    (0x648d04, 0x2d422508, 0xafa0b4, 16),
+    (0x648d08, 0x2d432d0a, 0xafa0c0, 16),
+    (0x648d0c, 0xf9401115, 0xafa0cc, 21),
+    (0x648dac, 0xad420500, 0xafa0d8, 16),
+    (0x648db4, 0x3dc01900, 0xafa0e4, 16),
+    (0x648dbc, 0xb9407109, 0xafa0f0, 9),
+    (0x648dc4, 0xad408500, 0xafa0fc, 16),
+    (0x648dcc, 0x3dc00d00, 0xafa108, 16),
+    (0x648e8c, 0x2d420500, 0xafa114, 16),
+    (0x648e90, 0x2d430d02, 0xafa120, 16),
+    (0x648ef8, 0xad408500, 0xafa12c, 16),
+    (0x648f00, 0x3940c109, 0xafa138, 9),
+    (0x648f08, 0x3cc38100, 0xafa144, 16),
+    (0x648f0c, 0x3cc48101, 0xafa150, 16),
+    (0x648f14, 0x3cc55100, 0xafa15c, 16),
+    (0x649008, 0x6d41a109, 0xafa168, 16),
+    (0x64900c, 0xb9403517, 0xafa174, 23),
+    (0x649050, 0xf9400916, 0xafa180, 22),
+    (0x649054, 0x6d42a508, 0xafa18c, 16),
+    (0x64ad08, 0xf9400915, 0xafa198, 21),
+    (0x64ed00, 0x29426116, 0xafa1a4, 22),
+    (0x64ed04, 0xb9401917, 0xafa1b0, 23),
+    (0x64ed08, 0xbd401d0d, 0xafa1bc, 16),
+    (0x64ed10, 0xf9401d14, 0xafa1c8, 20),
+    (0x64ede0, 0xf9400915, 0xafa1d4, 21),
+    (0x64ede4, 0x6d42390d, 0xafa1e0, 16),
+    (0x64ef38, 0xf9400b48, 0xafa1ec, 8),
+    (0x64f068, 0xf9400ae8, 0xafa1f8, 8),
+    (0x64f188, 0xf9400b08, 0xafa204, 8),
+    (0x64f1b0, 0xf9400b08, 0xafa210, 8),
+    (0x64f290, 0xf9400b3a, 0xafa21c, 26),
+    (0x64f2a4, 0xf9400b28, 0xafa228, 8),
+    (0x64f348, 0xf9400b28, 0xafa234, 8),
+    (0x64f42c, 0xf9400b08, 0xafa240, 8),
+    (0x64f8e0, 0xf9400ac8, 0xafa24c, 8),
+    (0x64fa1c, 0xfd400aed, 0xafa258, 16),
+    (0x64fa20, 0xb9401af6, 0xafa264, 22),
+    (0x64fa24, 0xbd401eee, 0xafa270, 16),
+    (0x64fa98, 0xf9400ae8, 0xafa27c, 8),
+    (0x64fac0, 0xf9400ae8, 0xafa288, 8),
+    (0x64faf8, 0xf9400b48, 0xafa294, 8),
+    (0x64fb14, 0xf9400b48, 0xafa2a0, 8),
+    (0x64fbb0, 0xfd400b6d, 0xafa2ac, 16),
+    (0x64fbb4, 0xb9401b76, 0xafa2b8, 22),
+    (0x64fbb8, 0xbd401f6e, 0xafa2c4, 16),
+    (0x64fc2c, 0xf9400b76, 0xafa2d0, 22),
+    (0x64fd60, 0xf9401f74, 0xafa2dc, 20),
+    (0x64fe14, 0xf9400b74, 0xafa2e8, 20),
+    (0x64fe18, 0x6d423b6d, 0xafa2f4, 16),
+    (0x64ff04, 0xf9400b48, 0xafa300, 8),
+    (0x64ffbc, 0xf9400ae8, 0xafa30c, 8),
+    (0x65006c, 0xf9401ef4, 0xafa318, 20),
+    (0x65011c, 0xf9400af4, 0xafa324, 20),
+    (0x650120, 0x6d423aed, 0xafa330, 16),
+    (0x650580, 0xfd400b2d, 0xafa33c, 16),
+    (0x650584, 0xb9401b37, 0xafa348, 23),
+    (0x650588, 0xbd401f2e, 0xafa354, 16),
+    (0x65071c, 0xf9401f34, 0xafa360, 20),
+    (0x6507cc, 0xf9400b34, 0xafa36c, 20),
+    (0x6507d0, 0x6d423b2d, 0xafa378, 16),
+    (0x650b88, 0xf9400ac8, 0xafa384, 8),
+    (0x650cc4, 0xfd400aed, 0xafa390, 16),
+    (0x650cc8, 0xb9401af6, 0xafa39c, 22),
+    (0x650ccc, 0xbd401eee, 0xafa3a8, 16),
+    (0x650d40, 0xf9400ae8, 0xafa3b4, 8),
+    (0x650d68, 0xf9400ae8, 0xafa3c0, 8),
+    (0x650da0, 0xf9400b48, 0xafa3cc, 8),
+    (0x650dbc, 0xf9400b48, 0xafa3d8, 8),
+    (0x650e58, 0xfd400b6d, 0xafa3e4, 16),
+    (0x650e5c, 0xb9401b76, 0xafa3f0, 22),
+    (0x650e60, 0xbd401f6e, 0xafa3fc, 16),
+    (0x650ed4, 0xf9400b76, 0xafa408, 22),
+    (0x651008, 0xf9401f74, 0xafa414, 20),
+    (0x6510bc, 0xf9400b74, 0xafa420, 20),
+    (0x6510c0, 0x6d423b6d, 0xafa42c, 16),
+    (0x6511ac, 0xf9400b48, 0xafa438, 8),
+    (0x651264, 0xf9400ae8, 0xafa444, 8),
+    (0x651314, 0xf9401ef4, 0xafa450, 20),
+    (0x6513c4, 0xf9400af4, 0xafa45c, 20),
+    (0x6513c8, 0x6d423aed, 0xafa468, 16),
+    (0x651828, 0xfd400b2d, 0xafa474, 16),
+    (0x65182c, 0xb9401b37, 0xafa480, 23),
+    (0x651830, 0xbd401f2e, 0xafa48c, 16),
+    (0x6519c4, 0xf9401f34, 0xafa498, 20),
+    (0x651a74, 0xf9400b34, 0xafa4a4, 20),
+    (0x651a78, 0x6d423b2d, 0xafa4b0, 16),
+    (0x651e18, 0xfd400acd, 0xafa4bc, 16),
+    (0x651e1c, 0xb9401ad5, 0xafa4c8, 21),
+    (0x651e20, 0xbd401ece, 0xafa4d4, 16),
+    (0x651e98, 0xf9400ac8, 0xafa4e0, 8),
+    (0x651ec0, 0xf9400ac8, 0xafa4ec, 8),
+    (0x651ef4, 0xf9400b17, 0xafa4f8, 23),
+    (0x651f0c, 0xf9400b08, 0xafa504, 8),
+    (0x651fb4, 0xfd400b2d, 0xafa510, 16),
+    (0x651fb8, 0xb9401b3a, 0xafa51c, 26),
+    (0x651fbc, 0xbd401f2e, 0xafa528, 16),
+    (0x652030, 0xf9400b3a, 0xafa534, 26),
+    (0x652168, 0xf9401f34, 0xafa540, 20),
+    (0x652224, 0xf9400b34, 0xafa54c, 20),
+    (0x652228, 0x6d423b2d, 0xafa558, 16),
+    (0x652310, 0xf9400b08, 0xafa564, 8),
+    (0x6523c8, 0xf9400ac8, 0xafa570, 8),
+    (0x652458, 0xf9401ed4, 0xafa57c, 20),
+    (0x652508, 0xf9400ac8, 0xafa588, 8),
+    (0x65250c, 0x6d423acd, 0xafa594, 16),
+    (0x652690, 0xfd400b0d, 0xafa5a0, 16),
+    (0x652694, 0xb9401b15, 0xafa5ac, 21),
+    (0x652698, 0xbd401f0e, 0xafa5b8, 16),
+    (0x65270c, 0xf9400b15, 0xafa5c4, 21),
+    (0x652834, 0xf9401f14, 0xafa5d0, 20),
+    (0x65288c, 0xf9400b14, 0xafa5dc, 20),
+    (0x652890, 0x6d423b0d, 0xafa5e8, 16),
+    (0x655a60, 0x39406a93, 0xafa5f4, 19),
+    (0x655a70, 0xf9400a88, 0xafa600, 8),
+    (0x655af8, 0xf9400288, 0xafa60c, 8),
+    (0x655b98, 0x39406a98, 0xafa618, 24),
+    (0x655fa8, 0xf9400a88, 0xafa624, 8),
+    (0x656018, 0xf9400288, 0xafa630, 8),
+    (0x65604c, 0x39406a9c, 0xafa63c, 28),
+    (0x6560ec, 0x39406a9c, 0xafa648, 28),
+    (0x656248, 0xf9400ada, 0xafa654, 26),
+    (0x65624c, 0x794032c8, 0xafa660, 8),
+    (0x656250, 0x39406ac9, 0xafa66c, 9),
+    (0x656254, 0x6d4226c8, 0xafa678, 16),
+    (0x656258, 0x3940c2d3, 0xafa684, 19),
+    (0x65625c, 0xb94036d7, 0xafa690, 23),
+    (0x656260, 0x3940e2ca, 0xafa69c, 10),
+    (0x65626c, 0xb9403edc, 0xafa6a8, 28),
+    (0x656270, 0x394102ca, 0xafa6b4, 10),
+    (0x656b58, 0xf9400a88, 0xafa6c0, 8),
+    (0x656bb4, 0xf9400288, 0xafa6cc, 8),
+    (0x656bf4, 0x39406a97, 0xafa6d8, 23),
+    (0x656c94, 0x39406a97, 0xafa6e4, 23),
+    (0x656e9c, 0xf9400ac8, 0xafa6f0, 8),
+    (0x6570a8, 0xf9400ad4, 0xafa6fc, 20),
+    (0x6570ac, 0x794032c8, 0xafa708, 8),
+    (0x6570b0, 0x39406ac9, 0xafa714, 9),
+    (0x6570b4, 0x6d4226c8, 0xafa720, 16),
+    (0x6570b8, 0x3940c2d9, 0xafa72c, 25),
+    (0x6570bc, 0xb94036da, 0xafa738, 26),
+    (0x6570c0, 0x3940e2db, 0xafa744, 27),
+    (0x6570c4, 0xb9403edc, 0xafa750, 28),
+    (0x6570c8, 0x394102d0, 0xafa75c, 16),
+    (0x657204, 0xf9400ac8, 0xafa768, 8),
+    (0x6573a0, 0x3dc006c0, 0xafa774, 16),
+    (0x6573a8, 0xb94022c8, 0xafa780, 8),
+    (0x657468, 0xf9400ad4, 0xafa78c, 20),
+    (0x65746c, 0x794032da, 0xafa798, 26),
+    (0x657470, 0x39406adb, 0xafa7a4, 27),
+    (0x657474, 0xb9401ed9, 0xafa7b0, 25),
+    (0x65b6e4, 0xf9401e88, 0xafa7bc, 8),
+    (0x65b948, 0xf9401e88, 0xafa7c8, 8),
+    (0x65cd24, 0xf9400260, 0xafa7d4, 0),
+    (0x65cd30, 0xf9400268, 0xafa7e0, 8),
+    (0x65cd5c, 0xf9000268, 0xafa7ec, 16),
+    (0x65d560, 0xf9400008, 0xafa7f8, 8),
+    (0x65d564, 0xb9400802, 0xafa804, 2),
+    (0x65d5bc, 0xb9400002, 0xafa810, 2),
+    (0x660618, 0x39406afb, 0xafa81c, 27),
+    (0x6613f0, 0x3dc00662, 0xafa828, 16),
+    (0x6613f4, 0xfd401268, 0xafa834, 16),
+    (0x6613f8, 0x39416268, 0xafa840, 8),
+    (0x661408, 0xfd401e60, 0xafa84c, 16),
+    (0x66140c, 0x3cc28261, 0xafa858, 16),
+    (0x661418, 0x38686a68, 0xafa864, 16),
+    (0x6617f0, 0x3940c268, 0xafa870, 8),
+    (0x66184c, 0x39421268, 0xafa87c, 8),
+    (0x661b9c, 0x6d41226a, 0xafa888, 16),
+    (0x661ba0, 0xfd401269, 0xafa894, 16),
+    (0x661ba4, 0x39416268, 0xafa8a0, 8),
+    (0x661bb4, 0xfd40166b, 0xafa8ac, 16),
+    (0x661bd0, 0x39421268, 0xafa8b8, 8),
+    (0x661e90, 0xf9401673, 0xafa8c4, 19),
+    (0x661ef8, 0xf9401273, 0xafa8d0, 19),
+    (0x66424c, 0xf9401680, 0xafa8dc, 0),
+    (0x665900, 0x2d422ace, 0xafa8e8, 16),
+    (0x665904, 0x2d4332cb, 0xafa8f4, 16),
+    (0x665908, 0xbd4022cd, 0xafa900, 16),
+    (0x6659b8, 0x394162e8, 0xafa90c, 8),
+    (0x665b48, 0x394162e8, 0xafa918, 8),
+    (0x665b58, 0xad4186e0, 0xafa924, 16),
+    (0x665b60, 0xf84502e8, 0xafa930, 8),
+    (0x665b68, 0xad4082e1, 0xafa93c, 16),
+    (0x665b94, 0xf9402ae8, 0xafa948, 8),
+    (0x665b98, 0xad4086e0, 0xafa954, 16),
+    (0x665ba0, 0xad4186e0, 0xafa960, 16),
+    (0x665c1c, 0xad4106e0, 0xafa96c, 16),
+    (0x665c24, 0x3cc402e0, 0xafa978, 16),
+    (0x665c2c, 0xf84502e8, 0xafa984, 8),
+    (0x665c34, 0x3cc102e0, 0xafa990, 16),
+    (0x665d74, 0x3dc00ae1, 0xafa99c, 16),
+    (0x665d78, 0x3940c2e9, 0xafa9a8, 9),
+    (0x665d8c, 0xa941a2ea, 0xafa9b4, 10),
+    (0x665d94, 0xf94016f6, 0xafa9c0, 22),
+    (0x665d98, 0xf9401ee8, 0xafa9cc, 8),
+    (0x665da0, 0x394102ea, 0xafa9d8, 10),
+    (0x665da4, 0x394106e8, 0xafa9e4, 8),
+    (0x665e10, 0xf9400ad7, 0xafa9f0, 23),
+    (0x665e14, 0x794032dc, 0xafa9fc, 28),
+    (0x665e18, 0x39406ac8, 0xafaa08, 8),
+    (0x665e20, 0xa94222c9, 0xafaa14, 9),
+    (0x665e2c, 0x3940c2c8, 0xafaa20, 8),
+    (0x665e34, 0xb94036c8, 0xafaa2c, 8),
+    (0x665e3c, 0x3940e2c8, 0xafaa38, 8),
+    (0x665e44, 0xb9403ec8, 0xafaa44, 8),
+    (0x665e4c, 0x394102c8, 0xafaa50, 8),
+    (0x665efc, 0xad420700, 0xafaa5c, 16),
+    (0x665f04, 0x3dc01b00, 0xafaa68, 16),
+    (0x665f0c, 0xb9407308, 0xafaa74, 8),
+    (0x665f14, 0xad408700, 0xafaa80, 16),
+    (0x665f1c, 0x3dc00f00, 0xafaa8c, 16),
+    (0x666008, 0x2d422f0a, 0xafaa98, 16),
+    (0x66600c, 0x2d43370c, 0xafaaa4, 16),
+    (0x666070, 0xad408700, 0xafaab0, 16),
+    (0x666078, 0x3940c308, 0xafaabc, 8),
+    (0x666080, 0x3cc38300, 0xafaac8, 16),
+    (0x666084, 0x3cc48301, 0xafaad4, 16),
+    (0x66608c, 0x3cc55300, 0xafaae0, 16),
+    (0x666174, 0xa94122d7, 0xafaaec, 23),
+    (0x66617c, 0xf94012c8, 0xafaaf8, 8),
+    (0x666184, 0x3940a2c8, 0xafab04, 8),
+    (0x66618c, 0xb9402ec8, 0xafab10, 8),
+    (0x666194, 0x3940c2c8, 0xafab1c, 8),
+    (0x66619c, 0xb94036c8, 0xafab28, 8),
+    (0x6661a4, 0x3940e2c8, 0xafab34, 8),
+    (0x666210, 0xa94122aa, 0xafab40, 10),
+    (0x66621c, 0x394082a8, 0xafab4c, 8),
+    (0x666224, 0x6d42b2ab, 0xafab58, 16),
+    (0x66845c, 0xad408740, 0xafab64, 16),
+    (0x668460, 0xad418f42, 0xafab70, 16),
+    (0x668468, 0xad428f42, 0xafab7c, 16),
+    (0x668470, 0xb9407348, 0xafab88, 8),
+    (0x6684c0, 0xa9415b55, 0xafab94, 21),
+    (0x6684c4, 0xa9426357, 0xafaba0, 23),
+    (0x668fec, 0xf9401748, 0xafabac, 8),
+    (0x66905c, 0x394162c8, 0xafabb8, 8),
+    (0x669314, 0xad4086c0, 0xafabc4, 16),
+    (0x66931c, 0x3940c2c8, 0xafabd0, 8),
+    (0x669324, 0xf9401ed9, 0xafabdc, 25),
+    (0x6697b0, 0x38686ac8, 0xafabe8, 16),
+    (0x6697b4, 0xb8696ac9, 0xafabf4, 16),
+    (0x6697b8, 0x386a6aca, 0xafac00, 16),
+    (0x6697bc, 0xb86b6acb, 0xafac0c, 16),
+    (0x6697c0, 0x386c6acc, 0xafac18, 16),
+    (0x669878, 0x394082d4, 0xafac24, 20),
+    (0x66aa78, 0x3940e2a8, 0xafac30, 8),
+    (0x66aa7c, 0xb94036a9, 0xafac3c, 9),
+    (0x66aa80, 0x3940c2aa, 0xafac48, 10),
+    (0x66aa84, 0xb9402eab, 0xafac54, 11),
+    (0x66aa88, 0x3940a2ac, 0xafac60, 12),
+    (0x66aa8c, 0xa9416276, 0xafac6c, 22),
+    (0x66aa90, 0xf9401277, 0xafac78, 23),
+    (0x66aa94, 0x3940a26d, 0xafac84, 13),
+    (0x66aa98, 0xb9402e6e, 0xafac90, 14),
+    (0x66aa9c, 0x3940c26f, 0xafac9c, 15),
+    (0x66aaa0, 0xb9403670, 0xafaca8, 16),
+    (0x66aaa4, 0x3940e271, 0xafacb4, 17),
+    (0x66aef4, 0xf9400abb, 0xafacc0, 27),
+    (0x66aef8, 0x394062bc, 0xafaccc, 28),
+    (0x66aefc, 0x3cc192a0, 0xafacd8, 16),
+    (0x66af04, 0x3cc282a0, 0xaface4, 16),
+    (0x66af0c, 0x3940e2ba, 0xafacf0, 26),
+    (0x66af10, 0x3cc392a0, 0xafacfc, 16),
+    (0x66af14, 0x3cc492a1, 0xafad08, 16),
+    (0x66af1c, 0x3cc592a0, 0xafad14, 16),
+    (0x66af24, 0x3cc642a0, 0xafad20, 16),
+    (0x66b17c, 0xa94126b8, 0xafad2c, 24),
+    (0x66b180, 0xa9425ea8, 0xafad38, 8),
+    (0x66b188, 0x3940c2bc, 0xafad44, 28),
+    (0x66b18c, 0xf9401ea8, 0xafad50, 8),
+    (0x66b194, 0x394102a9, 0xafad5c, 9),
+    (0x66b198, 0x394106a8, 0xafad68, 8),
+    (0x66b1a4, 0xa9412a69, 0xafad74, 9),
+    (0x66b1ac, 0xa9422269, 0xafad80, 9),
+    (0x66b1b8, 0x3940c268, 0xafad8c, 8),
+    (0x66b1c0, 0xf9401e68, 0xafad98, 8),
+    (0x66b1c8, 0x39410269, 0xafada4, 9),
+    (0x66b1cc, 0x39410668, 0xafadb0, 8),
+    (0x66b2b0, 0x394102a8, 0xafadbc, 8),
+    (0x66b2b4, 0xb9403ea9, 0xafadc8, 9),
+    (0x66b2b8, 0x3940e2aa, 0xafadd4, 10),
+    (0x66b2bc, 0xb94036ab, 0xafade0, 11),
+    (0x66b2c0, 0x3940c2ac, 0xafadec, 12),
+    (0x66b2c4, 0xf9400a76, 0xafadf8, 22),
+    (0x66b2c8, 0x79403277, 0xafae04, 23),
+    (0x66b2cc, 0x39406a7c, 0xafae10, 28),
+    (0x66b2d0, 0xa942367b, 0xafae1c, 27),
+    (0x66b2d8, 0x3940c26d, 0xafae28, 13),
+    (0x66b2dc, 0xb940366e, 0xafae34, 14),
+    (0x66b2e0, 0x3940e26f, 0xafae40, 15),
+    (0x66b2e4, 0xb9403e70, 0xafae4c, 16),
+    (0x66b2e8, 0x39410271, 0xafae58, 17),
+    (0x66b6a4, 0x3dc006a0, 0xafae64, 16),
+    (0x66b6a8, 0x3dc00661, 0xafae70, 16),
+    (0x66b8a4, 0xf9402aa8, 0xafae7c, 8),
+    (0x66b8a8, 0xad4086a0, 0xafae88, 16),
+    (0x66b8b4, 0xad4186a0, 0xafae94, 16),
+    (0x66b984, 0x394162a8, 0xafaea0, 8),
+    (0x66b988, 0xad418660, 0xafaeac, 16),
+    (0x66b994, 0xf9402a69, 0xafaeb8, 9),
+    (0x66b99c, 0xad408261, 0xafaec4, 16),
+    (0x66b9a8, 0x3941627c, 0xafaed0, 28),
+    (0x66b9ac, 0xad4106a0, 0xafaedc, 16),
+    (0x66b9b4, 0x3cc402a0, 0xafaee8, 16),
+    (0x66b9bc, 0xf84502a9, 0xafaef4, 9),
+    (0x66b9c4, 0x3cc102a0, 0xafaf00, 16),
+    (0x66bba4, 0xad4106a0, 0xafaf0c, 16),
+    (0x66bbb0, 0x3cc402a0, 0xafaf18, 16),
+    (0x66bbb8, 0xf84502a8, 0xafaf24, 8),
+    (0x66bbc0, 0x3cc102a0, 0xafaf30, 16),
+    (0x66d30c, 0xf9400aa8, 0xafaf3c, 8),
+    (0x66d310, 0x3940e2b7, 0xafaf48, 23),
+    (0x66d318, 0xad420660, 0xafaf54, 16),
+    (0x66d320, 0x3dc01a60, 0xafaf60, 16),
+    (0x66d328, 0xb940726a, 0xafaf6c, 10),
+    (0x66d330, 0xad408660, 0xafaf78, 16),
+    (0x66d338, 0x3dc00e60, 0xafaf84, 16),
+    (0x66d490, 0xa94162b4, 0xafaf90, 20),
+    (0x66d494, 0xa9426eb9, 0xafaf9c, 25),
+    (0x66d498, 0x3940c2bc, 0xafafa8, 28),
+    (0x66d4a0, 0xa9412a69, 0xafafb4, 9),
+    (0x66d4a4, 0xa942226b, 0xafafc0, 11),
+    (0x66d4b0, 0x3940c268, 0xafafcc, 8),
+    (0x66d4c4, 0xfd400eed, 0xafafd8, 16),
+    (0x66e7d8, 0xf8367b00, 0xafafe4, 16),
+    (0x66e7fc, 0xf8367b00, 0xafaff0, 16),
+    (0x66f1e0, 0xbd401ec0, 0xafaffc, 16),
+    (0x66f34c, 0xa94152c9, 0xafb008, 9),
+    (0x66f350, 0xa9422eca, 0xafb014, 10),
+    (0x66f358, 0x3940c2d8, 0xafb020, 24),
+    (0x66f35c, 0xf9401ec8, 0xafb02c, 8),
+    (0x670968, 0xbd401e60, 0xafb038, 16),
+    (0x673638, 0x3940e2a8, 0xafb044, 8),
+    (0x67363c, 0x794042a9, 0xafb050, 9),
+    (0x673640, 0x3dc006a0, 0xafb05c, 16),
+    (0x673644, 0x3cc282a1, 0xafb068, 16),
+    (0x673710, 0x39406eb6, 0xafb074, 22),
+    (0x673714, 0xf841c2a8, 0xafb080, 8),
+    (0x67371c, 0xb94026a8, 0xafb08c, 8),
+    (0x67373c, 0xf9400aa8, 0xafb098, 8),
+    (0x673740, 0x794032a9, 0xafb0a4, 9),
+    (0x673744, 0x39406aaa, 0xafb0b0, 10),
+    (0x6737f8, 0x6d4126c8, 0xafb0bc, 16),
+    (0x6737fc, 0x394082c8, 0xafb0c8, 8),
+    (0x673804, 0x394086d8, 0xafb0d4, 24),
+    (0x673808, 0xa942ead9, 0xafb0e0, 25),
+    (0x67380c, 0x3940e2db, 0xafb0ec, 27),
+    (0x673a58, 0x3dc006c0, 0xafb0f8, 16),
+    (0x673a60, 0xf94012c8, 0xafb104, 8),
+    (0x67489c, 0xf9401c14, 0xafb110, 20),
+    (0x674de4, 0xf9401e88, 0xafb11c, 8),
+    (0x674ef4, 0xf9401e88, 0xafb128, 8),
+    (0x6751e0, 0xf9401e88, 0xafb134, 8),
+    (0x675230, 0xf9401e88, 0xafb140, 8),
+    (0x6752c0, 0xf9401a88, 0xafb14c, 8),
+    (0x6752dc, 0xf9401e88, 0xafb158, 8),
+    (0x67531c, 0xf9400a88, 0xafb164, 8),
+    (0x675328, 0xf9000a88, 0xafb170, 16),
+    (0x675390, 0xf9401a88, 0xafb17c, 8),
+    (0x6753ac, 0xf9401e88, 0xafb188, 8),
+    (0x6753e4, 0xf9400a88, 0xafb194, 8),
+    (0x6753f0, 0xf9000a88, 0xafb1a0, 16),
+    (0x6754e4, 0xb9400a88, 0xafb1ac, 8),
+    (0x6754e8, 0xf9400281, 0xafb1b8, 1),
+    (0x675534, 0xf9401296, 0xafb1c4, 22),
+    (0x6761b0, 0xf9401f94, 0xafb1d0, 20),
+    (0x676340, 0xf9401f94, 0xafb1dc, 20),
+    (0x676db8, 0x3941e288, 0xafb1e8, 8),
+    (0x676e78, 0x3dc00280, 0xafb1f4, 16),
+    (0x67870c, 0xb9000b48, 0xafb200, 16),
+    (0x67875c, 0xf9400b54, 0xafb20c, 20),
+    (0x678760, 0xf9000b40, 0xafb218, 16),
+    (0x678768, 0x39406358, 0xafb224, 24),
+    (0x67876c, 0x39006341, 0xafb230, 16),
+    (0x678784, 0xa9027f5c, 0xafb23c, 16),
+    (0x678788, 0xa903735f, 0xafb248, 16),
+    (0x67878c, 0xa9047f5f, 0xafb254, 16),
+    (0x678790, 0xf9402b40, 0xafb260, 0),
+    (0x6787a0, 0xf9002b53, 0xafb26c, 16),
+    (0x6787a8, 0xf9402f40, 0xafb278, 0),
+    (0x6787ac, 0xf9002f53, 0xafb284, 16),
+    (0x6787b4, 0xf9403340, 0xafb290, 0),
+    (0x6787b8, 0xf900335f, 0xafb29c, 16),
+    (0x6787c0, 0x3901a35f, 0xafb2a8, 16),
+    (0x6787c4, 0xf9403b40, 0xafb2b4, 0),
+    (0x6787c8, 0xf9003b53, 0xafb2c0, 16),
+    (0x6787d0, 0xf900575f, 0xafb2cc, 16),
+    (0x6787d8, 0x3c898340, 0xafb2d8, 16),
+    (0x6787dc, 0x3c888340, 0xafb2e4, 16),
+    (0x6787e0, 0x3c878340, 0xafb2f0, 16),
+    (0x6787ec, 0xb9000b28, 0xafb2fc, 16),
+    (0x6787f4, 0xf9400b34, 0xafb308, 20),
+    (0x6787f8, 0xf9000b20, 0xafb314, 16),
+    (0x678800, 0x39406338, 0xafb320, 24),
+    (0x678804, 0x39006321, 0xafb32c, 16),
+    (0x678818, 0xa9027f3c, 0xafb338, 16),
+    (0x67881c, 0xa903733f, 0xafb344, 16),
+    (0x678820, 0xa9047f3f, 0xafb350, 16),
+    (0x678824, 0xf9402b20, 0xafb35c, 0),
+    (0x678828, 0xf9002b33, 0xafb368, 16),
+    (0x678830, 0xf9402f20, 0xafb374, 0),
+    (0x678834, 0xf9002f33, 0xafb380, 16),
+    (0x67883c, 0xf9403320, 0xafb38c, 0),
+    (0x678840, 0xf900333f, 0xafb398, 16),
+    (0x678848, 0x3901a33f, 0xafb3a4, 16),
+    (0x67884c, 0xf9403b20, 0xafb3b0, 0),
+    (0x678850, 0xf9003b33, 0xafb3bc, 16),
+    (0x678858, 0xf900573f, 0xafb3c8, 16),
+    (0x678860, 0x3c898320, 0xafb3d4, 16),
+    (0x678864, 0x3c888320, 0xafb3e0, 16),
+    (0x678868, 0x3c878320, 0xafb3ec, 16),
+    (0x678948, 0xf9400b5b, 0xafb3f8, 27),
+    (0x67894c, 0x7940334a, 0xafb404, 10),
+    (0x678950, 0x39406b4b, 0xafb410, 11),
+    (0x682c1c, 0x39406b34, 0xafb41c, 20),
+    (0x682c54, 0xf9400b28, 0xafb428, 8),
+    (0x682cd0, 0xf9400328, 0xafb434, 8),
+    (0x682d8c, 0x39406b34, 0xafb440, 20),
+    (0x686edc, 0x39406ab4, 0xafb44c, 20),
+    (0x686eec, 0xf9400aa8, 0xafb458, 8),
+    (0x686f58, 0xf94002a8, 0xafb464, 8),
+    (0x687014, 0x39406ab4, 0xafb470, 20),
+    (0x6884a0, 0xf9003a93, 0xafb47c, 16),
+    (0x6a78f4, 0x39406ac8, 0xafb488, 8),
+    (0x6a7904, 0xf9400ac8, 0xafb494, 8),
+    (0x6a7930, 0xf90002f8, 0xafb4a0, 16),
+    (0x6a7934, 0x790012ff, 0xafb4ac, 16),
+    (0x6a7938, 0x39002aff, 0xafb4b8, 16),
+    (0x6a7978, 0xf94002c8, 0xafb4c4, 8),
+    (0x6a7a0c, 0x39406ad3, 0xafb4d0, 19),
+    (0x6aadd8, 0x39406b48, 0xafb4dc, 8),
+    (0x6aadf0, 0xf9400b48, 0xafb4e8, 8),
+    (0x6aae4c, 0xf9400348, 0xafb4f4, 8),
+    (0x6aaf00, 0x39406b54, 0xafb500, 20),
+    (0x6ab810, 0xf94002a8, 0xafb50c, 8),
+    (0x6adc70, 0xf9400288, 0xafb518, 8),
+    (0x6b09f4, 0xf9400288, 0xafb524, 8),
+    (0x6b4a60, 0xf9400288, 0xafb530, 8),
+    (0x6b9ccc, 0xa9426899, 0xafb53c, 25),
+    (0x6b9d3c, 0xa942709a, 0xafb548, 26),
+    (0x6b9d40, 0xa9432089, 0xafb554, 9),
+    (0x6b9d48, 0xf940209b, 0xafb560, 27),
+    (0x6b9e98, 0xa942711b, 0xafb56c, 27),
+    (0x6b9f10, 0xa942250b, 0xafb578, 11),
+    (0x6b9f1c, 0xa9436514, 0xafb584, 20),
+    (0x6b9f20, 0xf940211b, 0xafb590, 27),
+    (0x6c3174, 0x79400408, 0xafb59c, 8),
+    (0x6c318c, 0xb8402008, 0xafb5a8, 8),
+    (0x6c3194, 0x79400009, 0xafb5b4, 9),
+    (0x6c31ac, 0x39400808, 0xafb5c0, 8),
+    (0x6c31b4, 0x39400008, 0xafb5cc, 8),
+    (0x6d2ac8, 0xf94012b4, 0xafb5d8, 20),
+    (0x6d34c8, 0xf940129c, 0xafb5e4, 28),
+    (0x6d3624, 0xf940129c, 0xafb5f0, 28),
+    (0x6d3778, 0xf940129b, 0xafb5fc, 27),
+    (0x6d38e0, 0xf940129c, 0xafb608, 28),
+    (0x6d5368, 0xf94012d5, 0xafb614, 21),
+    (0x6d5840, 0xf94006da, 0xafb620, 26),
+    (0x6d5864, 0xf94002d7, 0xafb62c, 23),
+    (0x6d5e98, 0xf9400515, 0xafb638, 21),
+    (0x6d5ec0, 0xf9400118, 0xafb644, 24),
+    (0x6d6114, 0xf94002d4, 0xafb650, 20),
+    (0x6d6130, 0xf94006da, 0xafb65c, 26),
+    (0x6d619c, 0xf94012b6, 0xafb668, 22),
+    (0x6d6af8, 0xf94006ba, 0xafb674, 26),
+    (0x6d6b08, 0xf94002b7, 0xafb680, 23),
+    (0x6d7f1c, 0xf94002b5, 0xafb68c, 21),
+    (0x6d8348, 0xf94012b4, 0xafb698, 20),
+    (0x6fcddc, 0xf9400295, 0xafb6a4, 21),
+    (0x6fcdf0, 0x39400019, 0xafb6b0, 25),
+    (0x6fce98, 0xf9400288, 0xafb6bc, 8),
+    (0x703da0, 0xf9400a88, 0xafb6c8, 8),
+    (0x703dc8, 0xf9400a89, 0xafb6d4, 9),
+    (0x70ac1c, 0x39406b1a, 0xafb6e0, 26),
+    (0x70ac2c, 0xf9400b08, 0xafb6ec, 8),
+    (0x70ac8c, 0xf9400308, 0xafb6f8, 8),
+    (0x70ada8, 0x39406b1a, 0xafb704, 26),
+    (0x70b674, 0x39406ac8, 0xafb710, 8),
+    (0x70bec8, 0xf9400a88, 0xafb71c, 8),
+    (0x70bf24, 0xf9400288, 0xafb728, 8),
+    (0x70bf6c, 0x39406a9b, 0xafb734, 27),
+    (0x70c00c, 0x39406a9b, 0xafb740, 27),
+    (0x70c27c, 0xf9000b00, 0xafb74c, 16),
+    (0x70c2d4, 0x39406b68, 0xafb758, 8),
+    (0x70c3bc, 0x39406af9, 0xafb764, 25),
+    (0x70c3cc, 0xf9400b68, 0xafb770, 8),
+    (0x70c3f8, 0xf9400ae8, 0xafb77c, 8),
+    (0x70c458, 0xf9400368, 0xafb788, 8),
+    (0x70c4cc, 0xf94002e8, 0xafb794, 8),
+    (0x70c6a4, 0x39406b74, 0xafb7a0, 20),
+    (0x70c7b8, 0x39406b79, 0xafb7ac, 25),
+    (0x70c7d4, 0xf9400b68, 0xafb7b8, 8),
+    (0x70c868, 0xf9400368, 0xafb7c4, 8),
+    (0x70ca50, 0x39406b76, 0xafb7d0, 22),
+    (0x70cac8, 0x39406af6, 0xafb7dc, 22),
+    (0x70d194, 0x39406afa, 0xafb7e8, 26),
+    (0x70d1a4, 0xf9400ae8, 0xafb7f4, 8),
+    (0x70d3d8, 0x39406afa, 0xafb800, 26),
+    (0x70d3e8, 0xf9400ae8, 0xafb80c, 8),
+    (0x70d538, 0xf94002e8, 0xafb818, 8),
+    (0x70d59c, 0xf94002e8, 0xafb824, 8),
+    (0x70d630, 0x39406afa, 0xafb830, 26),
+    (0x70d6d4, 0x39406afa, 0xafb83c, 26),
+    (0x70db44, 0x39406b1b, 0xafb848, 27),
+    (0x70db54, 0xf9400b08, 0xafb854, 8),
+    (0x70dd84, 0x39406b1b, 0xafb860, 27),
+    (0x70dd94, 0xf9400b08, 0xafb86c, 8),
+    (0x70deec, 0xf9400308, 0xafb878, 8),
+    (0x70df50, 0xf9400308, 0xafb884, 8),
+    (0x70dfe4, 0x39406b1b, 0xafb890, 27),
+    (0x70e088, 0x39406b1b, 0xafb89c, 27),
+    (0x70e28c, 0xf9400a88, 0xafb8a8, 8),
+    (0x70e2f4, 0xf9400288, 0xafb8b4, 8),
+    (0x70e328, 0x39406a97, 0xafb8c0, 23),
+    (0x70e3c8, 0x39406a97, 0xafb8cc, 23),
+    (0x70e594, 0x39406ad5, 0xafb8d8, 21),
+    (0x70e728, 0x39406ac8, 0xafb8e4, 8),
+    (0x70e738, 0xf9400ac8, 0xafb8f0, 8),
+    (0x70e75c, 0xf9400ac8, 0xafb8fc, 8),
+    (0x70e7c4, 0xf94002c8, 0xafb908, 8),
+    (0x70e834, 0xf94002c8, 0xafb914, 8),
+    (0x70e954, 0x39406ad4, 0xafb920, 20),
+    (0x70e99c, 0x39406ad4, 0xafb92c, 20),
+    (0x73f6f8, 0xb9400009, 0xafb938, 9),
+    (0x746fa8, 0xf9400813, 0xafb944, 19),
+    (0x7569b0, 0x39408308, 0xafb950, 8),
+    (0x756ad0, 0xf9401ae8, 0xafb95c, 8),
+    (0x756af4, 0xf9401ee9, 0xafb968, 9),
+    (0x756e60, 0xf9401968, 0xafb974, 8),
+    (0x77dda0, 0xad410680, 0xafb980, 16),
+    (0x77dda8, 0xad420680, 0xafb98c, 16),
+    (0x77ddb0, 0x3dc00680, 0xafb998, 16),
+    (0x77ddd4, 0x3dc00680, 0xafb9a4, 16),
+    (0x77dddc, 0xad420680, 0xafb9b0, 16),
+    (0x77dde0, 0xad410a83, 0xafb9bc, 16),
+    (0x788050, 0x39408288, 0xafb9c8, 8),
+    (0x78812c, 0xf9401b88, 0xafb9d4, 8),
+    (0x7888a8, 0xf940029a, 0xafb9e0, 26),
+    (0x7895a0, 0xf9401776, 0xafb9ec, 22),
+    (0x78c438, 0x39408288, 0xafb9f8, 8),
+    (0x78c5cc, 0xf9401b88, 0xafba04, 8),
+    (0x78c5f8, 0xf9401f89, 0xafba10, 9),
+    (0x78e524, 0xf9400b28, 0xafba1c, 8),
+    (0x78e55c, 0xb940273c, 0xafba28, 28),
+    (0x79d698, 0xf9401274, 0xafba34, 20),
+    (0x79e5f8, 0xf9401014, 0xafba40, 20),
+    (0x79e704, 0xf9401274, 0xafba4c, 20),
+    (0x7a8dec, 0xf9401295, 0xafba58, 21),
+    (0x7b9190, 0xf9400afa, 0xafba64, 26),
+    (0x7b9194, 0x394062e8, 0xafba70, 8),
+    (0x7b919c, 0xf94012f9, 0xafba7c, 25),
+    (0x7b91a0, 0x3940b2e8, 0xafba88, 8),
+    (0x7b91a8, 0x3940b6e8, 0xafba94, 8),
+    (0x7b91b0, 0xf9401af5, 0xafbaa0, 21),
+    (0x7deeb4, 0xa9410a81, 0xafbaac, 1),
+    (0x7ed16c, 0xb9400000, 0xafbab8, 0),
+    (0x7f3c30, 0xf9000109, 0xafbac4, 16),
+    (0x7f3d4c, 0xfd000100, 0xafbad0, 16),
+    (0x7f3d50, 0xa900a909, 0xafbadc, 16),
+    (0x7f3d54, 0xf9000d1f, 0xafbae8, 16),
+    (0x813070, 0xa941da95, 0xafbaf4, 21),
+    (0x8daf08, 0x39408268, 0xafbb00, 8),
+    (0x8daf60, 0xf9401ae8, 0xafbb0c, 8),
+    (0x8f6440, 0x39000109, 0xafbb18, 16),
+    (0x9098d4, 0xa941de96, 0xafbb24, 22),
+    (0x909970, 0xa941da95, 0xafbb30, 21),
+    (0x91b85c, 0xa906fc1f, 0xafbb3c, 16),
+    (0x91b860, 0xf9003c1f, 0xafbb48, 16),
+    (0x91b868, 0xad000000, 0xafbb54, 16),
+    (0x91b86c, 0xf900101f, 0xafbb60, 16),
     ];
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
         return false;
@@ -19901,9 +20205,32 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
 /// offset is computed from the top descriptor alone; a
 /// real parent replays the load and continues at
 /// +0x31a490.
+///
+/// The v0.211.0 tester centre tap (SwiftUI phase19,
+/// hit-testing finally reaching the Increment button)
+/// dies in the same superclass walk one level deeper:
+/// `swift_conformsToProtocol` (+0x32c07c) ->
+/// conformance impl (+0x32d63c, return +0x32da1c) ->
+/// +0x32e6f4 (return +0x32e7d4) -> check helper
+/// +0x32be28, whose loop calls
+/// `getSuperclassForMaybeIncompleteMetadata` at
+/// +0x32bf90 and dereferences the returned superclass
+/// at +0x32bfa4 (`ldr x9,[x0]`) after only a null
+/// check at +0x32bf94. The returned superclass is
+/// again 0x100085: the entry guard above cannot help,
+/// because the input metadata is real and the bogus
+/// value comes out of its superclass field. Every
+/// return path of that function converges on the
+/// epilogue at +0x32cc4c, so the last site guards
+/// there: a small returned superclass becomes null
+/// (x1 preserved), ending the walk the way a root
+/// class does; a real superclass replays the epilogue
+/// load and continues at +0x32cc50. This also covers
+/// the conformance impl's own superclass loop at
+/// +0x32dabc, which null-checks the same return.
 fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave)
-    const SITES: [(usize, u32, usize); 9] = [
+    const SITES: [(usize, u32, usize); 10] = [
         // getSuperclassForMaybeIncompleteMetadata
         (0x32cbd4, 0xa9be_4ff4, 0x4a3000),
         // swift_class_getSuperclass
@@ -19922,6 +20249,9 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         (0x312a1c, 0xb940_0289, 0x4a3100),
         // getLocalGenericParams parent flags load
         (0x31a48c, 0xb940_014c, 0x4a3120),
+        // getSuperclassForMaybeIncompleteMetadata epilogue
+        // (returned-superclass guard, v0.211.0 centre tap)
+        (0x32cc4c, 0xa941_7bfd, 0x4a3140),
     ];
     // cmp x0, #0xff0, lsl #12 ; b.hs +0x10 ; mov x0, #0 ;
     // mov x1, #0 ; ret
@@ -19943,7 +20273,17 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         if word(bytes, *site) != Some(*site_word) {
             return false;
         }
-        let cave_words = if index < 5 { 7 } else if index < 7 { 9 } else if index == 7 { 8 } else { 7 };
+        let cave_words = if index < 5 {
+            7
+        } else if index < 7 {
+            9
+        } else if index == 7 {
+            8
+        } else if index == 8 {
+            7
+        } else {
+            5
+        };
         for i in 0..cave_words {
             if word(bytes, cave + i * 4) != Some(0) {
                 return false;
@@ -19963,8 +20303,23 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
             // x10, #3 ; b.ne bad ; cmp x10, #0xff0, lsl
             // #12 ; b.hs good ; bad: b +0x31a494 (the
             // null-parent path) ; good: ldr w12, [x10] ;
-            // b +0x31a490.
-            let words: [u32; 8] = if index == 7 {
+            // b +0x31a490. Index 9: cmp x0, #0xff0, lsl
+            // #12 ; b.hs good ; mov x0, #0 ; good: replay
+            // epilogue ldp x29, x30, [sp, #16] ; b
+            // +0x32cc50. A small returned superclass
+            // becomes null; x1 is preserved.
+            let words: [u32; 8] = if index == 9 {
+                [
+                    0xf17f_c01f,
+                    0x5400_0042,
+                    0xd280_0000,
+                    *site_word,
+                    branch(cave + 0x10, 0x32cc50),
+                    0,
+                    0,
+                    0,
+                ]
+            } else if index == 7 {
                 [
                     0xf240_069f,
                     0x5400_0061,
@@ -19987,7 +20342,13 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
                     0,
                 ]
             };
-            let count = if index == 7 { 8 } else { 7 };
+            let count = if index == 7 {
+                8
+            } else if index == 8 {
+                7
+            } else {
+                5
+            };
             for (i, w) in words[..count].iter().enumerate() {
                 bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
             }
@@ -20631,8 +20992,8 @@ fn deliver_touch_responder(
     phase: i64,
     point: (f32, f32),
     touch_handle: u64,
-) {
-    let (set_addr, event_addr) = {
+) -> usize {
+    let (set_addr, event_addr, touch_addr, touch_timestamp) = {
         let mut state = cell.borrow_mut();
         // UITouch/UIEvent timestamps share the CACurrentMediaTime
         // epoch (session mach clock), not the synthetic frame
@@ -20716,10 +21077,10 @@ fn deliver_touch_responder(
             Ok(FoundationValue::Object(set_id)) => state.addr_of(core, set_id),
             _ => 0,
         };
-        (set_addr, event_addr)
+        (set_addr, event_addr, touch_addr, timestamp)
     };
     if set_addr == 0 {
-        return;
+        return 0;
     }
     // Responder chain: guest views up the chain, then the
     // owning guest controller, then the app delegate.
@@ -20777,7 +21138,303 @@ fn deliver_touch_responder(
         found
     };
     let recognizers_empty = recognizers.is_empty();
+    if selector == "touchesBegan:withEvent:" {
+        // Phase 7 (ChatGPT GPT-6.3 round 2): the v0.198.0
+        // tester rendered exactly one frame and drained
+        // 0+0 run-loop work before Down, so the launch
+        // session's gesture graph may be stale or
+        // incompletely activated when the first touch
+        // lands; the graph then fails began synchronously
+        // (setState:5). Force layout + a CATransaction
+        // flush on window and hosting view before the
+        // first recognizer delivery. Guest IMPs only, and
+        // no failure here may fail the touch.
+        let (window_addr, hosting_addr, hosting_frame) = {
+            let state = cell.borrow();
+            let class_of = |addr: u64| {
+                state
+                    .guest_object_classes
+                    .get(&addr)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let window_addr = candidates
+                .iter()
+                .copied()
+                .find(|a| class_of(*a).ends_with("UIWindow"))
+                .unwrap_or(0);
+            let mut hosting_addr = candidates
+                .iter()
+                .copied()
+                .find(|a| class_of(*a).contains("HostingView"))
+                .unwrap_or(0);
+            if hosting_addr == 0 {
+                // Fall back to the view owning the first
+                // non-hover recognizer on the chain.
+                for rec in &recognizers {
+                    if class_of(*rec).ends_with("UIKitHoverGestureRecognizer") {
+                        continue;
+                    }
+                    if let Some((view_addr, _)) = state
+                        .guest_gesture_recognizers
+                        .iter()
+                        .find(|(_, list)| list.contains(rec))
+                    {
+                        hosting_addr = *view_addr;
+                        break;
+                    }
+                }
+            }
+            let hosting_frame = state
+                .guest_views
+                .get(&hosting_addr)
+                .and_then(|h| state.uikit.views.get(&uikit::ViewId(*h as u32)))
+                .map(|v| {
+                    format!(
+                        "({:.1},{:.1},{:.1}x{:.1})",
+                        v.frame.x(),
+                        v.frame.y(),
+                        v.frame.width(),
+                        v.frame.height()
+                    )
+                })
+                .unwrap_or_else(|| "none".to_string());
+            (window_addr, hosting_addr, hosting_frame)
+        };
+        let location = if hosting_addr != 0 && touch_addr != 0 {
+            format!(
+                "{:?}",
+                guest_call_full(cell, core, touch_addr, "locationInView:", &[hosting_addr], &[])
+            )
+        } else {
+            "none".to_string()
+        };
+        // Phase 8 Down diagnostics: every guest call is
+        // guarded and diagnostic-only; a failure records
+        // its error and never fails the touch.
+        let diag_call = |cell: &HleCell,
+                         core: &mut BridgeCore,
+                         addr: u64,
+                         sel: &str,
+                         args: &[u64]|
+         -> String {
+            if addr == 0 {
+                return "none".to_string();
+            }
+            format!("{:?}", guest_call_full(cell, core, addr, sel, args, &[]))
+        };
+        let loc_nil = diag_call(cell, core, touch_addr, "locationInView:", &[0]);
+        let loc_window = diag_call(cell, core, touch_addr, "locationInView:", &[window_addr]);
+        let ev_type = diag_call(cell, core, event_addr, "type", &[]);
+        let ev_subtype = diag_call(cell, core, event_addr, "subtype", &[]);
+        let ev_ts = diag_call(cell, core, event_addr, "timestamp", &[]);
+        let all_touches = guest_call_full(cell, core, event_addr, "allTouches", &[], &[]);
+        // allTouches returns an HLE Object (host handle),
+        // not a guest address: resolve it through
+        // object_addr_for before asking count, or the
+        // diagnostic prints the handle as if it were a
+        // count. Class is logged too: host NSArray vs
+        // the NSSet contract is visible, not assumed.
+        let (all_count, all_class) = match &all_touches {
+            Ok(MsgSendResult::Value(set)) if *set != 0 => {
+                (diag_call(cell, core, *set, "count", &[]), "guest".to_string())
+            }
+            Ok(MsgSendResult::Object { class, handle }) => {
+                let addr = core.object_addr_for(class, *handle);
+                (diag_call(cell, core, addr, "count", &[]), class.clone())
+            }
+            other => (format!("{other:?}"), "none".to_string()),
+        };
+        let mut rec_touches: Vec<String> = Vec::new();
+        for rec in &recognizers {
+            let n = diag_call(cell, core, *rec, "numberOfTouches", &[]);
+            rec_touches.push(format!("{rec:#x}:{n}"));
+        }
+        let hosting_mirror = {
+            let state = cell.borrow();
+            state
+                .guest_views
+                .get(&hosting_addr)
+                .and_then(|h| state.uikit.views.get(&uikit::ViewId(*h as u32)))
+                .map(|v| {
+                    let ext = state.uikit.view_ext(uikit::ViewId(
+                        *state.guest_views.get(&hosting_addr).unwrap_or(&0) as u32,
+                    ));
+                    format!(
+                        "bounds=({:.1},{:.1},{:.1}x{:.1}) transform={:?}",
+                        v.bounds().x(),
+                        v.bounds().y(),
+                        v.bounds().width(),
+                        v.bounds().height(),
+                        ext.transform
+                    )
+                })
+                .unwrap_or_else(|| "none".to_string())
+        };
+        // Collection identity host probe (not COLL: runs
+        // before delivery): callback set and every UIEvent
+        // touch collection must be NSSet classed and carry
+        // the same touch pointer.
+        {
+            let probe_set = |cell: &HleCell,
+                             core: &mut BridgeCore,
+                             label: &str,
+                             result: &Result<MsgSendResult, BridgeError>|
+             -> String {
+                let addr = match result {
+                    Ok(r) => result_addr(core, r),
+                    Err(_) => 0,
+                };
+                if addr == 0 {
+                    return format!("{label}=none({result:?})");
+                }
+                let class = core
+                    .lookup_object(addr)
+                    .map(|(c, _)| c)
+                    .unwrap_or_else(|| "?".to_string());
+                let count = diag_call(cell, core, addr, "count", &[]);
+                let any = guest_call_full(cell, core, addr, "anyObject", &[], &[]);
+                let any_addr = match &any {
+                    Ok(r) => result_addr(core, r),
+                    Err(_) => 0,
+                };
+                let member = guest_call_full(cell, core, addr, "member:", &[touch_addr], &[]);
+                let member_addr = match &member {
+                    Ok(r) => result_addr(core, r),
+                    Err(_) => 0,
+                };
+                format!(
+                    "{label}={addr:#x} class={class} count={count} anyObject={any_addr:#x} member={member_addr:#x}"
+                )
+            };
+            let callback = probe_set(
+                cell,
+                core,
+                "callback_set",
+                &Ok(MsgSendResult::Value(set_addr)),
+            );
+            let all = probe_set(cell, core, "allTouches", &all_touches);
+            let for_view = guest_call_full(
+                cell,
+                core,
+                event_addr,
+                "touchesForView:",
+                &[hosting_addr],
+                &[],
+            );
+            let for_view = probe_set(cell, core, "touchesForView", &for_view);
+            let for_window = guest_call_full(
+                cell,
+                core,
+                event_addr,
+                "touchesForWindow:",
+                &[window_addr],
+                &[],
+            );
+            let for_window = probe_set(cell, core, "touchesForWindow", &for_window);
+            let first_rec = recognizers.first().copied().unwrap_or(0);
+            let for_rec = guest_call_full(
+                cell,
+                core,
+                event_addr,
+                "touchesForGestureRecognizer:",
+                &[first_rec],
+                &[],
+            );
+            let for_rec = probe_set(cell, core, "touchesForGestureRecognizer", &for_rec);
+            tap_diag(format!(
+                "coll_identity touch={touch_addr:#x} {callback} {all} {for_view} {for_window} {for_rec}"
+            ));
+        }
+        tap_diag(format!(
+            "down hosting={hosting_addr:#x} hosting_frame={hosting_frame} touch_location_in_hosting={location} loc_nil={loc_nil} loc_window={loc_window} window={window_addr:#x} event_type={ev_type} event_subtype={ev_subtype} event_ts={ev_ts} all_touches_count={all_count} all_touches_class={all_class} recognizer_number_of_touches=[{}] hosting_mirror={hosting_mirror}",
+            rec_touches.join(",")
+        ));
+        if !FIRST_TOUCH_READINESS_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let mut layout_notes: Vec<String> = Vec::new();
+            for (label, addr) in [("window", window_addr), ("hosting", hosting_addr)] {
+                if addr == 0 || (label == "hosting" && addr == window_addr) {
+                    continue;
+                }
+                for sel in ["setNeedsLayout", "layoutIfNeeded"] {
+                    let class = cell
+                        .borrow()
+                        .guest_object_classes
+                        .get(&addr)
+                        .cloned()
+                        .or_else(|| match core.resolve_receiver(addr) {
+                            Ok(objc_runtime::direct::ResolvedReceiver::GuestObject {
+                                class,
+                                ..
+                            }) => Some(class),
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+                    if core.guest_imp(&class, sel, false).is_some() {
+                        let r = guest_call_full(cell, core, addr, sel, &[], &[]);
+                        layout_notes.push(format!(
+                            "{label}.{sel}={}",
+                            match &r {
+                                Ok(_) => "ok".to_string(),
+                                Err(e) => format!("err:{e}"),
+                            }
+                        ));
+                    } else {
+                        layout_notes.push(format!("{label}.{sel}=skipped-no-guest-imp"));
+                    }
+                }
+            }
+            let flush_note = if core.guest_imp("CATransaction", "flush", true).is_some() {
+                let call = MsgCall {
+                    class: "CATransaction".to_string(),
+                    is_class_method: true,
+                    object: None,
+                    object_addr: core.class_object("CATransaction").unwrap_or(0),
+                    selector: "flush".to_string(),
+                    args: MsgSendArgs {
+                        ints: [0; 6],
+                        floats: [0; 8],
+                        stack: [0; 8],
+                    },
+                    super_class: None,
+                    stret_dest: 0,
+                };
+                match dispatch_call(cell, core, &call) {
+                    Ok(_) => "ok".to_string(),
+                    Err(e) => format!("err:{e}"),
+                }
+            } else {
+                "skipped-no-guest-imp".to_string()
+            };
+            tap_diag(format!(
+                "first-touch readiness window={window_addr:#x} hosting={hosting_addr:#x} layout={} flush={flush_note}",
+                layout_notes.join(",")
+            ));
+        }
+    }
+    let mut eligible_recognizers: Vec<u64> = Vec::new();
     for addr in recognizers {
+        // Phase 7: a direct-touch sequence is not a hover
+        // event. Delivering touchesBegan/Moved/Ended to
+        // SwiftUI's UIKitHoverGestureRecognizer feeds the
+        // graph a second, pointer-shaped sequence on the
+        // same view; real UIKit routes hover through
+        // pointer events only. Skip it for every direct
+        // touch phase (hover/pointer paths are separate
+        // and untouched).
+        let rec_class = cell
+            .borrow()
+            .guest_object_classes
+            .get(&addr)
+            .cloned()
+            .unwrap_or_default();
+        if rec_class.ends_with("UIKitHoverGestureRecognizer") {
+            tap_diag(format!(
+                "recognizer hover skipped addr={addr:#x} selector={selector}"
+            ));
+            continue;
+        }
+
         // The event recognizer deallocs during the first
         // tick (isa poisoned, unowned count zero) while the
         // hosting view still lists it; its ivars survive in
@@ -20790,20 +21447,48 @@ fn deliver_touch_responder(
                 core.write_u64(addr + 8, 0x2700_0000_11);
             }
         }
-        // Real UIKit refreshes active-event state
-        // (_updateForActiveEvents, which recomputes
-        // SwiftUI's inherited phase from the failure
-        // requirements) and asks shouldReceiveEvent:
-        // (which forwards that phase to the event bridge
-        // and returns super's delegate gate) before
-        // touchesBegan. The v195 sequence called a
-        // shouldReceive: selector that does not exist on
-        // UIGestureRecognizer, so the bridge never got
-        // the active phase and the graph failed the
-        // began phase (setState:5, Count stuck at 0)
-        // while the mirror state read possible. Order
-        // matters: _update first, so shouldReceiveEvent:
-        // forwards active, not the reset failed default.
+        // Real UIKit asks shouldReceiveEvent: before
+        // touchesBegan and does not call
+        // _updateForActiveEvents there. SwiftUI's
+        // shouldReceive override forwards inherited
+        // phase [] (possible) when none was forwarded
+        // yet (reset clears it); its
+        // _updateForActiveEvents instead forwards
+        // .failed whenever _hasUnmetFailureRequirements
+        // is false, which is the normal no-blocker
+        // case. Phase5 called _update first (v196
+        // tester: _hasUnmet=false, shouldReceive
+        // allowed=true, then touchesBegan setState:5):
+        // that poisoned lastInheritedPhase with
+        // .failed, so shouldReceive never forwarded
+        // [] and the graph failed the began phase.
+        // _update belongs to failure-requirement
+        // changes mid-sequence, not pre-began.
+        // Populate authoritative active-touch storage for the
+        // recognizer actually being delivered to (guest-attached
+        // recognizers may not be on the host chain the touch
+        // machine armed). Enabled mirrors only: a suppressed
+        // recognizer stays untracked. Preserved through Ended;
+        // bridge cleanup after Ended drain removes it.
+        {
+            let mut state = cell.borrow_mut();
+            if let Some(handle) = state.guest_gestures.get(&addr).copied() {
+                if let Some(ext) = state
+                    .uikit
+                    .wave2
+                    .gesture_ext
+                    .get_mut(&uikit::GestureId(handle as u32))
+                {
+                    if ext.enabled
+                        && touch_handle != 0
+                        && !ext.active_touch_handles.contains(&touch_handle)
+                    {
+                        ext.active_touch_handles.push(touch_handle);
+                    }
+                    ext.touch_count = ext.active_touch_handles.len();
+                }
+            }
+        }
         if selector == "touchesBegan:withEvent:" {
             // A began phase starts a new sequence, so the
             // recognizer must enter it in the possible
@@ -20833,7 +21518,7 @@ fn deliver_touch_responder(
                             .wave2
                             .gesture_ext
                             .get(&uikit::GestureId(*h as u32))
-                            .map(|ext| (ext.state, ext.touch_count))
+                            .map(|ext| (ext.state, ext.active_touch_handles.len()))
                     })
             };
             let mut reset_note = "skipped".to_string();
@@ -20847,12 +21532,18 @@ fn deliver_touch_responder(
             // made tap handlers read state 0 (guest
             // gestures probe, CI 50535803297).
             if mirror.map(|(state, touches)| state == 0 && touches <= 1).unwrap_or(false) {
+                // touchCount is the second integer argument
+                // (state, touchCount; doubles in FP regs).
+                // Passing 0 here zeroed guest _numberOfTouches
+                // while the mirror held this sequence's touch
+                // (v202: mirror=(0,1), after_sync=0).
+                let sync_touch_count = mirror.map(|(_, touches)| touches).unwrap_or(0);
                 let s = guest_call_full(
                     cell,
                     core,
                     addr,
                     "gu_syncGestureState:locationX:locationY:translationX:translationY:velocityX:velocityY:scale:rotation:touchCount:",
-                    &[0, 0],
+                    &[0, sync_touch_count as u64],
                     &[point.0 as f64, point.1 as f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
                 );
                 if let Some(handle) = cell
@@ -20874,7 +21565,6 @@ fn deliver_touch_responder(
                 }
                 reset_note = format!("sync={s:?}");
             }
-            let ua = guest_call_full(cell, core, addr, "_updateForActiveEvents", &[], &[]);
             let sr = guest_call_full(cell, core, addr, "shouldReceiveEvent:", &[event_addr], &[]);
             let delegate = cell
                 .borrow()
@@ -20882,13 +21572,69 @@ fn deliver_touch_responder(
                 .get(&addr)
                 .copied()
                 .unwrap_or(0);
+            // numberOfTouches after the pre-began sync (the
+            // Down line reads it before the mirror syncs, so
+            // a zero there says nothing about delivery).
+            let n_after = guest_call_full(cell, core, addr, "numberOfTouches", &[], &[]);
+            let touch_at_0 = match &n_after {
+                Ok(MsgSendResult::Value(n)) if *n > 0 => {
+                    let r = guest_call_full(cell, core, addr, "touchAtIndex:", &[0], &[]);
+                    match &r {
+                        Ok(v) => format!("{:#x}", result_addr(core, v)),
+                        Err(e) => format!("err:{e}"),
+                    }
+                }
+                _ => "none".to_string(),
+            };
             tap_diag(format!(
-                "recognizer pre-began addr={addr:#x} mirror={mirror:?} {reset_note} _updateForActiveEvents={ua:?} shouldReceiveEvent={sr:?} delegate={delegate:#x}"
+                "recognizer pre-began addr={addr:#x} mirror={mirror:?} mirror_count={} guest_count={} guest_touch0={touch_at_0} {reset_note} shouldReceiveEvent={sr:?} delegate={delegate:#x} numberOfTouches_after_sync={n_after:?} touchAtIndex0={touch_at_0} callback_touch={touch_addr:#x} updateForActiveEvents=skipped",
+                mirror.map(|(_, touches)| touches).unwrap_or(0),
+                match &n_after {
+                    Ok(MsgSendResult::Value(n)) => n.to_string(),
+                    other => format!("{other:?}"),
+                }
             ));
+            // Admission rejection is final for this
+            // touch: a recognizer that refused the event
+            // must not receive began/moved/ended.
+            // Errors are not rejection; delivery proceeds
+            // and the error stays in the diag line.
+            if matches!(sr, Ok(MsgSendResult::Value(0))) {
+                tap_diag(format!(
+                    "recognizer admission rejected addr={addr:#x} selector={selector}"
+                ));
+                continue;
+            }
         }
+        let gd08_active = {
+            let state = cell.borrow();
+            state
+                .guest_gestures
+                .get(&addr)
+                .and_then(|h| {
+                    state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get(&uikit::GestureId(*h as u32))
+                        .map(|ext| ext.active_touch_handles.len())
+                })
+                .unwrap_or(0)
+        };
+        tap_diag(format!(
+            "GD08A before recognizer={addr:#x} class={} selector={selector} touch={touch_addr:#x} touch_handle={touch_handle} phase={phase} ts={touch_timestamp:.6} event={event_addr:#x} active={gd08_active}",
+            rec_class
+        ));
         TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let r = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
         TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        tap_diag(format!(
+            "GD08A after recognizer={addr:#x} selector={selector} touch={touch_addr:#x} phase={phase} active={gd08_active} result={}",
+            match &r {
+                Ok(_) => "ok".to_string(),
+                Err(e) => format!("err:{e}"),
+            }
+        ));
         tap_diag(format!(
             "deliver {selector} recognizer@{addr:#x} class={} result={}",
             cell.borrow()
@@ -20901,6 +21647,7 @@ fn deliver_touch_responder(
                 Err(e) => format!("err:{e}"),
             }
         ));
+        eligible_recognizers.push(addr);
     }
     if recognizers_empty {
         tap_diag(format!("deliver {selector} recognizers=[] candidates={candidates:?}"));
@@ -20913,10 +21660,155 @@ fn deliver_touch_responder(
             _ => false,
         };
         if implements {
+            TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let _ = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
-            return;
+            TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            break;
         }
     }
+    // Phase 23 (GPT round 16): post-dispatch lifecycle
+    // reconciliation only. Dispatch above is unchanged and
+    // coherent (GD08); _updateForActiveEvents was never
+    // called, so inherited stayed [] and the dependency
+    // converted ended back to possible. Now, for began and
+    // ended/cancelled only: guest _updateForActiveEvents on
+    // each eligible recognizer (hover already excluded, no
+    // pre-began call, no forced state/inherited), then one
+    // flush/runloop turn so pending listener reevaluation
+    // and action delivery run, then terminal cleanup.
+    // No reset between began and ended.
+    if !matches!(phase, 0 | 3 | 4) || eligible_recognizers.is_empty() {
+        return 0;
+    }
+    if LIFECYCLE_RECONCILING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        tap_diag(format!(
+            "lifecycle skipped reentrant phase={phase} selector={selector} touch_handle={touch_handle} recognizers={eligible_recognizers:#x?}"
+        ));
+        return 0;
+    }
+    let mirror_of = |cell: &HleCell, addr: u64| -> Option<(i64, usize, bool)> {
+        let state = cell.borrow();
+        let handle = state.guest_gestures.get(&addr).copied()?;
+        let gid = uikit::GestureId(handle as u32);
+        let pending = state
+            .uikit
+            .wave2
+            .pending_tap_failures
+            .iter()
+            .any(|(p, _)| *p == gid);
+        state
+            .uikit
+            .wave2
+            .gesture_ext
+            .get(&gid)
+            .map(|ext| (ext.state, ext.active_touch_handles.len(), pending))
+    };
+    for addr in &eligible_recognizers {
+        tap_diag(format!(
+            "lifecycle update before recognizer={addr:#x} phase={phase} selector={selector} touch_handle={touch_handle} mirror={:?}",
+            mirror_of(cell, *addr)
+        ));
+        TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let r = guest_call_full(cell, core, *addr, "_updateForActiveEvents", &[], &[]);
+        TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        tap_diag(format!(
+            "lifecycle update after recognizer={addr:#x} phase={phase} result={} mirror={:?}",
+            match &r {
+                Ok(_) => "ok".to_string(),
+                Err(e) => format!("err:{e}"),
+            },
+            mirror_of(cell, *addr)
+        ));
+    }
+    // One flush/runloop turn: CFRunLoop drain (observers,
+    // blocks, transaction flush) then pending UIKit actions.
+    // drain_uikit_pending consumes its queue and is itself
+    // reentrancy-guarded, so the caller's later drain cannot
+    // deliver the same action twice; its count is returned
+    // so the host presses accounting stays exact.
+    let runloop_drained =
+        crate::guest_libsystem::drain_cf_runloop(cell, core).unwrap_or(0);
+    let presses = drain_uikit_pending(cell, core);
+    tap_diag(format!(
+        "lifecycle flush phase={phase} selector={selector} touch_handle={touch_handle} runloop_drained={runloop_drained} presses_drained={presses}"
+    ));
+    if matches!(phase, 3 | 4) {
+        // Terminal sequence: reset each eligible recognizer
+        // and clear its host sequence, unless a deferred tap
+        // still waits on a failure requirement or other
+        // touches remain active on it. State is logged
+        // before reset so a still-possible recognizer is
+        // visible, not silently reset away.
+        for addr in &eligible_recognizers {
+            let mirror = mirror_of(cell, *addr);
+            let (state_before, active_before, pending) =
+                mirror.unwrap_or((-1, 0, false));
+            if pending {
+                tap_diag(format!(
+                    "lifecycle reset deferred recognizer={addr:#x} phase={phase} state={state_before} active={active_before} pending_tap_failure=1"
+                ));
+                continue;
+            }
+            if active_before > 1 {
+                tap_diag(format!(
+                    "lifecycle reset skipped recognizer={addr:#x} phase={phase} state={state_before} active={active_before} reason=other-touches-active"
+                ));
+                continue;
+            }
+            // A plain recognizer still possible after ended
+            // may be awaiting further taps (double-tap count
+            // lives across sequences until its window closes);
+            // resetting it here broke guest_gestures_probe
+            // double-tap. Reset only a terminal state, or
+            // SwiftUI's event recognizer (UIKitGestureRecognizer,
+            // not hover), whose bridge must clear between
+            // sequences even when it stays possible (GD08).
+            let rec_class = cell
+                .borrow()
+                .guest_object_classes
+                .get(addr)
+                .cloned()
+                .unwrap_or_default();
+            if !matches!(state_before, 3 | 4 | 5)
+                && !rec_class.ends_with("UIKitGestureRecognizer")
+            {
+                tap_diag(format!(
+                    "lifecycle reset skipped recognizer={addr:#x} class={rec_class} phase={phase} state={state_before} active={active_before} reason=non-terminal-possible"
+                ));
+                continue;
+            }
+            TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let r = guest_call_full(cell, core, *addr, "reset", &[], &[]);
+            TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            {
+                let mut state = cell.borrow_mut();
+                if let Some(handle) = state.guest_gestures.get(addr).copied() {
+                    if let Some(ext) = state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get_mut(&uikit::GestureId(handle as u32))
+                    {
+                        ext.state = 0;
+                        ext.begun_fired = false;
+                        ext.active_touch_handles
+                            .retain(|h| *h != touch_handle);
+                        ext.touch_count = ext.active_touch_handles.len();
+                    }
+                }
+            }
+            tap_diag(format!(
+                "lifecycle reset recognizer={addr:#x} phase={phase} state_before={state_before} active_before={active_before} result={} mirror_after={:?} sequence_cleared=1",
+                match &r {
+                    Ok(_) => "ok".to_string(),
+                    Err(e) => format!("err:{e}"),
+                },
+                mirror_of(cell, *addr)
+            ));
+        }
+    }
+    LIFECYCLE_RECONCILING.store(false, std::sync::atomic::Ordering::SeqCst);
+    presses
 }
 
 /// Delegate gate: true when the delegate does not implement
@@ -21536,8 +22428,18 @@ fn recognizer_diag(cell: &HleCell) -> String {
                         .wave2
                         .gesture_ext
                         .get(&uikit::GestureId(*h as u32))
+                        .map(|ext| (ext, *h))
                 })
-                .map(|ext| format!("state={} touches={} enabled={} delays_began={} delays_ended={} cancels={} fail_req={:?} start_ms={} last_ms={}", ext.state, ext.touch_count, ext.enabled, ext.delays_began, ext.delays_ended, ext.cancels_touches, ext.fail_requirements, ext.start_ms, ext.last_ms))
+                .map(|(ext, h)| {
+                    let aux = state
+                        .uikit
+                        .wave2
+                        .aux_class
+                        .get(&h)
+                        .map(|c| c.as_str())
+                        .unwrap_or("?");
+                    format!("mirror={aux} state={} touches={} enabled={} delays_began={} delays_ended={} cancels={} fail_req={:?} start_ms={} last_ms={}", ext.state, ext.touch_count, ext.enabled, ext.delays_began, ext.delays_ended, ext.cancels_touches, ext.fail_requirements, ext.start_ms, ext.last_ms)
+                })
                 .unwrap_or_else(|| "no-host-mirror".to_string());
             parts.push(format!("rec@{addr:#x} {class} view@{view_addr:#x} {host}"));
         }
@@ -21666,6 +22568,11 @@ fn bridge_touch(
                 if let Some(abandoned) = state.touch_state.take() {
                     state.touch_ids.release(abandoned.touch_handle);
                     state.uikit.wave2.touches.remove(&abandoned.touch_handle);
+                    for ext in state.uikit.wave2.gesture_ext.values_mut() {
+                        ext.active_touch_handles
+                            .retain(|h| *h != abandoned.touch_handle);
+                        ext.touch_count = ext.active_touch_handles.len();
+                    }
                 }
                 let id = state.touch_ids.alloc();
                 // Clear any ended touch's leftover state
@@ -21761,6 +22668,7 @@ fn bridge_touch(
                         *view,
                         coregraphics::CGPoint::new(x, y),
                         now_ms,
+                        touch_handle,
                     );
                 }
                 if let Some(control_view) = control {
@@ -21880,7 +22788,7 @@ fn bridge_touch(
                     &[],
                 );
             }
-            deliver_touch_responder(cell, core, &chain, "touchesBegan:withEvent:", 0, point, touch_handle);
+            presses += deliver_touch_responder(cell, core, &chain, "touchesBegan:withEvent:", 0, point, touch_handle);
             presses += drain_uikit_pending(cell, core);
         }
         TouchPhase::Move => {
@@ -22013,11 +22921,14 @@ fn bridge_touch(
                 .as_ref()
                 .map(|t| t.touch_handle)
                 .unwrap_or(0);
-            deliver_touch_responder(cell, core, &chain, "touchesMoved:withEvent:", 1, point, touch_handle);
+            presses += deliver_touch_responder(cell, core, &chain, "touchesMoved:withEvent:", 1, point, touch_handle);
             presses += drain_uikit_pending(cell, core);
         }
         TouchPhase::Up | TouchPhase::Cancel => {
             let cancelled = phase == TouchPhase::Cancel;
+            tap_diag(format!(
+                "gd07_touch_ended enter guest=({x:.1},{y:.1}) cancelled={cancelled}"
+            ));
             let Some(touch) = cell.borrow_mut().touch_state.take() else {
                 return Ok(0);
             };
@@ -22036,6 +22947,7 @@ fn bridge_touch(
                         coregraphics::CGPoint::new(x, y),
                         now_ms,
                         cancelled,
+                        touch.touch_handle,
                     );
                 }
                 // Restore recognizers the shouldReceiveTouch
@@ -22771,7 +23683,7 @@ fn bridge_touch(
             // delivery so a guest retaining the UITouch can
             // still read phase/location; it is cleared when
             // the identity is recycled at the next began.
-            deliver_touch_responder(
+            presses += deliver_touch_responder(
                 cell,
                 core,
                 &chain,
@@ -22785,6 +23697,25 @@ fn bridge_touch(
                 touch.touch_handle,
             );
             presses += drain_uikit_pending(cell, core);
+            // Active touches were preserved through Ended
+            // delivery and handler drain; remove them now.
+            {
+                let mut state = cell.borrow_mut();
+                for view in &chain {
+                    uikit::wave2::misc::gesture_touch_cleanup(
+                        &mut state.uikit,
+                        *view,
+                        touch.touch_handle,
+                    );
+                }
+                // Recognizers delivered outside the host chain
+                // (guest-attached) hold the same handle.
+                for ext in state.uikit.wave2.gesture_ext.values_mut() {
+                    ext.active_touch_handles
+                        .retain(|h| *h != touch.touch_handle);
+                    ext.touch_count = ext.active_touch_handles.len();
+                }
+            }
             // UIKit resets recognizers after a terminal state
             // is delivered; without it a cancelled/failed
             // recognizer (state 4/5) stays terminal and the
@@ -22831,11 +23762,18 @@ fn bridge_touch(
                     {
                         ext.state = 0;
                         ext.begun_fired = false;
+                        ext.active_touch_handles.clear();
                         ext.touch_count = 0;
                     }
                 }
                 tap_diag(format!("recognizer reset addr={addr:#x}"));
             }
+            tap_diag(format!(
+                "gd07_touch_ended exit guest=({x:.1},{y:.1}) presses={presses}"
+            ));
+            tap_diag(format!(
+                "GD08F presses={presses} source=host-control-touchUpInside+barItem-drain not-UIPress not-SwiftUI-button"
+            ));
             cell.borrow_mut().touch_ids.release(touch.touch_handle);
         }
     }
@@ -24751,7 +25689,7 @@ pub fn launch_real_ipa_session_with_system(
         }
     }
     drop(state_ref);
-    Ok(RealAppSession {
+    let mut session = RealAppSession {
         bridge,
         state,
         _data_lock: data_lock,
@@ -24768,7 +25706,21 @@ pub fn launch_real_ipa_session_with_system(
         frame_total_us: 0,
         frame_dispatches: 0,
         present_canvas: crate::damage_present::PresentCanvas::default(),
-    })
+        first_touch_barrier_done: false,
+    };
+    // Qemu-equivalent warmup: four full guest turns
+    // after the guest window/hosting attach, before the
+    // launcher's first present. Skipped with no guest
+    // window or a fatal launch.
+    if session.window_handle != 0 && session.report.fatal.is_none() {
+        let turns = warmup_ticks_config();
+        session.warmup_guest_turns(turns);
+        session.report.dispatch_count = session.bridge.core.calls;
+        session.report.guest_imp_calls = session.bridge.core.guest_imp_calls;
+        session.report.unknown_dispatches = session.bridge.core.unknown_dispatches.clone();
+        session.report.fatal = session.bridge.core.fatal.clone();
+    }
+    Ok(session)
 }
 
 // --- UIKit pending-event drain ---
@@ -26712,6 +27664,9 @@ pub struct RealAppSession {
     diag_turns: u32,
     /// Retained frame + canvas for damage-aware presents.
     present_canvas: crate::damage_present::PresentCanvas,
+    /// First-touch readiness barrier (phase 15) has run
+    /// for this session.
+    first_touch_barrier_done: bool,
 }
 
 impl RealAppSession {
@@ -27080,6 +28035,10 @@ impl RealAppSession {
         // (frames_rendered stays 1), so without this the
         // guest graph meets the began phase with stale
         // deadlines and cancels it (setState 4 on down).
+        if phase == crate::touch::TouchPhase::Down && !self.first_touch_barrier_done {
+            self.first_touch_barrier_done = true;
+            self.first_touch_readiness_barrier(x, y);
+        }
         if phase == crate::touch::TouchPhase::Down {
             self.run_loop_turn();
         }
@@ -27101,6 +28060,111 @@ impl RealAppSession {
         Ok(presses > 0)
     }
 
+    /// Host geometry snapshot for tap diagnostics: window
+    /// and hosting-view frames, hosting safe-area insets,
+    /// display scale, and the touch point in window points.
+    fn geometry_diag(&self, x: f32, y: f32) -> String {
+        let state = self.state.borrow();
+        let backing = uikit::ViewId(self.window_handle as u32);
+        let fmt_frame = |id: uikit::ViewId| match state.uikit.views.get(&id) {
+            Some(v) => format!(
+                "({:.1},{:.1},{:.1}x{:.1})",
+                v.frame.x(),
+                v.frame.y(),
+                v.frame.width(),
+                v.frame.height()
+            ),
+            None => "none".to_string(),
+        };
+        let hosting: Vec<uikit::ViewId> = state
+            .guest_views
+            .iter()
+            .filter(|(addr, _)| {
+                state
+                    .guest_object_classes
+                    .get(addr)
+                    .is_some_and(|class| class.contains("Hosting"))
+            })
+            .map(|(_, handle)| uikit::ViewId(*handle as u32))
+            .collect();
+        let hosting_desc = hosting
+            .iter()
+            .map(|id| {
+                let (t, l, b, r) = state.uikit.safe_area_insets(*id);
+                format!(
+                    "hosting={} safeArea=({t:.1},{l:.1},{b:.1},{r:.1})",
+                    fmt_frame(*id)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "window={} {} scale=3.0 touch=({x:.1},{y:.1})",
+            fmt_frame(backing),
+            if hosting_desc.is_empty() {
+                "hosting=none".to_string()
+            } else {
+                hosting_desc
+            }
+        )
+    }
+
+    /// First-touch readiness barrier (phase 15, single
+    /// experiment): before the first guest touch delivery
+    /// of the session, complete window + hosting layout
+    /// (host equivalents of setNeedsLayout/layoutIfNeeded)
+    /// and allow two run-loop turns, so the
+    /// SwiftUI responder subtree can publish before
+    /// bindEvent hit-tests. Coordinates, masks, gesture
+    /// and dependency behavior are untouched; the original
+    /// touch is then delivered unchanged. Shared by the
+    /// emulator/launcher path (touch_square) and any probe
+    /// calling touch_window directly (qemu included).
+    fn first_touch_readiness_barrier(&mut self, x: f32, y: f32) {
+        tap_diag(format!(
+            "readiness_barrier begin {}",
+            self.geometry_diag(x, y)
+        ));
+        // Complete window + hosting layout first.
+        {
+            let mut state = self.state.borrow_mut();
+            state
+                .uikit
+                .set_needs_layout(uikit::ViewId(self.window_handle as u32));
+            let hosting: Vec<u64> = state
+                .guest_views
+                .iter()
+                .filter(|(addr, _)| {
+                    state
+                        .guest_object_classes
+                        .get(addr)
+                        .is_some_and(|class| class.contains("Hosting"))
+                })
+                .map(|(_, handle)| *handle)
+                .collect();
+            for handle in hosting {
+                state.uikit.set_needs_layout(uikit::ViewId(handle as u32));
+            }
+        }
+        run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
+        // Two run-loop turns (CFRunLoop drain + hosting
+        // layout each). Display links are deliberately not
+        // ticked here: the pacer gates link fires by mode
+        // and wall time, so barrier link ticks would shift
+        // guest animation state asymmetrically across
+        // pacing modes (commit_vsync_probe final-frame
+        // differential). Responder publication is layout +
+        // run-loop work; link callbacks keep their normal
+        // present-driven cadence.
+        for _ in 0..2 {
+            self.run_loop_turn();
+        }
+        tap_diag(format!(
+            "readiness_barrier=done frames=2 {}",
+            self.geometry_diag(x, y)
+        ));
+    }
+
     /// One run loop turn: fire CFRunLoop observers and
     /// perform blocks queued by guest code (SwiftUI
     /// defers its transaction flush to a beforeWaiting
@@ -27111,7 +28175,7 @@ impl RealAppSession {
     /// host mirror, so mark hosting views dirty each
     /// turn. Drain errors are dropped: a failed observer
     /// must not take the frame down with it.
-    fn run_loop_turn(&mut self) {
+    fn run_loop_turn(&mut self) -> (usize, usize) {
         let drained_first =
             crate::guest_libsystem::drain_cf_runloop(&self.state, &mut self.bridge.core)
                 .unwrap_or(0);
@@ -27143,6 +28207,38 @@ impl RealAppSession {
                 "run_loop_turn drained={drained_first}+{drained_second} touch_active={} frames_rendered={}",
                 self.state.borrow().touch_state.is_some(),
                 self.frames_rendered
+            ));
+        }
+        (drained_first, drained_second)
+    }
+
+    /// Qemu-equivalent launch warmup: `turns` full guest
+    /// turns, each exactly the probe's `tick(100)` body
+    /// (bridge_tick advances guest time 100 ms and fires
+    /// gesture/Foundation timers, display links tick,
+    /// then run_loop_turn drains CFRunLoop
+    /// observers/blocks, marks hosting views dirty,
+    /// lays out, drains again). No Android presentation:
+    /// frames_rendered stays 0 through warmup.
+    pub fn warmup_guest_turns(&mut self, turns: u32) {
+        if turns == 0 || self.window_handle == 0 {
+            tap_diag(format!(
+                "LAUNCHDIAG warmup skipped turns={turns} window_handle={:#x} frames={}",
+                self.window_handle, self.frames_rendered
+            ));
+            return;
+        }
+        let _guard = self.bridge.activate();
+        for turn in 1..=turns {
+            let presses = bridge_tick(&self.state, &mut self.bridge.core, 100)
+                .unwrap_or(0);
+            self.guest_presses += presses as u64;
+            crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
+            let (drained_first, drained_second) = self.run_loop_turn();
+            let clock_ms = self.state.borrow().clock_ms;
+            tap_diag(format!(
+                "LAUNCHDIAG warmup turn={turn} drained={drained_first}+{drained_second} frames={} clock_ms={clock_ms} dispatches={}",
+                self.frames_rendered, self.bridge.core.calls
             ));
         }
     }
@@ -27798,9 +28894,9 @@ mod tests {
 
     #[test]
     fn guest_swiftui_find_partial_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x323b54 + 12];
-        for (i, w) in [0xeb14_02bfu32, 0x54ff_fe43, 0x1400_0060].iter().enumerate() {
-            bytes[0x323b54 + i * 4..0x323b54 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        let mut bytes = vec![0u8; 0x324994 + 12];
+        for (i, w) in [0xeb1402bfu32, 0x54fffe43, 0x14000060].iter().enumerate() {
+            bytes[0x324994 + i * 4..0x324994 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
         assert!(!patch_guest_swiftui_find_partial(
             "/System/Library/Frameworks/UIKit.framework/UIKit",
@@ -27811,7 +28907,7 @@ mod tests {
             &mut bytes
         ));
         let word =
-            u32::from_le_bytes(bytes[0x323b58..0x323b5c].try_into().unwrap());
+            u32::from_le_bytes(bytes[0x324998..0x32499c].try_into().unwrap());
         assert_eq!(word, 0x54ff_fe49);
         assert!(!patch_guest_swiftui_find_partial(
             "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
@@ -27852,9 +28948,9 @@ mod tests {
 
     #[test]
     fn guest_swiftui_render_assert_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x15732c + 12];
-        for (i, w) in [0x3700_0276u32, 0xb000_5b68, 0xf941_4d15].iter().enumerate() {
-            bytes[0x15732c + i * 4..0x15732c + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        let mut bytes = vec![0u8; 0x158824 + 12];
+        for (i, w) in [0x37000276u32, 0x90005ba8, 0xf9414d15].iter().enumerate() {
+            bytes[0x158824 + i * 4..0x158824 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
         assert!(!patch_guest_swiftui_render_assert(
             "/System/Library/Frameworks/UIKit.framework/UIKit",
@@ -27864,16 +28960,16 @@ mod tests {
             "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
             &mut bytes
         ));
-        let word = u32::from_le_bytes(bytes[0x15732c..0x157330].try_into().unwrap());
+        let word = u32::from_le_bytes(bytes[0x158824..0x158828].try_into().unwrap());
         assert_eq!(word, 0xd503_201f);
     }
 
     #[test]
     fn guest_swiftui_box_deref_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0xaf1020];
+        let mut bytes = vec![0u8; 0xaf9020];
         let sites = [
-            (0x6b4c88u32, 0xa9415100u32, 0xaf1000u32),
-            (0x6b4d00u32, 0xa9412900u32, 0xaf1010u32),
+            (0x6b9e94u32, 0xa9415100u32, 0xaf9000u32),
+            (0x6b9f0cu32, 0xa9412900u32, 0xaf9010u32),
         ];
         for (site, word, cave) in sites {
             bytes[site as usize..site as usize + 4].copy_from_slice(&word.to_le_bytes());
@@ -27887,16 +28983,16 @@ mod tests {
             &mut bytes
         ));
         let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        assert_eq!(at(0x6b4c88), 0x1410_f0de);
-        assert_eq!(at(0x6b4d00), 0x1410_f0c4);
-        assert_eq!(at(0xaf1000), 0xd37e_f508);
-        assert_eq!(at(0xaf1004), 0xd342_fd08);
-        assert_eq!(at(0xaf1008), 0xa941_5100);
-        assert_eq!(at(0xaf100c), 0x17ef_0f20);
-        assert_eq!(at(0xaf1010), 0xd37e_f508);
-        assert_eq!(at(0xaf1014), 0xd342_fd08);
-        assert_eq!(at(0xaf1018), 0xa941_2900);
-        assert_eq!(at(0xaf101c), 0x17ef_0f3a);
+        assert_eq!(at(0x6b9e94), 0x1410fc5b);
+        assert_eq!(at(0xaf9000), 0xd37ef508);
+        assert_eq!(at(0xaf9004), 0xd342fd08);
+        assert_eq!(at(0xaf9008), 0xa9415100);
+        assert_eq!(at(0xaf900c), 0x17ef03a3);
+        assert_eq!(at(0x6b9f0c), 0x1410fc41);
+        assert_eq!(at(0xaf9010), 0xd37ef508);
+        assert_eq!(at(0xaf9014), 0xd342fd08);
+        assert_eq!(at(0xaf9018), 0xa9412900);
+        assert_eq!(at(0xaf901c), 0x17ef03bd);
         // Second application refuses: sites no longer hold the
         // original words.
         assert!(!patch_guest_swiftui_box_deref(
@@ -27906,12 +29002,12 @@ mod tests {
     }
     #[test]
     fn guest_swiftui_box_deref_x4x23_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0xaf1060];
+        let mut bytes = vec![0u8; 0xaf9060];
         let sites = [
-            (0x6b4abcu32, 0xa9416080u32, 0xaf1020u32),
-            (0x6b4b2cu32, 0xa9416480u32, 0xaf1030u32),
-            (0x6b4d3cu32, 0xa94126e8u32, 0xaf1040u32),
-            (0x6b4d8cu32, 0xa94122e7u32, 0xaf1050u32),
+            (0x6b9cc8u32, 0xa9416080u32, 0xaf9020u32),
+            (0x6b9d38u32, 0xa9416480u32, 0xaf9030u32),
+            (0x6b9f48u32, 0xa94126e8u32, 0xaf9040u32),
+            (0x6b9f98u32, 0xa94122e7u32, 0xaf9050u32),
         ];
         for (site, word, cave) in sites {
             bytes[site as usize..site as usize + 4].copy_from_slice(&word.to_le_bytes());
@@ -27925,26 +29021,26 @@ mod tests {
             &mut bytes
         ));
         let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        assert_eq!(at(0x6b4abc), 0x1410_f159);
-        assert_eq!(at(0x6b4b2c), 0x1410_f141);
-        assert_eq!(at(0x6b4d3c), 0x1410_f0c1);
-        assert_eq!(at(0x6b4d8c), 0x1410_f0b1);
-        assert_eq!(at(0xaf1020), 0xd37e_f484);
-        assert_eq!(at(0xaf1024), 0xd342_fc84);
-        assert_eq!(at(0xaf1028), 0xa941_6080);
-        assert_eq!(at(0xaf102c), 0x17ef_0ea5);
-        assert_eq!(at(0xaf1030), 0xd37e_f484);
-        assert_eq!(at(0xaf1034), 0xd342_fc84);
-        assert_eq!(at(0xaf1038), 0xa941_6480);
-        assert_eq!(at(0xaf103c), 0x17ef_0ebd);
-        assert_eq!(at(0xaf1040), 0xd37e_f6f7);
-        assert_eq!(at(0xaf1044), 0xd342_fef7);
-        assert_eq!(at(0xaf1048), 0xa941_26e8);
-        assert_eq!(at(0xaf104c), 0x17ef_0f3d);
-        assert_eq!(at(0xaf1050), 0xd37e_f6f7);
-        assert_eq!(at(0xaf1054), 0xd342_fef7);
-        assert_eq!(at(0xaf1058), 0xa941_22e7);
-        assert_eq!(at(0xaf105c), 0x17ef_0f4d);
+        assert_eq!(at(0x6b9cc8), 0x1410fcd6);
+        assert_eq!(at(0xaf9020), 0xd37ef484);
+        assert_eq!(at(0xaf9024), 0xd342fc84);
+        assert_eq!(at(0xaf9028), 0xa9416080);
+        assert_eq!(at(0xaf902c), 0x17ef0328);
+        assert_eq!(at(0x6b9d38), 0x1410fcbe);
+        assert_eq!(at(0xaf9030), 0xd37ef484);
+        assert_eq!(at(0xaf9034), 0xd342fc84);
+        assert_eq!(at(0xaf9038), 0xa9416480);
+        assert_eq!(at(0xaf903c), 0x17ef0340);
+        assert_eq!(at(0x6b9f48), 0x1410fc3e);
+        assert_eq!(at(0xaf9040), 0xd37ef6f7);
+        assert_eq!(at(0xaf9044), 0xd342fef7);
+        assert_eq!(at(0xaf9048), 0xa94126e8);
+        assert_eq!(at(0xaf904c), 0x17ef03c0);
+        assert_eq!(at(0x6b9f98), 0x1410fc2e);
+        assert_eq!(at(0xaf9050), 0xd37ef6f7);
+        assert_eq!(at(0xaf9054), 0xd342fef7);
+        assert_eq!(at(0xaf9058), 0xa94122e7);
+        assert_eq!(at(0xaf905c), 0x17ef03d0);
         // Second application refuses: sites no longer hold the
         // original words.
         assert!(!patch_guest_swiftui_box_deref_x4x23(
@@ -27954,9 +29050,9 @@ mod tests {
     }
     #[test]
     fn guest_swiftui_box_deref_x21_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0xaf1070];
+        let mut bytes = vec![0u8; 0xaf9070];
         let sites = [
-            (0x6356a8u32, 0xd37cfea9u32, 0xaf1060u32),
+            (0x63a6d0u32, 0xd37cfea9u32, 0xaf9060u32),
         ];
         for (site, word, cave) in sites {
             bytes[site as usize..site as usize + 4].copy_from_slice(&word.to_le_bytes());
@@ -27970,11 +29066,11 @@ mod tests {
             &mut bytes
         ));
         let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        assert_eq!(at(0x6356a8), 0x1412_ee6e);
-        assert_eq!(at(0xaf1060), 0xd37c_fea9);
-        assert_eq!(at(0xaf1064), 0xd37e_f6b5);
-        assert_eq!(at(0xaf1068), 0xd342_feb5);
-        assert_eq!(at(0xaf106c), 0x17ed_1190);
+        assert_eq!(at(0x63a6d0), 0x1412fa64);
+        assert_eq!(at(0xaf9060), 0xd37cfea9);
+        assert_eq!(at(0xaf9064), 0xd37ef6b5);
+        assert_eq!(at(0xaf9068), 0xd342feb5);
+        assert_eq!(at(0xaf906c), 0x17ed059a);
         // Second application refuses: sites no longer hold the
         // original words.
         assert!(!patch_guest_swiftui_box_deref_x21(
@@ -27984,921 +29080,925 @@ mod tests {
     }
     #[test]
     fn guest_swiftui_tagged_deref_sweep_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0xaf4000];
-        let sites: [(usize, u32, usize, u32); 913] = [
-            (0x160f0, 0xf9401313, 0xaf1070, 19),
-            (0x161cc, 0xf9401313, 0xaf107c, 19),
-            (0x18d30, 0xf9401294, 0xaf1088, 20),
-            (0x19668, 0xf9401038, 0xaf1094, 24),
-            (0x1a27c, 0xf9401395, 0xaf10a0, 21),
-            (0x1c378, 0xf94012f7, 0xaf10ac, 23),
-            (0x1fe94, 0xf94012d4, 0xaf10b8, 20),
-            (0x1ffa8, 0xf94012d6, 0xaf10c4, 22),
-            (0x2aa98, 0xf9401299, 0xaf10d0, 25),
-            (0x387f0, 0xf9400288, 0xaf10dc, 8),
-            (0x38830, 0xf9400288, 0xaf10e8, 8),
-            (0x3e9ac, 0xf9400814, 0xaf10f4, 20),
-            (0x3ec4c, 0xf9401394, 0xaf1100, 20),
-            (0x40054, 0xf9401260, 0xaf110c, 0),
-            (0x4561c, 0xf87a7ab7, 0xaf1118, 23),
-            (0x4563c, 0xf87a7a78, 0xaf1124, 24),
-            (0x47f60, 0xf8686ac0, 0xaf1130, 0),
-            (0x48140, 0xf8686ac0, 0xaf113c, 0),
-            (0x48144, 0xf8286ad7, 0xaf1148, 16),
-            (0x4841c, 0xb98016c9, 0xaf1154, 9),
-            (0x48450, 0xb98016c9, 0xaf1160, 9),
-            (0x52da4, 0xf87b7b80, 0xaf116c, 0),
-            (0x5a52c, 0xf9401273, 0xaf1178, 19),
-            (0x5ab88, 0xf9401260, 0xaf1184, 0),
-            (0x854cc, 0x39408388, 0xaf1190, 8),
-            (0x85548, 0xf87b7b88, 0xaf119c, 8),
-            (0x85564, 0xf9401aa8, 0xaf11a8, 8),
-            (0xca0ac, 0xf8767a60, 0xaf11b4, 0),
-            (0xcb05c, 0xf9401275, 0xaf11c0, 21),
-            (0xedbbc, 0xf940129b, 0xaf11cc, 27),
-            (0xefbbc, 0xf9401354, 0xaf11d8, 20),
-            (0xf09b4, 0xf9401314, 0xaf11e4, 20),
-            (0x121300, 0x39408288, 0xaf11f0, 8),
-            (0x1214ac, 0xf9401a88, 0xaf11fc, 8),
-            (0x1236a0, 0x39408368, 0xaf1208, 8),
-            (0x123930, 0xf9401b68, 0xaf1214, 8),
-            (0x1252f0, 0x394082e8, 0xaf1220, 8),
-            (0x12540c, 0xf9401ae8, 0xaf122c, 8),
-            (0x1266bc, 0x39408348, 0xaf1238, 8),
-            (0x126774, 0xf9401b48, 0xaf1244, 8),
-            (0x137d48, 0xb9400009, 0xaf1250, 9),
-            (0x16bb20, 0xf9400100, 0xaf125c, 0),
-            (0x170574, 0xf9401908, 0xaf1268, 8),
-            (0x170620, 0xb9801b08, 0xaf1274, 8),
-            (0x170694, 0xb9801f08, 0xaf1280, 8),
-            (0x1707bc, 0xb9802708, 0xaf128c, 8),
-            (0x170878, 0xb9802b08, 0xaf1298, 8),
-            (0x170930, 0xb9802f08, 0xaf12a4, 8),
-            (0x1918c8, 0xf94012d7, 0xaf12b0, 23),
-            (0x1a8890, 0xf8646a8e, 0xaf12bc, 14),
-            (0x1a88a4, 0x394141a8, 0xaf12c8, 8),
-            (0x1a88bc, 0xf94025be, 0xaf12d4, 30),
-            (0x1a8e60, 0xb98026e8, 0xaf12e0, 8),
-            (0x1a8ec4, 0x6945a6e8, 0xaf12ec, 8),
-            (0x1a9080, 0xb9802114, 0xaf12f8, 20),
-            (0x1a95f0, 0x3941418a, 0xaf1304, 10),
-            (0x1a9600, 0xf940258a, 0xaf1310, 10),
-            (0x1a9708, 0x39414108, 0xaf131c, 8),
-            (0x1a9750, 0xf9402529, 0xaf1328, 9),
-            (0x1a97c4, 0xb9802288, 0xaf1334, 8),
-            (0x1a9b34, 0x3941418a, 0xaf1340, 10),
-            (0x1a9b44, 0xf940258a, 0xaf134c, 10),
-            (0x1a9dd8, 0x39414148, 0xaf1358, 8),
-            (0x1a9dec, 0xf9402549, 0xaf1364, 9),
-            (0x1a9ff8, 0xb9802328, 0xaf1370, 8),
-            (0x1aa048, 0xb9802328, 0xaf137c, 8),
-            (0x1aa7d0, 0xf8686a99, 0xaf1388, 25),
-            (0x1ab5a8, 0xf94002b7, 0xaf1394, 23),
-            (0x1ab5b4, 0xf90002b7, 0xaf13a0, 16),
-            (0x1baadc, 0xf9400289, 0xaf13ac, 9),
-            (0x1baae0, 0xb9400a81, 0xaf13b8, 1),
-            (0x1f9418, 0xf9400814, 0xaf13c4, 20),
-            (0x30d6a4, 0xf9400100, 0xaf13d0, 0),
-            (0x31de88, 0xf9400801, 0xaf13dc, 1),
-            (0x329ca8, 0xf8297914, 0xaf13e8, 16),
-            (0x32e36c, 0xf9400009, 0xaf13f4, 9),
-            (0x32e380, 0xa946300b, 0xaf1400, 11),
-            (0x32eddc, 0xf9400008, 0xaf140c, 8),
-            (0x32ef44, 0xf9400008, 0xaf1418, 8),
-            (0x32fa7c, 0xf8297914, 0xaf1424, 16),
-            (0x33c8dc, 0xf9400008, 0xaf1430, 8),
-            (0x33d4d8, 0xf9400008, 0xaf143c, 8),
-            (0x33d4e0, 0xa9462c0a, 0xaf1448, 10),
-            (0x33e09c, 0xf9403408, 0xaf1454, 8),
-            (0x33e0a8, 0xf940300a, 0xaf1460, 10),
-            (0x33e114, 0xa9462809, 0xaf146c, 9),
-            (0x33e180, 0xa9462809, 0xaf1478, 9),
-            (0x33e190, 0xf9400000, 0xaf1484, 0),
-            (0x33e1ec, 0xa9462809, 0xaf1490, 9),
-            (0x33e1fc, 0xf9400000, 0xaf149c, 0),
-            (0x33e268, 0xa9462809, 0xaf14a8, 9),
-            (0x3418a4, 0xb9400008, 0xaf14b4, 8),
-            (0x350e68, 0x39408348, 0xaf14c0, 8),
-            (0x350f38, 0xf9401b48, 0xaf14cc, 8),
-            (0x3511e0, 0x39408348, 0xaf14d8, 8),
-            (0x3512b0, 0xf9401b48, 0xaf14e4, 8),
-            (0x351544, 0x39408268, 0xaf14f0, 8),
-            (0x3515c4, 0xf8777b48, 0xaf14fc, 8),
-            (0x3515e0, 0xf9401a68, 0xaf1508, 8),
-            (0x3542d0, 0xf9401a69, 0xaf1514, 9),
-            (0x355774, 0xf94016e0, 0xaf1520, 0),
-            (0x355790, 0x394082e8, 0xaf152c, 8),
-            (0x3557bc, 0xf9401ae8, 0xaf1538, 8),
-            (0x3558a0, 0xf9401ae8, 0xaf1544, 8),
-            (0x35729c, 0xa9404c19, 0xaf1550, 25),
-            (0x38d0d8, 0xf9400833, 0xaf155c, 19),
-            (0x38d5d4, 0xf9400813, 0xaf1568, 19),
-            (0x3a7344, 0xf9400813, 0xaf1574, 19),
-            (0x3a88a8, 0xf9400813, 0xaf1580, 19),
-            (0x3adf94, 0xf94016e0, 0xaf158c, 0),
-            (0x3adfb0, 0x394082e8, 0xaf1598, 8),
-            (0x3adfdc, 0xf9401ae8, 0xaf15a4, 8),
-            (0x3ae0c0, 0xf9401ae8, 0xaf15b0, 8),
-            (0x3aea68, 0xf94016e0, 0xaf15bc, 0),
-            (0x3aeac0, 0x394082e8, 0xaf15c8, 8),
-            (0x3aeae4, 0xf9401ae8, 0xaf15d4, 8),
-            (0x3aebf4, 0xf9401ae8, 0xaf15e0, 8),
-            (0x3b58a4, 0xa9422c0a, 0xaf15ec, 10),
-            (0x3b58a8, 0x3940c018, 0xaf15f8, 24),
-            (0x3b58ac, 0xf9401c09, 0xaf1604, 9),
-            (0x3b58bc, 0xa9407014, 0xaf1610, 20),
-            (0x3b58c0, 0xf9400816, 0xaf161c, 22),
-            (0x3b8354, 0xf9400000, 0xaf1628, 0),
-            (0x3ca114, 0xf8787ab4, 0xaf1634, 20),
-            (0x3ca130, 0xf8787a77, 0xaf1640, 23),
-            (0x3caf7c, 0xf8787ab4, 0xaf164c, 20),
-            (0x3caf98, 0xf8787a77, 0xaf1658, 23),
-            (0x3cc340, 0xf87a7ab7, 0xaf1664, 23),
-            (0x3cc360, 0xf87a7a78, 0xaf1670, 24),
-            (0x3cc5cc, 0xf8767b1a, 0xaf167c, 26),
-            (0x3cc5ec, 0xf8767afb, 0xaf1688, 27),
-            (0x3db1c0, 0xa940cc09, 0xaf1694, 9),
-            (0x3db548, 0xf9400808, 0xaf16a0, 8),
-            (0x46588c, 0xa940cc09, 0xaf16ac, 9),
-            (0x497b84, 0xf9401a69, 0xaf16b8, 9),
-            (0x4a0f88, 0xf8797ab3, 0xaf16c4, 19),
-            (0x4a1224, 0xf8797ab4, 0xaf16d0, 20),
-            (0x4a1670, 0xf87a7a78, 0xaf16dc, 24),
-            (0x4a16ec, 0xf87a7a79, 0xaf16e8, 25),
-            (0x4a1c70, 0xf87a7a78, 0xaf16f4, 24),
-            (0x4a1cec, 0xf87a7a79, 0xaf1700, 25),
-            (0x4c3fa8, 0xf9400008, 0xaf170c, 8),
-            (0x4c4238, 0xf9400013, 0xaf1718, 19),
-            (0x4c42e0, 0xf9400013, 0xaf1724, 19),
-            (0x4c436c, 0xf9400009, 0xaf1730, 9),
-            (0x4c446c, 0xf9400013, 0xaf173c, 19),
-            (0x4c4504, 0xf9400013, 0xaf1748, 19),
-            (0x4c45ac, 0xf9400008, 0xaf1754, 8),
-            (0x4c4a88, 0xf9400013, 0xaf1760, 19),
-            (0x4c4b20, 0xf9400013, 0xaf176c, 19),
-            (0x4c4bb8, 0xf9400013, 0xaf1778, 19),
-            (0x4c4c50, 0xf9400013, 0xaf1784, 19),
-            (0x4c4cf8, 0xf9400008, 0xaf1790, 8),
-            (0x4d1700, 0x39400015, 0xaf179c, 21),
-            (0x4d1e2c, 0xf9000109, 0xaf17a8, 16),
-            (0x4d1e84, 0xf9000109, 0xaf17b4, 16),
-            (0x4e6d5c, 0xb9400008, 0xaf17c0, 8),
-            (0x4efa60, 0xf84282d4, 0xaf17cc, 20),
-            (0x4efd3c, 0xf80282c8, 0xaf17d8, 16),
-            (0x52ab20, 0xf9404e80, 0xaf17e4, 0),
-            (0x52ab28, 0xf9405280, 0xaf17f0, 0),
-            (0x52e48c, 0xf9405288, 0xaf17fc, 8),
-            (0x545610, 0xf9400b08, 0xaf1808, 8),
-            (0x545e9c, 0x3d801280, 0xaf1814, 16),
-            (0x545eec, 0xf9402680, 0xaf1820, 0),
-            (0x545ef8, 0x3d801280, 0xaf182c, 16),
-            (0x545f20, 0xf9000e9f, 0xaf1838, 16),
-            (0x545fa0, 0xf9000e93, 0xaf1844, 16),
-            (0x56a1a8, 0xf87b7834, 0xaf1850, 20),
-            (0x56a1cc, 0xf87b7b9a, 0xaf185c, 26),
-            (0x56a294, 0xb9400ad3, 0xaf1868, 19),
-            (0x56a39c, 0xb9400ac8, 0xaf1874, 8),
-            (0x56a3a4, 0xb9000ad4, 0xaf1880, 16),
-            (0x56a3d0, 0xf90002d8, 0xaf188c, 16),
-            (0x5a74d4, 0xb9402c08, 0xaf1898, 8),
-            (0x5a8dd8, 0xb9004f53, 0xaf18a4, 16),
-            (0x5a8ddc, 0xb9401f57, 0xaf18b0, 23),
-            (0x5ab4ec, 0xf94002c8, 0xaf18bc, 8),
-            (0x5ab4f4, 0xf90002c8, 0xaf18c8, 16),
-            (0x5ab5b4, 0xb9803428, 0xaf18d4, 8),
-            (0x5ab8a8, 0xb9803428, 0xaf18e0, 8),
-            (0x5ae7e8, 0xf9400b88, 0xaf18ec, 8),
-            (0x5ae970, 0xf9400801, 0xaf18f8, 1),
-            (0x5aeaac, 0xf9400448, 0xaf1904, 8),
-            (0x5bfe9c, 0x29406698, 0xaf1910, 24),
-            (0x5bfea0, 0x29416a96, 0xaf191c, 22),
-            (0x5bfea4, 0xad408680, 0xaf1928, 16),
-            (0x5bfeb0, 0xb9403288, 0xaf1934, 8),
-            (0x5cd5f0, 0xad400c22, 0xaf1940, 16),
-            (0x5d9684, 0xf9400018, 0xaf194c, 24),
-            (0x5d9688, 0x39402019, 0xaf1958, 25),
-            (0x5d968c, 0xf9400816, 0xaf1964, 22),
-            (0x5d9690, 0x39406017, 0xaf1970, 23),
-            (0x5f830c, 0xf9400328, 0xaf197c, 8),
-            (0x5f83e8, 0xf940032a, 0xaf1988, 10),
-            (0x5f8410, 0xf9400728, 0xaf1994, 8),
-            (0x5f8458, 0xf9400328, 0xaf19a0, 8),
-            (0x5f8d2c, 0xf9400733, 0xaf19ac, 19),
-            (0x5f8da4, 0xf9400328, 0xaf19b8, 8),
-            (0x600c90, 0xf9400295, 0xaf19c4, 21),
-            (0x600c9c, 0xfd40128b, 0xaf19d0, 16),
-            (0x600ce4, 0xf9000280, 0xaf19dc, 16),
-            (0x6024d0, 0xad400680, 0xaf19e8, 16),
-            (0x6024d8, 0xf9401288, 0xaf19f4, 8),
-            (0x62ebd4, 0xf9400008, 0xaf1a00, 8),
-            (0x6354d0, 0x39406ab4, 0xaf1a0c, 20),
-            (0x6354e0, 0xf9400aa8, 0xaf1a18, 8),
-            (0x635544, 0xf94002a8, 0xaf1a24, 8),
-            (0x63560c, 0x39406ab4, 0xaf1a30, 20),
-            (0x6356cc, 0x794032a9, 0xaf1a3c, 9),
-            (0x6356e4, 0xf9400aa9, 0xaf1a48, 9),
-            (0x63594c, 0xf9400aba, 0xaf1a54, 26),
-            (0x635a00, 0x794032b4, 0xaf1a60, 20),
-            (0x635c10, 0x39406ae8, 0xaf1a6c, 8),
-            (0x635c20, 0xf9400ae8, 0xaf1a78, 8),
-            (0x635c84, 0xf94002e8, 0xaf1a84, 8),
-            (0x635d18, 0x39406af4, 0xaf1a90, 20),
-            (0x635e7c, 0xf9400a88, 0xaf1a9c, 8),
-            (0x635ed8, 0xf9400288, 0xaf1aa8, 8),
-            (0x635f20, 0x39406a95, 0xaf1ab4, 21),
-            (0x635fc0, 0x39406a97, 0xaf1ac0, 23),
-            (0x6360b4, 0xf9400294, 0xaf1acc, 20),
-            (0x63616c, 0x39406ab4, 0xaf1ad8, 20),
-            (0x63617c, 0xf9400aa8, 0xaf1ae4, 8),
-            (0x6361d0, 0xf94002a8, 0xaf1af0, 8),
-            (0x6362b4, 0x39406ab7, 0xaf1afc, 23),
-            (0x6364d4, 0x39406ab4, 0xaf1b08, 20),
-            (0x6364e4, 0xf9400aa8, 0xaf1b14, 8),
-            (0x636538, 0xf94002a8, 0xaf1b20, 8),
-            (0x6365ec, 0x39406ab7, 0xaf1b2c, 23),
-            (0x63685c, 0x39406a9a, 0xaf1b38, 26),
-            (0x63686c, 0xf9400a88, 0xaf1b44, 8),
-            (0x6368e8, 0xf9400288, 0xaf1b50, 8),
-            (0x636b78, 0x39406a9a, 0xaf1b5c, 26),
-            (0x636b88, 0xf9400a88, 0xaf1b68, 8),
-            (0x636c04, 0xf9400288, 0xaf1b74, 8),
-            (0x637060, 0xf9400ab3, 0xaf1b80, 19),
-            (0x637104, 0xf9400ab8, 0xaf1b8c, 24),
-            (0x637140, 0xf9400aa8, 0xaf1b98, 8),
-            (0x637350, 0x794032a8, 0xaf1ba4, 8),
-            (0x63735c, 0xf9400ab8, 0xaf1bb0, 24),
-            (0x6377ec, 0xf9400ad7, 0xaf1bbc, 23),
-            (0x6377f0, 0x794032c8, 0xaf1bc8, 8),
-            (0x6377f4, 0x39406ac9, 0xaf1bd4, 9),
-            (0x637854, 0xf9400ad4, 0xaf1be0, 20),
-            (0x63787c, 0xf9400ac9, 0xaf1bec, 9),
-            (0x6378f0, 0xf9400ad9, 0xaf1bf8, 25),
-            (0x6378f4, 0x794032c8, 0xaf1c04, 8),
-            (0x6378f8, 0x39406ac9, 0xaf1c10, 9),
-            (0x637ac8, 0xf9400ac8, 0xaf1c1c, 8),
-            (0x637acc, 0x794032c9, 0xaf1c28, 9),
-            (0x637ad0, 0x39406aca, 0xaf1c34, 10),
-            (0x637b08, 0xf9400ad7, 0xaf1c40, 23),
-            (0x637b88, 0xf9400ad9, 0xaf1c4c, 25),
-            (0x637b8c, 0x794032c8, 0xaf1c58, 8),
-            (0x637b90, 0x39406ac9, 0xaf1c64, 9),
-            (0x637c4c, 0xf9400ad4, 0xaf1c70, 20),
-            (0x638ce8, 0xf9400a73, 0xaf1c7c, 19),
-            (0x639130, 0xf9400b5a, 0xaf1c88, 26),
-            (0x639238, 0xf9400996, 0xaf1c94, 22),
-            (0x639364, 0xad408600, 0xaf1ca0, 16),
-            (0x639368, 0x3dc00e02, 0xaf1cac, 16),
-            (0x63936c, 0x39410208, 0xaf1cb8, 8),
-            (0x639550, 0xf9400b56, 0xaf1cc4, 22),
-            (0x639830, 0xad408520, 0xaf1cd0, 16),
-            (0x639834, 0x3dc00d22, 0xaf1cdc, 16),
-            (0x639838, 0x39410128, 0xaf1ce8, 8),
-            (0x639ab8, 0xf9400b59, 0xaf1cf4, 25),
-            (0x639cf8, 0xad408700, 0xaf1d00, 16),
-            (0x639cfc, 0x3dc00f02, 0xaf1d0c, 16),
-            (0x639d00, 0x39410308, 0xaf1d18, 8),
-            (0x639d14, 0xf9400915, 0xaf1d24, 21),
-            (0x639e4c, 0xf9400b7a, 0xaf1d30, 26),
-            (0x63aa4c, 0xf9400aa8, 0xaf1d3c, 8),
-            (0x63ab3c, 0xad4086a0, 0xaf1d48, 16),
-            (0x63ab44, 0x3940c2a8, 0xaf1d54, 8),
-            (0x63aba8, 0xad4086a0, 0xaf1d60, 16),
-            (0x63abb0, 0x3940c2a8, 0xaf1d6c, 8),
-            (0x63abb8, 0xbd4046a8, 0xaf1d78, 16),
-            (0x63ac38, 0xf9400aa8, 0xaf1d84, 8),
-            (0x63ac58, 0xbd4012a0, 0xaf1d90, 16),
-            (0x63ac74, 0xbd401aa0, 0xaf1d9c, 16),
-            (0x63ac80, 0xbd401ea0, 0xaf1da8, 16),
-            (0x63ad74, 0x394162a8, 0xaf1db4, 8),
-            (0x63ad80, 0xad4086a0, 0xaf1dc0, 16),
-            (0x63ad88, 0x3dc00ea0, 0xaf1dcc, 16),
-            (0x63ae28, 0xb94036a8, 0xaf1dd8, 8),
-            (0x63ae3c, 0xa94122a9, 0xaf1de4, 9),
-            (0x63ae44, 0xa94262a8, 0xaf1df0, 8),
-            (0x63ae4c, 0x3940c2b7, 0xaf1dfc, 23),
-            (0x63ae50, 0x3940c6a9, 0xaf1e08, 9),
-            (0x63ae54, 0x3940caa8, 0xaf1e14, 8),
-            (0x63af34, 0xad4286a0, 0xaf1e20, 16),
-            (0x63af3c, 0x3dc01ea0, 0xaf1e2c, 16),
-            (0x63af44, 0xf847d2a8, 0xaf1e38, 8),
-            (0x63af4c, 0xad4086a0, 0xaf1e44, 16),
-            (0x63af54, 0xad4186a0, 0xaf1e50, 16),
-            (0x63af5c, 0xad4286a0, 0xaf1e5c, 16),
-            (0x63af64, 0x3dc01ea0, 0xaf1e68, 16),
-            (0x63af6c, 0xf847d2a8, 0xaf1e74, 8),
-            (0x63af74, 0xad4086a0, 0xaf1e80, 16),
-            (0x63af7c, 0xad4186a0, 0xaf1e8c, 16),
-            (0x63b0d8, 0x794032b9, 0xaf1e98, 25),
-            (0x63b490, 0xad4086a0, 0xaf1ea4, 16),
-            (0x63b4a0, 0x3940c2a8, 0xaf1eb0, 8),
-            (0x63b4f8, 0xf9400aa8, 0xaf1ebc, 8),
-            (0x63b8e4, 0x3dc00704, 0xaf1ec8, 16),
-            (0x63b938, 0xad409704, 0xaf1ed4, 16),
-            (0x63b940, 0x3940c308, 0xaf1ee0, 8),
-            (0x63b948, 0xf9401f14, 0xaf1eec, 20),
-            (0x63bc90, 0xbd4022a8, 0xaf1ef8, 16),
-            (0x63bdb8, 0xbd401ea2, 0xaf1f04, 16),
-            (0x63be6c, 0x3dc00aa1, 0xaf1f10, 16),
-            (0x63be70, 0x3940c2bb, 0xaf1f1c, 27),
-            (0x63be7c, 0x3dc00aa1, 0xaf1f28, 16),
-            (0x63be88, 0xf9401eb4, 0xaf1f34, 20),
-            (0x63be8c, 0x394102ba, 0xaf1f40, 26),
-            (0x63be90, 0x394106b9, 0xaf1f4c, 25),
-            (0x63f314, 0xf9400ab6, 0xaf1f58, 22),
-            (0x63f318, 0x794032a8, 0xaf1f64, 8),
-            (0x63f31c, 0x39406aa9, 0xaf1f70, 9),
-            (0x63f37c, 0xf9400ab6, 0xaf1f7c, 22),
-            (0x63f3a4, 0xf9400aa9, 0xaf1f88, 9),
-            (0x63f418, 0xf9400aa8, 0xaf1f94, 8),
-            (0x63f41c, 0x794032a9, 0xaf1fa0, 9),
-            (0x63f420, 0x39406aaa, 0xaf1fac, 10),
-            (0x642714, 0xf9400295, 0xaf1fb8, 21),
-            (0x642834, 0xf9400293, 0xaf1fc4, 19),
-            (0x64327c, 0xa942de80, 0xaf1fd0, 0),
-            (0x643280, 0xf9401e99, 0xaf1fdc, 25),
-            (0x643284, 0x39410a88, 0xaf1fe8, 8),
-            (0x643288, 0x79408289, 0xaf1ff4, 9),
-            (0x6438c8, 0x2d42210c, 0xaf2000, 16),
-            (0x6438cc, 0x2d432909, 0xaf200c, 16),
-            (0x6438d0, 0xbd40210b, 0xaf2018, 16),
-            (0x6438d4, 0xf9401515, 0xaf2024, 21),
-            (0x643a2c, 0xad408500, 0xaf2030, 16),
-            (0x643a34, 0x3940c109, 0xaf203c, 9),
-            (0x643a3c, 0xf9401d1a, 0xaf2048, 26),
-            (0x643a40, 0x39410118, 0xaf2054, 24),
-            (0x643a44, 0x39410519, 0xaf2060, 25),
-            (0x643b74, 0xf9400917, 0xaf206c, 23),
-            (0x643b84, 0x6d422109, 0xaf2078, 16),
-            (0x643cdc, 0x2d422508, 0xaf2084, 16),
-            (0x643ce0, 0x2d432d0a, 0xaf2090, 16),
-            (0x643ce4, 0xf9401115, 0xaf209c, 21),
-            (0x643d84, 0xad420500, 0xaf20a8, 16),
-            (0x643d8c, 0x3dc01900, 0xaf20b4, 16),
-            (0x643d94, 0xb9407109, 0xaf20c0, 9),
-            (0x643d9c, 0xad408500, 0xaf20cc, 16),
-            (0x643da4, 0x3dc00d00, 0xaf20d8, 16),
-            (0x643e64, 0x2d420500, 0xaf20e4, 16),
-            (0x643e68, 0x2d430d02, 0xaf20f0, 16),
-            (0x643ed0, 0xad408500, 0xaf20fc, 16),
-            (0x643ed8, 0x3940c109, 0xaf2108, 9),
-            (0x643ee0, 0x3cc38100, 0xaf2114, 16),
-            (0x643ee4, 0x3cc48101, 0xaf2120, 16),
-            (0x643eec, 0x3cc55100, 0xaf212c, 16),
-            (0x643fe0, 0x6d41a109, 0xaf2138, 16),
-            (0x643fe4, 0xb9403517, 0xaf2144, 23),
-            (0x644028, 0xf9400916, 0xaf2150, 22),
-            (0x64402c, 0x6d42a508, 0xaf215c, 16),
-            (0x645ce0, 0xf9400915, 0xaf2168, 21),
-            (0x649cd8, 0x29426116, 0xaf2174, 22),
-            (0x649cdc, 0xb9401917, 0xaf2180, 23),
-            (0x649ce0, 0xbd401d0d, 0xaf218c, 16),
-            (0x649ce8, 0xf9401d14, 0xaf2198, 20),
-            (0x649db8, 0xf9400915, 0xaf21a4, 21),
-            (0x649dbc, 0x6d42390d, 0xaf21b0, 16),
-            (0x649f10, 0xf9400b48, 0xaf21bc, 8),
-            (0x64a040, 0xf9400ae8, 0xaf21c8, 8),
-            (0x64a160, 0xf9400b08, 0xaf21d4, 8),
-            (0x64a188, 0xf9400b08, 0xaf21e0, 8),
-            (0x64a268, 0xf9400b3a, 0xaf21ec, 26),
-            (0x64a27c, 0xf9400b28, 0xaf21f8, 8),
-            (0x64a320, 0xf9400b28, 0xaf2204, 8),
-            (0x64a404, 0xf9400b08, 0xaf2210, 8),
-            (0x64a8b8, 0xf9400ac8, 0xaf221c, 8),
-            (0x64a9f4, 0xfd400aed, 0xaf2228, 16),
-            (0x64a9f8, 0xb9401af6, 0xaf2234, 22),
-            (0x64a9fc, 0xbd401eee, 0xaf2240, 16),
-            (0x64aa70, 0xf9400ae8, 0xaf224c, 8),
-            (0x64aa98, 0xf9400ae8, 0xaf2258, 8),
-            (0x64aad0, 0xf9400b48, 0xaf2264, 8),
-            (0x64aaec, 0xf9400b48, 0xaf2270, 8),
-            (0x64ab88, 0xfd400b6d, 0xaf227c, 16),
-            (0x64ab8c, 0xb9401b76, 0xaf2288, 22),
-            (0x64ab90, 0xbd401f6e, 0xaf2294, 16),
-            (0x64ac04, 0xf9400b76, 0xaf22a0, 22),
-            (0x64ad38, 0xf9401f74, 0xaf22ac, 20),
-            (0x64adec, 0xf9400b74, 0xaf22b8, 20),
-            (0x64adf0, 0x6d423b6d, 0xaf22c4, 16),
-            (0x64aedc, 0xf9400b48, 0xaf22d0, 8),
-            (0x64af94, 0xf9400ae8, 0xaf22dc, 8),
-            (0x64b044, 0xf9401ef4, 0xaf22e8, 20),
-            (0x64b0f4, 0xf9400af4, 0xaf22f4, 20),
-            (0x64b0f8, 0x6d423aed, 0xaf2300, 16),
-            (0x64b558, 0xfd400b2d, 0xaf230c, 16),
-            (0x64b55c, 0xb9401b37, 0xaf2318, 23),
-            (0x64b560, 0xbd401f2e, 0xaf2324, 16),
-            (0x64b6f4, 0xf9401f34, 0xaf2330, 20),
-            (0x64b7a4, 0xf9400b34, 0xaf233c, 20),
-            (0x64b7a8, 0x6d423b2d, 0xaf2348, 16),
-            (0x64bb60, 0xf9400ac8, 0xaf2354, 8),
-            (0x64bc9c, 0xfd400aed, 0xaf2360, 16),
-            (0x64bca0, 0xb9401af6, 0xaf236c, 22),
-            (0x64bca4, 0xbd401eee, 0xaf2378, 16),
-            (0x64bd18, 0xf9400ae8, 0xaf2384, 8),
-            (0x64bd40, 0xf9400ae8, 0xaf2390, 8),
-            (0x64bd78, 0xf9400b48, 0xaf239c, 8),
-            (0x64bd94, 0xf9400b48, 0xaf23a8, 8),
-            (0x64be30, 0xfd400b6d, 0xaf23b4, 16),
-            (0x64be34, 0xb9401b76, 0xaf23c0, 22),
-            (0x64be38, 0xbd401f6e, 0xaf23cc, 16),
-            (0x64beac, 0xf9400b76, 0xaf23d8, 22),
-            (0x64bfe0, 0xf9401f74, 0xaf23e4, 20),
-            (0x64c094, 0xf9400b74, 0xaf23f0, 20),
-            (0x64c098, 0x6d423b6d, 0xaf23fc, 16),
-            (0x64c184, 0xf9400b48, 0xaf2408, 8),
-            (0x64c23c, 0xf9400ae8, 0xaf2414, 8),
-            (0x64c2ec, 0xf9401ef4, 0xaf2420, 20),
-            (0x64c39c, 0xf9400af4, 0xaf242c, 20),
-            (0x64c3a0, 0x6d423aed, 0xaf2438, 16),
-            (0x64c800, 0xfd400b2d, 0xaf2444, 16),
-            (0x64c804, 0xb9401b37, 0xaf2450, 23),
-            (0x64c808, 0xbd401f2e, 0xaf245c, 16),
-            (0x64c99c, 0xf9401f34, 0xaf2468, 20),
-            (0x64ca4c, 0xf9400b34, 0xaf2474, 20),
-            (0x64ca50, 0x6d423b2d, 0xaf2480, 16),
-            (0x64cdf0, 0xfd400acd, 0xaf248c, 16),
-            (0x64cdf4, 0xb9401ad5, 0xaf2498, 21),
-            (0x64cdf8, 0xbd401ece, 0xaf24a4, 16),
-            (0x64ce70, 0xf9400ac8, 0xaf24b0, 8),
-            (0x64ce98, 0xf9400ac8, 0xaf24bc, 8),
-            (0x64cecc, 0xf9400b17, 0xaf24c8, 23),
-            (0x64cee4, 0xf9400b08, 0xaf24d4, 8),
-            (0x64cf8c, 0xfd400b2d, 0xaf24e0, 16),
-            (0x64cf90, 0xb9401b3a, 0xaf24ec, 26),
-            (0x64cf94, 0xbd401f2e, 0xaf24f8, 16),
-            (0x64d008, 0xf9400b3a, 0xaf2504, 26),
-            (0x64d140, 0xf9401f34, 0xaf2510, 20),
-            (0x64d1fc, 0xf9400b34, 0xaf251c, 20),
-            (0x64d200, 0x6d423b2d, 0xaf2528, 16),
-            (0x64d2e8, 0xf9400b08, 0xaf2534, 8),
-            (0x64d3a0, 0xf9400ac8, 0xaf2540, 8),
-            (0x64d430, 0xf9401ed4, 0xaf254c, 20),
-            (0x64d4e0, 0xf9400ac8, 0xaf2558, 8),
-            (0x64d4e4, 0x6d423acd, 0xaf2564, 16),
-            (0x64d668, 0xfd400b0d, 0xaf2570, 16),
-            (0x64d66c, 0xb9401b15, 0xaf257c, 21),
-            (0x64d670, 0xbd401f0e, 0xaf2588, 16),
-            (0x64d6e4, 0xf9400b15, 0xaf2594, 21),
-            (0x64d80c, 0xf9401f14, 0xaf25a0, 20),
-            (0x64d864, 0xf9400b14, 0xaf25ac, 20),
-            (0x64d868, 0x6d423b0d, 0xaf25b8, 16),
-            (0x650a38, 0x39406a93, 0xaf25c4, 19),
-            (0x650a48, 0xf9400a88, 0xaf25d0, 8),
-            (0x650ad0, 0xf9400288, 0xaf25dc, 8),
-            (0x650b70, 0x39406a98, 0xaf25e8, 24),
-            (0x650f80, 0xf9400a88, 0xaf25f4, 8),
-            (0x650ff0, 0xf9400288, 0xaf2600, 8),
-            (0x651024, 0x39406a9c, 0xaf260c, 28),
-            (0x6510c4, 0x39406a9c, 0xaf2618, 28),
-            (0x651220, 0xf9400ada, 0xaf2624, 26),
-            (0x651224, 0x794032c8, 0xaf2630, 8),
-            (0x651228, 0x39406ac9, 0xaf263c, 9),
-            (0x65122c, 0x6d4226c8, 0xaf2648, 16),
-            (0x651230, 0x3940c2d3, 0xaf2654, 19),
-            (0x651234, 0xb94036d7, 0xaf2660, 23),
-            (0x651238, 0x3940e2ca, 0xaf266c, 10),
-            (0x651244, 0xb9403edc, 0xaf2678, 28),
-            (0x651248, 0x394102ca, 0xaf2684, 10),
-            (0x651b30, 0xf9400a88, 0xaf2690, 8),
-            (0x651b8c, 0xf9400288, 0xaf269c, 8),
-            (0x651bcc, 0x39406a97, 0xaf26a8, 23),
-            (0x651c6c, 0x39406a97, 0xaf26b4, 23),
-            (0x651e74, 0xf9400ac8, 0xaf26c0, 8),
-            (0x652080, 0xf9400ad4, 0xaf26cc, 20),
-            (0x652084, 0x794032c8, 0xaf26d8, 8),
-            (0x652088, 0x39406ac9, 0xaf26e4, 9),
-            (0x65208c, 0x6d4226c8, 0xaf26f0, 16),
-            (0x652090, 0x3940c2d9, 0xaf26fc, 25),
-            (0x652094, 0xb94036da, 0xaf2708, 26),
-            (0x652098, 0x3940e2db, 0xaf2714, 27),
-            (0x65209c, 0xb9403edc, 0xaf2720, 28),
-            (0x6520a0, 0x394102d0, 0xaf272c, 16),
-            (0x6521dc, 0xf9400ac8, 0xaf2738, 8),
-            (0x652378, 0x3dc006c0, 0xaf2744, 16),
-            (0x652380, 0xb94022c8, 0xaf2750, 8),
-            (0x652440, 0xf9400ad4, 0xaf275c, 20),
-            (0x652444, 0x794032da, 0xaf2768, 26),
-            (0x652448, 0x39406adb, 0xaf2774, 27),
-            (0x65244c, 0xb9401ed9, 0xaf2780, 25),
-            (0x6566bc, 0xf9401e88, 0xaf278c, 8),
-            (0x656920, 0xf9401e88, 0xaf2798, 8),
-            (0x657cfc, 0xf9400260, 0xaf27a4, 0),
-            (0x657d08, 0xf9400268, 0xaf27b0, 8),
-            (0x657d34, 0xf9000268, 0xaf27bc, 16),
-            (0x658538, 0xf9400008, 0xaf27c8, 8),
-            (0x65853c, 0xb9400802, 0xaf27d4, 2),
-            (0x658594, 0xb9400002, 0xaf27e0, 2),
-            (0x65b5f0, 0x39406afb, 0xaf27ec, 27),
-            (0x65c3c8, 0x3dc00662, 0xaf27f8, 16),
-            (0x65c3cc, 0xfd401268, 0xaf2804, 16),
-            (0x65c3d0, 0x39416268, 0xaf2810, 8),
-            (0x65c3e0, 0xfd401e60, 0xaf281c, 16),
-            (0x65c3e4, 0x3cc28261, 0xaf2828, 16),
-            (0x65c3f0, 0x38686a68, 0xaf2834, 16),
-            (0x65c7c8, 0x3940c268, 0xaf2840, 8),
-            (0x65c824, 0x39421268, 0xaf284c, 8),
-            (0x65cb74, 0x6d41226a, 0xaf2858, 16),
-            (0x65cb78, 0xfd401269, 0xaf2864, 16),
-            (0x65cb7c, 0x39416268, 0xaf2870, 8),
-            (0x65cb8c, 0xfd40166b, 0xaf287c, 16),
-            (0x65cba8, 0x39421268, 0xaf2888, 8),
-            (0x65ce68, 0xf9401673, 0xaf2894, 19),
-            (0x65ced0, 0xf9401273, 0xaf28a0, 19),
-            (0x65f224, 0xf9401680, 0xaf28ac, 0),
-            (0x6608d8, 0x2d422ace, 0xaf28b8, 16),
-            (0x6608dc, 0x2d4332cb, 0xaf28c4, 16),
-            (0x6608e0, 0xbd4022cd, 0xaf28d0, 16),
-            (0x660990, 0x394162e8, 0xaf28dc, 8),
-            (0x660b20, 0x394162e8, 0xaf28e8, 8),
-            (0x660b30, 0xad4186e0, 0xaf28f4, 16),
-            (0x660b38, 0xf84502e8, 0xaf2900, 8),
-            (0x660b40, 0xad4082e1, 0xaf290c, 16),
-            (0x660b6c, 0xf9402ae8, 0xaf2918, 8),
-            (0x660b70, 0xad4086e0, 0xaf2924, 16),
-            (0x660b78, 0xad4186e0, 0xaf2930, 16),
-            (0x660bf4, 0xad4106e0, 0xaf293c, 16),
-            (0x660bfc, 0x3cc402e0, 0xaf2948, 16),
-            (0x660c04, 0xf84502e8, 0xaf2954, 8),
-            (0x660c0c, 0x3cc102e0, 0xaf2960, 16),
-            (0x660d4c, 0x3dc00ae1, 0xaf296c, 16),
-            (0x660d50, 0x3940c2e9, 0xaf2978, 9),
-            (0x660d64, 0xa941a2ea, 0xaf2984, 10),
-            (0x660d6c, 0xf94016f6, 0xaf2990, 22),
-            (0x660d70, 0xf9401ee8, 0xaf299c, 8),
-            (0x660d78, 0x394102ea, 0xaf29a8, 10),
-            (0x660d7c, 0x394106e8, 0xaf29b4, 8),
-            (0x660de8, 0xf9400ad7, 0xaf29c0, 23),
-            (0x660dec, 0x794032dc, 0xaf29cc, 28),
-            (0x660df0, 0x39406ac8, 0xaf29d8, 8),
-            (0x660df8, 0xa94222c9, 0xaf29e4, 9),
-            (0x660e04, 0x3940c2c8, 0xaf29f0, 8),
-            (0x660e0c, 0xb94036c8, 0xaf29fc, 8),
-            (0x660e14, 0x3940e2c8, 0xaf2a08, 8),
-            (0x660e1c, 0xb9403ec8, 0xaf2a14, 8),
-            (0x660e24, 0x394102c8, 0xaf2a20, 8),
-            (0x660ed4, 0xad420700, 0xaf2a2c, 16),
-            (0x660edc, 0x3dc01b00, 0xaf2a38, 16),
-            (0x660ee4, 0xb9407308, 0xaf2a44, 8),
-            (0x660eec, 0xad408700, 0xaf2a50, 16),
-            (0x660ef4, 0x3dc00f00, 0xaf2a5c, 16),
-            (0x660fe0, 0x2d422f0a, 0xaf2a68, 16),
-            (0x660fe4, 0x2d43370c, 0xaf2a74, 16),
-            (0x661048, 0xad408700, 0xaf2a80, 16),
-            (0x661050, 0x3940c308, 0xaf2a8c, 8),
-            (0x661058, 0x3cc38300, 0xaf2a98, 16),
-            (0x66105c, 0x3cc48301, 0xaf2aa4, 16),
-            (0x661064, 0x3cc55300, 0xaf2ab0, 16),
-            (0x66114c, 0xa94122d7, 0xaf2abc, 23),
-            (0x661154, 0xf94012c8, 0xaf2ac8, 8),
-            (0x66115c, 0x3940a2c8, 0xaf2ad4, 8),
-            (0x661164, 0xb9402ec8, 0xaf2ae0, 8),
-            (0x66116c, 0x3940c2c8, 0xaf2aec, 8),
-            (0x661174, 0xb94036c8, 0xaf2af8, 8),
-            (0x66117c, 0x3940e2c8, 0xaf2b04, 8),
-            (0x6611e8, 0xa94122aa, 0xaf2b10, 10),
-            (0x6611f4, 0x394082a8, 0xaf2b1c, 8),
-            (0x6611fc, 0x6d42b2ab, 0xaf2b28, 16),
-            (0x663434, 0xad408740, 0xaf2b34, 16),
-            (0x663438, 0xad418f42, 0xaf2b40, 16),
-            (0x663440, 0xad428f42, 0xaf2b4c, 16),
-            (0x663448, 0xb9407348, 0xaf2b58, 8),
-            (0x663498, 0xa9415b55, 0xaf2b64, 21),
-            (0x66349c, 0xa9426357, 0xaf2b70, 23),
-            (0x663fc4, 0xf9401748, 0xaf2b7c, 8),
-            (0x664034, 0x394162c8, 0xaf2b88, 8),
-            (0x6642ec, 0xad4086c0, 0xaf2b94, 16),
-            (0x6642f4, 0x3940c2c8, 0xaf2ba0, 8),
-            (0x6642fc, 0xf9401ed9, 0xaf2bac, 25),
-            (0x664788, 0x38686ac8, 0xaf2bb8, 16),
-            (0x66478c, 0xb8696ac9, 0xaf2bc4, 16),
-            (0x664790, 0x386a6aca, 0xaf2bd0, 16),
-            (0x664794, 0xb86b6acb, 0xaf2bdc, 16),
-            (0x664798, 0x386c6acc, 0xaf2be8, 16),
-            (0x664850, 0x394082d4, 0xaf2bf4, 20),
-            (0x665a50, 0x3940e2a8, 0xaf2c00, 8),
-            (0x665a54, 0xb94036a9, 0xaf2c0c, 9),
-            (0x665a58, 0x3940c2aa, 0xaf2c18, 10),
-            (0x665a5c, 0xb9402eab, 0xaf2c24, 11),
-            (0x665a60, 0x3940a2ac, 0xaf2c30, 12),
-            (0x665a64, 0xa9416276, 0xaf2c3c, 22),
-            (0x665a68, 0xf9401277, 0xaf2c48, 23),
-            (0x665a6c, 0x3940a26d, 0xaf2c54, 13),
-            (0x665a70, 0xb9402e6e, 0xaf2c60, 14),
-            (0x665a74, 0x3940c26f, 0xaf2c6c, 15),
-            (0x665a78, 0xb9403670, 0xaf2c78, 16),
-            (0x665a7c, 0x3940e271, 0xaf2c84, 17),
-            (0x665ecc, 0xf9400abb, 0xaf2c90, 27),
-            (0x665ed0, 0x394062bc, 0xaf2c9c, 28),
-            (0x665ed4, 0x3cc192a0, 0xaf2ca8, 16),
-            (0x665edc, 0x3cc282a0, 0xaf2cb4, 16),
-            (0x665ee4, 0x3940e2ba, 0xaf2cc0, 26),
-            (0x665ee8, 0x3cc392a0, 0xaf2ccc, 16),
-            (0x665eec, 0x3cc492a1, 0xaf2cd8, 16),
-            (0x665ef4, 0x3cc592a0, 0xaf2ce4, 16),
-            (0x665efc, 0x3cc642a0, 0xaf2cf0, 16),
-            (0x666154, 0xa94126b8, 0xaf2cfc, 24),
-            (0x666158, 0xa9425ea8, 0xaf2d08, 8),
-            (0x666160, 0x3940c2bc, 0xaf2d14, 28),
-            (0x666164, 0xf9401ea8, 0xaf2d20, 8),
-            (0x66616c, 0x394102a9, 0xaf2d2c, 9),
-            (0x666170, 0x394106a8, 0xaf2d38, 8),
-            (0x66617c, 0xa9412a69, 0xaf2d44, 9),
-            (0x666184, 0xa9422269, 0xaf2d50, 9),
-            (0x666190, 0x3940c268, 0xaf2d5c, 8),
-            (0x666198, 0xf9401e68, 0xaf2d68, 8),
-            (0x6661a0, 0x39410269, 0xaf2d74, 9),
-            (0x6661a4, 0x39410668, 0xaf2d80, 8),
-            (0x666288, 0x394102a8, 0xaf2d8c, 8),
-            (0x66628c, 0xb9403ea9, 0xaf2d98, 9),
-            (0x666290, 0x3940e2aa, 0xaf2da4, 10),
-            (0x666294, 0xb94036ab, 0xaf2db0, 11),
-            (0x666298, 0x3940c2ac, 0xaf2dbc, 12),
-            (0x66629c, 0xf9400a76, 0xaf2dc8, 22),
-            (0x6662a0, 0x79403277, 0xaf2dd4, 23),
-            (0x6662a4, 0x39406a7c, 0xaf2de0, 28),
-            (0x6662a8, 0xa942367b, 0xaf2dec, 27),
-            (0x6662b0, 0x3940c26d, 0xaf2df8, 13),
-            (0x6662b4, 0xb940366e, 0xaf2e04, 14),
-            (0x6662b8, 0x3940e26f, 0xaf2e10, 15),
-            (0x6662bc, 0xb9403e70, 0xaf2e1c, 16),
-            (0x6662c0, 0x39410271, 0xaf2e28, 17),
-            (0x66667c, 0x3dc006a0, 0xaf2e34, 16),
-            (0x666680, 0x3dc00661, 0xaf2e40, 16),
-            (0x66687c, 0xf9402aa8, 0xaf2e4c, 8),
-            (0x666880, 0xad4086a0, 0xaf2e58, 16),
-            (0x66688c, 0xad4186a0, 0xaf2e64, 16),
-            (0x66695c, 0x394162a8, 0xaf2e70, 8),
-            (0x666960, 0xad418660, 0xaf2e7c, 16),
-            (0x66696c, 0xf9402a69, 0xaf2e88, 9),
-            (0x666974, 0xad408261, 0xaf2e94, 16),
-            (0x666980, 0x3941627c, 0xaf2ea0, 28),
-            (0x666984, 0xad4106a0, 0xaf2eac, 16),
-            (0x66698c, 0x3cc402a0, 0xaf2eb8, 16),
-            (0x666994, 0xf84502a9, 0xaf2ec4, 9),
-            (0x66699c, 0x3cc102a0, 0xaf2ed0, 16),
-            (0x666b7c, 0xad4106a0, 0xaf2edc, 16),
-            (0x666b88, 0x3cc402a0, 0xaf2ee8, 16),
-            (0x666b90, 0xf84502a8, 0xaf2ef4, 8),
-            (0x666b98, 0x3cc102a0, 0xaf2f00, 16),
-            (0x6682e4, 0xf9400aa8, 0xaf2f0c, 8),
-            (0x6682e8, 0x3940e2b7, 0xaf2f18, 23),
-            (0x6682f0, 0xad420660, 0xaf2f24, 16),
-            (0x6682f8, 0x3dc01a60, 0xaf2f30, 16),
-            (0x668300, 0xb940726a, 0xaf2f3c, 10),
-            (0x668308, 0xad408660, 0xaf2f48, 16),
-            (0x668310, 0x3dc00e60, 0xaf2f54, 16),
-            (0x668468, 0xa94162b4, 0xaf2f60, 20),
-            (0x66846c, 0xa9426eb9, 0xaf2f6c, 25),
-            (0x668470, 0x3940c2bc, 0xaf2f78, 28),
-            (0x668478, 0xa9412a69, 0xaf2f84, 9),
-            (0x66847c, 0xa942226b, 0xaf2f90, 11),
-            (0x668488, 0x3940c268, 0xaf2f9c, 8),
-            (0x66849c, 0xfd400eed, 0xaf2fa8, 16),
-            (0x6697b0, 0xf8367b00, 0xaf2fb4, 16),
-            (0x6697d4, 0xf8367b00, 0xaf2fc0, 16),
-            (0x66a1b8, 0xbd401ec0, 0xaf2fcc, 16),
-            (0x66a324, 0xa94152c9, 0xaf2fd8, 9),
-            (0x66a328, 0xa9422eca, 0xaf2fe4, 10),
-            (0x66a330, 0x3940c2d8, 0xaf2ff0, 24),
-            (0x66a334, 0xf9401ec8, 0xaf2ffc, 8),
-            (0x66b940, 0xbd401e60, 0xaf3008, 16),
-            (0x66e610, 0x3940e2a8, 0xaf3014, 8),
-            (0x66e614, 0x794042a9, 0xaf3020, 9),
-            (0x66e618, 0x3dc006a0, 0xaf302c, 16),
-            (0x66e61c, 0x3cc282a1, 0xaf3038, 16),
-            (0x66e6e8, 0x39406eb6, 0xaf3044, 22),
-            (0x66e6ec, 0xf841c2a8, 0xaf3050, 8),
-            (0x66e6f4, 0xb94026a8, 0xaf305c, 8),
-            (0x66e714, 0xf9400aa8, 0xaf3068, 8),
-            (0x66e718, 0x794032a9, 0xaf3074, 9),
-            (0x66e71c, 0x39406aaa, 0xaf3080, 10),
-            (0x66e7d0, 0x6d4126c8, 0xaf308c, 16),
-            (0x66e7d4, 0x394082c8, 0xaf3098, 8),
-            (0x66e7dc, 0x394086d8, 0xaf30a4, 24),
-            (0x66e7e0, 0xa942ead9, 0xaf30b0, 25),
-            (0x66e7e4, 0x3940e2db, 0xaf30bc, 27),
-            (0x66ea30, 0x3dc006c0, 0xaf30c8, 16),
-            (0x66ea38, 0xf94012c8, 0xaf30d4, 8),
-            (0x66f874, 0xf9401c14, 0xaf30e0, 20),
-            (0x66fdbc, 0xf9401e88, 0xaf30ec, 8),
-            (0x66fecc, 0xf9401e88, 0xaf30f8, 8),
-            (0x6701b8, 0xf9401e88, 0xaf3104, 8),
-            (0x670208, 0xf9401e88, 0xaf3110, 8),
-            (0x670298, 0xf9401a88, 0xaf311c, 8),
-            (0x6702b4, 0xf9401e88, 0xaf3128, 8),
-            (0x6702f4, 0xf9400a88, 0xaf3134, 8),
-            (0x670300, 0xf9000a88, 0xaf3140, 16),
-            (0x670368, 0xf9401a88, 0xaf314c, 8),
-            (0x670384, 0xf9401e88, 0xaf3158, 8),
-            (0x6703bc, 0xf9400a88, 0xaf3164, 8),
-            (0x6703c8, 0xf9000a88, 0xaf3170, 16),
-            (0x6704bc, 0xb9400a88, 0xaf317c, 8),
-            (0x6704c0, 0xf9400281, 0xaf3188, 1),
-            (0x67050c, 0xf9401296, 0xaf3194, 22),
-            (0x671188, 0xf9401f94, 0xaf31a0, 20),
-            (0x671318, 0xf9401f94, 0xaf31ac, 20),
-            (0x671d90, 0x3941e288, 0xaf31b8, 8),
-            (0x671e50, 0x3dc00280, 0xaf31c4, 16),
-            (0x6736e4, 0xb9000b48, 0xaf31d0, 16),
-            (0x673734, 0xf9400b54, 0xaf31dc, 20),
-            (0x673738, 0xf9000b40, 0xaf31e8, 16),
-            (0x673740, 0x39406358, 0xaf31f4, 24),
-            (0x673744, 0x39006341, 0xaf3200, 16),
-            (0x67375c, 0xa9027f5c, 0xaf320c, 16),
-            (0x673760, 0xa903735f, 0xaf3218, 16),
-            (0x673764, 0xa9047f5f, 0xaf3224, 16),
-            (0x673768, 0xf9402b40, 0xaf3230, 0),
-            (0x673778, 0xf9002b53, 0xaf323c, 16),
-            (0x673780, 0xf9402f40, 0xaf3248, 0),
-            (0x673784, 0xf9002f53, 0xaf3254, 16),
-            (0x67378c, 0xf9403340, 0xaf3260, 0),
-            (0x673790, 0xf900335f, 0xaf326c, 16),
-            (0x673798, 0x3901a35f, 0xaf3278, 16),
-            (0x67379c, 0xf9403b40, 0xaf3284, 0),
-            (0x6737a0, 0xf9003b53, 0xaf3290, 16),
-            (0x6737a8, 0xf900575f, 0xaf329c, 16),
-            (0x6737b0, 0x3c898340, 0xaf32a8, 16),
-            (0x6737b4, 0x3c888340, 0xaf32b4, 16),
-            (0x6737b8, 0x3c878340, 0xaf32c0, 16),
-            (0x6737c4, 0xb9000b28, 0xaf32cc, 16),
-            (0x6737cc, 0xf9400b34, 0xaf32d8, 20),
-            (0x6737d0, 0xf9000b20, 0xaf32e4, 16),
-            (0x6737d8, 0x39406338, 0xaf32f0, 24),
-            (0x6737dc, 0x39006321, 0xaf32fc, 16),
-            (0x6737f0, 0xa9027f3c, 0xaf3308, 16),
-            (0x6737f4, 0xa903733f, 0xaf3314, 16),
-            (0x6737f8, 0xa9047f3f, 0xaf3320, 16),
-            (0x6737fc, 0xf9402b20, 0xaf332c, 0),
-            (0x673800, 0xf9002b33, 0xaf3338, 16),
-            (0x673808, 0xf9402f20, 0xaf3344, 0),
-            (0x67380c, 0xf9002f33, 0xaf3350, 16),
-            (0x673814, 0xf9403320, 0xaf335c, 0),
-            (0x673818, 0xf900333f, 0xaf3368, 16),
-            (0x673820, 0x3901a33f, 0xaf3374, 16),
-            (0x673824, 0xf9403b20, 0xaf3380, 0),
-            (0x673828, 0xf9003b33, 0xaf338c, 16),
-            (0x673830, 0xf900573f, 0xaf3398, 16),
-            (0x673838, 0x3c898320, 0xaf33a4, 16),
-            (0x67383c, 0x3c888320, 0xaf33b0, 16),
-            (0x673840, 0x3c878320, 0xaf33bc, 16),
-            (0x673920, 0xf9400b5b, 0xaf33c8, 27),
-            (0x673924, 0x7940334a, 0xaf33d4, 10),
-            (0x673928, 0x39406b4b, 0xaf33e0, 11),
-            (0x67dbf4, 0x39406b34, 0xaf33ec, 20),
-            (0x67dc2c, 0xf9400b28, 0xaf33f8, 8),
-            (0x67dca8, 0xf9400328, 0xaf3404, 8),
-            (0x67dd64, 0x39406b34, 0xaf3410, 20),
-            (0x681eb4, 0x39406ab4, 0xaf341c, 20),
-            (0x681ec4, 0xf9400aa8, 0xaf3428, 8),
-            (0x681f30, 0xf94002a8, 0xaf3434, 8),
-            (0x681fec, 0x39406ab4, 0xaf3440, 20),
-            (0x683478, 0xf9003a93, 0xaf344c, 16),
-            (0x6a26e8, 0x39406ac8, 0xaf3458, 8),
-            (0x6a26f8, 0xf9400ac8, 0xaf3464, 8),
-            (0x6a2724, 0xf90002f8, 0xaf3470, 16),
-            (0x6a2728, 0x790012ff, 0xaf347c, 16),
-            (0x6a272c, 0x39002aff, 0xaf3488, 16),
-            (0x6a276c, 0xf94002c8, 0xaf3494, 8),
-            (0x6a2800, 0x39406ad3, 0xaf34a0, 19),
-            (0x6a5bcc, 0x39406b48, 0xaf34ac, 8),
-            (0x6a5be4, 0xf9400b48, 0xaf34b8, 8),
-            (0x6a5c40, 0xf9400348, 0xaf34c4, 8),
-            (0x6a5cf4, 0x39406b54, 0xaf34d0, 20),
-            (0x6a6604, 0xf94002a8, 0xaf34dc, 8),
-            (0x6a8a64, 0xf9400288, 0xaf34e8, 8),
-            (0x6ab7e8, 0xf9400288, 0xaf34f4, 8),
-            (0x6af854, 0xf9400288, 0xaf3500, 8),
-            (0x6b4ac0, 0xa9426899, 0xaf350c, 25),
-            (0x6b4b30, 0xa942709a, 0xaf3518, 26),
-            (0x6b4b34, 0xa9432089, 0xaf3524, 9),
-            (0x6b4b3c, 0xf940209b, 0xaf3530, 27),
-            (0x6b4c8c, 0xa942711b, 0xaf353c, 27),
-            (0x6b4d04, 0xa942250b, 0xaf3548, 11),
-            (0x6b4d10, 0xa9436514, 0xaf3554, 20),
-            (0x6b4d14, 0xf940211b, 0xaf3560, 27),
-            (0x6bdf68, 0x79400408, 0xaf356c, 8),
-            (0x6bdf80, 0xb8402008, 0xaf3578, 8),
-            (0x6bdf88, 0x79400009, 0xaf3584, 9),
-            (0x6bdfa0, 0x39400808, 0xaf3590, 8),
-            (0x6bdfa8, 0x39400008, 0xaf359c, 8),
-            (0x6cd8bc, 0xf94012b4, 0xaf35a8, 20),
-            (0x6ce2bc, 0xf940129c, 0xaf35b4, 28),
-            (0x6ce418, 0xf940129c, 0xaf35c0, 28),
-            (0x6ce56c, 0xf940129b, 0xaf35cc, 27),
-            (0x6ce6d4, 0xf940129c, 0xaf35d8, 28),
-            (0x6d015c, 0xf94012d5, 0xaf35e4, 21),
-            (0x6d0634, 0xf94006da, 0xaf35f0, 26),
-            (0x6d0658, 0xf94002d7, 0xaf35fc, 23),
-            (0x6d0c8c, 0xf9400515, 0xaf3608, 21),
-            (0x6d0cb4, 0xf9400118, 0xaf3614, 24),
-            (0x6d0f08, 0xf94002d4, 0xaf3620, 20),
-            (0x6d0f24, 0xf94006da, 0xaf362c, 26),
-            (0x6d0f90, 0xf94012b6, 0xaf3638, 22),
-            (0x6d18ec, 0xf94006ba, 0xaf3644, 26),
-            (0x6d18fc, 0xf94002b7, 0xaf3650, 23),
-            (0x6d2d10, 0xf94002b5, 0xaf365c, 21),
-            (0x6d313c, 0xf94012b4, 0xaf3668, 20),
-            (0x6f7bd0, 0xf9400295, 0xaf3674, 21),
-            (0x6f7be4, 0x39400019, 0xaf3680, 25),
-            (0x6f7c8c, 0xf9400288, 0xaf368c, 8),
-            (0x6feb94, 0xf9400a88, 0xaf3698, 8),
-            (0x6febbc, 0xf9400a89, 0xaf36a4, 9),
-            (0x705a10, 0x39406b1a, 0xaf36b0, 26),
-            (0x705a20, 0xf9400b08, 0xaf36bc, 8),
-            (0x705a80, 0xf9400308, 0xaf36c8, 8),
-            (0x705b9c, 0x39406b1a, 0xaf36d4, 26),
-            (0x706468, 0x39406ac8, 0xaf36e0, 8),
-            (0x706cbc, 0xf9400a88, 0xaf36ec, 8),
-            (0x706d18, 0xf9400288, 0xaf36f8, 8),
-            (0x706d60, 0x39406a9b, 0xaf3704, 27),
-            (0x706e00, 0x39406a9b, 0xaf3710, 27),
-            (0x707070, 0xf9000b00, 0xaf371c, 16),
-            (0x7070c8, 0x39406b68, 0xaf3728, 8),
-            (0x7071b0, 0x39406af9, 0xaf3734, 25),
-            (0x7071c0, 0xf9400b68, 0xaf3740, 8),
-            (0x7071ec, 0xf9400ae8, 0xaf374c, 8),
-            (0x70724c, 0xf9400368, 0xaf3758, 8),
-            (0x7072c0, 0xf94002e8, 0xaf3764, 8),
-            (0x707498, 0x39406b74, 0xaf3770, 20),
-            (0x7075ac, 0x39406b79, 0xaf377c, 25),
-            (0x7075c8, 0xf9400b68, 0xaf3788, 8),
-            (0x70765c, 0xf9400368, 0xaf3794, 8),
-            (0x707844, 0x39406b76, 0xaf37a0, 22),
-            (0x7078bc, 0x39406af6, 0xaf37ac, 22),
-            (0x707f88, 0x39406afa, 0xaf37b8, 26),
-            (0x707f98, 0xf9400ae8, 0xaf37c4, 8),
-            (0x7081cc, 0x39406afa, 0xaf37d0, 26),
-            (0x7081dc, 0xf9400ae8, 0xaf37dc, 8),
-            (0x70832c, 0xf94002e8, 0xaf37e8, 8),
-            (0x708390, 0xf94002e8, 0xaf37f4, 8),
-            (0x708424, 0x39406afa, 0xaf3800, 26),
-            (0x7084c8, 0x39406afa, 0xaf380c, 26),
-            (0x708938, 0x39406b1b, 0xaf3818, 27),
-            (0x708948, 0xf9400b08, 0xaf3824, 8),
-            (0x708b78, 0x39406b1b, 0xaf3830, 27),
-            (0x708b88, 0xf9400b08, 0xaf383c, 8),
-            (0x708ce0, 0xf9400308, 0xaf3848, 8),
-            (0x708d44, 0xf9400308, 0xaf3854, 8),
-            (0x708dd8, 0x39406b1b, 0xaf3860, 27),
-            (0x708e7c, 0x39406b1b, 0xaf386c, 27),
-            (0x709080, 0xf9400a88, 0xaf3878, 8),
-            (0x7090e8, 0xf9400288, 0xaf3884, 8),
-            (0x70911c, 0x39406a97, 0xaf3890, 23),
-            (0x7091bc, 0x39406a97, 0xaf389c, 23),
-            (0x709388, 0x39406ad5, 0xaf38a8, 21),
-            (0x70951c, 0x39406ac8, 0xaf38b4, 8),
-            (0x70952c, 0xf9400ac8, 0xaf38c0, 8),
-            (0x709550, 0xf9400ac8, 0xaf38cc, 8),
-            (0x7095b8, 0xf94002c8, 0xaf38d8, 8),
-            (0x709628, 0xf94002c8, 0xaf38e4, 8),
-            (0x709748, 0x39406ad4, 0xaf38f0, 20),
-            (0x709790, 0x39406ad4, 0xaf38fc, 20),
-            (0x73a054, 0xb9400009, 0xaf3908, 9),
-            (0x741944, 0xf9400813, 0xaf3914, 19),
-            (0x75134c, 0x39408308, 0xaf3920, 8),
-            (0x75146c, 0xf9401ae8, 0xaf392c, 8),
-            (0x751490, 0xf9401ee9, 0xaf3938, 9),
-            (0x7517fc, 0xf9401968, 0xaf3944, 8),
-            (0x77861c, 0xad410680, 0xaf3950, 16),
-            (0x778624, 0xad420680, 0xaf395c, 16),
-            (0x77862c, 0x3dc00680, 0xaf3968, 16),
-            (0x778650, 0x3dc00680, 0xaf3974, 16),
-            (0x778658, 0xad420680, 0xaf3980, 16),
-            (0x77865c, 0xad410a83, 0xaf398c, 16),
-            (0x7828cc, 0x39408288, 0xaf3998, 8),
-            (0x7829a8, 0xf9401b88, 0xaf39a4, 8),
-            (0x783124, 0xf940029a, 0xaf39b0, 26),
-            (0x783e1c, 0xf9401776, 0xaf39bc, 22),
-            (0x786cb4, 0x39408288, 0xaf39c8, 8),
-            (0x786e48, 0xf9401b88, 0xaf39d4, 8),
-            (0x786e74, 0xf9401f89, 0xaf39e0, 9),
-            (0x788da0, 0xf9400b28, 0xaf39ec, 8),
-            (0x788dd8, 0xb940273c, 0xaf39f8, 28),
-            (0x797f14, 0xf9401274, 0xaf3a04, 20),
-            (0x7988d0, 0xf9401295, 0xaf3a10, 21),
-            (0x79894c, 0xb9400280, 0xaf3a1c, 0),
-            (0x7a2f28, 0xf9401295, 0xaf3a28, 21),
-            (0x7b32cc, 0xf9400afa, 0xaf3a34, 26),
-            (0x7b32d0, 0x394062e8, 0xaf3a40, 8),
-            (0x7b32d8, 0xf94012f9, 0xaf3a4c, 25),
-            (0x7b32dc, 0x3940b2e8, 0xaf3a58, 8),
-            (0x7b32e4, 0x3940b6e8, 0xaf3a64, 8),
-            (0x7b32ec, 0xf9401af5, 0xaf3a70, 21),
-            (0x7d8ff0, 0xa9410a81, 0xaf3a7c, 1),
-            (0x7e72a8, 0xb9400000, 0xaf3a88, 0),
-            (0x7edd6c, 0xf9000109, 0xaf3a94, 16),
-            (0x7ede88, 0xfd000100, 0xaf3aa0, 16),
-            (0x7ede8c, 0xa900a909, 0xaf3aac, 16),
-            (0x7ede90, 0xf9000d1f, 0xaf3ab8, 16),
-            (0x80d134, 0xa941da95, 0xaf3ac4, 21),
-            (0x8d4fcc, 0x39408268, 0xaf3ad0, 8),
-            (0x8d5024, 0xf9401ae8, 0xaf3adc, 8),
-            (0x8f0504, 0x39000109, 0xaf3ae8, 16),
-            (0x90392c, 0xa941de96, 0xaf3af4, 22),
-            (0x9039c8, 0xa941da95, 0xaf3b00, 21),
-            (0x9158b4, 0xa906fc1f, 0xaf3b0c, 16),
-            (0x9158b8, 0xf9003c1f, 0xaf3b18, 16),
-            (0x9158c0, 0xad000000, 0xaf3b24, 16),
-            (0x9158c4, 0xf900101f, 0xaf3b30, 16),
+        let mut bytes = vec![0u8; 0xafc000];
+        let sites: [(usize, u32, usize, u32); 917] = [
+            (0x160f0, 0xf9401313, 0xaf9070, 19),
+            (0x161cc, 0xf9401313, 0xaf907c, 19),
+            (0x18d30, 0xf9401294, 0xaf9088, 20),
+            (0x19668, 0xf9401038, 0xaf9094, 24),
+            (0x1a27c, 0xf9401395, 0xaf90a0, 21),
+            (0x1c378, 0xf94012f7, 0xaf90ac, 23),
+            (0x1fe94, 0xf94012d4, 0xaf90b8, 20),
+            (0x1ffa8, 0xf94012d6, 0xaf90c4, 22),
+            (0x2aa98, 0xf9401299, 0xaf90d0, 25),
+            (0x387f0, 0xf9400288, 0xaf90dc, 8),
+            (0x38830, 0xf9400288, 0xaf90e8, 8),
+            (0x3e9ac, 0xf9400814, 0xaf90f4, 20),
+            (0x3ec4c, 0xf9401394, 0xaf9100, 20),
+            (0x40054, 0xf9401260, 0xaf910c, 0),
+            (0x4561c, 0xf87a7ab7, 0xaf9118, 23),
+            (0x4563c, 0xf87a7a78, 0xaf9124, 24),
+            (0x47f60, 0xf8686ac0, 0xaf9130, 0),
+            (0x48140, 0xf8686ac0, 0xaf913c, 0),
+            (0x48144, 0xf8286ad7, 0xaf9148, 16),
+            (0x4841c, 0xb98016c9, 0xaf9154, 9),
+            (0x48450, 0xb98016c9, 0xaf9160, 9),
+            (0x52da4, 0xf87b7b80, 0xaf916c, 0),
+            (0x5a52c, 0xf9401273, 0xaf9178, 19),
+            (0x5ab88, 0xf9401260, 0xaf9184, 0),
+            (0x854cc, 0x39408388, 0xaf9190, 8),
+            (0x85548, 0xf87b7b88, 0xaf919c, 8),
+            (0x85564, 0xf9401aa8, 0xaf91a8, 8),
+            (0xca0ac, 0xf8767a60, 0xaf91b4, 0),
+            (0xcb05c, 0xf9401275, 0xaf91c0, 21),
+            (0xedbbc, 0xf940129b, 0xaf91cc, 27),
+            (0xefbbc, 0xf9401354, 0xaf91d8, 20),
+            (0xf09b4, 0xf9401314, 0xaf91e4, 20),
+            (0x12173c, 0x39408288, 0xaf91f0, 8),
+            (0x1218e8, 0xf9401a88, 0xaf91fc, 8),
+            (0x121f84, 0xf9401b28, 0xaf9208, 8),
+            (0x124214, 0x39408368, 0xaf9214, 8),
+            (0x1244a4, 0xf9401b68, 0xaf9220, 8),
+            (0x1262c4, 0x394082e8, 0xaf922c, 8),
+            (0x1263e0, 0xf9401ae8, 0xaf9238, 8),
+            (0x127690, 0x39408348, 0xaf9244, 8),
+            (0x127748, 0xf9401b48, 0xaf9250, 8),
+            (0x139240, 0xb9400009, 0xaf925c, 9),
+            (0x16d018, 0xf9400100, 0xaf9268, 0),
+            (0x171a6c, 0xf9401908, 0xaf9274, 8),
+            (0x171b18, 0xb9801b08, 0xaf9280, 8),
+            (0x171b8c, 0xb9801f08, 0xaf928c, 8),
+            (0x171cb4, 0xb9802708, 0xaf9298, 8),
+            (0x171d70, 0xb9802b08, 0xaf92a4, 8),
+            (0x171e28, 0xb9802f08, 0xaf92b0, 8),
+            (0x192dc0, 0xf94012d7, 0xaf92bc, 23),
+            (0x1a9d88, 0xf8646a8e, 0xaf92c8, 14),
+            (0x1a9d9c, 0x394141a8, 0xaf92d4, 8),
+            (0x1a9db4, 0xf94025be, 0xaf92e0, 30),
+            (0x1aa358, 0xb98026e8, 0xaf92ec, 8),
+            (0x1aa3bc, 0x6945a6e8, 0xaf92f8, 8),
+            (0x1aa578, 0xb9802114, 0xaf9304, 20),
+            (0x1aaae8, 0x3941418a, 0xaf9310, 10),
+            (0x1aaaf8, 0xf940258a, 0xaf931c, 10),
+            (0x1aac00, 0x39414108, 0xaf9328, 8),
+            (0x1aac48, 0xf9402529, 0xaf9334, 9),
+            (0x1aacbc, 0xb9802288, 0xaf9340, 8),
+            (0x1ab02c, 0x3941418a, 0xaf934c, 10),
+            (0x1ab03c, 0xf940258a, 0xaf9358, 10),
+            (0x1ab2d0, 0x39414148, 0xaf9364, 8),
+            (0x1ab2e4, 0xf9402549, 0xaf9370, 9),
+            (0x1ab4f0, 0xb9802328, 0xaf937c, 8),
+            (0x1ab540, 0xb9802328, 0xaf9388, 8),
+            (0x1abcc8, 0xf8686a99, 0xaf9394, 25),
+            (0x1acaa0, 0xf94002b7, 0xaf93a0, 23),
+            (0x1acaac, 0xf90002b7, 0xaf93ac, 16),
+            (0x1bbfd4, 0xf9400289, 0xaf93b8, 9),
+            (0x1bbfd8, 0xb9400a81, 0xaf93c4, 1),
+            (0x1fa910, 0xf9400814, 0xaf93d0, 20),
+            (0x30e4e4, 0xf9400100, 0xaf93dc, 0),
+            (0x31ecc8, 0xf9400801, 0xaf93e8, 1),
+            (0x32aae8, 0xf8297914, 0xaf93f4, 16),
+            (0x32f1ac, 0xf9400009, 0xaf9400, 9),
+            (0x32f1c0, 0xa946300b, 0xaf940c, 11),
+            (0x32fc1c, 0xf9400008, 0xaf9418, 8),
+            (0x32fd84, 0xf9400008, 0xaf9424, 8),
+            (0x3308bc, 0xf8297914, 0xaf9430, 16),
+            (0x33d71c, 0xf9400008, 0xaf943c, 8),
+            (0x33e318, 0xf9400008, 0xaf9448, 8),
+            (0x33e320, 0xa9462c0a, 0xaf9454, 10),
+            (0x33eedc, 0xf9403408, 0xaf9460, 8),
+            (0x33eee8, 0xf940300a, 0xaf946c, 10),
+            (0x33ef54, 0xa9462809, 0xaf9478, 9),
+            (0x33efc0, 0xa9462809, 0xaf9484, 9),
+            (0x33efd0, 0xf9400000, 0xaf9490, 0),
+            (0x33f02c, 0xa9462809, 0xaf949c, 9),
+            (0x33f03c, 0xf9400000, 0xaf94a8, 0),
+            (0x33f0a8, 0xa9462809, 0xaf94b4, 9),
+            (0x3426e4, 0xb9400008, 0xaf94c0, 8),
+            (0x351ca8, 0x39408348, 0xaf94cc, 8),
+            (0x351d78, 0xf9401b48, 0xaf94d8, 8),
+            (0x352020, 0x39408348, 0xaf94e4, 8),
+            (0x3520f0, 0xf9401b48, 0xaf94f0, 8),
+            (0x352384, 0x39408268, 0xaf94fc, 8),
+            (0x352404, 0xf8777b48, 0xaf9508, 8),
+            (0x352420, 0xf9401a68, 0xaf9514, 8),
+            (0x355110, 0xf9401a69, 0xaf9520, 9),
+            (0x3565b4, 0xf94016e0, 0xaf952c, 0),
+            (0x3565d0, 0x394082e8, 0xaf9538, 8),
+            (0x3565fc, 0xf9401ae8, 0xaf9544, 8),
+            (0x3566e0, 0xf9401ae8, 0xaf9550, 8),
+            (0x3580dc, 0xa9404c19, 0xaf955c, 25),
+            (0x38df18, 0xf9400833, 0xaf9568, 19),
+            (0x38e414, 0xf9400813, 0xaf9574, 19),
+            (0x3a8184, 0xf9400813, 0xaf9580, 19),
+            (0x3a96e8, 0xf9400813, 0xaf958c, 19),
+            (0x3aedd4, 0xf94016e0, 0xaf9598, 0),
+            (0x3aedf0, 0x394082e8, 0xaf95a4, 8),
+            (0x3aee1c, 0xf9401ae8, 0xaf95b0, 8),
+            (0x3aef00, 0xf9401ae8, 0xaf95bc, 8),
+            (0x3af8a8, 0xf94016e0, 0xaf95c8, 0),
+            (0x3af900, 0x394082e8, 0xaf95d4, 8),
+            (0x3af924, 0xf9401ae8, 0xaf95e0, 8),
+            (0x3afa34, 0xf9401ae8, 0xaf95ec, 8),
+            (0x3b66e4, 0xa9422c0a, 0xaf95f8, 10),
+            (0x3b66e8, 0x3940c018, 0xaf9604, 24),
+            (0x3b66ec, 0xf9401c09, 0xaf9610, 9),
+            (0x3b66fc, 0xa9407014, 0xaf961c, 20),
+            (0x3b6700, 0xf9400816, 0xaf9628, 22),
+            (0x3b9194, 0xf9400000, 0xaf9634, 0),
+            (0x3caf54, 0xf8787ab4, 0xaf9640, 20),
+            (0x3caf70, 0xf8787a77, 0xaf964c, 23),
+            (0x3cbdbc, 0xf8787ab4, 0xaf9658, 20),
+            (0x3cbdd8, 0xf8787a77, 0xaf9664, 23),
+            (0x3cd180, 0xf87a7ab7, 0xaf9670, 23),
+            (0x3cd1a0, 0xf87a7a78, 0xaf967c, 24),
+            (0x3cd40c, 0xf8767b1a, 0xaf9688, 26),
+            (0x3cd42c, 0xf8767afb, 0xaf9694, 27),
+            (0x3dc000, 0xa940cc09, 0xaf96a0, 9),
+            (0x3dc388, 0xf9400808, 0xaf96ac, 8),
+            (0x4666cc, 0xa940cc09, 0xaf96b8, 9),
+            (0x498c68, 0xf9401a69, 0xaf96c4, 9),
+            (0x4a206c, 0xf8797ab3, 0xaf96d0, 19),
+            (0x4a2308, 0xf8797ab4, 0xaf96dc, 20),
+            (0x4a2754, 0xf87a7a78, 0xaf96e8, 24),
+            (0x4a27d0, 0xf87a7a79, 0xaf96f4, 25),
+            (0x4a2d54, 0xf87a7a78, 0xaf9700, 24),
+            (0x4a2dd0, 0xf87a7a79, 0xaf970c, 25),
+            (0x4c5104, 0xf9400008, 0xaf9718, 8),
+            (0x4c5394, 0xf9400013, 0xaf9724, 19),
+            (0x4c543c, 0xf9400013, 0xaf9730, 19),
+            (0x4c54c8, 0xf9400009, 0xaf973c, 9),
+            (0x4c55c8, 0xf9400013, 0xaf9748, 19),
+            (0x4c5660, 0xf9400013, 0xaf9754, 19),
+            (0x4c5708, 0xf9400008, 0xaf9760, 8),
+            (0x4c5be4, 0xf9400013, 0xaf976c, 19),
+            (0x4c5c7c, 0xf9400013, 0xaf9778, 19),
+            (0x4c5d14, 0xf9400013, 0xaf9784, 19),
+            (0x4c5dac, 0xf9400013, 0xaf9790, 19),
+            (0x4c5e54, 0xf9400008, 0xaf979c, 8),
+            (0x4d2a90, 0x39400015, 0xaf97a8, 21),
+            (0x4d31bc, 0xf9000109, 0xaf97b4, 16),
+            (0x4d3214, 0xf9000109, 0xaf97c0, 16),
+            (0x4e80ec, 0xb9400008, 0xaf97cc, 8),
+            (0x52d7cc, 0xf9404e80, 0xaf97d8, 0),
+            (0x52d7d4, 0xf9405280, 0xaf97e4, 0),
+            (0x53110c, 0xf9405288, 0xaf97f0, 8),
+            (0x549348, 0xf942c728, 0xaf97fc, 8),
+            (0x5493dc, 0xf942c728, 0xaf9808, 8),
+            (0x5493ec, 0xf902c728, 0xaf9814, 16),
+            (0x5497b0, 0xf9400b08, 0xaf9820, 8),
+            (0x54a03c, 0x3d801280, 0xaf982c, 16),
+            (0x54a08c, 0xf9402680, 0xaf9838, 0),
+            (0x54a098, 0x3d801280, 0xaf9844, 16),
+            (0x54a0c0, 0xf9000e9f, 0xaf9850, 16),
+            (0x54a140, 0xf9000e93, 0xaf985c, 16),
+            (0x54d338, 0xf9400ec3, 0xaf9868, 3),
+            (0x54d554, 0xf9400ad8, 0xaf9874, 24),
+            (0x56ead4, 0xf87b7834, 0xaf9880, 20),
+            (0x56eaf8, 0xf87b7b9a, 0xaf988c, 26),
+            (0x56ebc0, 0xb9400ad3, 0xaf9898, 19),
+            (0x56ecc8, 0xb9400ac8, 0xaf98a4, 8),
+            (0x56ecd0, 0xb9000ad4, 0xaf98b0, 16),
+            (0x56ecfc, 0xf90002d8, 0xaf98bc, 16),
+            (0x5abe00, 0xb9402c08, 0xaf98c8, 8),
+            (0x5ad704, 0xb9004f53, 0xaf98d4, 16),
+            (0x5ad708, 0xb9401f57, 0xaf98e0, 23),
+            (0x5afe18, 0xf94002c8, 0xaf98ec, 8),
+            (0x5afe20, 0xf90002c8, 0xaf98f8, 16),
+            (0x5afee0, 0xb9803428, 0xaf9904, 8),
+            (0x5b01d4, 0xb9803428, 0xaf9910, 8),
+            (0x5b3114, 0xf9400b88, 0xaf991c, 8),
+            (0x5b329c, 0xf9400801, 0xaf9928, 1),
+            (0x5b33d8, 0xf9400448, 0xaf9934, 8),
+            (0x5c47c8, 0x29406698, 0xaf9940, 24),
+            (0x5c47cc, 0x29416a96, 0xaf994c, 22),
+            (0x5c47d0, 0xad408680, 0xaf9958, 16),
+            (0x5c47dc, 0xb9403288, 0xaf9964, 8),
+            (0x5d2054, 0xad400c22, 0xaf9970, 16),
+            (0x5de25c, 0xf9400018, 0xaf997c, 24),
+            (0x5de260, 0x39402019, 0xaf9988, 25),
+            (0x5de264, 0xf9400816, 0xaf9994, 22),
+            (0x5de268, 0x39406017, 0xaf99a0, 23),
+            (0x5fd1a4, 0xf9400328, 0xaf99ac, 8),
+            (0x5fd280, 0xf940032a, 0xaf99b8, 10),
+            (0x5fd2a8, 0xf9400728, 0xaf99c4, 8),
+            (0x5fd2f0, 0xf9400328, 0xaf99d0, 8),
+            (0x5fdbc4, 0xf9400733, 0xaf99dc, 19),
+            (0x5fdc3c, 0xf9400328, 0xaf99e8, 8),
+            (0x605b88, 0xf9400295, 0xaf99f4, 21),
+            (0x605b94, 0xfd40128b, 0xaf9a00, 16),
+            (0x605bdc, 0xf9000280, 0xaf9a0c, 16),
+            (0x6073c8, 0xad400680, 0xaf9a18, 16),
+            (0x6073d0, 0xf9401288, 0xaf9a24, 8),
+            (0x633bcc, 0xf9400008, 0xaf9a30, 8),
+            (0x63a4f8, 0x39406ab4, 0xaf9a3c, 20),
+            (0x63a508, 0xf9400aa8, 0xaf9a48, 8),
+            (0x63a56c, 0xf94002a8, 0xaf9a54, 8),
+            (0x63a634, 0x39406ab4, 0xaf9a60, 20),
+            (0x63a6f4, 0x794032a9, 0xaf9a6c, 9),
+            (0x63a70c, 0xf9400aa9, 0xaf9a78, 9),
+            (0x63a974, 0xf9400aba, 0xaf9a84, 26),
+            (0x63aa28, 0x794032b4, 0xaf9a90, 20),
+            (0x63ac38, 0x39406ae8, 0xaf9a9c, 8),
+            (0x63ac48, 0xf9400ae8, 0xaf9aa8, 8),
+            (0x63acac, 0xf94002e8, 0xaf9ab4, 8),
+            (0x63ad40, 0x39406af4, 0xaf9ac0, 20),
+            (0x63aea4, 0xf9400a88, 0xaf9acc, 8),
+            (0x63af00, 0xf9400288, 0xaf9ad8, 8),
+            (0x63af48, 0x39406a95, 0xaf9ae4, 21),
+            (0x63afe8, 0x39406a97, 0xaf9af0, 23),
+            (0x63b0dc, 0xf9400294, 0xaf9afc, 20),
+            (0x63b194, 0x39406ab4, 0xaf9b08, 20),
+            (0x63b1a4, 0xf9400aa8, 0xaf9b14, 8),
+            (0x63b1f8, 0xf94002a8, 0xaf9b20, 8),
+            (0x63b2dc, 0x39406ab7, 0xaf9b2c, 23),
+            (0x63b4fc, 0x39406ab4, 0xaf9b38, 20),
+            (0x63b50c, 0xf9400aa8, 0xaf9b44, 8),
+            (0x63b560, 0xf94002a8, 0xaf9b50, 8),
+            (0x63b614, 0x39406ab7, 0xaf9b5c, 23),
+            (0x63b884, 0x39406a9a, 0xaf9b68, 26),
+            (0x63b894, 0xf9400a88, 0xaf9b74, 8),
+            (0x63b910, 0xf9400288, 0xaf9b80, 8),
+            (0x63bba0, 0x39406a9a, 0xaf9b8c, 26),
+            (0x63bbb0, 0xf9400a88, 0xaf9b98, 8),
+            (0x63bc2c, 0xf9400288, 0xaf9ba4, 8),
+            (0x63c088, 0xf9400ab3, 0xaf9bb0, 19),
+            (0x63c12c, 0xf9400ab8, 0xaf9bbc, 24),
+            (0x63c168, 0xf9400aa8, 0xaf9bc8, 8),
+            (0x63c378, 0x794032a8, 0xaf9bd4, 8),
+            (0x63c384, 0xf9400ab8, 0xaf9be0, 24),
+            (0x63c814, 0xf9400ad7, 0xaf9bec, 23),
+            (0x63c818, 0x794032c8, 0xaf9bf8, 8),
+            (0x63c81c, 0x39406ac9, 0xaf9c04, 9),
+            (0x63c87c, 0xf9400ad4, 0xaf9c10, 20),
+            (0x63c8a4, 0xf9400ac9, 0xaf9c1c, 9),
+            (0x63c918, 0xf9400ad9, 0xaf9c28, 25),
+            (0x63c91c, 0x794032c8, 0xaf9c34, 8),
+            (0x63c920, 0x39406ac9, 0xaf9c40, 9),
+            (0x63caf0, 0xf9400ac8, 0xaf9c4c, 8),
+            (0x63caf4, 0x794032c9, 0xaf9c58, 9),
+            (0x63caf8, 0x39406aca, 0xaf9c64, 10),
+            (0x63cb30, 0xf9400ad7, 0xaf9c70, 23),
+            (0x63cbb0, 0xf9400ad9, 0xaf9c7c, 25),
+            (0x63cbb4, 0x794032c8, 0xaf9c88, 8),
+            (0x63cbb8, 0x39406ac9, 0xaf9c94, 9),
+            (0x63cc74, 0xf9400ad4, 0xaf9ca0, 20),
+            (0x63dd10, 0xf9400a73, 0xaf9cac, 19),
+            (0x63e158, 0xf9400b5a, 0xaf9cb8, 26),
+            (0x63e260, 0xf9400996, 0xaf9cc4, 22),
+            (0x63e38c, 0xad408600, 0xaf9cd0, 16),
+            (0x63e390, 0x3dc00e02, 0xaf9cdc, 16),
+            (0x63e394, 0x39410208, 0xaf9ce8, 8),
+            (0x63e578, 0xf9400b56, 0xaf9cf4, 22),
+            (0x63e858, 0xad408520, 0xaf9d00, 16),
+            (0x63e85c, 0x3dc00d22, 0xaf9d0c, 16),
+            (0x63e860, 0x39410128, 0xaf9d18, 8),
+            (0x63eae0, 0xf9400b59, 0xaf9d24, 25),
+            (0x63ed20, 0xad408700, 0xaf9d30, 16),
+            (0x63ed24, 0x3dc00f02, 0xaf9d3c, 16),
+            (0x63ed28, 0x39410308, 0xaf9d48, 8),
+            (0x63ed3c, 0xf9400915, 0xaf9d54, 21),
+            (0x63ee74, 0xf9400b7a, 0xaf9d60, 26),
+            (0x63fa74, 0xf9400aa8, 0xaf9d6c, 8),
+            (0x63fb64, 0xad4086a0, 0xaf9d78, 16),
+            (0x63fb6c, 0x3940c2a8, 0xaf9d84, 8),
+            (0x63fbd0, 0xad4086a0, 0xaf9d90, 16),
+            (0x63fbd8, 0x3940c2a8, 0xaf9d9c, 8),
+            (0x63fbe0, 0xbd4046a8, 0xaf9da8, 16),
+            (0x63fc60, 0xf9400aa8, 0xaf9db4, 8),
+            (0x63fc80, 0xbd4012a0, 0xaf9dc0, 16),
+            (0x63fc9c, 0xbd401aa0, 0xaf9dcc, 16),
+            (0x63fca8, 0xbd401ea0, 0xaf9dd8, 16),
+            (0x63fd9c, 0x394162a8, 0xaf9de4, 8),
+            (0x63fda8, 0xad4086a0, 0xaf9df0, 16),
+            (0x63fdb0, 0x3dc00ea0, 0xaf9dfc, 16),
+            (0x63fe50, 0xb94036a8, 0xaf9e08, 8),
+            (0x63fe64, 0xa94122a9, 0xaf9e14, 9),
+            (0x63fe6c, 0xa94262a8, 0xaf9e20, 8),
+            (0x63fe74, 0x3940c2b7, 0xaf9e2c, 23),
+            (0x63fe78, 0x3940c6a9, 0xaf9e38, 9),
+            (0x63fe7c, 0x3940caa8, 0xaf9e44, 8),
+            (0x63ff5c, 0xad4286a0, 0xaf9e50, 16),
+            (0x63ff64, 0x3dc01ea0, 0xaf9e5c, 16),
+            (0x63ff6c, 0xf847d2a8, 0xaf9e68, 8),
+            (0x63ff74, 0xad4086a0, 0xaf9e74, 16),
+            (0x63ff7c, 0xad4186a0, 0xaf9e80, 16),
+            (0x63ff84, 0xad4286a0, 0xaf9e8c, 16),
+            (0x63ff8c, 0x3dc01ea0, 0xaf9e98, 16),
+            (0x63ff94, 0xf847d2a8, 0xaf9ea4, 8),
+            (0x63ff9c, 0xad4086a0, 0xaf9eb0, 16),
+            (0x63ffa4, 0xad4186a0, 0xaf9ebc, 16),
+            (0x640100, 0x794032b9, 0xaf9ec8, 25),
+            (0x6404b8, 0xad4086a0, 0xaf9ed4, 16),
+            (0x6404c8, 0x3940c2a8, 0xaf9ee0, 8),
+            (0x640520, 0xf9400aa8, 0xaf9eec, 8),
+            (0x64090c, 0x3dc00704, 0xaf9ef8, 16),
+            (0x640960, 0xad409704, 0xaf9f04, 16),
+            (0x640968, 0x3940c308, 0xaf9f10, 8),
+            (0x640970, 0xf9401f14, 0xaf9f1c, 20),
+            (0x640cb8, 0xbd4022a8, 0xaf9f28, 16),
+            (0x640de0, 0xbd401ea2, 0xaf9f34, 16),
+            (0x640e94, 0x3dc00aa1, 0xaf9f40, 16),
+            (0x640e98, 0x3940c2bb, 0xaf9f4c, 27),
+            (0x640ea4, 0x3dc00aa1, 0xaf9f58, 16),
+            (0x640eb0, 0xf9401eb4, 0xaf9f64, 20),
+            (0x640eb4, 0x394102ba, 0xaf9f70, 26),
+            (0x640eb8, 0x394106b9, 0xaf9f7c, 25),
+            (0x64433c, 0xf9400ab6, 0xaf9f88, 22),
+            (0x644340, 0x794032a8, 0xaf9f94, 8),
+            (0x644344, 0x39406aa9, 0xaf9fa0, 9),
+            (0x6443a4, 0xf9400ab6, 0xaf9fac, 22),
+            (0x6443cc, 0xf9400aa9, 0xaf9fb8, 9),
+            (0x644440, 0xf9400aa8, 0xaf9fc4, 8),
+            (0x644444, 0x794032a9, 0xaf9fd0, 9),
+            (0x644448, 0x39406aaa, 0xaf9fdc, 10),
+            (0x64773c, 0xf9400295, 0xaf9fe8, 21),
+            (0x64785c, 0xf9400293, 0xaf9ff4, 19),
+            (0x6482a4, 0xa942de80, 0xafa000, 0),
+            (0x6482a8, 0xf9401e99, 0xafa00c, 25),
+            (0x6482ac, 0x39410a88, 0xafa018, 8),
+            (0x6482b0, 0x79408289, 0xafa024, 9),
+            (0x6488f0, 0x2d42210c, 0xafa030, 16),
+            (0x6488f4, 0x2d432909, 0xafa03c, 16),
+            (0x6488f8, 0xbd40210b, 0xafa048, 16),
+            (0x6488fc, 0xf9401515, 0xafa054, 21),
+            (0x648a54, 0xad408500, 0xafa060, 16),
+            (0x648a5c, 0x3940c109, 0xafa06c, 9),
+            (0x648a64, 0xf9401d1a, 0xafa078, 26),
+            (0x648a68, 0x39410118, 0xafa084, 24),
+            (0x648a6c, 0x39410519, 0xafa090, 25),
+            (0x648b9c, 0xf9400917, 0xafa09c, 23),
+            (0x648bac, 0x6d422109, 0xafa0a8, 16),
+            (0x648d04, 0x2d422508, 0xafa0b4, 16),
+            (0x648d08, 0x2d432d0a, 0xafa0c0, 16),
+            (0x648d0c, 0xf9401115, 0xafa0cc, 21),
+            (0x648dac, 0xad420500, 0xafa0d8, 16),
+            (0x648db4, 0x3dc01900, 0xafa0e4, 16),
+            (0x648dbc, 0xb9407109, 0xafa0f0, 9),
+            (0x648dc4, 0xad408500, 0xafa0fc, 16),
+            (0x648dcc, 0x3dc00d00, 0xafa108, 16),
+            (0x648e8c, 0x2d420500, 0xafa114, 16),
+            (0x648e90, 0x2d430d02, 0xafa120, 16),
+            (0x648ef8, 0xad408500, 0xafa12c, 16),
+            (0x648f00, 0x3940c109, 0xafa138, 9),
+            (0x648f08, 0x3cc38100, 0xafa144, 16),
+            (0x648f0c, 0x3cc48101, 0xafa150, 16),
+            (0x648f14, 0x3cc55100, 0xafa15c, 16),
+            (0x649008, 0x6d41a109, 0xafa168, 16),
+            (0x64900c, 0xb9403517, 0xafa174, 23),
+            (0x649050, 0xf9400916, 0xafa180, 22),
+            (0x649054, 0x6d42a508, 0xafa18c, 16),
+            (0x64ad08, 0xf9400915, 0xafa198, 21),
+            (0x64ed00, 0x29426116, 0xafa1a4, 22),
+            (0x64ed04, 0xb9401917, 0xafa1b0, 23),
+            (0x64ed08, 0xbd401d0d, 0xafa1bc, 16),
+            (0x64ed10, 0xf9401d14, 0xafa1c8, 20),
+            (0x64ede0, 0xf9400915, 0xafa1d4, 21),
+            (0x64ede4, 0x6d42390d, 0xafa1e0, 16),
+            (0x64ef38, 0xf9400b48, 0xafa1ec, 8),
+            (0x64f068, 0xf9400ae8, 0xafa1f8, 8),
+            (0x64f188, 0xf9400b08, 0xafa204, 8),
+            (0x64f1b0, 0xf9400b08, 0xafa210, 8),
+            (0x64f290, 0xf9400b3a, 0xafa21c, 26),
+            (0x64f2a4, 0xf9400b28, 0xafa228, 8),
+            (0x64f348, 0xf9400b28, 0xafa234, 8),
+            (0x64f42c, 0xf9400b08, 0xafa240, 8),
+            (0x64f8e0, 0xf9400ac8, 0xafa24c, 8),
+            (0x64fa1c, 0xfd400aed, 0xafa258, 16),
+            (0x64fa20, 0xb9401af6, 0xafa264, 22),
+            (0x64fa24, 0xbd401eee, 0xafa270, 16),
+            (0x64fa98, 0xf9400ae8, 0xafa27c, 8),
+            (0x64fac0, 0xf9400ae8, 0xafa288, 8),
+            (0x64faf8, 0xf9400b48, 0xafa294, 8),
+            (0x64fb14, 0xf9400b48, 0xafa2a0, 8),
+            (0x64fbb0, 0xfd400b6d, 0xafa2ac, 16),
+            (0x64fbb4, 0xb9401b76, 0xafa2b8, 22),
+            (0x64fbb8, 0xbd401f6e, 0xafa2c4, 16),
+            (0x64fc2c, 0xf9400b76, 0xafa2d0, 22),
+            (0x64fd60, 0xf9401f74, 0xafa2dc, 20),
+            (0x64fe14, 0xf9400b74, 0xafa2e8, 20),
+            (0x64fe18, 0x6d423b6d, 0xafa2f4, 16),
+            (0x64ff04, 0xf9400b48, 0xafa300, 8),
+            (0x64ffbc, 0xf9400ae8, 0xafa30c, 8),
+            (0x65006c, 0xf9401ef4, 0xafa318, 20),
+            (0x65011c, 0xf9400af4, 0xafa324, 20),
+            (0x650120, 0x6d423aed, 0xafa330, 16),
+            (0x650580, 0xfd400b2d, 0xafa33c, 16),
+            (0x650584, 0xb9401b37, 0xafa348, 23),
+            (0x650588, 0xbd401f2e, 0xafa354, 16),
+            (0x65071c, 0xf9401f34, 0xafa360, 20),
+            (0x6507cc, 0xf9400b34, 0xafa36c, 20),
+            (0x6507d0, 0x6d423b2d, 0xafa378, 16),
+            (0x650b88, 0xf9400ac8, 0xafa384, 8),
+            (0x650cc4, 0xfd400aed, 0xafa390, 16),
+            (0x650cc8, 0xb9401af6, 0xafa39c, 22),
+            (0x650ccc, 0xbd401eee, 0xafa3a8, 16),
+            (0x650d40, 0xf9400ae8, 0xafa3b4, 8),
+            (0x650d68, 0xf9400ae8, 0xafa3c0, 8),
+            (0x650da0, 0xf9400b48, 0xafa3cc, 8),
+            (0x650dbc, 0xf9400b48, 0xafa3d8, 8),
+            (0x650e58, 0xfd400b6d, 0xafa3e4, 16),
+            (0x650e5c, 0xb9401b76, 0xafa3f0, 22),
+            (0x650e60, 0xbd401f6e, 0xafa3fc, 16),
+            (0x650ed4, 0xf9400b76, 0xafa408, 22),
+            (0x651008, 0xf9401f74, 0xafa414, 20),
+            (0x6510bc, 0xf9400b74, 0xafa420, 20),
+            (0x6510c0, 0x6d423b6d, 0xafa42c, 16),
+            (0x6511ac, 0xf9400b48, 0xafa438, 8),
+            (0x651264, 0xf9400ae8, 0xafa444, 8),
+            (0x651314, 0xf9401ef4, 0xafa450, 20),
+            (0x6513c4, 0xf9400af4, 0xafa45c, 20),
+            (0x6513c8, 0x6d423aed, 0xafa468, 16),
+            (0x651828, 0xfd400b2d, 0xafa474, 16),
+            (0x65182c, 0xb9401b37, 0xafa480, 23),
+            (0x651830, 0xbd401f2e, 0xafa48c, 16),
+            (0x6519c4, 0xf9401f34, 0xafa498, 20),
+            (0x651a74, 0xf9400b34, 0xafa4a4, 20),
+            (0x651a78, 0x6d423b2d, 0xafa4b0, 16),
+            (0x651e18, 0xfd400acd, 0xafa4bc, 16),
+            (0x651e1c, 0xb9401ad5, 0xafa4c8, 21),
+            (0x651e20, 0xbd401ece, 0xafa4d4, 16),
+            (0x651e98, 0xf9400ac8, 0xafa4e0, 8),
+            (0x651ec0, 0xf9400ac8, 0xafa4ec, 8),
+            (0x651ef4, 0xf9400b17, 0xafa4f8, 23),
+            (0x651f0c, 0xf9400b08, 0xafa504, 8),
+            (0x651fb4, 0xfd400b2d, 0xafa510, 16),
+            (0x651fb8, 0xb9401b3a, 0xafa51c, 26),
+            (0x651fbc, 0xbd401f2e, 0xafa528, 16),
+            (0x652030, 0xf9400b3a, 0xafa534, 26),
+            (0x652168, 0xf9401f34, 0xafa540, 20),
+            (0x652224, 0xf9400b34, 0xafa54c, 20),
+            (0x652228, 0x6d423b2d, 0xafa558, 16),
+            (0x652310, 0xf9400b08, 0xafa564, 8),
+            (0x6523c8, 0xf9400ac8, 0xafa570, 8),
+            (0x652458, 0xf9401ed4, 0xafa57c, 20),
+            (0x652508, 0xf9400ac8, 0xafa588, 8),
+            (0x65250c, 0x6d423acd, 0xafa594, 16),
+            (0x652690, 0xfd400b0d, 0xafa5a0, 16),
+            (0x652694, 0xb9401b15, 0xafa5ac, 21),
+            (0x652698, 0xbd401f0e, 0xafa5b8, 16),
+            (0x65270c, 0xf9400b15, 0xafa5c4, 21),
+            (0x652834, 0xf9401f14, 0xafa5d0, 20),
+            (0x65288c, 0xf9400b14, 0xafa5dc, 20),
+            (0x652890, 0x6d423b0d, 0xafa5e8, 16),
+            (0x655a60, 0x39406a93, 0xafa5f4, 19),
+            (0x655a70, 0xf9400a88, 0xafa600, 8),
+            (0x655af8, 0xf9400288, 0xafa60c, 8),
+            (0x655b98, 0x39406a98, 0xafa618, 24),
+            (0x655fa8, 0xf9400a88, 0xafa624, 8),
+            (0x656018, 0xf9400288, 0xafa630, 8),
+            (0x65604c, 0x39406a9c, 0xafa63c, 28),
+            (0x6560ec, 0x39406a9c, 0xafa648, 28),
+            (0x656248, 0xf9400ada, 0xafa654, 26),
+            (0x65624c, 0x794032c8, 0xafa660, 8),
+            (0x656250, 0x39406ac9, 0xafa66c, 9),
+            (0x656254, 0x6d4226c8, 0xafa678, 16),
+            (0x656258, 0x3940c2d3, 0xafa684, 19),
+            (0x65625c, 0xb94036d7, 0xafa690, 23),
+            (0x656260, 0x3940e2ca, 0xafa69c, 10),
+            (0x65626c, 0xb9403edc, 0xafa6a8, 28),
+            (0x656270, 0x394102ca, 0xafa6b4, 10),
+            (0x656b58, 0xf9400a88, 0xafa6c0, 8),
+            (0x656bb4, 0xf9400288, 0xafa6cc, 8),
+            (0x656bf4, 0x39406a97, 0xafa6d8, 23),
+            (0x656c94, 0x39406a97, 0xafa6e4, 23),
+            (0x656e9c, 0xf9400ac8, 0xafa6f0, 8),
+            (0x6570a8, 0xf9400ad4, 0xafa6fc, 20),
+            (0x6570ac, 0x794032c8, 0xafa708, 8),
+            (0x6570b0, 0x39406ac9, 0xafa714, 9),
+            (0x6570b4, 0x6d4226c8, 0xafa720, 16),
+            (0x6570b8, 0x3940c2d9, 0xafa72c, 25),
+            (0x6570bc, 0xb94036da, 0xafa738, 26),
+            (0x6570c0, 0x3940e2db, 0xafa744, 27),
+            (0x6570c4, 0xb9403edc, 0xafa750, 28),
+            (0x6570c8, 0x394102d0, 0xafa75c, 16),
+            (0x657204, 0xf9400ac8, 0xafa768, 8),
+            (0x6573a0, 0x3dc006c0, 0xafa774, 16),
+            (0x6573a8, 0xb94022c8, 0xafa780, 8),
+            (0x657468, 0xf9400ad4, 0xafa78c, 20),
+            (0x65746c, 0x794032da, 0xafa798, 26),
+            (0x657470, 0x39406adb, 0xafa7a4, 27),
+            (0x657474, 0xb9401ed9, 0xafa7b0, 25),
+            (0x65b6e4, 0xf9401e88, 0xafa7bc, 8),
+            (0x65b948, 0xf9401e88, 0xafa7c8, 8),
+            (0x65cd24, 0xf9400260, 0xafa7d4, 0),
+            (0x65cd30, 0xf9400268, 0xafa7e0, 8),
+            (0x65cd5c, 0xf9000268, 0xafa7ec, 16),
+            (0x65d560, 0xf9400008, 0xafa7f8, 8),
+            (0x65d564, 0xb9400802, 0xafa804, 2),
+            (0x65d5bc, 0xb9400002, 0xafa810, 2),
+            (0x660618, 0x39406afb, 0xafa81c, 27),
+            (0x6613f0, 0x3dc00662, 0xafa828, 16),
+            (0x6613f4, 0xfd401268, 0xafa834, 16),
+            (0x6613f8, 0x39416268, 0xafa840, 8),
+            (0x661408, 0xfd401e60, 0xafa84c, 16),
+            (0x66140c, 0x3cc28261, 0xafa858, 16),
+            (0x661418, 0x38686a68, 0xafa864, 16),
+            (0x6617f0, 0x3940c268, 0xafa870, 8),
+            (0x66184c, 0x39421268, 0xafa87c, 8),
+            (0x661b9c, 0x6d41226a, 0xafa888, 16),
+            (0x661ba0, 0xfd401269, 0xafa894, 16),
+            (0x661ba4, 0x39416268, 0xafa8a0, 8),
+            (0x661bb4, 0xfd40166b, 0xafa8ac, 16),
+            (0x661bd0, 0x39421268, 0xafa8b8, 8),
+            (0x661e90, 0xf9401673, 0xafa8c4, 19),
+            (0x661ef8, 0xf9401273, 0xafa8d0, 19),
+            (0x66424c, 0xf9401680, 0xafa8dc, 0),
+            (0x665900, 0x2d422ace, 0xafa8e8, 16),
+            (0x665904, 0x2d4332cb, 0xafa8f4, 16),
+            (0x665908, 0xbd4022cd, 0xafa900, 16),
+            (0x6659b8, 0x394162e8, 0xafa90c, 8),
+            (0x665b48, 0x394162e8, 0xafa918, 8),
+            (0x665b58, 0xad4186e0, 0xafa924, 16),
+            (0x665b60, 0xf84502e8, 0xafa930, 8),
+            (0x665b68, 0xad4082e1, 0xafa93c, 16),
+            (0x665b94, 0xf9402ae8, 0xafa948, 8),
+            (0x665b98, 0xad4086e0, 0xafa954, 16),
+            (0x665ba0, 0xad4186e0, 0xafa960, 16),
+            (0x665c1c, 0xad4106e0, 0xafa96c, 16),
+            (0x665c24, 0x3cc402e0, 0xafa978, 16),
+            (0x665c2c, 0xf84502e8, 0xafa984, 8),
+            (0x665c34, 0x3cc102e0, 0xafa990, 16),
+            (0x665d74, 0x3dc00ae1, 0xafa99c, 16),
+            (0x665d78, 0x3940c2e9, 0xafa9a8, 9),
+            (0x665d8c, 0xa941a2ea, 0xafa9b4, 10),
+            (0x665d94, 0xf94016f6, 0xafa9c0, 22),
+            (0x665d98, 0xf9401ee8, 0xafa9cc, 8),
+            (0x665da0, 0x394102ea, 0xafa9d8, 10),
+            (0x665da4, 0x394106e8, 0xafa9e4, 8),
+            (0x665e10, 0xf9400ad7, 0xafa9f0, 23),
+            (0x665e14, 0x794032dc, 0xafa9fc, 28),
+            (0x665e18, 0x39406ac8, 0xafaa08, 8),
+            (0x665e20, 0xa94222c9, 0xafaa14, 9),
+            (0x665e2c, 0x3940c2c8, 0xafaa20, 8),
+            (0x665e34, 0xb94036c8, 0xafaa2c, 8),
+            (0x665e3c, 0x3940e2c8, 0xafaa38, 8),
+            (0x665e44, 0xb9403ec8, 0xafaa44, 8),
+            (0x665e4c, 0x394102c8, 0xafaa50, 8),
+            (0x665efc, 0xad420700, 0xafaa5c, 16),
+            (0x665f04, 0x3dc01b00, 0xafaa68, 16),
+            (0x665f0c, 0xb9407308, 0xafaa74, 8),
+            (0x665f14, 0xad408700, 0xafaa80, 16),
+            (0x665f1c, 0x3dc00f00, 0xafaa8c, 16),
+            (0x666008, 0x2d422f0a, 0xafaa98, 16),
+            (0x66600c, 0x2d43370c, 0xafaaa4, 16),
+            (0x666070, 0xad408700, 0xafaab0, 16),
+            (0x666078, 0x3940c308, 0xafaabc, 8),
+            (0x666080, 0x3cc38300, 0xafaac8, 16),
+            (0x666084, 0x3cc48301, 0xafaad4, 16),
+            (0x66608c, 0x3cc55300, 0xafaae0, 16),
+            (0x666174, 0xa94122d7, 0xafaaec, 23),
+            (0x66617c, 0xf94012c8, 0xafaaf8, 8),
+            (0x666184, 0x3940a2c8, 0xafab04, 8),
+            (0x66618c, 0xb9402ec8, 0xafab10, 8),
+            (0x666194, 0x3940c2c8, 0xafab1c, 8),
+            (0x66619c, 0xb94036c8, 0xafab28, 8),
+            (0x6661a4, 0x3940e2c8, 0xafab34, 8),
+            (0x666210, 0xa94122aa, 0xafab40, 10),
+            (0x66621c, 0x394082a8, 0xafab4c, 8),
+            (0x666224, 0x6d42b2ab, 0xafab58, 16),
+            (0x66845c, 0xad408740, 0xafab64, 16),
+            (0x668460, 0xad418f42, 0xafab70, 16),
+            (0x668468, 0xad428f42, 0xafab7c, 16),
+            (0x668470, 0xb9407348, 0xafab88, 8),
+            (0x6684c0, 0xa9415b55, 0xafab94, 21),
+            (0x6684c4, 0xa9426357, 0xafaba0, 23),
+            (0x668fec, 0xf9401748, 0xafabac, 8),
+            (0x66905c, 0x394162c8, 0xafabb8, 8),
+            (0x669314, 0xad4086c0, 0xafabc4, 16),
+            (0x66931c, 0x3940c2c8, 0xafabd0, 8),
+            (0x669324, 0xf9401ed9, 0xafabdc, 25),
+            (0x6697b0, 0x38686ac8, 0xafabe8, 16),
+            (0x6697b4, 0xb8696ac9, 0xafabf4, 16),
+            (0x6697b8, 0x386a6aca, 0xafac00, 16),
+            (0x6697bc, 0xb86b6acb, 0xafac0c, 16),
+            (0x6697c0, 0x386c6acc, 0xafac18, 16),
+            (0x669878, 0x394082d4, 0xafac24, 20),
+            (0x66aa78, 0x3940e2a8, 0xafac30, 8),
+            (0x66aa7c, 0xb94036a9, 0xafac3c, 9),
+            (0x66aa80, 0x3940c2aa, 0xafac48, 10),
+            (0x66aa84, 0xb9402eab, 0xafac54, 11),
+            (0x66aa88, 0x3940a2ac, 0xafac60, 12),
+            (0x66aa8c, 0xa9416276, 0xafac6c, 22),
+            (0x66aa90, 0xf9401277, 0xafac78, 23),
+            (0x66aa94, 0x3940a26d, 0xafac84, 13),
+            (0x66aa98, 0xb9402e6e, 0xafac90, 14),
+            (0x66aa9c, 0x3940c26f, 0xafac9c, 15),
+            (0x66aaa0, 0xb9403670, 0xafaca8, 16),
+            (0x66aaa4, 0x3940e271, 0xafacb4, 17),
+            (0x66aef4, 0xf9400abb, 0xafacc0, 27),
+            (0x66aef8, 0x394062bc, 0xafaccc, 28),
+            (0x66aefc, 0x3cc192a0, 0xafacd8, 16),
+            (0x66af04, 0x3cc282a0, 0xaface4, 16),
+            (0x66af0c, 0x3940e2ba, 0xafacf0, 26),
+            (0x66af10, 0x3cc392a0, 0xafacfc, 16),
+            (0x66af14, 0x3cc492a1, 0xafad08, 16),
+            (0x66af1c, 0x3cc592a0, 0xafad14, 16),
+            (0x66af24, 0x3cc642a0, 0xafad20, 16),
+            (0x66b17c, 0xa94126b8, 0xafad2c, 24),
+            (0x66b180, 0xa9425ea8, 0xafad38, 8),
+            (0x66b188, 0x3940c2bc, 0xafad44, 28),
+            (0x66b18c, 0xf9401ea8, 0xafad50, 8),
+            (0x66b194, 0x394102a9, 0xafad5c, 9),
+            (0x66b198, 0x394106a8, 0xafad68, 8),
+            (0x66b1a4, 0xa9412a69, 0xafad74, 9),
+            (0x66b1ac, 0xa9422269, 0xafad80, 9),
+            (0x66b1b8, 0x3940c268, 0xafad8c, 8),
+            (0x66b1c0, 0xf9401e68, 0xafad98, 8),
+            (0x66b1c8, 0x39410269, 0xafada4, 9),
+            (0x66b1cc, 0x39410668, 0xafadb0, 8),
+            (0x66b2b0, 0x394102a8, 0xafadbc, 8),
+            (0x66b2b4, 0xb9403ea9, 0xafadc8, 9),
+            (0x66b2b8, 0x3940e2aa, 0xafadd4, 10),
+            (0x66b2bc, 0xb94036ab, 0xafade0, 11),
+            (0x66b2c0, 0x3940c2ac, 0xafadec, 12),
+            (0x66b2c4, 0xf9400a76, 0xafadf8, 22),
+            (0x66b2c8, 0x79403277, 0xafae04, 23),
+            (0x66b2cc, 0x39406a7c, 0xafae10, 28),
+            (0x66b2d0, 0xa942367b, 0xafae1c, 27),
+            (0x66b2d8, 0x3940c26d, 0xafae28, 13),
+            (0x66b2dc, 0xb940366e, 0xafae34, 14),
+            (0x66b2e0, 0x3940e26f, 0xafae40, 15),
+            (0x66b2e4, 0xb9403e70, 0xafae4c, 16),
+            (0x66b2e8, 0x39410271, 0xafae58, 17),
+            (0x66b6a4, 0x3dc006a0, 0xafae64, 16),
+            (0x66b6a8, 0x3dc00661, 0xafae70, 16),
+            (0x66b8a4, 0xf9402aa8, 0xafae7c, 8),
+            (0x66b8a8, 0xad4086a0, 0xafae88, 16),
+            (0x66b8b4, 0xad4186a0, 0xafae94, 16),
+            (0x66b984, 0x394162a8, 0xafaea0, 8),
+            (0x66b988, 0xad418660, 0xafaeac, 16),
+            (0x66b994, 0xf9402a69, 0xafaeb8, 9),
+            (0x66b99c, 0xad408261, 0xafaec4, 16),
+            (0x66b9a8, 0x3941627c, 0xafaed0, 28),
+            (0x66b9ac, 0xad4106a0, 0xafaedc, 16),
+            (0x66b9b4, 0x3cc402a0, 0xafaee8, 16),
+            (0x66b9bc, 0xf84502a9, 0xafaef4, 9),
+            (0x66b9c4, 0x3cc102a0, 0xafaf00, 16),
+            (0x66bba4, 0xad4106a0, 0xafaf0c, 16),
+            (0x66bbb0, 0x3cc402a0, 0xafaf18, 16),
+            (0x66bbb8, 0xf84502a8, 0xafaf24, 8),
+            (0x66bbc0, 0x3cc102a0, 0xafaf30, 16),
+            (0x66d30c, 0xf9400aa8, 0xafaf3c, 8),
+            (0x66d310, 0x3940e2b7, 0xafaf48, 23),
+            (0x66d318, 0xad420660, 0xafaf54, 16),
+            (0x66d320, 0x3dc01a60, 0xafaf60, 16),
+            (0x66d328, 0xb940726a, 0xafaf6c, 10),
+            (0x66d330, 0xad408660, 0xafaf78, 16),
+            (0x66d338, 0x3dc00e60, 0xafaf84, 16),
+            (0x66d490, 0xa94162b4, 0xafaf90, 20),
+            (0x66d494, 0xa9426eb9, 0xafaf9c, 25),
+            (0x66d498, 0x3940c2bc, 0xafafa8, 28),
+            (0x66d4a0, 0xa9412a69, 0xafafb4, 9),
+            (0x66d4a4, 0xa942226b, 0xafafc0, 11),
+            (0x66d4b0, 0x3940c268, 0xafafcc, 8),
+            (0x66d4c4, 0xfd400eed, 0xafafd8, 16),
+            (0x66e7d8, 0xf8367b00, 0xafafe4, 16),
+            (0x66e7fc, 0xf8367b00, 0xafaff0, 16),
+            (0x66f1e0, 0xbd401ec0, 0xafaffc, 16),
+            (0x66f34c, 0xa94152c9, 0xafb008, 9),
+            (0x66f350, 0xa9422eca, 0xafb014, 10),
+            (0x66f358, 0x3940c2d8, 0xafb020, 24),
+            (0x66f35c, 0xf9401ec8, 0xafb02c, 8),
+            (0x670968, 0xbd401e60, 0xafb038, 16),
+            (0x673638, 0x3940e2a8, 0xafb044, 8),
+            (0x67363c, 0x794042a9, 0xafb050, 9),
+            (0x673640, 0x3dc006a0, 0xafb05c, 16),
+            (0x673644, 0x3cc282a1, 0xafb068, 16),
+            (0x673710, 0x39406eb6, 0xafb074, 22),
+            (0x673714, 0xf841c2a8, 0xafb080, 8),
+            (0x67371c, 0xb94026a8, 0xafb08c, 8),
+            (0x67373c, 0xf9400aa8, 0xafb098, 8),
+            (0x673740, 0x794032a9, 0xafb0a4, 9),
+            (0x673744, 0x39406aaa, 0xafb0b0, 10),
+            (0x6737f8, 0x6d4126c8, 0xafb0bc, 16),
+            (0x6737fc, 0x394082c8, 0xafb0c8, 8),
+            (0x673804, 0x394086d8, 0xafb0d4, 24),
+            (0x673808, 0xa942ead9, 0xafb0e0, 25),
+            (0x67380c, 0x3940e2db, 0xafb0ec, 27),
+            (0x673a58, 0x3dc006c0, 0xafb0f8, 16),
+            (0x673a60, 0xf94012c8, 0xafb104, 8),
+            (0x67489c, 0xf9401c14, 0xafb110, 20),
+            (0x674de4, 0xf9401e88, 0xafb11c, 8),
+            (0x674ef4, 0xf9401e88, 0xafb128, 8),
+            (0x6751e0, 0xf9401e88, 0xafb134, 8),
+            (0x675230, 0xf9401e88, 0xafb140, 8),
+            (0x6752c0, 0xf9401a88, 0xafb14c, 8),
+            (0x6752dc, 0xf9401e88, 0xafb158, 8),
+            (0x67531c, 0xf9400a88, 0xafb164, 8),
+            (0x675328, 0xf9000a88, 0xafb170, 16),
+            (0x675390, 0xf9401a88, 0xafb17c, 8),
+            (0x6753ac, 0xf9401e88, 0xafb188, 8),
+            (0x6753e4, 0xf9400a88, 0xafb194, 8),
+            (0x6753f0, 0xf9000a88, 0xafb1a0, 16),
+            (0x6754e4, 0xb9400a88, 0xafb1ac, 8),
+            (0x6754e8, 0xf9400281, 0xafb1b8, 1),
+            (0x675534, 0xf9401296, 0xafb1c4, 22),
+            (0x6761b0, 0xf9401f94, 0xafb1d0, 20),
+            (0x676340, 0xf9401f94, 0xafb1dc, 20),
+            (0x676db8, 0x3941e288, 0xafb1e8, 8),
+            (0x676e78, 0x3dc00280, 0xafb1f4, 16),
+            (0x67870c, 0xb9000b48, 0xafb200, 16),
+            (0x67875c, 0xf9400b54, 0xafb20c, 20),
+            (0x678760, 0xf9000b40, 0xafb218, 16),
+            (0x678768, 0x39406358, 0xafb224, 24),
+            (0x67876c, 0x39006341, 0xafb230, 16),
+            (0x678784, 0xa9027f5c, 0xafb23c, 16),
+            (0x678788, 0xa903735f, 0xafb248, 16),
+            (0x67878c, 0xa9047f5f, 0xafb254, 16),
+            (0x678790, 0xf9402b40, 0xafb260, 0),
+            (0x6787a0, 0xf9002b53, 0xafb26c, 16),
+            (0x6787a8, 0xf9402f40, 0xafb278, 0),
+            (0x6787ac, 0xf9002f53, 0xafb284, 16),
+            (0x6787b4, 0xf9403340, 0xafb290, 0),
+            (0x6787b8, 0xf900335f, 0xafb29c, 16),
+            (0x6787c0, 0x3901a35f, 0xafb2a8, 16),
+            (0x6787c4, 0xf9403b40, 0xafb2b4, 0),
+            (0x6787c8, 0xf9003b53, 0xafb2c0, 16),
+            (0x6787d0, 0xf900575f, 0xafb2cc, 16),
+            (0x6787d8, 0x3c898340, 0xafb2d8, 16),
+            (0x6787dc, 0x3c888340, 0xafb2e4, 16),
+            (0x6787e0, 0x3c878340, 0xafb2f0, 16),
+            (0x6787ec, 0xb9000b28, 0xafb2fc, 16),
+            (0x6787f4, 0xf9400b34, 0xafb308, 20),
+            (0x6787f8, 0xf9000b20, 0xafb314, 16),
+            (0x678800, 0x39406338, 0xafb320, 24),
+            (0x678804, 0x39006321, 0xafb32c, 16),
+            (0x678818, 0xa9027f3c, 0xafb338, 16),
+            (0x67881c, 0xa903733f, 0xafb344, 16),
+            (0x678820, 0xa9047f3f, 0xafb350, 16),
+            (0x678824, 0xf9402b20, 0xafb35c, 0),
+            (0x678828, 0xf9002b33, 0xafb368, 16),
+            (0x678830, 0xf9402f20, 0xafb374, 0),
+            (0x678834, 0xf9002f33, 0xafb380, 16),
+            (0x67883c, 0xf9403320, 0xafb38c, 0),
+            (0x678840, 0xf900333f, 0xafb398, 16),
+            (0x678848, 0x3901a33f, 0xafb3a4, 16),
+            (0x67884c, 0xf9403b20, 0xafb3b0, 0),
+            (0x678850, 0xf9003b33, 0xafb3bc, 16),
+            (0x678858, 0xf900573f, 0xafb3c8, 16),
+            (0x678860, 0x3c898320, 0xafb3d4, 16),
+            (0x678864, 0x3c888320, 0xafb3e0, 16),
+            (0x678868, 0x3c878320, 0xafb3ec, 16),
+            (0x678948, 0xf9400b5b, 0xafb3f8, 27),
+            (0x67894c, 0x7940334a, 0xafb404, 10),
+            (0x678950, 0x39406b4b, 0xafb410, 11),
+            (0x682c1c, 0x39406b34, 0xafb41c, 20),
+            (0x682c54, 0xf9400b28, 0xafb428, 8),
+            (0x682cd0, 0xf9400328, 0xafb434, 8),
+            (0x682d8c, 0x39406b34, 0xafb440, 20),
+            (0x686edc, 0x39406ab4, 0xafb44c, 20),
+            (0x686eec, 0xf9400aa8, 0xafb458, 8),
+            (0x686f58, 0xf94002a8, 0xafb464, 8),
+            (0x687014, 0x39406ab4, 0xafb470, 20),
+            (0x6884a0, 0xf9003a93, 0xafb47c, 16),
+            (0x6a78f4, 0x39406ac8, 0xafb488, 8),
+            (0x6a7904, 0xf9400ac8, 0xafb494, 8),
+            (0x6a7930, 0xf90002f8, 0xafb4a0, 16),
+            (0x6a7934, 0x790012ff, 0xafb4ac, 16),
+            (0x6a7938, 0x39002aff, 0xafb4b8, 16),
+            (0x6a7978, 0xf94002c8, 0xafb4c4, 8),
+            (0x6a7a0c, 0x39406ad3, 0xafb4d0, 19),
+            (0x6aadd8, 0x39406b48, 0xafb4dc, 8),
+            (0x6aadf0, 0xf9400b48, 0xafb4e8, 8),
+            (0x6aae4c, 0xf9400348, 0xafb4f4, 8),
+            (0x6aaf00, 0x39406b54, 0xafb500, 20),
+            (0x6ab810, 0xf94002a8, 0xafb50c, 8),
+            (0x6adc70, 0xf9400288, 0xafb518, 8),
+            (0x6b09f4, 0xf9400288, 0xafb524, 8),
+            (0x6b4a60, 0xf9400288, 0xafb530, 8),
+            (0x6b9ccc, 0xa9426899, 0xafb53c, 25),
+            (0x6b9d3c, 0xa942709a, 0xafb548, 26),
+            (0x6b9d40, 0xa9432089, 0xafb554, 9),
+            (0x6b9d48, 0xf940209b, 0xafb560, 27),
+            (0x6b9e98, 0xa942711b, 0xafb56c, 27),
+            (0x6b9f10, 0xa942250b, 0xafb578, 11),
+            (0x6b9f1c, 0xa9436514, 0xafb584, 20),
+            (0x6b9f20, 0xf940211b, 0xafb590, 27),
+            (0x6c3174, 0x79400408, 0xafb59c, 8),
+            (0x6c318c, 0xb8402008, 0xafb5a8, 8),
+            (0x6c3194, 0x79400009, 0xafb5b4, 9),
+            (0x6c31ac, 0x39400808, 0xafb5c0, 8),
+            (0x6c31b4, 0x39400008, 0xafb5cc, 8),
+            (0x6d2ac8, 0xf94012b4, 0xafb5d8, 20),
+            (0x6d34c8, 0xf940129c, 0xafb5e4, 28),
+            (0x6d3624, 0xf940129c, 0xafb5f0, 28),
+            (0x6d3778, 0xf940129b, 0xafb5fc, 27),
+            (0x6d38e0, 0xf940129c, 0xafb608, 28),
+            (0x6d5368, 0xf94012d5, 0xafb614, 21),
+            (0x6d5840, 0xf94006da, 0xafb620, 26),
+            (0x6d5864, 0xf94002d7, 0xafb62c, 23),
+            (0x6d5e98, 0xf9400515, 0xafb638, 21),
+            (0x6d5ec0, 0xf9400118, 0xafb644, 24),
+            (0x6d6114, 0xf94002d4, 0xafb650, 20),
+            (0x6d6130, 0xf94006da, 0xafb65c, 26),
+            (0x6d619c, 0xf94012b6, 0xafb668, 22),
+            (0x6d6af8, 0xf94006ba, 0xafb674, 26),
+            (0x6d6b08, 0xf94002b7, 0xafb680, 23),
+            (0x6d7f1c, 0xf94002b5, 0xafb68c, 21),
+            (0x6d8348, 0xf94012b4, 0xafb698, 20),
+            (0x6fcddc, 0xf9400295, 0xafb6a4, 21),
+            (0x6fcdf0, 0x39400019, 0xafb6b0, 25),
+            (0x6fce98, 0xf9400288, 0xafb6bc, 8),
+            (0x703da0, 0xf9400a88, 0xafb6c8, 8),
+            (0x703dc8, 0xf9400a89, 0xafb6d4, 9),
+            (0x70ac1c, 0x39406b1a, 0xafb6e0, 26),
+            (0x70ac2c, 0xf9400b08, 0xafb6ec, 8),
+            (0x70ac8c, 0xf9400308, 0xafb6f8, 8),
+            (0x70ada8, 0x39406b1a, 0xafb704, 26),
+            (0x70b674, 0x39406ac8, 0xafb710, 8),
+            (0x70bec8, 0xf9400a88, 0xafb71c, 8),
+            (0x70bf24, 0xf9400288, 0xafb728, 8),
+            (0x70bf6c, 0x39406a9b, 0xafb734, 27),
+            (0x70c00c, 0x39406a9b, 0xafb740, 27),
+            (0x70c27c, 0xf9000b00, 0xafb74c, 16),
+            (0x70c2d4, 0x39406b68, 0xafb758, 8),
+            (0x70c3bc, 0x39406af9, 0xafb764, 25),
+            (0x70c3cc, 0xf9400b68, 0xafb770, 8),
+            (0x70c3f8, 0xf9400ae8, 0xafb77c, 8),
+            (0x70c458, 0xf9400368, 0xafb788, 8),
+            (0x70c4cc, 0xf94002e8, 0xafb794, 8),
+            (0x70c6a4, 0x39406b74, 0xafb7a0, 20),
+            (0x70c7b8, 0x39406b79, 0xafb7ac, 25),
+            (0x70c7d4, 0xf9400b68, 0xafb7b8, 8),
+            (0x70c868, 0xf9400368, 0xafb7c4, 8),
+            (0x70ca50, 0x39406b76, 0xafb7d0, 22),
+            (0x70cac8, 0x39406af6, 0xafb7dc, 22),
+            (0x70d194, 0x39406afa, 0xafb7e8, 26),
+            (0x70d1a4, 0xf9400ae8, 0xafb7f4, 8),
+            (0x70d3d8, 0x39406afa, 0xafb800, 26),
+            (0x70d3e8, 0xf9400ae8, 0xafb80c, 8),
+            (0x70d538, 0xf94002e8, 0xafb818, 8),
+            (0x70d59c, 0xf94002e8, 0xafb824, 8),
+            (0x70d630, 0x39406afa, 0xafb830, 26),
+            (0x70d6d4, 0x39406afa, 0xafb83c, 26),
+            (0x70db44, 0x39406b1b, 0xafb848, 27),
+            (0x70db54, 0xf9400b08, 0xafb854, 8),
+            (0x70dd84, 0x39406b1b, 0xafb860, 27),
+            (0x70dd94, 0xf9400b08, 0xafb86c, 8),
+            (0x70deec, 0xf9400308, 0xafb878, 8),
+            (0x70df50, 0xf9400308, 0xafb884, 8),
+            (0x70dfe4, 0x39406b1b, 0xafb890, 27),
+            (0x70e088, 0x39406b1b, 0xafb89c, 27),
+            (0x70e28c, 0xf9400a88, 0xafb8a8, 8),
+            (0x70e2f4, 0xf9400288, 0xafb8b4, 8),
+            (0x70e328, 0x39406a97, 0xafb8c0, 23),
+            (0x70e3c8, 0x39406a97, 0xafb8cc, 23),
+            (0x70e594, 0x39406ad5, 0xafb8d8, 21),
+            (0x70e728, 0x39406ac8, 0xafb8e4, 8),
+            (0x70e738, 0xf9400ac8, 0xafb8f0, 8),
+            (0x70e75c, 0xf9400ac8, 0xafb8fc, 8),
+            (0x70e7c4, 0xf94002c8, 0xafb908, 8),
+            (0x70e834, 0xf94002c8, 0xafb914, 8),
+            (0x70e954, 0x39406ad4, 0xafb920, 20),
+            (0x70e99c, 0x39406ad4, 0xafb92c, 20),
+            (0x73f6f8, 0xb9400009, 0xafb938, 9),
+            (0x746fa8, 0xf9400813, 0xafb944, 19),
+            (0x7569b0, 0x39408308, 0xafb950, 8),
+            (0x756ad0, 0xf9401ae8, 0xafb95c, 8),
+            (0x756af4, 0xf9401ee9, 0xafb968, 9),
+            (0x756e60, 0xf9401968, 0xafb974, 8),
+            (0x77dda0, 0xad410680, 0xafb980, 16),
+            (0x77dda8, 0xad420680, 0xafb98c, 16),
+            (0x77ddb0, 0x3dc00680, 0xafb998, 16),
+            (0x77ddd4, 0x3dc00680, 0xafb9a4, 16),
+            (0x77dddc, 0xad420680, 0xafb9b0, 16),
+            (0x77dde0, 0xad410a83, 0xafb9bc, 16),
+            (0x788050, 0x39408288, 0xafb9c8, 8),
+            (0x78812c, 0xf9401b88, 0xafb9d4, 8),
+            (0x7888a8, 0xf940029a, 0xafb9e0, 26),
+            (0x7895a0, 0xf9401776, 0xafb9ec, 22),
+            (0x78c438, 0x39408288, 0xafb9f8, 8),
+            (0x78c5cc, 0xf9401b88, 0xafba04, 8),
+            (0x78c5f8, 0xf9401f89, 0xafba10, 9),
+            (0x78e524, 0xf9400b28, 0xafba1c, 8),
+            (0x78e55c, 0xb940273c, 0xafba28, 28),
+            (0x79d698, 0xf9401274, 0xafba34, 20),
+            (0x79e5f8, 0xf9401014, 0xafba40, 20),
+            (0x79e704, 0xf9401274, 0xafba4c, 20),
+            (0x7a8dec, 0xf9401295, 0xafba58, 21),
+            (0x7b9190, 0xf9400afa, 0xafba64, 26),
+            (0x7b9194, 0x394062e8, 0xafba70, 8),
+            (0x7b919c, 0xf94012f9, 0xafba7c, 25),
+            (0x7b91a0, 0x3940b2e8, 0xafba88, 8),
+            (0x7b91a8, 0x3940b6e8, 0xafba94, 8),
+            (0x7b91b0, 0xf9401af5, 0xafbaa0, 21),
+            (0x7deeb4, 0xa9410a81, 0xafbaac, 1),
+            (0x7ed16c, 0xb9400000, 0xafbab8, 0),
+            (0x7f3c30, 0xf9000109, 0xafbac4, 16),
+            (0x7f3d4c, 0xfd000100, 0xafbad0, 16),
+            (0x7f3d50, 0xa900a909, 0xafbadc, 16),
+            (0x7f3d54, 0xf9000d1f, 0xafbae8, 16),
+            (0x813070, 0xa941da95, 0xafbaf4, 21),
+            (0x8daf08, 0x39408268, 0xafbb00, 8),
+            (0x8daf60, 0xf9401ae8, 0xafbb0c, 8),
+            (0x8f6440, 0x39000109, 0xafbb18, 16),
+            (0x9098d4, 0xa941de96, 0xafbb24, 22),
+            (0x909970, 0xa941da95, 0xafbb30, 21),
+            (0x91b85c, 0xa906fc1f, 0xafbb3c, 16),
+            (0x91b860, 0xf9003c1f, 0xafbb48, 16),
+            (0x91b868, 0xad000000, 0xafbb54, 16),
+            (0x91b86c, 0xf900101f, 0xafbb60, 16),
         ];
         for (site, word, cave, _) in sites {
             bytes[site..site + 4].copy_from_slice(&word.to_le_bytes());
@@ -28913,24 +30013,18 @@ mod tests {
             &mut bytes
         ));
         let at = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        assert_eq!(at(0x160f0), 0x142b_6be0);
-        assert_eq!(at(0xaf1070), 0xd340_f713);
-        assert_eq!(at(0xaf1074), 0xf940_1273);
-        assert_eq!(at(0xaf1078), 0x17d4_941f);
-        assert_eq!(at(0x64ce70), 0x1412_9590);
-        assert_eq!(at(0xaf24b0), 0xd340_f6c8);
-        assert_eq!(at(0xaf24b4), 0xf940_0908);
-        assert_eq!(at(0xaf24b8), 0x17ed_6a6f);
-        // v0.183.0 setShadow fault site: ldp x10, x8,
-        // [x21, #0x10] replays through masked x10.
-        assert_eq!(at(0x6611e8), 0x1412_464a);
-        assert_eq!(at(0xaf2b10), 0xd340_f6aa);
-        assert_eq!(at(0xaf2b14), 0xa941_214a);
-        assert_eq!(at(0xaf2b18), 0x17ed_b9b5);
-        assert_eq!(at(0x9158c4), 0x1407_789b);
-        assert_eq!(at(0xaf3b30), 0xd340_f410);
-        assert_eq!(at(0xaf3b34), 0xf900_121f);
-        assert_eq!(at(0xaf3b38), 0x17f8_8764);
+        assert_eq!(at(0x160f0), 0x142b8be0);
+        assert_eq!(at(0xaf9070), 0xd340f713);
+        assert_eq!(at(0xaf9074), 0xf9401273);
+        assert_eq!(at(0xaf9078), 0x17d4741f);
+        assert_eq!(at(0x652890), 0x14129f56);
+        assert_eq!(at(0xafa5e8), 0xd340f710);
+        assert_eq!(at(0xafa5ec), 0x6d423a0d);
+        assert_eq!(at(0xafa5f0), 0x17ed60a9);
+        assert_eq!(at(0x91b86c), 0x140780bd);
+        assert_eq!(at(0xafbb60), 0xd340f410);
+        assert_eq!(at(0xafbb64), 0xf900121f);
+        assert_eq!(at(0xafbb68), 0x17f87f42);
         // Second application refuses: sites no longer hold the
         // original load/store words.
         assert!(!patch_guest_swiftui_tagged_deref_sweep(
@@ -28940,7 +30034,7 @@ mod tests {
     }
     #[test]
     fn guest_swiftcore_small_metadata_guard_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x4a3140];
+        let mut bytes = vec![0u8; 0x4a3160];
         for (site, word) in [
             (0x32cbd4usize, 0xa9be_4ff4u32),
             (0x2d94f0, 0xa9bd_57f6),
@@ -28951,6 +30045,7 @@ mod tests {
             (0x312900, 0xa9bc_6ffc),
             (0x312a1c, 0xb940_0289),
             (0x31a48c, 0xb940_014c),
+            (0x32cc4c, 0xa941_7bfd),
         ] {
             bytes[site..site + 4].copy_from_slice(&word.to_le_bytes());
         }
@@ -29011,6 +30106,18 @@ mod tests {
         assert_eq!(at(0x4a3130), 0x17f9_dcd9);
         assert_eq!(at(0x4a3134), 0xb940_014c);
         assert_eq!(at(0x4a3138), 0x17f9_dcd6);
+        // Returned-superclass guard at the
+        // getSuperclassForMaybeIncompleteMetadata
+        // epilogue: small x0 becomes null, real x0
+        // replays the epilogue load and continues at
+        // +0x32cc50 (v0.211.0 centre-tap crash at
+        // +0x32bfa4 on returned superclass 0x100085).
+        assert_eq!(at(0x32cc4c), 0x1405_d93d);
+        assert_eq!(at(0x4a3140), 0xf17f_c01f);
+        assert_eq!(at(0x4a3144), 0x5400_0042);
+        assert_eq!(at(0x4a3148), 0xd280_0000);
+        assert_eq!(at(0x4a314c), 0xa941_7bfd);
+        assert_eq!(at(0x4a3150), 0x17fa_26c0);
         // Second application refuses: sites no longer hold
         // the original entry words.
         assert!(!patch_guest_swiftcore_small_metadata_guard(
@@ -29763,6 +30870,188 @@ mod tests {
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         assert_eq!(String::from_utf16_lossy(&units), "éll");
+    }
+
+    #[test]
+    fn nsset_touch_collection_abi_parity() {
+        let (mut bridge, cell) = test_bridge();
+        let core = &mut bridge.core;
+        for selector in [
+            "allTouches",
+            "touchesForView:",
+            "touchesForWindow:",
+            "touchesForGestureRecognizer:",
+            "allPresses",
+            "pressesForGestureRecognizer:",
+        ] {
+            let msg = call("UIEvent", false, None, 0, selector, [0; 6]);
+            let result = {
+                let mut state = cell.borrow_mut();
+                uikit_value_result(
+                    &mut state,
+                    core,
+                    DispatchValue::Objects(vec![0x777001]),
+                    None,
+                    &msg,
+                )
+            };
+            assert!(
+                matches!(&result, MsgSendResult::Object { class, .. } if class == "NSSet"),
+                "{selector} must return NSSet, got {result:?}"
+            );
+        }
+        let touch_addr = core.object_addr_for("UITouch", 0x777001);
+        let set_addr = {
+            let mut state = cell.borrow_mut();
+            let touch_id = state.foundation.external_object(touch_addr, "UITouch");
+            let set_id = state.foundation.nsset(&[touch_id]);
+            state.addr_of(core, set_id)
+        };
+        assert_eq!(
+            core.lookup_object(set_addr).map(|(c, _)| c).as_deref(),
+            Some("NSSet")
+        );
+        let send = |core: &mut BridgeCore, selector: &str, ints: [u64; 6]| {
+            let msg = call("NSSet", false, None, set_addr, selector, ints);
+            foundation_dispatch(&cell, core, "NSSet", &msg).unwrap()
+        };
+        assert!(matches!(send(core, "count", [0; 6]), MsgSendResult::Value(1)));
+        let any = send(core, "anyObject", [0; 6]);
+        assert_eq!(result_addr(core, &any), touch_addr);
+        let member = send(core, "member:", [touch_addr, 0, 0, 0, 0, 0]);
+        assert_eq!(result_addr(core, &member), touch_addr);
+        assert!(matches!(
+            send(core, "containsObject:", [touch_addr, 0, 0, 0, 0, 0]),
+            MsgSendResult::Value(1)
+        ));
+        let copied = {
+            let mut state = cell.borrow_mut();
+            let msg = call("NSSet", false, None, set_addr, "copyWithZone:", [0; 6]);
+            copy_object(&mut state, core, &msg, false).unwrap()
+        };
+        assert_eq!(result_addr(core, &copied), set_addr);
+        let enumerator = send(core, "objectEnumerator", [0; 6]);
+        let enumerator_addr = result_addr(core, &enumerator);
+        let enumerator_class = match &enumerator {
+            MsgSendResult::Object { class, .. } => class.clone(),
+            other => panic!("enumerator {other:?}"),
+        };
+        let next = |core: &mut BridgeCore| {
+            let msg = call(&enumerator_class, false, None, enumerator_addr, "nextObject", [0; 6]);
+            foundation_dispatch(&cell, core, &enumerator_class, &msg).unwrap()
+        };
+        let first_next = next(core);
+        assert_eq!(result_addr(core, &first_next), touch_addr);
+        let second_next = next(core);
+        assert_eq!(result_addr(core, &second_next), 0);
+        let buffer = core.data_slot(&[0u8; 16]);
+        let _ = send(core, "getObjects:count:", [buffer, 1, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(buffer).unwrap(), touch_addr);
+        let state_ptr = core.data_slot(&[0u8; 40]);
+        let items = core.data_slot(&[0u8; 128]);
+        let first = send(
+            core,
+            "countByEnumeratingWithState:objects:count:",
+            [state_ptr, items, 16, 0, 0, 0],
+        );
+        assert!(matches!(first, MsgSendResult::Value(1)));
+        assert_eq!(core.read_u64(state_ptr + 8).unwrap(), items);
+        assert_eq!(core.read_u64(items).unwrap(), touch_addr);
+        let mutations_ptr = core.read_u64(state_ptr + 16).unwrap();
+        assert_ne!(mutations_ptr, 0);
+        let second = send(
+            core,
+            "countByEnumeratingWithState:objects:count:",
+            [state_ptr, items, 16, 0, 0, 0],
+        );
+        assert!(matches!(second, MsgSendResult::Value(0)));
+        assert_eq!(core.read_u64(state_ptr + 16).unwrap(), mutations_ptr);
+        for (class, expected) in [("NSSet", 1u64), ("NSArray", 0), ("NSObject", 1)] {
+            let class_addr = cell.borrow_mut().ensure_class(core, class);
+            let msg = call(
+                "NSSet",
+                false,
+                None,
+                set_addr,
+                "isKindOfClass:",
+                [class_addr, 0, 0, 0, 0, 0],
+            );
+            let result = dispatch_call(&cell, core, &msg).unwrap();
+            assert!(
+                matches!(result, MsgSendResult::Value(v) if v == expected),
+                "isKindOfClass {class}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn touch_id1_and_view_id1_typed_resolution() {
+        // Touch identity 1 and guest view handle 1 coexist:
+        // touch/press collections must resolve typed, while
+        // generic view resolution still returns the guest view.
+        let (mut bridge, cell) = test_bridge();
+        let core = &mut bridge.core;
+        let hosting_addr = 0xf040_001b0u64;
+        {
+            let mut state = cell.borrow_mut();
+            state.guest_views.insert(hosting_addr, 1);
+        }
+        let touch_addr = core.object_addr_for("UITouch", 1);
+        let press_addr = core.object_addr_for("UIPress", 1);
+        assert_ne!(touch_addr, hosting_addr);
+        for (selector, expected) in [
+            ("allTouches", touch_addr),
+            ("touchesForView:", touch_addr),
+            ("touchesForWindow:", touch_addr),
+            ("touchesForGestureRecognizer:", touch_addr),
+            ("allPresses", press_addr),
+            ("pressesForGestureRecognizer:", press_addr),
+        ] {
+            let msg = call("UIEvent", false, None, 0, selector, [0; 6]);
+            let result = {
+                let mut state = cell.borrow_mut();
+                uikit_value_result(
+                    &mut state,
+                    core,
+                    DispatchValue::Objects(vec![1]),
+                    None,
+                    &msg,
+                )
+            };
+            let set_addr = result_addr(core, &result);
+            let any_msg = call("NSSet", false, None, set_addr, "anyObject", [0; 6]);
+            let any = foundation_dispatch(&cell, core, "NSSet", &any_msg).unwrap();
+            assert_eq!(
+                result_addr(core, &any),
+                expected,
+                "{selector} item must be typed, not hosting view"
+            );
+            let member_msg =
+                call("NSSet", false, None, set_addr, "member:", [expected, 0, 0, 0, 0, 0]);
+            let member = foundation_dispatch(&cell, core, "NSSet", &member_msg).unwrap();
+            assert_eq!(result_addr(core, &member), expected, "{selector} member:");
+        }
+        // touchAtIndex: single-object result is typed too.
+        let msg = call(
+            "UIGestureRecognizer",
+            false,
+            None,
+            0,
+            "touchAtIndex:",
+            [0; 6],
+        );
+        let result = {
+            let mut state = cell.borrow_mut();
+            uikit_value_result(&mut state, core, DispatchValue::Object(1), None, &msg)
+        };
+        assert_eq!(result_addr(core, &result), touch_addr);
+        // Generic resolution unchanged: handle 1 as a view is
+        // still the guest hosting view.
+        let generic = {
+            let mut state = cell.borrow_mut();
+            uikit_object_result(&mut state, core, 1, None, "view", "UIView")
+        };
+        assert_eq!(result_addr(core, &generic), hosting_addr);
     }
 
     #[test]
