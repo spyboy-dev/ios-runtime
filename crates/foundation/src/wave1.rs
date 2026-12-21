@@ -12835,7 +12835,7 @@ impl FoundationRuntime {
                 }
             }
             "relativePath" => Ok(FoundationValue::Object(
-                self.alloc(FoundationObject::String(percent_decode(&url.path))),
+                self.alloc(FoundationObject::String(url_path_string(&url.path))),
             )),
             "fileURL" | "filePathURL" => {
                 if url.scheme.as_deref() == Some("file") {
@@ -13037,7 +13037,7 @@ impl FoundationRuntime {
             "user" => Ok(opt_string_value(self, url.user.clone())),
             "password" => Ok(opt_string_value(self, url.password.clone())),
             "path" => Ok(FoundationValue::Object(
-                self.alloc(FoundationObject::String(percent_decode(&url.path))),
+                self.alloc(FoundationObject::String(url_path_string(&url.path))),
             )),
             "query" => Ok(opt_string_value(self, url.query.clone())),
             "fragment" => Ok(opt_string_value(self, url.fragment.clone())),
@@ -13876,6 +13876,17 @@ fn opt_string_value(runtime: &mut FoundationRuntime, value: Option<String>) -> F
     match value {
         Some(s) => FoundationValue::Object(runtime.alloc(FoundationObject::String(s))),
         None => FoundationValue::Null,
+    }
+}
+
+/// NSURL path drops the trailing slash that marks a
+/// directory URL (hasDirectoryPath still reports it);
+/// only the root path keeps its slash.
+fn url_path_string(encoded: &str) -> String {
+    let decoded = percent_decode(encoded);
+    match decoded.strip_suffix('/') {
+        Some(stripped) if !stripped.is_empty() => stripped.to_string(),
+        _ => decoded,
     }
 }
 

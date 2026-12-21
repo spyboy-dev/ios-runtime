@@ -2459,7 +2459,12 @@ impl FoundationRuntime {
 
     pub fn nsurl_path(&self, id: ObjectId) -> Result<String, FoundationError> {
         match self.get(id)? {
-            FoundationObject::Url(parts) => Ok(parts.path.clone()),
+            FoundationObject::Url(parts) => Ok(match parts.path.strip_suffix('/') {
+                // Directory URLs store a trailing slash;
+                // NSURL path drops it, root keeps it.
+                Some(stripped) if !stripped.is_empty() => stripped.to_string(),
+                _ => parts.path.clone(),
+            }),
             _ => Err(FoundationError::TypeMismatch {
                 expected: "NSURL",
                 value: format!("{:?}", self.get(id)?),
@@ -5736,6 +5741,36 @@ mod tests {
         let receiver = rt.alloc_default("NSData").unwrap();
         let loaded = obj(send(&mut rt, "NSData", "initWithContentsOfFile:", receiver, &[FoundationValue::Object(path_id)]));
         assert_eq!(rt.nsdata_bytes(loaded).unwrap(), b"final!?".to_vec());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wave1_directory_url_paths_drop_trailing_slash() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!("ios-runtime-dir-url-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        rt.set_sandbox_root(root.clone());
+        let manager = obj(send_class(&mut rt, "NSFileManager", "defaultManager", &[]));
+        let path_of = |rt: &mut FoundationRuntime, url: ObjectId| {
+            let value = send(rt, "NSURL", "path", url, &[]);
+            strval(rt, value)
+        };
+        let tmp = obj(send(&mut rt, "NSFileManager", "temporaryDirectory", manager, &[]));
+        assert_eq!(path_of(&mut rt, tmp), "/tmp");
+        for (directory, want) in [(9, "/Documents"), (13, "/Library/Caches")] {
+            let urls = obj(send(
+                &mut rt,
+                "NSFileManager",
+                "URLsForDirectory:inDomains:",
+                manager,
+                &[FoundationValue::Int(directory), FoundationValue::Int(1)],
+            ));
+            let items = rt.bridge_array_items(urls);
+            assert_eq!(items.len(), 1);
+            assert_eq!(path_of(&mut rt, items[0]), want);
+        }
+        let home = obj(send(&mut rt, "NSFileManager", "homeDirectoryForCurrentUser", manager, &[]));
+        assert_eq!(path_of(&mut rt, home), "/");
         let _ = std::fs::remove_dir_all(&root);
     }
 
