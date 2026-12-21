@@ -6096,7 +6096,9 @@ fn write_aux_out_params(
                 _ => String::new(),
             };
             let is_dir = state.foundation.file_is_directory(&path);
-            core.write_u64(ptr, u64::from(is_dir));
+            // BOOL is one byte; an 8-byte write would
+            // clobber the guest's adjacent stack slots.
+            let _ = core.write_bytes(ptr, &[u8::from(is_dir)]);
         }
     }
     if selector.starts_with("replaceItemAtURL:") {

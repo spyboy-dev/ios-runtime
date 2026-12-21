@@ -5684,6 +5684,13 @@ fn last_path_component(path: &str) -> String {
 
 fn deleting_last_path_component(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return if path.starts_with('/') {
+            "/".to_string()
+        } else {
+            String::new()
+        };
+    }
     match trimmed.rfind('/') {
         Some(0) => "/".to_string(),
         Some(i) => trimmed[..i].to_string(),
@@ -7288,10 +7295,22 @@ impl FoundationRuntime {
                 ))
             }
             "stringByResolvingSymlinksInPath" => {
+                // Guest path of the resolved target; the host
+                // canonical path would leak the sandbox root.
                 let resolved = self
                     .resolve_path(&text)
                     .and_then(|full| std::fs::canonicalize(&full).map_err(|e| io_error(&e)))
-                    .map(|p| p.to_string_lossy().to_string())
+                    .map(|p| {
+                        let root = self.sandbox_root.to_string_lossy().to_string();
+                        let full = p.to_string_lossy().to_string();
+                        if full == root {
+                            "/".to_string()
+                        } else if let Some(rest) = full.strip_prefix(&format!("{root}/")) {
+                            format!("/{rest}")
+                        } else {
+                            standardizing_path(&text)
+                        }
+                    })
                     .unwrap_or_else(|_| standardizing_path(&text));
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(resolved))))
             }
@@ -19942,9 +19961,17 @@ fn posix_error_text(errno: i32) -> &'static str {
 }
 
 pub(crate) fn io_error(e: &std::io::Error) -> FoundationError {
+    // NSCocoaErrorDomain file codes, not raw errno:
+    // 260 no such file, 516 file exists, 513 no permission.
+    let code = match e.kind() {
+        std::io::ErrorKind::NotFound => 260,
+        std::io::ErrorKind::AlreadyExists => 516,
+        std::io::ErrorKind::PermissionDenied => 513,
+        _ => e.raw_os_error().unwrap_or(0) as i64,
+    };
     FoundationError::Cocoa {
         domain: "NSCocoaErrorDomain".to_string(),
-        code: e.raw_os_error().unwrap_or(0) as i64,
+        code,
         description: e.to_string(),
     }
 }
@@ -24464,7 +24491,7 @@ impl FoundationRuntime {
             let value_id = rt.alloc(value);
             entries.push((key_id, value_id));
         };
-        match std::fs::metadata(path) {
+        match std::fs::symlink_metadata(path) {
             Ok(metadata) => {
                 let file_type = if metadata.is_dir() {
                     "NSFileTypeDirectory"
@@ -24489,9 +24516,19 @@ impl FoundationRuntime {
                 }
                 push(self, "NSFileOwnerAccountName", FoundationObject::String("mobile".to_string()));
                 push(self, "NSFileGroupOwnerAccountName", FoundationObject::String("mobile".to_string()));
-                push(self, "NSFileReferenceCount", FoundationObject::Number(NumberValue::Int(1)));
-                push(self, "NSFileSystemNumber", FoundationObject::Number(NumberValue::Int(1)));
-                push(self, "NSFileSystemFileNumber", FoundationObject::Number(NumberValue::Int(1)));
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    push(self, "NSFileReferenceCount", FoundationObject::Number(NumberValue::UInt(metadata.nlink())));
+                    push(self, "NSFileSystemNumber", FoundationObject::Number(NumberValue::UInt(metadata.dev())));
+                    push(self, "NSFileSystemFileNumber", FoundationObject::Number(NumberValue::UInt(metadata.ino())));
+                }
+                #[cfg(not(unix))]
+                {
+                    push(self, "NSFileReferenceCount", FoundationObject::Number(NumberValue::Int(1)));
+                    push(self, "NSFileSystemNumber", FoundationObject::Number(NumberValue::Int(1)));
+                    push(self, "NSFileSystemFileNumber", FoundationObject::Number(NumberValue::Int(1)));
+                }
                 push(self, "NSFileExtensionHidden", FoundationObject::Number(NumberValue::Bool(false)));
             }
             Err(_) => {}
@@ -24523,8 +24560,44 @@ impl FoundationRuntime {
             "isReadableFileAtPath:" | "isWritableFileAtPath:" | "isExecutableFileAtPath:"
             | "isDeletableFileAtPath:" => {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let exists = self.resolve_path(&path).map(|p| p.exists()).unwrap_or(false);
-                Ok(FoundationValue::Bool(exists || self.bundle_file_exists(&path)))
+                if self.bundle_file_exists(&path) {
+                    return Ok(FoundationValue::Bool(
+                        selector != "isWritableFileAtPath:"
+                            && selector != "isDeletableFileAtPath:",
+                    ));
+                }
+                // Owner mode bits decide; a chmod 0 file is
+                // neither readable nor writable even though it
+                // exists. Deletable needs a writable parent.
+                let mode_of = |p: &std::path::Path| -> Option<u32> {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::metadata(p).ok().map(|m| m.permissions().mode())
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = p;
+                        None
+                    }
+                };
+                let allowed = match self.resolve_path(&path) {
+                    Ok(resolved) => match mode_of(&resolved) {
+                        Some(mode) => match selector {
+                            "isReadableFileAtPath:" => mode & 0o400 != 0,
+                            "isWritableFileAtPath:" => mode & 0o200 != 0,
+                            "isExecutableFileAtPath:" => mode & 0o100 != 0,
+                            _ => resolved
+                                .parent()
+                                .and_then(mode_of)
+                                .map(|parent| parent & 0o300 == 0o300)
+                                .unwrap_or(false),
+                        },
+                        None => false,
+                    },
+                    Err(_) => false,
+                };
+                Ok(FoundationValue::Bool(allowed))
             }
             "contentsAtPath:" => {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
@@ -24541,13 +24614,43 @@ impl FoundationRuntime {
                     .map(|id| self.data_value(id).ok_or_else(|| missing(selector)))
                     .transpose()?
                     .unwrap_or_default();
-                let resolved = self.resolve_path_intermediates(&path)?;
-                if let Some(parent) = resolved.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                // No error out-parameter on this selector, so
+                // failure is NO: missing parent, directory in
+                // the way, or an unresolvable path. Parents
+                // are never created implicitly.
+                let resolved = match self.resolve_path_no_follow(&path) {
+                    Ok(resolved) => resolved,
+                    Err(_) => return Ok(FoundationValue::Bool(false)),
+                };
+                if resolved.is_dir() && !resolved.is_symlink() {
+                    return Ok(FoundationValue::Bool(false));
                 }
                 match std::fs::write(&resolved, &contents) {
-                    Ok(()) => Ok(FoundationValue::Bool(true)),
-                    Err(e) => Err(io_error(&e)),
+                    Ok(()) => {
+                        if let Some(attributes) = a_opt_obj(args, 2) {
+                            let entries =
+                                self.nsdictionary_entries(attributes).unwrap_or_default();
+                            for (key_id, value_id) in entries {
+                                let key =
+                                    self.string_of(key_id, selector).unwrap_or_default();
+                                if key == "NSFilePosixPermissions" {
+                                    if let Ok(value) = self.number_value(value_id) {
+                                        #[cfg(unix)]
+                                        {
+                                            use std::os::unix::fs::PermissionsExt;
+                                            let mode = (value.as_i64() & 0o7777) as u32;
+                                            let _ = std::fs::set_permissions(
+                                                &resolved,
+                                                std::fs::Permissions::from_mode(mode),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Ok(FoundationValue::Bool(true))
+                    }
+                    Err(_) => Ok(FoundationValue::Bool(false)),
                 }
             }
             "createDirectoryAtPath:withIntermediateDirectories:attributes:error:" => {
@@ -24636,9 +24739,20 @@ impl FoundationRuntime {
                 let src = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let dst = self.string_of(a_obj(args, 1, selector)?, selector)?;
                 let src_resolved = self.resolve_path_no_follow(&src)?;
-                let dst_resolved = self.resolve_path_intermediates(&dst)?;
-                if let Some(parent) = dst_resolved.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                let dst_resolved = self.resolve_path_no_follow(&dst)?;
+                if std::fs::symlink_metadata(&src_resolved).is_err() {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSCocoaErrorDomain".to_string(),
+                        code: 260,
+                        description: format!("no such file: {src}"),
+                    });
+                }
+                if std::fs::symlink_metadata(&dst_resolved).is_ok() {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSCocoaErrorDomain".to_string(),
+                        code: 516,
+                        description: format!("file exists: {dst}"),
+                    });
                 }
                 match std::fs::rename(&src_resolved, &dst_resolved) {
                     Ok(()) => Ok(FoundationValue::Bool(true)),
@@ -24649,9 +24763,20 @@ impl FoundationRuntime {
                 let src = self.url_file_path(a_obj(args, 0, selector)?)?;
                 let dst = self.url_file_path(a_obj(args, 1, selector)?)?;
                 let src_resolved = self.resolve_path_no_follow(&src)?;
-                let dst_resolved = self.resolve_path_intermediates(&dst)?;
-                if let Some(parent) = dst_resolved.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                let dst_resolved = self.resolve_path_no_follow(&dst)?;
+                if std::fs::symlink_metadata(&src_resolved).is_err() {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSCocoaErrorDomain".to_string(),
+                        code: 260,
+                        description: format!("no such file: {src}"),
+                    });
+                }
+                if std::fs::symlink_metadata(&dst_resolved).is_ok() {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSCocoaErrorDomain".to_string(),
+                        code: 516,
+                        description: format!("file exists: {dst}"),
+                    });
                 }
                 match std::fs::rename(&src_resolved, &dst_resolved) {
                     Ok(()) => Ok(FoundationValue::Bool(true)),
@@ -24682,6 +24807,16 @@ impl FoundationRuntime {
             }
             "subpathsAtPath:" | "subpathsOfDirectoryAtPath:error:" => {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                if !self.directory_readable(&path) {
+                    if selector == "subpathsAtPath:" {
+                        return Ok(FoundationValue::Null);
+                    }
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSCocoaErrorDomain".to_string(),
+                        code: 260,
+                        description: format!("no such directory: {path}"),
+                    });
+                }
                 let mut out = Vec::new();
                 self.collect_subpaths(&path, &mut out);
                 let objects: Vec<ObjectId> = out
@@ -24692,6 +24827,9 @@ impl FoundationRuntime {
             }
             "enumeratorAtPath:" => {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                if !self.directory_readable(&path) {
+                    return Ok(FoundationValue::Null);
+                }
                 let mut out = Vec::new();
                 self.collect_subpaths(&path, &mut out);
                 let objects: Vec<ObjectId> = out
@@ -24722,8 +24860,11 @@ impl FoundationRuntime {
             }
             "attributesOfItemAtPath:error:" => {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let resolved = self.resolve_path(&path)?;
-                if !resolved.exists() {
+                // The final component is not followed: a
+                // symlink reports NSFileTypeSymbolicLink and
+                // its own size, not the target's.
+                let resolved = self.resolve_path_no_follow(&path)?;
+                if std::fs::symlink_metadata(&resolved).is_err() {
                     return Err(FoundationError::Cocoa {
                         domain: "NSCocoaErrorDomain".to_string(),
                         code: 260,
@@ -24839,9 +24980,12 @@ impl FoundationRuntime {
                 let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 let destination = self.string_of(a_obj(args, 1, selector)?, selector)?;
                 let resolved = self.resolve_path_no_follow(&path)?;
-                // The link stores the guest destination text;
-                // resolution expands it in the guest view.
-                let target = self.guest_absolute_path(&destination);
+                // The link stores the destination text
+                // verbatim, so destinationOfSymbolicLinkAtPath:
+                // round-trips it; resolution expands relative
+                // targets against the link's directory and
+                // absolute ones in the guest view.
+                let target = destination.clone();
                 #[cfg(unix)]
                 {
                     match std::os::unix::fs::symlink(&target, &resolved) {
@@ -24869,6 +25013,14 @@ impl FoundationRuntime {
                 let dst = self.url_file_path(a_obj(args, 0, selector)?)?;
                 let src = self.url_file_path(a_obj(args, 1, selector)?)?;
                 let dst_resolved = self.resolve_path_no_follow(&dst)?;
+                let src_resolved = self.resolve_path_no_follow(&src)?;
+                if std::fs::symlink_metadata(&src_resolved).is_err() {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSCocoaErrorDomain".to_string(),
+                        code: 260,
+                        description: format!("no such file: {src}"),
+                    });
+                }
                 let _ = std::fs::remove_file(&dst_resolved);
                 self.copy_item(&src, &dst)?;
                 Ok(FoundationValue::Bool(true))
@@ -24912,10 +25064,44 @@ impl FoundationRuntime {
     }
 
     fn copy_item(&mut self, src: &str, dst: &str) -> Result<(), FoundationError> {
-        let src_resolved = self.resolve_path(src)?;
-        let dst_resolved = self.resolve_path_intermediates(dst)?;
-        if src_resolved.is_dir() {
-            std::fs::create_dir_all(&dst_resolved).map_err(|e| io_error(&e))?;
+        let src_resolved = self.resolve_path_no_follow(src)?;
+        let dst_resolved = self.resolve_path_no_follow(dst)?;
+        if std::fs::symlink_metadata(&dst_resolved).is_ok() {
+            return Err(FoundationError::Cocoa {
+                domain: "NSCocoaErrorDomain".to_string(),
+                code: 516,
+                description: format!("file exists: {dst}"),
+            });
+        }
+        let src_meta = match std::fs::symlink_metadata(&src_resolved) {
+            Ok(meta) => meta,
+            Err(_) => {
+                // Bundle files copy out of the image.
+                if let Some(bytes) = self.read_file_at(src) {
+                    return std::fs::write(&dst_resolved, &bytes).map_err(|e| io_error(&e));
+                }
+                return Err(FoundationError::Cocoa {
+                    domain: "NSCocoaErrorDomain".to_string(),
+                    code: 260,
+                    description: format!("no such file: {src}"),
+                });
+            }
+        };
+        if src_meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&src_resolved).map_err(|e| io_error(&e))?;
+            #[cfg(unix)]
+            {
+                return std::os::unix::fs::symlink(&target, &dst_resolved)
+                    .map_err(|e| io_error(&e));
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = target;
+                return Ok(());
+            }
+        }
+        if src_meta.is_dir() {
+            std::fs::create_dir(&dst_resolved).map_err(|e| io_error(&e))?;
             let entries = std::fs::read_dir(&src_resolved).map_err(|e| io_error(&e))?;
             for entry in entries {
                 let entry = entry.map_err(|e| io_error(&e))?;
@@ -24923,22 +25109,34 @@ impl FoundationRuntime {
                 self.copy_item(&format!("{src}/{name}"), &format!("{dst}/{name}"))?;
             }
             Ok(())
-        } else if let Some(bytes) = self.read_file_at(src) {
-            if let Some(parent) = dst_resolved.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            std::fs::write(&dst_resolved, &bytes).map_err(|e| io_error(&e))
         } else {
-            Err(FoundationError::Cocoa {
-                domain: "NSCocoaErrorDomain".to_string(),
-                code: 260,
-                description: format!("no such file: {src}"),
-            })
+            std::fs::copy(&src_resolved, &dst_resolved)
+                .map(|_| ())
+                .map_err(|e| io_error(&e))
         }
+    }
+
+    fn directory_readable(&mut self, path: &str) -> bool {
+        if self
+            .resolve_path(path)
+            .map(|p| p.is_dir())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        let prefix = format!("{}/", path.trim_matches('/'));
+        self.bundle_files.keys().any(|key| key.starts_with(&prefix))
     }
 
     fn directory_contents(&mut self, path: &str) -> Result<Vec<String>, FoundationError> {
         let resolved = self.resolve_path(path)?;
+        if !resolved.is_dir() && !self.directory_readable(path) {
+            return Err(FoundationError::Cocoa {
+                domain: "NSCocoaErrorDomain".to_string(),
+                code: 260,
+                description: format!("no such directory: {path}"),
+            });
+        }
         let mut names = Vec::new();
         if resolved.is_dir() {
             let entries = std::fs::read_dir(&resolved).map_err(|e| io_error(&e))?;

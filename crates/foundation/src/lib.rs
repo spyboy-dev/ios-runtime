@@ -5110,6 +5110,106 @@ mod tests {
     }
 
     #[test]
+    fn file_manager_destination_and_missing_semantics() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!("fm-semantics-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        rt.set_sandbox_root(root.clone());
+        let manager = obj(send_class(&mut rt, "NSFileManager", "defaultManager", &[]));
+        let call = |rt: &mut FoundationRuntime, selector: &str, args: &[FoundationValue]| {
+            rt.send_message("NSFileManager", selector, manager, args)
+        };
+        let path = |rt: &mut FoundationRuntime, text: &str| {
+            FoundationValue::Object(rt.nsstring(text))
+        };
+        // createFileAtPath: with a missing parent is NO and
+        // creates nothing; it has no error out-parameter.
+        let orphan = path(&mut rt, "/no-dir/f.txt");
+        let data = FoundationValue::Object(rt.make_data(b"x".to_vec()));
+        let created = call(
+            &mut rt,
+            "createFileAtPath:contents:attributes:",
+            &[orphan, data, FoundationValue::Null],
+        );
+        assert!(matches!(created, Ok(FoundationValue::Bool(false))));
+        assert!(!root.join("no-dir").exists());
+        // A missing directory listing is 260, not empty.
+        let missing = path(&mut rt, "/missing-dir");
+        let listing = call(
+            &mut rt,
+            "contentsOfDirectoryAtPath:error:",
+            &[missing, FoundationValue::GuestAddr(0)],
+        );
+        assert!(matches!(
+            listing,
+            Err(FoundationError::Cocoa { code: 260, .. })
+        ));
+        // Copy and move onto an existing destination are
+        // 516 and leave both sides intact.
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), b"hello").unwrap();
+        std::fs::write(root.join("b.txt"), b"keep").unwrap();
+        for selector in ["copyItemAtPath:toPath:error:", "moveItemAtPath:toPath:error:"] {
+            let src = path(&mut rt, "/a.txt");
+            let dst = path(&mut rt, "/b.txt");
+            let result = call(
+                &mut rt,
+                selector,
+                &[src, dst, FoundationValue::GuestAddr(0)],
+            );
+            assert!(
+                matches!(result, Err(FoundationError::Cocoa { code: 516, .. })),
+                "{selector}: {result:?}"
+            );
+        }
+        assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), b"hello");
+        assert_eq!(std::fs::read(root.join("b.txt")).unwrap(), b"keep");
+        // A relative symlink round-trips its destination
+        // text and reports its own type in attributes.
+        let link = path(&mut rt, "/link.txt");
+        let dest = path(&mut rt, "a.txt");
+        let linked = call(
+            &mut rt,
+            "createSymbolicLinkAtPath:withDestinationPath:error:",
+            &[link, dest, FoundationValue::GuestAddr(0)],
+        );
+        assert!(matches!(linked, Ok(FoundationValue::Bool(true))));
+        assert_eq!(
+            std::fs::read_link(root.join("link.txt")).unwrap(),
+            std::path::PathBuf::from("a.txt")
+        );
+        let link = path(&mut rt, "/link.txt");
+        let attrs = obj(call(
+            &mut rt,
+            "attributesOfItemAtPath:error:",
+            &[link, FoundationValue::GuestAddr(0)],
+        )
+        .unwrap());
+        let type_key = rt.nsstring("NSFileType");
+        let file_type = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            attrs,
+            &[FoundationValue::Object(type_key)],
+        ));
+        assert_eq!(text(&rt, file_type), "NSFileTypeSymbolicLink");
+        // subpathsAtPath: and enumeratorAtPath: on a missing
+        // directory are nil, not empty collections.
+        let missing = path(&mut rt, "/missing-dir");
+        assert!(matches!(
+            call(&mut rt, "subpathsAtPath:", &[missing]),
+            Ok(FoundationValue::Null)
+        ));
+        let missing = path(&mut rt, "/missing-dir");
+        assert!(matches!(
+            call(&mut rt, "enumeratorAtPath:", &[missing]),
+            Ok(FoundationValue::Null)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn dotdot_lookup_classifies_prefixes() {
         let mut rt = FoundationRuntime::new();
         let root = std::env::temp_dir().join(format!("dotdot-fm-{}", std::process::id()));
