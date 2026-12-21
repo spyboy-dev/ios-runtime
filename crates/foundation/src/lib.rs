@@ -4998,6 +4998,126 @@ mod tests {
     }
 
     #[test]
+    fn wave1_archiver_top_level_coder_fields_round_trip() {
+        // Regression (gate-archive F:5@318): fields encoded at
+        // the top level with no root object must land in $top
+        // and decode back by key. They were folded into a
+        // synthetic root dictionary whose archived-fields
+        // override replaced NS.keys/NS.objects, so the archive
+        // decoded as an empty dictionary and every key missed.
+        let mut rt = FoundationRuntime::new();
+        let mutable = rt.alloc(FoundationObject::MutableData(Vec::new()));
+        let archiver = rt.alloc(FoundationObject::KeyedArchiver(
+            crate::wave1::ArchiverState::default(),
+        ));
+        send(
+            &mut rt,
+            "NSKeyedArchiver",
+            "initForWritingWithMutableData:",
+            archiver,
+            &[FoundationValue::Object(mutable)],
+        );
+        let name_key = rt.nsstring("name");
+        let name_value = rt.nsstring("Spy");
+        let count_key = rt.nsstring("count");
+        let flag_key = rt.nsstring("flag");
+        let ratio_key = rt.nsstring("ratio");
+        send(
+            &mut rt,
+            "NSKeyedArchiver",
+            "encodeObject:forKey:",
+            archiver,
+            &[
+                FoundationValue::Object(name_value),
+                FoundationValue::Object(name_key),
+            ],
+        );
+        send(
+            &mut rt,
+            "NSKeyedArchiver",
+            "encodeInteger:forKey:",
+            archiver,
+            &[FoundationValue::Int(7), FoundationValue::Object(count_key)],
+        );
+        send(
+            &mut rt,
+            "NSKeyedArchiver",
+            "encodeBool:forKey:",
+            archiver,
+            &[FoundationValue::Bool(true), FoundationValue::Object(flag_key)],
+        );
+        send(
+            &mut rt,
+            "NSKeyedArchiver",
+            "encodeDouble:forKey:",
+            archiver,
+            &[FoundationValue::Double(1.5), FoundationValue::Object(ratio_key)],
+        );
+        send(&mut rt, "NSKeyedArchiver", "finishEncoding", archiver, &[]);
+        assert!(!rt.data_value(mutable).unwrap().is_empty());
+
+        let unarchiver = rt.alloc(FoundationObject::KeyedUnarchiver(
+            crate::wave1::UnarchiverState::default(),
+        ));
+        send(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "initForReadingFromData:error:",
+            unarchiver,
+            &[FoundationValue::Object(mutable), FoundationValue::Null],
+        );
+        let contains = send(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "containsValueForKey:",
+            unarchiver,
+            &[FoundationValue::Object(name_key)],
+        );
+        assert_eq!(contains, FoundationValue::Bool(true));
+        let missing_key = rt.nsstring("missing");
+        let contains = send(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "containsValueForKey:",
+            unarchiver,
+            &[FoundationValue::Object(missing_key)],
+        );
+        assert_eq!(contains, FoundationValue::Bool(false));
+        let name = obj(send(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "decodeObjectForKey:",
+            unarchiver,
+            &[FoundationValue::Object(name_key)],
+        ));
+        assert_eq!(text(&rt, name), "Spy");
+        let count = send(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "decodeIntegerForKey:",
+            unarchiver,
+            &[FoundationValue::Object(count_key)],
+        );
+        assert_eq!(count, FoundationValue::Int(7));
+        let flag = send(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "decodeBoolForKey:",
+            unarchiver,
+            &[FoundationValue::Object(flag_key)],
+        );
+        assert_eq!(flag, FoundationValue::Bool(true));
+        let ratio = send(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "decodeDoubleForKey:",
+            unarchiver,
+            &[FoundationValue::Object(ratio_key)],
+        );
+        assert_eq!(ratio, FoundationValue::Double(1.5));
+    }
+
+    #[test]
     fn encode_candidates_treats_strings_as_leaves() {
         // Regression: encode_candidates walked the synthetic
         // NS.string field of every NSString, which allocates a

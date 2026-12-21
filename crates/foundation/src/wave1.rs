@@ -19171,17 +19171,53 @@ impl FoundationRuntime {
         root: ObjectId,
         class_names: &[(String, String)],
     ) -> Result<Vec<u8>, FoundationError> {
+        self.keyed_archive_data_top(Some(root), &[], class_names)
+    }
+
+    /// Keyed archive with top-level coder fields. Real
+    /// NSKeyedArchiver stores encodeObject:forKey: at the top
+    /// level in $top next to "root", and the unarchiver's
+    /// decodeObjectForKey: reads them back from there.
+    fn keyed_archive_data_top(
+        &mut self,
+        root: Option<ObjectId>,
+        top_fields: &[(String, ArchivedField)],
+        class_names: &[(String, String)],
+    ) -> Result<Vec<u8>, FoundationError> {
         let mut objects: Vec<PlistValue> = vec![PlistValue::String("$null".to_string())];
         let mut object_uids: Vec<(ObjectId, u64)> = Vec::new();
         let mut class_uids: Vec<(String, u64)> = Vec::new();
-        let root_uid = self.intern_archived_object(
-            root,
-            class_names,
-            &mut objects,
-            &mut object_uids,
-            &mut class_uids,
-        )?;
-        let top = PlistValue::Dict(vec![("root".to_string(), PlistValue::Uid(root_uid))]);
+        let mut top_entries: Vec<(String, PlistValue)> = Vec::new();
+        if let Some(root) = root {
+            let root_uid = self.intern_archived_object(
+                root,
+                class_names,
+                &mut objects,
+                &mut object_uids,
+                &mut class_uids,
+            )?;
+            top_entries.push(("root".to_string(), PlistValue::Uid(root_uid)));
+        }
+        for (key, field) in top_fields {
+            let value = match field {
+                ArchivedField::Object(Some(child)) => PlistValue::Uid(
+                    self.intern_archived_object(
+                        *child,
+                        class_names,
+                        &mut objects,
+                        &mut object_uids,
+                        &mut class_uids,
+                    )?,
+                ),
+                ArchivedField::Object(None) => PlistValue::Uid(0),
+                ArchivedField::Int(v) => PlistValue::Int(*v),
+                ArchivedField::Double(v) => PlistValue::Real(*v),
+                ArchivedField::Bool(v) => PlistValue::Bool(*v),
+                ArchivedField::Bytes(bytes) => PlistValue::Data(bytes.clone()),
+            };
+            top_entries.push((key.clone(), value));
+        }
+        let top = PlistValue::Dict(top_entries);
         let archive = PlistValue::Dict(vec![
             ("$archiver".to_string(), PlistValue::String("NSKeyedArchiver".to_string())),
             ("$version".to_string(), PlistValue::Int(100000)),
@@ -19325,6 +19361,21 @@ impl FoundationRuntime {
         bytes: &[u8],
         class_map: &[(String, String)],
     ) -> Result<ObjectId, FoundationError> {
+        let (root, _top_fields) = self.keyed_unarchive_top(bytes, class_map)?;
+        Ok(match root {
+            Some(root) => root,
+            None => self.nsnull(),
+        })
+    }
+
+    /// Decode a keyed archive into its root (absent when only
+    /// top-level coder fields were encoded) plus the $top
+    /// fields beside "root".
+    fn keyed_unarchive_top(
+        &mut self,
+        bytes: &[u8],
+        class_map: &[(String, String)],
+    ) -> Result<(Option<ObjectId>, Vec<(String, ArchivedField)>), FoundationError> {
         let (value, _) = plist::parse(bytes).map_err(|e| FoundationError::Cocoa {
             domain: "NSCocoaErrorDomain".to_string(),
             code: 4864,
@@ -19345,18 +19396,43 @@ impl FoundationRuntime {
             _ => {
                 // Not a keyed archive: treat as a plain plist
                 // object graph (legacy archives we wrote).
-                return Ok(self.plist_to_object(&value));
+                let root = self.plist_to_object(&value);
+                return Ok((Some(root), Vec::new()));
             }
         };
-        let root_uid = match dict.iter().find(|(k, _)| k == "$top") {
-            Some((_, PlistValue::Dict(top))) => match top.iter().find(|(k, _)| k == "root") {
-                Some((_, PlistValue::Uid(uid))) => *uid,
-                _ => 0,
-            },
-            _ => 0,
+        let top: Vec<(String, PlistValue)> = match dict.iter().find(|(k, _)| k == "$top") {
+            Some((_, PlistValue::Dict(top))) => top.clone(),
+            _ => Vec::new(),
         };
         let mut decoded: Vec<Option<ObjectId>> = vec![None; objects.len()];
-        self.decode_archived_uid(root_uid, &objects, &mut decoded, class_map)
+        let mut root = None;
+        let mut top_fields: Vec<(String, ArchivedField)> = Vec::new();
+        for (key, value) in &top {
+            let field = match value {
+                PlistValue::Uid(0) => ArchivedField::Object(None),
+                PlistValue::Uid(uid) => ArchivedField::Object(Some(
+                    self.decode_archived_uid(*uid, &objects, &mut decoded, class_map)?,
+                )),
+                PlistValue::Int(v) => ArchivedField::Int(*v),
+                PlistValue::UInt(v) => ArchivedField::Int(*v as i64),
+                PlistValue::Real(v) => ArchivedField::Double(*v),
+                PlistValue::Bool(v) => ArchivedField::Bool(*v),
+                PlistValue::Data(bytes) => ArchivedField::Bytes(bytes.clone()),
+                PlistValue::String(s) => ArchivedField::Object(Some(
+                    self.alloc(FoundationObject::String(s.clone())),
+                )),
+                other => ArchivedField::Object(Some(self.plist_to_object(other))),
+            };
+            if key == "root" {
+                root = match field {
+                    ArchivedField::Object(Some(id)) => Some(id),
+                    _ => Some(self.nsnull()),
+                };
+            } else {
+                top_fields.push((key.clone(), field));
+            }
+        }
+        Ok((root, top_fields))
     }
 
     fn decode_archived_uid(
@@ -23615,51 +23691,40 @@ impl FoundationRuntime {
         if finished {
             return Ok(());
         }
-        let root = match root {
-            Some(root) => root,
-            None => {
-                // Fields encoded at the top level form the root
-                // dictionary when no root object was set.
-                let mut entries = Vec::new();
-                for (key, field) in &fields {
-                    let value = match field {
-                        ArchivedField::Object(Some(id)) => Some(*id),
-                        ArchivedField::Object(None) => {
-                            Some(self.alloc(FoundationObject::Null))
-                        }
-                        ArchivedField::Int(v) => Some(self.nsnumber_int(*v)),
-                        ArchivedField::Double(v) => Some(self.nsnumber_double(*v)),
-                        ArchivedField::Bool(v) => Some(self.nsnumber_bool(*v)),
-                        ArchivedField::Bytes(bytes) => {
-                            Some(self.alloc(FoundationObject::Data(bytes.clone())))
-                        }
-                    };
-                    if let Some(id) = value {
-                        let key_id = self.alloc(FoundationObject::String(key.clone()));
-                        entries.push((key_id, id));
-                    }
-                }
-                self.alloc(FoundationObject::Dictionary { entries, mutable: false })
-            }
-        };
-        // Fields encoded alongside the root belong to the root
+        // Fields encoded at the top level with no root object
+        // go into $top (real NSKeyedArchiver semantics); the
+        // unarchiver reads them back with decodeObjectForKey:.
+        // Fields encoded alongside a root belong to the root
         // object (the archiver-as-coder pattern).
-        if !fields.is_empty() {
-            let mut root_fields = self.archived_fields_of(root);
-            for (key, field) in fields {
-                match root_fields.iter_mut().find(|(k, _)| *k == key) {
-                    Some(slot) => slot.1 = field,
-                    None => root_fields.push((key, field)),
+        let (root, top_fields) = match root {
+            Some(root) => {
+                if !fields.is_empty() {
+                    let mut root_fields = self.archived_fields_of(root);
+                    for (key, field) in fields {
+                        match root_fields.iter_mut().find(|(k, _)| *k == key) {
+                            Some(slot) => slot.1 = field,
+                            None => root_fields.push((key, field)),
+                        }
+                    }
+                    self.set_archived_fields(root, root_fields);
                 }
+                (Some(root), Vec::new())
             }
-            self.set_archived_fields(root, root_fields);
-        }
+            None if !fields.is_empty() => (None, fields),
+            None => (
+                Some(self.alloc(FoundationObject::Dictionary {
+                    entries: Vec::new(),
+                    mutable: false,
+                })),
+                Vec::new(),
+            ),
+        };
         let class_names = match self.objects.get(&archiver) {
             Some(FoundationObject::KeyedArchiver(state)) => state.class_names.clone(),
             _ => self.default_archiver_class_names.clone(),
         };
         let mut bytes = prefix;
-        bytes.extend(self.keyed_archive_data(root, &class_names)?);
+        bytes.extend(self.keyed_archive_data_top(root, &top_fields, &class_names)?);
         if let Some(id) = existing_data {
             if let Some(slot) = self.objects.get_mut(&id) {
                 *slot = FoundationObject::MutableData(bytes.clone());
@@ -23668,7 +23733,7 @@ impl FoundationRuntime {
         if let Some(FoundationObject::KeyedArchiver(state)) = self.objects.get_mut(&archiver) {
             state.data = bytes;
             state.finished = true;
-            state.root = Some(root);
+            state.root = root;
         }
         Ok(())
     }
@@ -23934,20 +23999,30 @@ impl FoundationRuntime {
             Some(FoundationObject::KeyedUnarchiver(state)) => state.class_map.clone(),
             _ => self.default_unarchiver_class_map.clone(),
         };
-        let root = self.keyed_unarchive_data(&bytes, &class_map)?;
-        // Top-level keys: "root" plus the root object's fields,
-        // so decodeObjectForKey: works both at the top level
-        // and from a guest initWithCoder: on the root.
-        let mut fields: Vec<(String, ArchivedField)> =
-            vec![("root".to_string(), ArchivedField::Object(Some(root)))];
-        for (key, field) in self.archived_fields_of(root) {
+        let (root, top_fields) = self.keyed_unarchive_top(&bytes, &class_map)?;
+        // Top-level keys: "root", the $top coder fields, plus
+        // the root object's fields, so decodeObjectForKey:
+        // works both at the top level and from a guest
+        // initWithCoder: on the root.
+        let mut fields: Vec<(String, ArchivedField)> = Vec::new();
+        if let Some(root) = root {
+            fields.push(("root".to_string(), ArchivedField::Object(Some(root))));
+        }
+        for (key, field) in top_fields {
             if !fields.iter().any(|(k, _)| *k == key) {
                 fields.push((key, field));
             }
         }
+        if let Some(root) = root {
+            for (key, field) in self.archived_fields_of(root) {
+                if !fields.iter().any(|(k, _)| *k == key) {
+                    fields.push((key, field));
+                }
+            }
+        }
         if let Some(FoundationObject::KeyedUnarchiver(state)) = self.objects.get_mut(&receiver) {
             state.keyed = true;
-            state.root = Some(root);
+            state.root = root;
             state.fields = fields;
             state.data = bytes;
         }
