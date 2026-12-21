@@ -6287,7 +6287,10 @@ fn foundation_interception(
         "initWithUUIDBytes:" => Some(vec![FoundationValue::Bytes(
             core.read_bytes(ints[0], 16).unwrap_or_default(),
         )]),
-        "initWithObjects:count:" | "arrayWithObjects:count:" => {
+        "initWithObjects:count:"
+        | "arrayWithObjects:count:"
+        | "orderedSetWithObjects:count:"
+        | "setWithObjects:count:" => {
             Some(expand_object_buffer(state, core, ints[0], ints[1]))
         }
         "initWithObjects:forKeys:count:" | "dictionaryWithObjects:forKeys:count:" => {
@@ -6320,9 +6323,11 @@ fn foundation_interception(
                 FoundationValue::Object(type_id),
             ])
         }
-        "arrayWithObjects:" | "initWithObjects:" | "dictionaryWithObjectsAndKeys:" => {
-            Some(expand_variadic_objects(state, core, call))
-        }
+        "arrayWithObjects:"
+        | "initWithObjects:"
+        | "dictionaryWithObjectsAndKeys:"
+        | "orderedSetWithObjects:"
+        | "setWithObjects:" => Some(expand_variadic_objects(state, core, call)),
         _ => None,
     };
     if let Some(args) = transformed {
@@ -6975,8 +6980,9 @@ fn expand_variadic_objects(
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Vec<FoundationValue> {
-    // Darwin arm64 variadic arguments live on the stack.
-    let mut addrs: Vec<u64> = Vec::new();
+    // The first object is the named argument (x2); the
+    // remaining variadic objects live on the stack.
+    let mut addrs: Vec<u64> = vec![call.args.ints[0]];
     for i in 0..8 {
         addrs.push(call.args.stack(i));
     }

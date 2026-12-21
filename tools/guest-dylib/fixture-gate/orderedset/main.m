@@ -132,6 +132,9 @@ NSString *NSStringFromClass(Class aClass);
 static NSInteger g_failures = 0;
 static NSInteger g_first_fail = 0;
 static NSInteger g_fail_lines[8];
+static NSInteger g_diag_variadic = -1;
+static NSInteger g_diag_copied = -1;
+static NSString *g_diag_reverse = nil;
 #define check(...) do { \
     if (!(__VA_ARGS__)) { \
         if (g_failures < 8) g_fail_lines[g_failures] = __LINE__; \
@@ -150,6 +153,12 @@ static NSString *gateLabel(NSString *prefix) {
     for (NSInteger i = 0; i < g_failures && i < 8; i++) {
         label = [label stringByAppendingFormat:
             @",%ld", (long)g_fail_lines[i]];
+    }
+    if (g_failures > 0) {
+        label = [label stringByAppendingFormat:
+            @" v=%ld c=%ld r=%@", (long)g_diag_variadic,
+            (long)g_diag_copied,
+            g_diag_reverse ? g_diag_reverse : @"(nil)"];
     }
     return label;
 }
@@ -227,6 +236,7 @@ static BOOL gateOrder(NSOrderedSet *set, NSArray *expected) {
     check([[set objectAtIndexedSubscript:2] isEqualToString:@"c"]);
     NSOrderedSet *variadic =
         [NSOrderedSet orderedSetWithObjects:@"x", @"y", @"x", nil];
+    g_diag_variadic = [variadic count];
     check([variadic count] == 2);
     id raw[4] = {@"p", @"q", @"p", @"r"};
     NSOrderedSet *counted = [[NSOrderedSet alloc]
@@ -236,6 +246,7 @@ static BOOL gateOrder(NSOrderedSet *set, NSArray *expected) {
     NSOrderedSet *copiedItems = [[NSOrderedSet alloc]
         initWithArray:[NSArray arrayWithObjects:@"m", @"m", @"n", nil]
             copyItems:NO];
+    g_diag_copied = [copiedItems count];
     check([copiedItems count] == 2);
 
     // Order-sensitive equality, count hash, subset/intersect.
@@ -294,6 +305,7 @@ static BOOL gateOrder(NSOrderedSet *set, NSArray *expected) {
         ^(id object, NSUInteger index, BOOL *stop) {
             [seenReverse appendString:object];
         }];
+    g_diag_reverse = seenReverse;
     check([seenReverse isEqualToString:@"cab"]);
 
     // Adding, description, copy independence.
