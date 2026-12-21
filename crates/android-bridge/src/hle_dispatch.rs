@@ -21446,6 +21446,28 @@ fn deliver_touch_responder(
                 ));
                 continue;
             }
+            // A plain recognizer still possible after ended
+            // may be awaiting further taps (double-tap count
+            // lives across sequences until its window closes);
+            // resetting it here broke guest_gestures_probe
+            // double-tap. Reset only a terminal state, or
+            // SwiftUI's event recognizer (UIKitGestureRecognizer,
+            // not hover), whose bridge must clear between
+            // sequences even when it stays possible (GD08).
+            let rec_class = cell
+                .borrow()
+                .guest_object_classes
+                .get(addr)
+                .cloned()
+                .unwrap_or_default();
+            if !matches!(state_before, 3 | 4 | 5)
+                && !rec_class.ends_with("UIKitGestureRecognizer")
+            {
+                tap_diag(format!(
+                    "lifecycle reset skipped recognizer={addr:#x} class={rec_class} phase={phase} state={state_before} active={active_before} reason=non-terminal-possible"
+                ));
+                continue;
+            }
             TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let r = guest_call_full(cell, core, *addr, "reset", &[], &[]);
             TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
