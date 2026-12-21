@@ -1,0 +1,111 @@
+GD06 (phase18) zero-behavior diagnostics, layered on gd01-gd05.
+ChatGPT round13 verdict: GD05 shows responder coordinate mismatch
+(positionAdjustment = frame center, center sample local ~(-0.03,-0.19),
+content-shape mask40 weight3 < accept 8; shape responder adj x 0.167
+less gives mask c4 weight12). Do not subtract half-size yet; first
+find where center-vs-origin / 0.167 boundary divergence enters,
+comparing emulator vs qemu on identical guest.
+GD99P placement frameOrigin inputs/output (anchor, anchorPosition,
+childSize, evaluated anchor offset, returned origin), height==14
+leaves only. GD99G LayoutChildGeometries parentPosition/parentSize
+and child origin/size/index, height==14 only. GD99U helper update
+position/size/changed-flags, incoming vs old vs new transform
+positionAdjustment, pendingTranslation, head depth, height==14 only.
+Existing values only; frameOrigin recomputes nothing, gdOffset is the
+actual evaluated anchor.in(childSize) reused for the return value.
+diff --git a/Sources/OpenSwiftUICore/Event/Responder/LeafViewResponder.swift b/Sources/OpenSwiftUICore/Event/Responder/LeafViewResponder.swift
+index f6db7dc..43e0135 100644
+--- a/Sources/OpenSwiftUICore/Event/Responder/LeafViewResponder.swift
++++ b/Sources/OpenSwiftUICore/Event/Responder/LeafViewResponder.swift
+@@ -160,6 +160,26 @@ package struct ContentResponderHelper<Data> where Data: ContentResponder {
+             self.transform = transform.value.withPosition(position.value)
+             changes.formUnion(.transform)
+         }
++        if size.value.value.height == 14 {
++            gd("GD99U0", gd04Id(parent))
++            gd("GD99U1", UInt(position.value.x.bitPattern))
++            gd("GD99U2", UInt(position.value.y.bitPattern))
++            gd("GD99U3", UInt(size.value.value.width.bitPattern))
++            gd("GD99U4", UInt(size.value.value.height.bitPattern))
++            gd("GD99U5", (position.changed ? 1 : 0) | (size.changed ? 2 : 0) | (transform.changed ? 4 : 0) | (data.changed ? 8 : 0))
++            gd("GD99U6", UInt(transform.value.positionAdjustment.width.bitPattern))
++            gd("GD99U7", UInt(transform.value.positionAdjustment.height.bitPattern))
++            gd("GD99U8", UInt(transform.value.gd06PendingTranslation.width.bitPattern))
++            gd("GD99U9", UInt(transform.value.gd06PendingTranslation.height.bitPattern))
++            gd("GD99UA", UInt(transform.value.gd06HeadDepth))
++            gd("GD99UB", UInt(oldTransform.positionAdjustment.width.bitPattern))
++            gd("GD99UC", UInt(oldTransform.positionAdjustment.height.bitPattern))
++            gd("GD99UD", UInt(self.transform.positionAdjustment.width.bitPattern))
++            gd("GD99UE", UInt(self.transform.positionAdjustment.height.bitPattern))
++            gd("GD99UF", UInt(self.transform.gd06PendingTranslation.width.bitPattern))
++            gd("GD99UG", UInt(self.transform.gd06PendingTranslation.height.bitPattern))
++            gd("GD99UH", UInt(self.transform.gd06HeadDepth))
++        }
+         if size.changed {
+             self.size = size.value.value
+             changes.formUnion(.size)
+diff --git a/Sources/OpenSwiftUICore/Layout/Geometry/Placement.swift b/Sources/OpenSwiftUICore/Layout/Geometry/Placement.swift
+index 394af06..44282d3 100644
+--- a/Sources/OpenSwiftUICore/Layout/Geometry/Placement.swift
++++ b/Sources/OpenSwiftUICore/Layout/Geometry/Placement.swift
+@@ -63,6 +63,20 @@ extension _Placement: Sendable {}
+ 
+ extension _Placement {
+     package func frameOrigin(childSize: CGSize) -> CGPoint {
+-        anchorPosition - CGSize(anchor.in(childSize))
++        let gdOffset = anchor.in(childSize)
++        let gdOrigin = anchorPosition - CGSize(gdOffset)
++        if childSize.height == 14 {
++            gd("GD99P0", UInt(anchor.x.bitPattern))
++            gd("GD99P1", UInt(anchor.y.bitPattern))
++            gd("GD99P2", UInt(anchorPosition.x.bitPattern))
++            gd("GD99P3", UInt(anchorPosition.y.bitPattern))
++            gd("GD99P4", UInt(childSize.width.bitPattern))
++            gd("GD99P5", UInt(childSize.height.bitPattern))
++            gd("GD99P6", UInt(gdOffset.x.bitPattern))
++            gd("GD99P7", UInt(gdOffset.y.bitPattern))
++            gd("GD99P8", UInt(gdOrigin.x.bitPattern))
++            gd("GD99P9", UInt(gdOrigin.y.bitPattern))
++        }
++        return gdOrigin
+     }
+ }
+diff --git a/Sources/OpenSwiftUICore/Layout/LayoutView.swift b/Sources/OpenSwiftUICore/Layout/LayoutView.swift
+index 73d1949..0875395 100644
+--- a/Sources/OpenSwiftUICore/Layout/LayoutView.swift
++++ b/Sources/OpenSwiftUICore/Layout/LayoutView.swift
+@@ -186,7 +186,19 @@ package struct LayoutChildGeometries: Rule, AsyncAttribute {
+     }
+ 
+     package var value: [ViewGeometry] {
+-        layoutComputer.childGeometries(at: parentSize, origin: parentPosition)
++        let gdGeometries = layoutComputer.childGeometries(at: parentSize, origin: parentPosition)
++        for (gdIndex, gdGeometry) in gdGeometries.enumerated() where gdGeometry.dimensions.size.value.height == 14 {
++            gd("GD99G0", UInt(parentPosition.x.bitPattern))
++            gd("GD99G1", UInt(parentPosition.y.bitPattern))
++            gd("GD99G2", UInt(parentSize.value.width.bitPattern))
++            gd("GD99G3", UInt(parentSize.value.height.bitPattern))
++            gd("GD99G4", UInt(gdGeometry.origin.x.bitPattern))
++            gd("GD99G5", UInt(gdGeometry.origin.y.bitPattern))
++            gd("GD99G6", UInt(gdGeometry.dimensions.size.value.width.bitPattern))
++            gd("GD99G7", UInt(gdGeometry.dimensions.size.value.height.bitPattern))
++            gd("GD99G8", UInt(gdIndex))
++        }
++        return gdGeometries
+     }
+ }
+ 
+diff --git a/Sources/OpenSwiftUICore/Layout/View/ViewTransform.swift b/Sources/OpenSwiftUICore/Layout/View/ViewTransform.swift
+index 75ae182..aa97bf2 100644
+--- a/Sources/OpenSwiftUICore/Layout/View/ViewTransform.swift
++++ b/Sources/OpenSwiftUICore/Layout/View/ViewTransform.swift
+@@ -115,6 +115,9 @@ public struct ViewTransform: Equatable, CustomStringConvertible {
+         head == nil && pendingTranslation == .zero
+     }
+ 
++    package var gd06PendingTranslation: CGSize { pendingTranslation }
++    package var gd06HeadDepth: Int { head?.depth ?? 0 }
++
+     public static func == (lhs: ViewTransform, rhs: ViewTransform) -> Bool {
+         guard lhs.positionAdjustment == rhs.positionAdjustment && lhs.pendingTranslation == rhs.pendingTranslation else { return false }
+         guard let lhsHead = lhs.head, let rhsHead = rhs.head else { return lhs.head == nil && rhs.head == nil }
