@@ -3160,6 +3160,7 @@ impl FoundationRuntime {
             O::Iso8601Formatter { options, time_zone } => {
                 self.alloc(O::Iso8601Formatter { options, time_zone })
             }
+            O::ByteCountFormatter(state) => self.alloc(O::ByteCountFormatter(state)),
             O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
             O::Number(_) | O::DecimalNumber(_) | O::Date(_) | O::Url(_) | O::Uuid(_)
             | O::Value(_) | O::Null | O::IndexPath(_) | O::Error { .. } => id,
@@ -6025,6 +6026,227 @@ mod tests {
         let list = rt.nsarray(&[a, b, c]);
         let joined = obj(send_class(&mut rt, "NSListFormatter", "localizedStringByJoiningStrings:", &[FoundationValue::Object(list)]));
         assert_eq!(text(&rt, joined), "a, b, and c");
+    }
+
+    #[test]
+    fn byte_count_formatter_styles_units_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSByteCountFormatter").unwrap();
+        let render = |rt: &mut FoundationRuntime, count: i64| {
+            let v = send(
+                rt,
+                "NSByteCountFormatter",
+                "stringFromByteCount:",
+                fmt,
+                &[FoundationValue::Int(count)],
+            );
+            text(rt, obj(v))
+        };
+        // Defaults: file style, UseDefault units, adaptive,
+        // nonnumeric zero, unit and count included.
+        assert_eq!(
+            send(&mut rt, "NSByteCountFormatter", "countStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "NSByteCountFormatter", "allowedUnits", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "NSByteCountFormatter", "adaptive", fmt, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(render(&mut rt, 0), "Zero bytes");
+        assert_eq!(render(&mut rt, 1), "1 byte");
+        assert_eq!(render(&mut rt, 500), "500 bytes");
+        assert_eq!(render(&mut rt, 1500), "1.5 KB");
+        assert_eq!(render(&mut rt, 12345), "12.3 KB");
+        assert_eq!(render(&mut rt, -12345), "-12.3 KB");
+        assert_eq!(render(&mut rt, 1234567), "1.23 MB");
+        // Rounding promotes instead of printing 1,000 KB.
+        assert_eq!(render(&mut rt, 999499), "999 KB");
+        assert_eq!(render(&mut rt, 999950), "1 MB");
+        // Class one-shot per style: memory keeps KB labels
+        // at 1024, binary switches to KiB labels.
+        for (count, style, want) in [
+            (1500, 0, "1.5 KB"),
+            (1536, 1, "1.5 KB"),
+            (1536, 3, "1.5 KiB"),
+            (1048576, 3, "1 MiB"),
+            (1048575, 3, "1 MiB"),
+            (2500000, 2, "2.5 MB"),
+        ] {
+            let v = send_class(
+                &mut rt,
+                "NSByteCountFormatter",
+                "stringFromByteCount:countStyle:",
+                &[FoundationValue::Int(count), FoundationValue::Int(style)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{count} style {style}");
+        }
+        // Allowed units cap scaling and group the count.
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setAllowedUnits:",
+            fmt,
+            &[FoundationValue::Int(1 << 1)],
+        );
+        assert_eq!(render(&mut rt, 2000000), "2,000 KB");
+        assert_eq!(render(&mut rt, 500), "0.5 KB");
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setAllowedUnits:",
+            fmt,
+            &[FoundationValue::Int(1)],
+        );
+        assert_eq!(render(&mut rt, 1234567), "1,234,567 bytes");
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setAllowedUnits:",
+            fmt,
+            &[FoundationValue::Int(0)],
+        );
+        // Actual byte count is grouped; zero pads keep the
+        // adaptive fraction digits; nonnumeric off is numeric.
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setIncludesActualByteCount:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(render(&mut rt, 1500000), "1.5 MB (1,500,000 bytes)");
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setIncludesActualByteCount:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setZeroPadsFractionDigits:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(render(&mut rt, 1000000), "1.00 MB");
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setZeroPadsFractionDigits:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setAllowsNonnumericFormatting:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        assert_eq!(render(&mut rt, 0), "0 bytes");
+        // Count/unit inclusion switches.
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setIncludesUnit:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        assert_eq!(render(&mut rt, 1500), "1.5");
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setIncludesUnit:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setIncludesCount:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        assert_eq!(render(&mut rt, 1500), "KB");
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setIncludesCount:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        // stringForObjectValue: number renders, nil and
+        // non-number answer nil.
+        let number = rt.nsnumber_double(1500.0);
+        let v = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(number)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1.5 KB");
+        let v = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        let word = rt.nsstring("1500");
+        let v = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(word)],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        // Copy is distinct and independent.
+        let copy = rt.copy_object(fmt, false).unwrap();
+        assert_ne!(copy, fmt);
+        let _ = send(
+            &mut rt,
+            "NSByteCountFormatter",
+            "setCountStyle:",
+            copy,
+            &[FoundationValue::Int(3)],
+        );
+        assert_eq!(
+            send(&mut rt, "NSByteCountFormatter", "countStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        // Parse-back accepts grouped and KiB forms, rejects
+        // garbage.
+        for (input, want) in [
+            ("1.5 KB", true),
+            ("1,234,567 bytes", true),
+            ("1.5 KiB", true),
+            ("Zero bytes", true),
+            ("lots", false),
+            ("1.5 XB", false),
+        ] {
+            let s = rt.nsstring(input);
+            let v = send(
+                &mut rt,
+                "NSByteCountFormatter",
+                "getObjectValue:forString:range:error:",
+                fmt,
+                &[
+                    FoundationValue::Null,
+                    FoundationValue::Object(s),
+                    FoundationValue::Null,
+                    FoundationValue::Null,
+                ],
+            );
+            assert_eq!(v, FoundationValue::Bool(want), "{input}");
+        }
     }
 
     #[test]

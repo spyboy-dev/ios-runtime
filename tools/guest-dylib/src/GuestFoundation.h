@@ -378,6 +378,57 @@ enum {
 - (void)setTimeZone:(NSTimeZone *)timeZone;
 @end
 
+// NSByteCountFormatterCountStyle: file and decimal scale
+// by 1000 with KB labels, memory by 1024 with KB labels,
+// binary by 1024 with KiB labels.
+typedef NSInteger NSByteCountFormatterCountStyle;
+enum {
+    NSByteCountFormatterCountStyleFile = 0,
+    NSByteCountFormatterCountStyleMemory = 1,
+    NSByteCountFormatterCountStyleDecimal = 2,
+    NSByteCountFormatterCountStyleBinary = 3,
+};
+
+// NSByteCountFormatterUnits bits; UseDefault allows all.
+typedef NSUInteger NSByteCountFormatterUnits;
+enum {
+    NSByteCountFormatterUseDefault = 0,
+    NSByteCountFormatterUseBytes = 1 << 0,
+    NSByteCountFormatterUseKB = 1 << 1,
+    NSByteCountFormatterUseMB = 1 << 2,
+    NSByteCountFormatterUseGB = 1 << 3,
+    NSByteCountFormatterUseTB = 1 << 4,
+    NSByteCountFormatterUsePB = 1 << 5,
+    NSByteCountFormatterUseEB = 1 << 6,
+    NSByteCountFormatterUseZB = 1 << 7,
+    NSByteCountFormatterUseYBOrHigher = 1 << 8,
+    NSByteCountFormatterUseAll = 0xFFFF,
+};
+
+// Host Foundation class.
+@interface NSByteCountFormatter : NSObject
++ (NSString *)stringFromByteCount:(long long)byteCount
+                       countStyle:(NSByteCountFormatterCountStyle)countStyle;
+- (NSString *)stringFromByteCount:(long long)byteCount;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSByteCountFormatterCountStyle)countStyle;
+- (void)setCountStyle:(NSByteCountFormatterCountStyle)countStyle;
+- (NSByteCountFormatterUnits)allowedUnits;
+- (void)setAllowedUnits:(NSByteCountFormatterUnits)allowedUnits;
+- (BOOL)includesUnit;
+- (void)setIncludesUnit:(BOOL)includesUnit;
+- (BOOL)includesCount;
+- (void)setIncludesCount:(BOOL)includesCount;
+- (BOOL)includesActualByteCount;
+- (void)setIncludesActualByteCount:(BOOL)includesActualByteCount;
+- (BOOL)isAdaptive;
+- (void)setAdaptive:(BOOL)adaptive;
+- (BOOL)zeroPadsFractionDigits;
+- (void)setZeroPadsFractionDigits:(BOOL)zeroPadsFractionDigits;
+- (BOOL)allowsNonnumericFormatting;
+- (void)setAllowsNonnumericFormatting:(BOOL)allowsNonnumericFormatting;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

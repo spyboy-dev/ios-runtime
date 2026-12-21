@@ -305,7 +305,8 @@ impl Default for ByteCountFormatterState {
     fn default() -> Self {
         Self {
             count_style: 0,
-            allowed_units: 0xFFFF,
+            // NSByteCountFormatterUnitsUseDefault.
+            allowed_units: 0,
             includes_unit: true,
             includes_count: true,
             includes_actual_byte_count: false,
@@ -3741,6 +3742,10 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setAllowsNonnumericFormatting:", "v@:c"),
             ("formattingContext", "q@:"),
             ("setFormattingContext:", "v@:q"),
+            ("adaptive", "c@:"),
+            ("stringForObjectValue:", "@@:@"),
+            ("stringFromMeasurement:", "@@:@"),
+            ("getObjectValue:forString:range:error:", &format!("c@:^^@@^{R}^@")),
         ]),
         cls("NSMeasurementFormatter", &[
             ("stringFromMeasurement:", "@@:@"),
@@ -33354,48 +33359,111 @@ pub(crate) fn parse_number_styled(state: &NumberFormatterState, text: &str) -> O
     Some(value)
 }
 
+fn group_thousands(number_text: &str) -> String {
+    let (sign, rest) = match number_text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", number_text),
+    };
+    let (int_part, frac_part) = match rest.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (rest, None),
+    };
+    let mut grouped = String::new();
+    for (i, c) in int_part.chars().enumerate() {
+        if i > 0 && (int_part.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    match frac_part {
+        Some(f) => format!("{sign}{grouped}.{f}"),
+        None => format!("{sign}{grouped}"),
+    }
+}
+
 pub(crate) fn format_byte_count(state: &ByteCountFormatterState, count: i64) -> String {
+    // Count styles: file 0 and decimal 2 scale by 1000 with
+    // KB labels, memory 1 scales by 1024 with KB labels,
+    // binary 3 scales by 1024 with KiB labels.
+    let binary_labels = state.count_style == 3;
     let base: f64 = match state.count_style {
         1 | 3 => 1024.0,
         _ => 1000.0,
     };
-    let units = ["bytes", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"];
-    let allowed = if state.allowed_units == 0 { 0xffff } else { state.allowed_units };
-    let mut value = count as f64;
-    let mut unit_index = 0usize;
-    while value.abs() >= base && unit_index < units.len() - 1 {
-        let next_bit = 1i64 << (unit_index + 1);
-        if allowed & next_bit == 0 && unit_index > 0 {
-            break;
-        }
-        value /= base;
-        unit_index += 1;
-    }
-    if state.nonnumeric && count == 0 {
-        return "Zero bytes".to_string();
-    }
-    let fraction_digits = if state.adaptive {
-        if value >= 100.0 {
-            0
-        } else if value >= 10.0 {
-            1
-        } else {
-            2
-        }
-    } else if unit_index == 0 {
-        0
+    let units: [&str; 9] = if binary_labels {
+        ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"]
     } else {
-        1
+        ["bytes", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
     };
-    let mut number_text = format!("{value:.fraction_digits$}");
-    if !state.zero_pads_fraction_digits && number_text.contains('.') {
-        while number_text.ends_with('0') {
-            number_text.pop();
-        }
-        if number_text.ends_with('.') {
-            number_text.pop();
+    if state.nonnumeric && count == 0 {
+        return match (state.includes_count, state.includes_unit) {
+            (true, true) => "Zero bytes".to_string(),
+            (true, false) => "Zero".to_string(),
+            (false, true) => "bytes".to_string(),
+            (false, false) => String::new(),
+        };
+    }
+    // Allowed-unit bits: bytes 1<<0 .. YB-or-higher 1<<8;
+    // UseDefault (0) allows every unit. The chosen unit is
+    // the largest allowed one the count reaches, or the
+    // smallest allowed one when it reaches none, so an
+    // allowedUnits cap holds at any magnitude.
+    let allowed = if state.allowed_units == 0 {
+        0x1ff
+    } else {
+        state.allowed_units
+    };
+    let mut unit_index = (0..units.len())
+        .find(|i| allowed & (1i64 << i) != 0)
+        .unwrap_or(0);
+    for i in 0..units.len() {
+        if allowed & (1i64 << i) != 0 && (count as f64).abs() >= base.powi(i as i32) {
+            unit_index = i;
         }
     }
+    let mut value = count as f64 / base.powi(unit_index as i32);
+    // Adaptive fraction digits follow magnitude, sign aside.
+    // A value that rounds up to the base promotes into the
+    // next allowed unit (999,950 file bytes is "1 MB", never
+    // "1,000 KB").
+    let number_text = loop {
+        let fraction_digits = if state.adaptive {
+            if value.abs() >= 100.0 {
+                0
+            } else if value.abs() >= 10.0 {
+                1
+            } else if unit_index == 0 {
+                0
+            } else {
+                2
+            }
+        } else if unit_index == 0 {
+            0
+        } else {
+            1
+        };
+        let rounded: f64 = format!("{value:.fraction_digits$}")
+            .parse()
+            .unwrap_or(value);
+        if rounded.abs() >= base
+            && unit_index + 1 < units.len()
+            && allowed & (1i64 << (unit_index + 1)) != 0
+        {
+            unit_index += 1;
+            value /= base;
+            continue;
+        }
+        let mut text = format!("{value:.fraction_digits$}");
+        if !state.zero_pads_fraction_digits && text.contains('.') {
+            while text.ends_with('0') {
+                text.pop();
+            }
+            if text.ends_with('.') {
+                text.pop();
+            }
+        }
+        break group_thousands(&text);
+    };
     let mut out = String::new();
     if state.includes_count {
         out.push_str(&number_text);
@@ -33404,13 +33472,62 @@ pub(crate) fn format_byte_count(state: &ByteCountFormatterState, count: i64) -> 
         if !out.is_empty() {
             out.push(' ');
         }
-        let unit = if unit_index == 0 && count == 1 { "byte" } else { units[unit_index] };
+        let unit = if unit_index == 0 && count == 1 {
+            "byte"
+        } else {
+            units[unit_index]
+        };
         out.push_str(unit);
     }
     if state.includes_actual_byte_count && unit_index > 0 {
-        out.push_str(&format!(" ({count} bytes)"));
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&format!("({} bytes)", group_thousands(&count.to_string())));
     }
     out
+}
+
+/// Parse a byte-count string back to bytes for
+/// getObjectValue:forString:range:error:. KiB-family
+/// suffixes always scale by 1024; KB-family suffixes
+/// follow the formatter count style. "Zero bytes" is 0.
+pub(crate) fn parse_byte_count(text: &str, count_style: i64) -> Option<i64> {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("zero bytes") || trimmed.eq_ignore_ascii_case("zero") {
+        return Some(0);
+    }
+    let split = trimmed
+        .find(|c: char| c.is_ascii_alphabetic())
+        .unwrap_or(trimmed.len());
+    let (number_part, unit_part) = trimmed.split_at(split);
+    let number: f64 = number_part.trim().replace(',', "").parse().ok()?;
+    let unit = unit_part.trim().to_ascii_lowercase();
+    let decimal_base: f64 = match count_style {
+        1 | 3 => 1024.0,
+        _ => 1000.0,
+    };
+    let (base, index): (f64, i32) = match unit.as_str() {
+        "" | "b" | "byte" | "bytes" => (decimal_base, 0),
+        "kb" => (decimal_base, 1),
+        "mb" => (decimal_base, 2),
+        "gb" => (decimal_base, 3),
+        "tb" => (decimal_base, 4),
+        "pb" => (decimal_base, 5),
+        "eb" => (decimal_base, 6),
+        "zb" => (decimal_base, 7),
+        "yb" => (decimal_base, 8),
+        "kib" => (1024.0, 1),
+        "mib" => (1024.0, 2),
+        "gib" => (1024.0, 3),
+        "tib" => (1024.0, 4),
+        "pib" => (1024.0, 5),
+        "eib" => (1024.0, 6),
+        "zib" => (1024.0, 7),
+        "yib" => (1024.0, 8),
+        _ => return None,
+    };
+    Some((number * base.powi(index)).round() as i64)
 }
 
 pub(crate) fn join_list(strings: &[String]) -> String {
@@ -33445,10 +33562,49 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "stringForObjectValue:" => {
-                let number = self.number_value(a_obj(args, 0, selector)?)?;
-                let text = format_byte_count(&state, number.as_i64());
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+                // NSFormatter contract: nil and non-number
+                // values answer nil, never an exception.
+                let Some(id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                match self.number_value(id) {
+                    Ok(number) => {
+                        let text = format_byte_count(&state, number.as_i64());
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(text)),
+                        ))
+                    }
+                    Err(_) => Ok(FoundationValue::Null),
+                }
             }
+            "stringFromMeasurement:" => {
+                let Some(id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let bytes = match self.objects.get(&id) {
+                    Some(FoundationObject::Measurement { value, unit }) => {
+                        let (value, unit) = (*value, *unit);
+                        self.measurement_base(value, unit).map(|(_, base)| base)
+                    }
+                    _ => None,
+                };
+                match bytes {
+                    Some(bytes) => {
+                        let text = format_byte_count(&state, bytes.round() as i64);
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(text)),
+                        ))
+                    }
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "getObjectValue:forString:range:error:" => {
+                let text = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                Ok(FoundationValue::Bool(
+                    parse_byte_count(&text, state.count_style).is_some(),
+                ))
+            }
+            "adaptive" => Ok(FoundationValue::Bool(state.adaptive)),
             "countStyle" => Ok(FoundationValue::Int(state.count_style)),
             "setCountStyle:" => {
                 let v = a_int(args, 0, selector)?;
