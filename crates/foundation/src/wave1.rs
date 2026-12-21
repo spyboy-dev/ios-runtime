@@ -376,7 +376,7 @@ impl Default for DateComponentsFormatterState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DateIntervalFormatterState {
     pub date_style: i64,
     pub time_style: i64,
@@ -384,6 +384,22 @@ pub struct DateIntervalFormatterState {
     pub locale: Option<ObjectId>,
     pub time_zone: Option<ObjectId>,
     pub calendar: Option<ObjectId>,
+}
+
+impl Default for DateIntervalFormatterState {
+    /// Apple default is medium date and medium time;
+    /// a fresh formatter renders both, unlike
+    /// NSDateFormatter whose styles start at none.
+    fn default() -> Self {
+        Self {
+            date_style: 2,
+            time_style: 2,
+            template: None,
+            locale: None,
+            time_zone: None,
+            calendar: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3805,6 +3821,9 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSDateIntervalFormatter", &[
             ("stringFromDateInterval:", "@@:@"),
             ("stringFromDate:toDate:", "@@:@ @"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("dateStyle", "Q@:"),
             ("setDateStyle:", "v@:Q"),
             ("timeStyle", "Q@:"),
@@ -34196,24 +34215,60 @@ impl FoundationRuntime {
             Some(FoundationObject::DateIntervalFormatter(state)) => state.clone(),
             _ => return Err(missing("NSDateIntervalFormatter")),
         };
+        // Zone resolution mirrors NSDateFormatter: an
+        // explicit timeZone wins, then the calendar zone,
+        // then the default zone. The old code always
+        // formatted in GMT and ignored all three.
+        let zone_name = match state.time_zone {
+            Some(id) => self.time_zone_name_of(id),
+            None => match state.calendar {
+                Some(calendar) => self.calendar_state(calendar).time_zone_name.clone(),
+                None => self.default_zone_name(),
+            },
+        };
         match selector {
             "stringFromDateInterval:" => {
-                let interval_id = a_obj(args, 0, selector)?;
+                // Nil interval formats to nil, not an error.
+                let Some(interval_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
                 let (start, duration) = match self.objects.get(&interval_id) {
                     Some(FoundationObject::DateInterval { start, duration }) => {
                         (*start, *duration)
                     }
-                    _ => return Err(missing("NSDateInterval")),
+                    _ => return Ok(FoundationValue::Null),
                 };
-                let text = format_date_interval(&state, start, start + duration);
+                let text = format_date_interval(&state, start, start + duration, &zone_name);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "stringFromDate:toDate:" => {
-                let from = self.date_value(a_obj(args, 0, selector)?)?;
-                let to = self.date_value(a_obj(args, 1, selector)?)?;
-                let text = format_date_interval(&state, from, to);
+                let (Some(from_id), Some(to_id)) = (a_opt_obj(args, 0), a_opt_obj(args, 1))
+                else {
+                    return Ok(FoundationValue::Null);
+                };
+                let from = self.date_value(from_id)?;
+                let to = self.date_value(to_id)?;
+                let text = format_date_interval(&state, from, to, &zone_name);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: only an NSDateInterval
+                // formats; nil and other classes are nil.
+                let Some(interval_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let (start, duration) = match self.objects.get(&interval_id) {
+                    Some(FoundationObject::DateInterval { start, duration }) => {
+                        (*start, *duration)
+                    }
+                    _ => return Ok(FoundationValue::Null),
+                };
+                let text = format_date_interval(&state, start, start + duration, &zone_name);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::DateIntervalFormatter(state.clone()),
+            ))),
             "dateStyle" => Ok(FoundationValue::Int(state.date_style)),
             "setDateStyle:" => {
                 let v = a_int(args, 0, selector)?;
@@ -35076,47 +35131,102 @@ pub(crate) fn format_interval_duration(state: &DateComponentsFormatterState, int
     }
 }
 
-pub(crate) fn format_date_interval(state: &DateIntervalFormatterState, from: f64, to: f64) -> String {
-    let date_style = if state.date_style == 0 { 2 } else { state.date_style };
+pub(crate) fn format_date_interval(
+    state: &DateIntervalFormatterState,
+    from: f64,
+    to: f64,
+    zone_name: &str,
+) -> String {
+    // Each end takes its own zone offset, so a range
+    // crossing a DST change shifts both wall times.
+    let from_offset = zone_offset_seconds(zone_name, from);
+    let to_offset = zone_offset_seconds(zone_name, to);
+    if let Some(template) = &state.template {
+        // A set template wins over the styles; clearing
+        // it back to nil returns to style formatting.
+        let plain = DateFormatterState::default();
+        let render = |date: f64, offset: i64| {
+            format_date_pattern(
+                template,
+                date,
+                offset,
+                &plain,
+                zone_name,
+                1,
+                1,
+                crate::calendars::CalendarKind::Gregorian,
+            )
+        };
+        let start = render(from, from_offset);
+        let end = render(to, to_offset);
+        if start == end {
+            return start;
+        }
+        return format!("{start} \u{2013} {end}");
+    }
+    let date_style = state.date_style;
     let time_style = state.time_style;
-    let start = format_date_styled(from, date_style, time_style, 0);
-    let end = format_date_styled(to, date_style, time_style, 0);
+    if date_style == 0 && time_style == 0 {
+        return String::new();
+    }
+    let start = format_date_styled(from, date_style, time_style, from_offset);
+    let end = format_date_styled(to, date_style, time_style, to_offset);
     if start == end {
+        // Same instant, same day date-only, or same
+        // minute time-only: one side carries it all.
         return start;
     }
-    let calendar = CalendarState::default();
-    let same_day = start_of_day(&calendar, from) == start_of_day(&calendar, to);
-    if same_day && time_style != 0 {
-        let date_part = format_date_styled(from, date_style, 0, 0);
-        let start_time = format_date_styled(from, 0, time_style, 0);
-        let end_time = format_date_styled(to, 0, time_style, 0);
-        return format!("{date_part}, {start_time} – {end_time}");
+    let local_day = |date: f64, offset: i64| {
+        ((date + REFERENCE_DATE_EPOCH + offset as f64).floor() as i64).div_euclid(86_400)
+    };
+    let same_day = local_day(from, from_offset) == local_day(to, to_offset);
+    if time_style != 0 && (same_day || date_style == 0) {
+        // Time-only ranges never invent a date; a
+        // same-day range states the date once.
+        let start_time = format_date_styled(from, 0, time_style, from_offset);
+        let end_time = format_date_styled(to, 0, time_style, to_offset);
+        if date_style == 0 {
+            return format!("{start_time} \u{2013} {end_time}");
+        }
+        let date_part = format_date_styled(from, date_style, 0, from_offset);
+        return format!("{date_part}, {start_time} \u{2013} {end_time}");
     }
-    if same_day {
-        return format_date_styled(from, date_style, 0, 0);
-    }
-    // Same month and year: "Jan 1 – 3, 2024".
+    let mut calendar = CalendarState::default();
+    calendar.time_zone_name = zone_name.to_string();
     let from_c = components_from_date(&calendar, from, UNIT_YEAR | UNIT_MONTH | UNIT_DAY);
     let to_c = components_from_date(&calendar, to, UNIT_YEAR | UNIT_MONTH | UNIT_DAY);
-    if from_c.year == to_c.year && from_c.month == to_c.month {
-        let month_name = SHORT_MONTH_NAMES[(from_c.month.unwrap_or(1) as usize - 1).min(11)];
+    if time_style == 0
+        && from_c.year == to_c.year
+        && from_c.month == to_c.month
+        && matches!(date_style, 2 | 3)
+    {
+        // Same month and year: "Jan 1 \u{2013} 3, 2001" at
+        // medium, "January 1 \u{2013} 3, 2001" at long.
+        // Short and full keep both full dates.
+        let month_index = (from_c.month.unwrap_or(1) as usize - 1).min(11);
+        let month_name = if date_style == 3 {
+            MONTH_NAMES[month_index]
+        } else {
+            SHORT_MONTH_NAMES[month_index]
+        };
         return format!(
-            "{} {} – {}, {}",
+            "{} {} \u{2013} {}, {}",
             month_name,
             from_c.day.unwrap_or(1),
             to_c.day.unwrap_or(1),
             from_c.year.unwrap_or(2001)
         );
     }
-    if from_c.year == to_c.year {
-        let from_text = format_date_styled(from, date_style, 0, 0);
-        let to_text = format_date_styled(to, date_style, 0, 0);
-        // Strip the shared year from the start.
+    if time_style == 0 && from_c.year == to_c.year && matches!(date_style, 2 | 3) {
+        // Strip the shared year from the start:
+        // "Jan 1 \u{2013} Feb 1, 2001".
+        let from_text = format_date_styled(from, date_style, 0, from_offset);
+        let to_text = format_date_styled(to, date_style, 0, to_offset);
         let year_text = format!(", {}", from_c.year.unwrap_or(2001));
         let from_text = from_text.trim_end_matches(&year_text).to_string();
-        return format!("{from_text} – {to_text}");
+        return format!("{from_text} \u{2013} {to_text}");
     }
-    format!("{start} – {end}")
+    format!("{start} \u{2013} {end}")
 }
 
 /// NSISO8601DateFormatOptions.withInternetDateTime: full

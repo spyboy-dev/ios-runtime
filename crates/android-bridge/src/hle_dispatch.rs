@@ -1304,6 +1304,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSNumberFormatter" => "NSFormatter",
         "NSISO8601DateFormatter" => "NSFormatter",
         "NSByteCountFormatter" => "NSFormatter",
+        "NSDateIntervalFormatter" => "NSFormatter",
         "NSDateInterval" => "NSObject",
         "NSUUID" => "NSObject",
         "NSRunLoop" => "NSObject",
