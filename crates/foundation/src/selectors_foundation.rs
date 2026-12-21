@@ -2022,9 +2022,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSOrderedSet", "indexesOfObjectsAt:options:passingTest:"),
     ("NSOrderedSet", "indexesOfObjectsAtIndexes:options:passingTest:"),
     ("NSOrderedSet", "indexesOptions:ofObjectsPassingTest:"),
-    ("NSOrderedSet", "initWithArray:copyItems:"),
     ("NSOrderedSet", "initWithObject:"),
-    ("NSOrderedSet", "initWithOrderedSet:copyItems:"),
     ("NSOrderedSet", "intersects:"),
     ("NSOrderedSet", "isEqualTo:"),
     ("NSOrderedSet", "isSubsetOf:"),
@@ -3729,6 +3727,29 @@ mod tests {
             "initWithReceivePort:sendPort:"
         ));
         assert!(!batch_contains("NSString", "length"));
+    }
+
+    #[test]
+    fn ordered_set_copy_items_init_reaches_wave1() {
+        // Regression: the batch tier-3 initializer default
+        // shadowed the wave1 NSOrderedSet init, so the set
+        // stayed empty.
+        let mut rt = FoundationRuntime::new();
+        let m = rt.nsstring("m");
+        let n = rt.nsstring("n");
+        let array = rt.nsarray(&[m, m, n]);
+        let set = rt.alloc_default("NSOrderedSet").unwrap();
+        rt.send_message(
+            "NSOrderedSet",
+            "initWithArray:copyItems:",
+            set,
+            &[FoundationValue::Object(array), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        let count = rt
+            .send_message("NSOrderedSet", "count", set, &[])
+            .unwrap();
+        assert_eq!(count, FoundationValue::Int(2));
     }
 
     #[test]

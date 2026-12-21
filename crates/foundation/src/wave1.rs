@@ -2188,6 +2188,7 @@ fn value_classes() -> Vec<ObjCClass> {
             ("orderedSetByAddingObjectsFromSet:", "@@:@"),
             ("orderedSetByAddingObjectsFromOrderedSet:", "@@:@"),
             ("initWithArray:copyItems:", "@@:@c"),
+            ("initWithOrderedSet:copyItems:", "@@:@c"),
         ]),
         cls("NSMutableOrderedSet", &[
             ("addObject:", "v@:@"),
