@@ -11648,15 +11648,25 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "setObject:atIndex:" if mutable => {
+                // Replace the object at index, or append when
+                // index == count. Inserting instead grew the
+                // set by one and shifted every later object.
                 let object = a_obj(args, 0, selector)?;
                 let index = a_int(args, 1, selector)?;
-                let mut out: Vec<ObjectId> = items
-                    .into_iter()
-                    .filter(|id| !self.objects_equal(*id, object))
-                    .collect();
-                let at = (index.max(0) as usize).min(out.len());
-                out.insert(at, object);
-                self.set_ordered_items(receiver, out);
+                if index < 0 || index as usize > items.len() {
+                    return Err(out_of_bounds(
+                        "NSMutableOrderedSet",
+                        index,
+                        items.len(),
+                    ));
+                }
+                let mut out = items;
+                if (index as usize) < out.len() {
+                    out[index as usize] = object;
+                } else if !out.iter().any(|id| self.objects_equal(*id, object)) {
+                    out.push(object);
+                }
+                self.set_ordered_items(receiver, self.dedupe(out));
                 Ok(FoundationValue::Void)
             }
             "removeObjectAtIndex:" if mutable => {

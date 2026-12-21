@@ -813,9 +813,15 @@ impl HleState {
         if let Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) =
             core.resolve_receiver(addr)
         {
-            if let Some(&id) = self.cf_ids.get(&addr) {
-                return Some(id);
-            }
+            // No address cache for guest objects: a freed
+            // guest array/dictionary/string slot is reused by
+            // the guest allocator, and a cached snapshot then
+            // serves the previous object's contents for the
+            // new object at the same address (an ordered set
+            // built from a reused empty-array slot read as
+            // empty). Materialize fresh every time; value
+            // equality in Foundation keeps identity semantics
+            // for the materialized copies.
             let materialized = match class.as_str() {
                 "NSString" | "NSMutableString" => guest_string_value(core, addr)
                     .map(|value| self.foundation.nsstring(&value)),
@@ -832,14 +838,6 @@ impl HleState {
                 _ => None,
             };
             if let Some(id) = materialized {
-                // Index sets are not cached: a mutable guest
-                // set can gain or lose indexes after a host
-                // consumer materializes it (objectsAtIndexes:
-                // then addIndex: then objectsAtIndexes:), and
-                // a cached snapshot would serve stale indexes.
-                if class != "NSIndexSet" && class != "NSMutableIndexSet" {
-                    self.cf_ids.insert(addr, id);
-                }
                 return Some(id);
             }
         }
@@ -2071,6 +2069,61 @@ pub(crate) fn dispatch_call(
     // NSString from currentTitle, say) keeps host routing
     // even when a guest dylib implements its class.
     let bridge_receiver = !call.is_class_method && core.lookup_object(call.object_addr).is_some();
+    // Guest NSMutableString appendString:/setString: reads
+    // the argument's guest ivars directly, so a host bridge
+    // NSString argument (an ordered-set element handed to an
+    // enumeration block, say) reads as length zero and
+    // appends nothing. Rewrite a host string argument into
+    // a guest string and run the guest IMP with it.
+    if !call.is_class_method
+        && !bridge_receiver
+        && matches!(call.selector.as_str(), "appendString:" | "setString:")
+    {
+        let arg = call.args.ints[0];
+        let host_text = core.lookup_object(arg).and_then(|(class, handle)| {
+            (class == "NSString" || class == "NSMutableString").then(|| {
+                cell.borrow()
+                    .foundation
+                    .nsstring_value(ObjectId(handle))
+                    .unwrap_or_default()
+            })
+        });
+        if let Some(text) = host_text {
+            if let Some(imp) = core
+                .guest_imp(&call.class, &call.selector, false)
+                .map(|found| found.imp)
+            {
+                let guest_text = (|| {
+                    let imp = core
+                        .guest_imp("NSString", "stringWithUTF8String:", true)
+                        .map(|found| found.imp)?;
+                    let class_addr = core.class_object("NSString")?;
+                    let mut bytes = text.into_bytes();
+                    bytes.push(0);
+                    let cstr = core.data_slot(&bytes);
+                    let sel = core.intern_selector("stringWithUTF8String:");
+                    let mut guest_args = MsgSendArgs {
+                        ints: [0; 6],
+                        floats: [0; 8],
+                        stack: [0; 8],
+                    };
+                    guest_args.ints[0] = cstr;
+                    let ret = core
+                        .call_guest_method(imp, class_addr, sel, &guest_args, 0)
+                        .ok()?;
+                    (ret.x0 != 0).then_some(ret.x0)
+                })();
+                if let Some(text_addr) = guest_text {
+                    let sel = core.intern_selector(&call.selector);
+                    let mut args = call.args.clone();
+                    args.ints[0] = text_addr;
+                    core.log_guest_imp(&call.class, &call.selector);
+                    core.call_guest_method(imp, call.object_addr, sel, &args, 0)?;
+                    return Ok(MsgSendResult::Void);
+                }
+            }
+        }
+    }
     // Mirrored receivers (a guest view/controller with a
     // host mirror) change which host step applies in
     // try_class, so they memoize separately from plain
@@ -8667,7 +8720,15 @@ fn block_enumeration(
             }
             if in_place {
                 if let Some(id) = state.foundation_id_of(core, call.object_addr) {
-                    state.foundation.bridge_set_array_items(id, ids);
+                    // NSMutableOrderedSet sortUsingComparator:
+                    // lands in the ordered storage; the array
+                    // setter is a no-op on ordered sets and
+                    // the sort silently did nothing.
+                    if matches!(class, "NSOrderedSet" | "NSMutableOrderedSet") {
+                        state.foundation.bridge_set_ordered_items(id, ids);
+                    } else {
+                        state.foundation.bridge_set_array_items(id, ids);
+                    }
                 }
                 Some(Ok(MsgSendResult::Void))
             } else {
