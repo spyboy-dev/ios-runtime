@@ -1092,7 +1092,8 @@ public class MainActivity extends AppCompatActivity {
     private void showAbout() {
         File guestSystem = new File(getFilesDir(), "guest-system");
         String guestValue = guestSystem.isDirectory()
-                ? String.format("%,d bytes", directoryBytes(guestSystem))
+                ? String.format("%.1f MB",
+                        directoryBytes(guestSystem) / (1024.0 * 1024.0))
                 : "Not installed";
         runOnUiThread(() -> {
             LinearLayout pane = new LinearLayout(this);
@@ -1139,6 +1140,7 @@ public class MainActivity extends AppCompatActivity {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
                 detailParams.topMargin = dp(8);
+                detailParams.bottomMargin = dp(9);
                 pane.addView(detail, detailParams);
             }
             pane.addView(aboutRow("Guest system", guestValue, false));
