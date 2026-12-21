@@ -2540,6 +2540,10 @@ impl FoundationRuntime {
                     })
             }
             (O::Date(t), O::Date(u)) => t == u,
+            (
+                O::DateInterval { start: s, duration: d },
+                O::DateInterval { start: t, duration: e },
+            ) => s == t && d == e,
             (O::Url(p), O::Url(q)) => p.string == q.string,
             (O::Data(v), O::Data(w))
             | (O::Data(v), O::MutableData(w))
@@ -2763,6 +2767,15 @@ impl FoundationRuntime {
             Some(O::DecimalNumber(d)) => fnv(&d.double_value().to_bits().to_le_bytes()),
             Some(O::Data(v)) | Some(O::MutableData(v)) => fnv(v),
             Some(O::Date(t)) => fnv(&t.to_bits().to_le_bytes()),
+            Some(O::DateInterval { start, duration }) => {
+                // Equal intervals hash equal: start plus
+                // duration, with -0.0 normalized away.
+                let start = if *start == 0.0 { 0.0 } else { *start };
+                let duration = if *duration == 0.0 { 0.0 } else { *duration };
+                let mut bytes = start.to_bits().to_le_bytes().to_vec();
+                bytes.extend_from_slice(&duration.to_bits().to_le_bytes());
+                fnv(&bytes)
+            }
             Some(O::Url(p)) => fnv(p.string.as_bytes()),
             Some(O::Uuid(s)) => fnv(s.as_bytes()),
             Some(O::QueryItem { name, value }) => {
@@ -2972,6 +2985,20 @@ impl FoundationRuntime {
                 format!("{{({})}}", items.join(", "))
             }
             O::Date(t) => crate::wave1::date_description(*t),
+            O::DateInterval { start, duration } => {
+                let duration_text = if *duration == duration.trunc() && duration.abs() < 1e15 {
+                    format!("{}", *duration as i64)
+                } else {
+                    format!("{duration}")
+                };
+                format!(
+                    "<NSDateInterval: 0x{:x}> {{startDate = {}; endDate = {}; duration = {}}}",
+                    id.0,
+                    crate::wave1::date_description(*start),
+                    crate::wave1::date_description(start + duration),
+                    duration_text
+                )
+            }
             O::Url(p) => p.string.clone(),
             O::Data(v) | O::MutableData(v) => {
                 let hex: Vec<String> = v.iter().map(|b| format!("{b:02x}")).collect();
@@ -3161,6 +3188,11 @@ impl FoundationRuntime {
                 self.alloc(O::Iso8601Formatter { options, time_zone })
             }
             O::ByteCountFormatter(state) => self.alloc(O::ByteCountFormatter(state)),
+            // NSCopying: a distinct interval with the same
+            // start and duration.
+            O::DateInterval { start, duration } => {
+                self.alloc(O::DateInterval { start, duration })
+            }
             O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
             O::Number(_) | O::DecimalNumber(_) | O::Date(_) | O::Url(_) | O::Uuid(_)
             | O::Value(_) | O::Null | O::IndexPath(_) | O::Error { .. } => id,
@@ -6247,6 +6279,202 @@ mod tests {
             );
             assert_eq!(v, FoundationValue::Bool(want), "{input}");
         }
+    }
+
+    #[test]
+    fn date_interval_closed_bounds_aliases_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let date = |rt: &mut FoundationRuntime, seconds: f64| {
+            rt.alloc(FoundationObject::Date(seconds))
+        };
+        let make = |rt: &mut FoundationRuntime, start: f64, duration: f64| {
+            let interval = rt.alloc_default("NSDateInterval").unwrap();
+            let s = date(rt, start);
+            obj(send(
+                rt,
+                "NSDateInterval",
+                "initWithStartDate:duration:",
+                interval,
+                &[FoundationValue::Object(s), FoundationValue::Double(duration)],
+            ))
+        };
+        let a = make(&mut rt, 0.0, 3600.0);
+        // Start/end/duration round-trip; end = start+duration.
+        let start_id = obj(send(&mut rt, "NSDateInterval", "startDate", a, &[]));
+        assert_eq!(rt.date_value(start_id).unwrap(), 0.0);
+        let end_id = obj(send(&mut rt, "NSDateInterval", "endDate", a, &[]));
+        assert_eq!(rt.date_value(end_id).unwrap(), 3600.0);
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "duration", a, &[]),
+            FoundationValue::Double(3600.0)
+        );
+        // initWithStartDate:endDate: and the Swift aliases
+        // build the same interval, not batch stubs.
+        let b = rt.alloc_default("NSDateInterval").unwrap();
+        let (s, e) = (date(&mut rt, 0.0), date(&mut rt, 3600.0));
+        send(
+            &mut rt,
+            "NSDateInterval",
+            "initWithStart:end:",
+            b,
+            &[FoundationValue::Object(s), FoundationValue::Object(e)],
+        );
+        assert!(rt.objects_equal(a, b));
+        assert_eq!(rt.object_hash(a), rt.object_hash(b));
+        for selector in ["isEqualToDateInterval:", "isEqualTo:", "isEqual:"] {
+            assert_eq!(
+                send(&mut rt, "NSDateInterval", selector, a, &[FoundationValue::Object(b)]),
+                FoundationValue::Bool(true),
+                "{selector}"
+            );
+        }
+        // Closed bounds: both endpoints contained, outside not.
+        for (seconds, want) in [(-1.0, false), (0.0, true), (1800.0, true), (3600.0, true), (3601.0, false)] {
+            let d = date(&mut rt, seconds);
+            for selector in ["containsDate:", "contains:"] {
+                assert_eq!(
+                    send(&mut rt, "NSDateInterval", selector, a, &[FoundationValue::Object(d)]),
+                    FoundationValue::Bool(want),
+                    "{selector} {seconds}"
+                );
+            }
+        }
+        // Overlap, touching, disjoint; intersection shapes.
+        let overlap = make(&mut rt, 1800.0, 3600.0);
+        let touching = make(&mut rt, 3600.0, 3600.0);
+        let disjoint = make(&mut rt, 7201.0, 60.0);
+        for (other, want) in [(overlap, true), (touching, true), (disjoint, false)] {
+            for selector in ["intersectsDateInterval:", "intersects:"] {
+                assert_eq!(
+                    send(&mut rt, "NSDateInterval", selector, a, &[FoundationValue::Object(other)]),
+                    FoundationValue::Bool(want),
+                    "{selector}"
+                );
+            }
+        }
+        let cut = obj(send(
+            &mut rt,
+            "NSDateInterval",
+            "intersectionWith:",
+            a,
+            &[FoundationValue::Object(overlap)],
+        ));
+        let cut_start = obj(send(&mut rt, "NSDateInterval", "startDate", cut, &[]));
+        assert_eq!(rt.date_value(cut_start).unwrap(), 1800.0);
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "duration", cut, &[]),
+            FoundationValue::Double(1800.0)
+        );
+        // Touching intersects in a zero-duration interval.
+        let point = obj(send(
+            &mut rt,
+            "NSDateInterval",
+            "intersectionWithDateInterval:",
+            a,
+            &[FoundationValue::Object(touching)],
+        ));
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "duration", point, &[]),
+            FoundationValue::Double(0.0)
+        );
+        assert!(matches!(
+            send(&mut rt, "NSDateInterval", "intersectionWith:", a, &[FoundationValue::Object(disjoint)]),
+            FoundationValue::Null
+        ));
+        // Zero duration contains only its instant.
+        let zero = make(&mut rt, 100.0, 0.0);
+        for (seconds, want) in [(99.0, false), (100.0, true), (101.0, false)] {
+            let d = date(&mut rt, seconds);
+            assert_eq!(
+                send(&mut rt, "NSDateInterval", "containsDate:", zero, &[FoundationValue::Object(d)]),
+                FoundationValue::Bool(want)
+            );
+        }
+        // Compare: start first, then duration.
+        let shorter = make(&mut rt, 0.0, 60.0);
+        let later = make(&mut rt, 60.0, 60.0);
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "compare:", shorter, &[FoundationValue::Object(a)]),
+            FoundationValue::Int(-1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "compare:", a, &[FoundationValue::Object(shorter)]),
+            FoundationValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "compare:", a, &[FoundationValue::Object(b)]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "compare:", later, &[FoundationValue::Object(a)]),
+            FoundationValue::Int(1)
+        );
+        // Copy is distinct and equal; description names the
+        // class, bounds and duration.
+        let copy = rt.copy_object(a, false).unwrap();
+        assert_ne!(copy, a);
+        assert!(rt.objects_equal(copy, a));
+        let described = rt.object_description(a);
+        assert!(described.contains("NSDateInterval"), "{described}");
+        assert!(described.contains("duration = 3600"), "{described}");
+        // Default init: zero duration starting near now.
+        let fresh = rt.alloc_default("NSDateInterval").unwrap();
+        send(&mut rt, "NSDateInterval", "init", fresh, &[]);
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "duration", fresh, &[]),
+            FoundationValue::Double(0.0)
+        );
+        let fresh_start = obj(send(&mut rt, "NSDateInterval", "startDate", fresh, &[]));
+        let drift = (rt.date_value(fresh_start).unwrap() - rt.now_reference()).abs();
+        assert!(drift < 60.0, "init start drift {drift}");
+        // Nil answers: not equal, no intersect, no cut.
+        for selector in ["isEqualToDateInterval:", "isEqual:", "intersects:", "intersectsDateInterval:"] {
+            assert_eq!(
+                send(&mut rt, "NSDateInterval", selector, a, &[FoundationValue::Null]),
+                FoundationValue::Bool(false),
+                "{selector} nil"
+            );
+        }
+        assert!(matches!(
+            send(&mut rt, "NSDateInterval", "intersectionWith:", a, &[FoundationValue::Null]),
+            FoundationValue::Null
+        ));
+        // Negative duration, end before start, nil dates and
+        // nil compare raise NSInvalidArgumentException.
+        let bad = rt.alloc_default("NSDateInterval").unwrap();
+        let s = date(&mut rt, 0.0);
+        let err = rt
+            .send_message(
+                "NSDateInterval",
+                "initWithStartDate:duration:",
+                bad,
+                &[FoundationValue::Object(s), FoundationValue::Double(-1.0)],
+            )
+            .unwrap_err();
+        assert!(format!("{err}").contains("less than zero"), "{err}");
+        let (s, e) = (date(&mut rt, 3600.0), date(&mut rt, 0.0));
+        assert!(rt
+            .send_message(
+                "NSDateInterval",
+                "initWithStartDate:endDate:",
+                bad,
+                &[FoundationValue::Object(s), FoundationValue::Object(e)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                "NSDateInterval",
+                "initWithStartDate:duration:",
+                bad,
+                &[FoundationValue::Null, FoundationValue::Double(1.0)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message("NSDateInterval", "containsDate:", a, &[FoundationValue::Null])
+            .is_err());
+        assert!(rt
+            .send_message("NSDateInterval", "compare:", a, &[FoundationValue::Null])
+            .is_err());
     }
 
     #[test]
