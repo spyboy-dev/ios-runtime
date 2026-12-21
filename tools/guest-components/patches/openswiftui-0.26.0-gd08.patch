@@ -16,7 +16,7 @@ index 8e6f2d4..d2f28a6 100644
 +        for touch in touches {
 +            gd("GD08C0", gd05Id(touch))
 +            gd("GD08C1", UInt(touch.phase.rawValue))
-+            gd("GD08C2", touch.timestamp.bitPattern)
++            gd("GD08C2", UInt(touch.timestamp.bitPattern))
 +            gd("GD08C3", gd05Id(self))
 +        }
          let events = convert(touches: touches, with: event)
