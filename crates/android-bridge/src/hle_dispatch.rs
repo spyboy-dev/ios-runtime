@@ -28456,7 +28456,7 @@ mod tests {
     #[test]
     fn guest_swiftui_render_assert_patch_is_guarded() {
         let mut bytes = vec![0u8; 0x158824 + 12];
-        for (i, w) in [0x37000276u32, 0x90005b88, 0xf9414d15].iter().enumerate() {
+        for (i, w) in [0x37000276u32, 0x90005ba8, 0xf9414d15].iter().enumerate() {
             bytes[0x158824 + i * 4..0x158824 + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
         assert!(!patch_guest_swiftui_render_assert(
