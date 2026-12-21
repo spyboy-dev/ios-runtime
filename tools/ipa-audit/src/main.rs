@@ -143,25 +143,24 @@ fn print_guest_adjusted(
             }
         }
     }
-    let mut swift_types: HashSet<(String, String)> = HashSet::new();
-    let mut swift_members: HashSet<(String, String)> = HashSet::new();
-    if let Some(path) = swift_inventory {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        for line in text.lines().skip(1) {
-            let f: Vec<&str> = line.split('\t').collect();
-            if f.len() >= 3 {
-                match f[1] {
-                    "type" => {
-                        swift_types.insert((f[0].to_string(), f[2].to_string()));
-                    }
-                    "function" => {
-                        swift_members.insert((f[0].to_string(), f[2].to_string()));
-                    }
-                    _ => {}
-                }
-            }
+    // Verdict rule lives in api-registry: only `real` rows
+    // credit surface; stub/unproven/unknown rows are tallied,
+    // never credited. Legacy export inventories carry no
+    // verdict column and count real as before.
+    let swift_inv = match swift_inventory {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            api_registry::swift_inventory::SwiftInventory::parse(&text)
         }
+        None => Default::default(),
+    };
+    if swift_inv.uncredited_rows > 0 || swift_inv.unknown_verdict_rows > 0 {
+        println!(
+            "-- swift inventory: {} stub/unproven rows and {} unknown-verdict rows not credited",
+            swift_inv.uncredited_rows, swift_inv.unknown_verdict_rows
+        );
     }
+    let swift_credited = swift_inv.credited_by_framework();
     // Per-framework additions beyond the host numbers.
     let mut sel_added: HashMap<&str, usize> = HashMap::new();
     for (framework, owner, selector, _) in api_registry::SELECTORS {
@@ -178,21 +177,15 @@ fn print_guest_adjusted(
     }
     // Swift inventory rows carry their module as the
     // framework column (Foundation from libswiftFoundation,
-    // Combine from the guest Combine dylib); matches count
-    // only under the same framework, since a same-named type
-    // in another framework is a different API.
+    // Combine from the guest Combine dylib, SwiftUI from the
+    // curated proven inventory); matches count only under
+    // the same framework, since a same-named type in another
+    // framework is a different API.
     let mut type_added: HashMap<&str, usize> = HashMap::new();
-    for (framework, name, _) in api_registry::SWIFT_TYPES {
-        if swift_types.contains(&((*framework).to_string(), (*name).to_string())) {
-            *type_added.entry(framework).or_default() += 1;
-        }
-    }
     let mut fn_added: HashMap<&str, usize> = HashMap::new();
-    for (framework, name) in api_registry::SWIFT_FUNCTIONS {
-        let base = name.split('(').next().unwrap_or(name);
-        if swift_members.contains(&((*framework).to_string(), base.to_string())) {
-            *fn_added.entry(framework).or_default() += 1;
-        }
+    for (framework, (types, functions)) in &swift_credited {
+        type_added.insert(framework, *types);
+        fn_added.insert(framework, *functions);
     }
     println!("-- guest-adjusted coverage (host union guest dylibs)");
     let (mut total_real, mut total_all) = (0usize, 0usize);

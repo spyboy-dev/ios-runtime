@@ -23,6 +23,7 @@ NM=<llvm-nm> python3 tools/ipa-audit/swift-inventory.py \
 head -1 swift-foundation.tsv > swift-inv.tsv
 tail -n +2 swift-foundation.tsv >> swift-inv.tsv
 tail -n +2 swift-combine.tsv >> swift-inv.tsv
+tail -n +2 tools/ipa-audit/swiftui-proven.tsv >> swift-inv.tsv
 ipa-audit --registry --guest-inventory guest-inv.tsv \
   --swift-inventory swift-inv.tsv
 ```
@@ -50,7 +51,7 @@ tier.
 
 | framework | host only | guest adds | adjusted | v0.195.0 adjusted |
 |---|---|---|---|---|
-| overall | 34.4% | +1,156 entries | **35.0%** | 35.0% |
+| overall | 34.4% | +1,163 entries | **35.0%** | 35.0% |
 | UIKit | 44.1% | +46 (37 sel, 9 class) | 44.3% | 44.3% |
 | Foundation | 45.0% | +864 (74 type, 790 fn) | 49.3% | 49.3% |
 | QuartzCore | 41.8% | +56 (34 sel, 22 class) | 45.2% | 45.2% |
@@ -59,26 +60,42 @@ tier.
 | AVFAudio | 27.6% | +5 (4 sel, 1 class) | 27.8% | 27.8% |
 | Metal | 22.0% | +56 (36 sel, 20 class) | 22.6% | 22.6% |
 | WebKit | 36.0% | +15 (7 sel, 8 class) | 36.3% | 36.3% |
-| SwiftUI | 0.0% | +0 | 0.0% | 0.0% |
+| SwiftUI | 0.0% | +7 (7 type) | 0.1% | 0.0% |
 
 Overall host coverage is **34.4%**, unchanged vs v0.195.0 at
 the printed precision. Guest-adjusted coverage is **35.0%**,
-also unchanged. Guest adds hold at 1,156 entries with the same
-per-framework split. The v0.196.0 to v0.214.0 slices were
-launch-path, tap-dispatch, and gate-fixture work; none of them
-added registry surface the counting rule credits, so no line
-moved.
+also unchanged at the printed precision. Guest adds are
+1,163 entries: the 1,156 above plus 7 SwiftUI types credited
+by the explicit inventory rule below. The v0.196.0 to
+v0.214.0 slices were launch-path, tap-dispatch, and
+gate-fixture work; the only registry surface they added is
+the proven SwiftUI fixture path.
 
 Machinery tier reads 6 real, 8 stub, 6 missing, as printed by
 the registry's machinery table.
 
 ## SwiftUI line
 
-SwiftUI stays 0.0% under the counting rule as implemented: no
-SwiftUI inventory input exists, so the tool credits nothing.
-The guest fixture now renders and taps (Count 0->1 proven on
-the v0.214.0 tester), which meets the frame condition in
-`docs/reference/coverage-counting.md`, but crediting shipped
-SwiftUI behavior still needs an explicit rule or tooling
-change with a SwiftUI inventory input, made in a later audit,
-not silently here.
+SwiftUI now credits under an explicit inventory rule
+(`docs/reference/coverage-counting.md`): the curated
+`tools/ipa-audit/swiftui-proven.tsv` labels each row real,
+stub, or unproven, and the tool credits only `real` rows.
+Real is exactly the surface the guest fixture renders/taps
+(Count 0->1 proven on tester 50769298719): App, WindowGroup,
+VStack, ForEach, Text, Button, State. That is 7 types of
+7,207 SwiftUI registry entries, 0.1%. HStack, ZStack, and
+Spacer are present in the guest OpenSwiftUI dylib but have
+no frame proof, so they are labeled unproven and credit
+nothing. No export inventory is taken of the guest SwiftUI
+dylib: counting every exported symbol would credit stub
+bodies as behavior. Function rows stay uncredited until
+matching is signature-exact, because base-name matching
+credits every overload (one `WindowGroup.init` row would
+credit 32 entries). The 7-entry credit and the 7,207
+denominator are asserted by the api-registry
+`swift_inventory` tests, which run the same counting code
+`ipa-audit --registry` calls; the guest and Swift inventory
+inputs above reproduce the v0.214.0 parse counts exactly
+(guest 173 classes / 2,886 rows; Foundation 9,146/9,601,
+440 types, 3,082 members; Combine 9,688/11,478, 235 types,
+700 members).

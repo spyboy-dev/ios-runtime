@@ -13,6 +13,7 @@
 //! plus lookups.
 
 pub mod data;
+pub mod swift_inventory;
 pub mod verdict;
 
 use std::collections::HashMap;
