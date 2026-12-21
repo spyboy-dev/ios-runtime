@@ -1925,7 +1925,12 @@ pub(crate) fn dispatch_call(
                         .gesture_ext
                         .get_mut(&uikit::GestureId(h as u32))
                         .map(|ext| {
+                            let old_state = ext.state;
                             ext.state = new_state;
+                            tap_diag(format!(
+                                "GD08B host setState addr={:#x} class={} old={old_state} new={new_state}",
+                                call.object_addr, call.class
+                            ));
                             (
                                 ext.location,
                                 ext.translation,
@@ -20672,7 +20677,7 @@ fn deliver_touch_responder(
     point: (f32, f32),
     touch_handle: u64,
 ) {
-    let (set_addr, event_addr, touch_addr) = {
+    let (set_addr, event_addr, touch_addr, touch_timestamp) = {
         let mut state = cell.borrow_mut();
         // UITouch/UIEvent timestamps share the CACurrentMediaTime
         // epoch (session mach clock), not the synthetic frame
@@ -20756,7 +20761,7 @@ fn deliver_touch_responder(
             Ok(FoundationValue::Object(set_id)) => state.addr_of(core, set_id),
             _ => 0,
         };
-        (set_addr, event_addr, touch_addr)
+        (set_addr, event_addr, touch_addr, timestamp)
     };
     if set_addr == 0 {
         return;
@@ -21284,9 +21289,35 @@ fn deliver_touch_responder(
                 continue;
             }
         }
+        let gd08_active = {
+            let state = cell.borrow();
+            state
+                .guest_gestures
+                .get(&addr)
+                .and_then(|h| {
+                    state
+                        .uikit
+                        .wave2
+                        .gesture_ext
+                        .get(&uikit::GestureId(*h as u32))
+                        .map(|ext| ext.active_touch_handles.len())
+                })
+                .unwrap_or(0)
+        };
+        tap_diag(format!(
+            "GD08A before recognizer={addr:#x} class={} selector={selector} touch={touch_addr:#x} touch_handle={touch_handle} phase={phase} ts={touch_timestamp:.6} event={event_addr:#x} active={gd08_active}",
+            rec_class
+        ));
         TOUCH_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let r = guest_call_full(cell, core, addr, selector, &[set_addr, event_addr], &[]);
         TOUCH_TRACE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        tap_diag(format!(
+            "GD08A after recognizer={addr:#x} selector={selector} touch={touch_addr:#x} phase={phase} active={gd08_active} result={}",
+            match &r {
+                Ok(_) => "ok".to_string(),
+                Err(e) => format!("err:{e}"),
+            }
+        ));
         tap_diag(format!(
             "deliver {selector} recognizer@{addr:#x} class={} result={}",
             cell.borrow()
@@ -23278,6 +23309,9 @@ fn bridge_touch(
             }
             tap_diag(format!(
                 "gd07_touch_ended exit guest=({x:.1},{y:.1}) presses={presses}"
+            ));
+            tap_diag(format!(
+                "GD08F presses={presses} source=host-control-touchUpInside+barItem-drain not-UIPress not-SwiftUI-button"
             ));
             cell.borrow_mut().touch_ids.release(touch.touch_handle);
         }
