@@ -2608,6 +2608,15 @@ impl FoundationRuntime {
                         _ => false,
                     }
             }
+            (
+                O::SortDescriptor { key: k, ascending: a, selector: s },
+                O::SortDescriptor { key: l, ascending: b, selector: t },
+            ) => {
+                k == l
+                    && a == b
+                    && s.as_deref().unwrap_or("compare:")
+                        == t.as_deref().unwrap_or("compare:")
+            }
             (O::CountedSet(v), O::CountedSet(w)) => {
                 // Counted equality carries multiplicity: same
                 // distinct objects with the same counts.
@@ -2707,6 +2716,14 @@ impl FoundationRuntime {
                     bytes.extend_from_slice(&lo.to_le_bytes());
                     bytes.extend_from_slice(&hi.to_le_bytes());
                 }
+                fnv(&bytes)
+            }
+            Some(O::SortDescriptor { key, ascending, selector }) => {
+                let mut bytes = key.as_bytes().to_vec();
+                bytes.push(*ascending as u8);
+                bytes.extend_from_slice(
+                    selector.as_deref().unwrap_or("compare:").as_bytes(),
+                );
                 fnv(&bytes)
             }
             Some(O::Value(p)) => fnv(&p.bytes()),
@@ -5876,6 +5893,194 @@ mod tests {
         let home = obj(send(&mut rt, "NSFileManager", "homeDirectoryForCurrentUser", manager, &[]));
         assert_eq!(path_of(&mut rt, home), "/");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wave1_predicate_sort_descriptor_edges() {
+        let mut rt = FoundationRuntime::new();
+        // Nil-key descriptor compares the objects themselves;
+        // key/keyPath are nil, reversed flips the order.
+        let nil_key = obj(send_class(
+            &mut rt,
+            "NSSortDescriptor",
+            "sortDescriptorWithKey:ascending:",
+            &[FoundationValue::Null, FoundationValue::Bool(true)],
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSSortDescriptor", "key", nil_key, &[]),
+            FoundationValue::Null
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSSortDescriptor", "keyPath", nil_key, &[]),
+            FoundationValue::Null
+        ));
+        let words = {
+            let a = rt.nsstring("pear");
+            let b = rt.nsstring("apple");
+            let c = rt.nsstring("kiwi");
+            rt.nsarray(&[a, b, c])
+        };
+        let descriptors = rt.nsarray(&[nil_key]);
+        let sorted = obj(send(
+            &mut rt,
+            "NSArray",
+            "sortedArrayUsingDescriptors:",
+            words,
+            &[FoundationValue::Object(descriptors)],
+        ));
+        let items = rt.bridge_array_items(sorted);
+        assert_eq!(text(&rt, items[0]), "apple");
+        assert_eq!(text(&rt, items[2]), "pear");
+        let reversed = obj(send(
+            &mut rt,
+            "NSSortDescriptor",
+            "reversedSortDescriptor",
+            nil_key,
+            &[],
+        ));
+        let descriptors = rt.nsarray(&[reversed]);
+        let sorted = obj(send(
+            &mut rt,
+            "NSArray",
+            "sortedArrayUsingDescriptors:",
+            words,
+            &[FoundationValue::Object(descriptors)],
+        ));
+        assert_eq!(text(&rt, rt.bridge_array_items(sorted)[0]), "pear");
+        // initWithKeyPath:ascending: and value equality/hash:
+        // explicit compare: equals the default selector.
+        let name = rt.nsstring("name");
+        let by_name = rt.alloc_default("NSSortDescriptor").unwrap();
+        send(
+            &mut rt,
+            "NSSortDescriptor",
+            "initWithKeyPath:ascending:",
+            by_name,
+            &[FoundationValue::Object(name), FoundationValue::Bool(false)],
+        );
+        let key_path = obj(send(&mut rt, "NSSortDescriptor", "keyPath", by_name, &[]));
+        assert_eq!(text(&rt, key_path), "name");
+        let name = rt.nsstring("name");
+        let explicit = obj(send_class(
+            &mut rt,
+            "NSSortDescriptor",
+            "sortDescriptorWithKey:ascending:selector:",
+            &[
+                FoundationValue::Object(name),
+                FoundationValue::Bool(false),
+                FoundationValue::String("compare:".to_string()),
+            ],
+        ));
+        assert!(rt.objects_equal(by_name, explicit));
+        assert_eq!(rt.object_hash(by_name), rt.object_hash(explicit));
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSSortDescriptor",
+                "isEqual:",
+                by_name,
+                &[FoundationValue::Object(explicit)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        send(&mut rt, "NSSortDescriptor", "allowEvaluation", by_name, &[]);
+        // Missing key values sort first ascending.
+        let named = {
+            let k = rt.nsstring("name");
+            let v = rt.nsstring("b");
+            rt.nsdictionary(&[(k, v)]).unwrap()
+        };
+        let unnamed = {
+            let k = rt.nsstring("age");
+            let v = rt.nsnumber_int(3);
+            rt.nsdictionary(&[(k, v)]).unwrap()
+        };
+        let people = rt.nsarray(&[named, unnamed]);
+        let name = rt.nsstring("name");
+        let ascending = obj(send_class(
+            &mut rt,
+            "NSSortDescriptor",
+            "sortDescriptorWithKey:ascending:",
+            &[FoundationValue::Object(name), FoundationValue::Bool(true)],
+        ));
+        let descriptors = rt.nsarray(&[ascending]);
+        let sorted = obj(send(
+            &mut rt,
+            "NSArray",
+            "sortedArrayUsingDescriptors:",
+            people,
+            &[FoundationValue::Object(descriptors)],
+        ));
+        assert_eq!(rt.bridge_array_items(sorted)[0], unnamed);
+        // Predicate initializers and format round-trip with
+        // comparison options attached to the operator.
+        let format = rt.nsstring("name BEGINSWITH[cd] %@");
+        let argument = rt.nsstring("cafe");
+        let arguments = rt.nsarray(&[argument]);
+        let predicate = rt.alloc_default("NSPredicate").unwrap();
+        send(
+            &mut rt,
+            "NSPredicate",
+            "initWithFormat:argumentArray:",
+            predicate,
+            &[
+                FoundationValue::Object(format),
+                FoundationValue::Object(arguments),
+            ],
+        );
+        let person = {
+            let k = rt.nsstring("name");
+            let v = rt.nsstring("Café Central");
+            rt.nsdictionary(&[(k, v)]).unwrap()
+        };
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSPredicate",
+                "evaluateWithObject:",
+                predicate,
+                &[FoundationValue::Object(person)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        let printed_id = obj(send(
+            &mut rt,
+            "NSPredicate",
+            "predicateFormat",
+            predicate,
+            &[],
+        ));
+        let printed = text(&rt, printed_id);
+        assert!(printed.contains("BEGINSWITH[cd]"), "{printed}");
+        let described = obj(send(&mut rt, "NSPredicate", "description", predicate, &[]));
+        assert_eq!(text(&rt, described), printed);
+        send(&mut rt, "NSPredicate", "allowEvaluation", predicate, &[]);
+        let always = rt.alloc_default("NSPredicate").unwrap();
+        send(
+            &mut rt,
+            "NSPredicate",
+            "initWithValue:",
+            always,
+            &[FoundationValue::Bool(true)],
+        );
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSPredicate",
+                "evaluateWithObject:",
+                always,
+                &[FoundationValue::Object(person)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        let always_format = obj(send(
+            &mut rt,
+            "NSPredicate",
+            "predicateFormat",
+            always,
+            &[],
+        ));
+        assert_eq!(text(&rt, always_format), "TRUEPREDICATE");
     }
 
     #[test]

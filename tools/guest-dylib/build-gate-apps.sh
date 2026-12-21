@@ -60,6 +60,10 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSMutableSet, _OBJC_METACLASS_$_NSMutableSet, "
          "_OBJC_CLASS_$_NSEnumerator, _OBJC_METACLASS_$_NSEnumerator, "
          "_OBJC_CLASS_$_NSPredicate, _OBJC_METACLASS_$_NSPredicate, "
+         "_OBJC_CLASS_$_NSCompoundPredicate, _OBJC_METACLASS_$_NSCompoundPredicate, "
+         "_OBJC_CLASS_$_NSComparisonPredicate, _OBJC_METACLASS_$_NSComparisonPredicate, "
+         "_OBJC_CLASS_$_NSExpression, _OBJC_METACLASS_$_NSExpression, "
+         "_OBJC_CLASS_$_NSSortDescriptor, _OBJC_METACLASS_$_NSSortDescriptor, "
          "_OBJC_CLASS_$_NSKeyedArchiver, _OBJC_METACLASS_$_NSKeyedArchiver, "
          "_OBJC_CLASS_$_NSKeyedUnarchiver, _OBJC_METACLASS_$_NSKeyedUnarchiver, "
          "_OBJC_CLASS_$_NSPropertyListSerialization, "
@@ -145,3 +149,4 @@ build_one orderedset GateOrderedSetApp com.example.gate.orderedset
 build_one indexset GateIndexSetApp com.example.gate.indexset
 build_one filemanager GateFileManagerApp com.example.gate.filemanager
 build_one archive GateArchiveApp com.example.gate.archive
+build_one predicate GatePredicateApp com.example.gate.predicate

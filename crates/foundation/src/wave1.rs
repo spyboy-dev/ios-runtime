@@ -3369,11 +3369,17 @@ fn service_classes() -> Vec<ObjCClass> {
             ("sortDescriptorWithKey:ascending:selector:", "@@:@ c:"),
             ("initWithKey:ascending:", "@@:@ c"),
             ("initWithKey:ascending:selector:", "@@:@ c:"),
+            ("initWithKeyPath:ascending:", "@@:@ c"),
             ("key", "@@:"),
+            ("keyPath", "@@:"),
             ("ascending", "c@:"),
             ("selector", ":@:"),
             ("reversedSortDescriptor", "@@:"),
             ("compareObject:toObject:", "q@:@ @"),
+            ("allowEvaluation", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSFormatter", &[
             ("stringForObjectValue:", "@@:@"),
@@ -4209,6 +4215,11 @@ fn service_classes() -> Vec<ObjCClass> {
             ("evaluateWithObject:substitutionVariables:", "c@:@ @"),
             ("predicateFormat", "@@:"),
             ("predicateWithSubstitutionVariables:", "@@:@"),
+            ("initWithFormat:argumentArray:", "@@:@ @"),
+            ("initWithValue:", "@@:c"),
+            ("initWithBlock:", "@@:@?"),
+            ("allowEvaluation", "v@:"),
+            ("description", "@@:"),
         ]),
         cls("NSCompoundPredicate", &[
             ("andPredicateWithSubpredicates:", "@@:@"),
@@ -9887,12 +9898,29 @@ impl FoundationRuntime {
                 }
                 _ => continue,
             };
-            let va = self.value_for_key_path(a, &key)?;
-            let vb = self.value_for_key_path(b, &key)?;
-            let (oa, ob) = (self.box_value(va), self.box_value(vb));
-            let order = match &selector {
-                Some(sel) => self.compare_by_selector(oa, ob, sel)?,
-                None => self.compare_by_selector(oa, ob, "compare:")?,
+            let va = if key.is_empty() {
+                FoundationValue::Object(a)
+            } else {
+                self.value_for_key_path(a, &key)?
+            };
+            let vb = if key.is_empty() {
+                FoundationValue::Object(b)
+            } else {
+                self.value_for_key_path(b, &key)?
+            };
+            // A missing key value sorts before a present one
+            // ascending, as nil does in compareObject:toObject:.
+            let order = match (&va, &vb) {
+                (FoundationValue::Null, FoundationValue::Null) => 0,
+                (FoundationValue::Null, _) => -1,
+                (_, FoundationValue::Null) => 1,
+                _ => {
+                    let (oa, ob) = (self.box_value(va), self.box_value(vb));
+                    match &selector {
+                        Some(sel) => self.compare_by_selector(oa, ob, sel)?,
+                        None => self.compare_by_selector(oa, ob, "compare:")?,
+                    }
+                }
             };
             if order != 0 {
                 return Ok(if ascending { order } else { -order });
@@ -20985,11 +21013,18 @@ impl FoundationRuntime {
             "NSSortDescriptor" => match selector {
                 "sortDescriptorWithKey:ascending:"
                 | "sortDescriptorWithKey:ascending:selector:" => {
-                    let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                    // A nil key compares the objects themselves.
+                    let key = match a_opt_obj(args, 0) {
+                        Some(id) => self.string_of(id, selector)?,
+                        None => String::new(),
+                    };
                     let ascending = a_bool(args, 1, selector)?;
-                    let sel = a_opt_obj(args, 2)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?;
+                    let sel = if selector.ends_with("selector:") {
+                        let name = self.selector_arg(args, 2, selector)?;
+                        if name.is_empty() { None } else { Some(name) }
+                    } else {
+                        None
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::SortDescriptor {
                         key,
                         ascending,
@@ -35363,6 +35398,40 @@ impl FoundationRuntime {
                 }
                 _ => Err(expression_kind_error(selector)),
             },
+            "allowEvaluation" => Ok(FoundationValue::Void),
+            "description" => {
+                let text = self.predicate_format(receiver);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "initWithFormat:argumentArray:" => {
+                let format = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let arguments = self.array_items(a_obj(args, 1, selector)?)?;
+                let parsed = self.parse_predicate_format(&format, &arguments)?;
+                if let Some(slot) = self.objects.get(&parsed).cloned() {
+                    if let Some(target) = self.objects.get_mut(&receiver) {
+                        *target = slot;
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithValue:" => {
+                let value = a_bool(args, 0, selector)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Predicate(PredicateState {
+                        kind: PredicateKind::Value(value),
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithBlock:" => {
+                let block = a_addr(args, 0);
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Predicate(PredicateState {
+                        kind: PredicateKind::Block { block },
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "initWithType:subpredicates:" => {
                 let compound_type = a_int(args, 0, selector)?;
                 let subpredicates = self.array_items(a_obj(args, 1, selector)?)?;
@@ -35440,9 +35509,13 @@ impl FoundationRuntime {
                         _ => "",
                     };
                     let options_text = match options {
-                        1 => "[c] ",
-                        2 => "[d] ",
-                        3 => "[cd] ",
+                        1 => "[c]",
+                        2 => "[d]",
+                        3 => "[cd]",
+                        4 => "[n]",
+                        5 => "[cn]",
+                        6 => "[dn]",
+                        7 => "[cdn]",
                         _ => "",
                     };
                     let op_text = match op {
@@ -35462,7 +35535,7 @@ impl FoundationRuntime {
                         13 => "BETWEEN",
                         _ => "==",
                     };
-                    format!("{modifier_text}{left_text} {op_text} {options_text}{right_text}")
+                    format!("{modifier_text}{left_text} {op_text}{options_text} {right_text}")
                 }
                 PredicateKind::Block { .. } => "BLOCKPREDICATE".to_string(),
             },
@@ -35895,8 +35968,13 @@ impl FoundationRuntime {
             _ => return Err(missing("NSSortDescriptor")),
         };
         match selector {
-            "initWithKey:ascending:" | "initWithKey:ascending:selector:" => {
-                let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
+            "initWithKey:ascending:"
+            | "initWithKey:ascending:selector:"
+            | "initWithKeyPath:ascending:" => {
+                let key = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector)?,
+                    None => String::new(),
+                };
                 let ascending = a_bool(args, 1, selector)?;
                 let sel = if selector == "initWithKey:ascending:selector:" {
                     Some(self.selector_arg(args, 2, selector)?)
@@ -35908,7 +35986,24 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "key" => Ok(FoundationValue::Object(self.alloc(FoundationObject::String(key)))),
+            "key" | "keyPath" => Ok(if key.is_empty() {
+                FoundationValue::Null
+            } else {
+                FoundationValue::Object(self.alloc(FoundationObject::String(key)))
+            }),
+            "allowEvaluation" => Ok(FoundationValue::Void),
+            "isEqual:" => Ok(FoundationValue::Bool(match a_opt_obj(args, 0) {
+                Some(other) => self.objects_equal(receiver, other),
+                None => false,
+            })),
+            "hash" => Ok(FoundationValue::Int(self.object_hash(receiver) as i64)),
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(format!(
+                    "({key}, {}, {})",
+                    if ascending { "ascending" } else { "descending" },
+                    sel.as_deref().unwrap_or("compare:")
+                )),
+            ))),
             "ascending" => Ok(FoundationValue::Bool(ascending)),
             "selector" => Ok(match sel {
                 Some(s) => FoundationValue::String(s),
@@ -35943,8 +36038,16 @@ impl FoundationRuntime {
             }
             _ => return Err(missing("NSSortDescriptor")),
         };
-        let value_a = self.value_for_key_path(a, &key)?;
-        let value_b = self.value_for_key_path(b, &key)?;
+        let value_a = if key.is_empty() {
+            FoundationValue::Object(a)
+        } else {
+            self.value_for_key_path(a, &key)?
+        };
+        let value_b = if key.is_empty() {
+            FoundationValue::Object(b)
+        } else {
+            self.value_for_key_path(b, &key)?
+        };
         let id_a = match value_a {
             FoundationValue::Object(id) => Some(id),
             FoundationValue::Null => None,
@@ -37023,6 +37126,7 @@ impl<'a> PredicateParser<'a> {
     fn parse_expr(&mut self) -> Result<ObjectId, FoundationError> {
         if !self.in_trial {
             let mark = self.pos;
+            let argument_mark = self.next_argument;
             self.in_trial = true;
             let trial = self.parse_or();
             self.in_trial = false;
@@ -37044,6 +37148,9 @@ impl<'a> PredicateParser<'a> {
                 }
             }
             self.pos = mark;
+            // The trial parse may have consumed %@/%K
+            // arguments; rewinding must give them back.
+            self.next_argument = argument_mark;
         }
         self.parse_additive()
     }
