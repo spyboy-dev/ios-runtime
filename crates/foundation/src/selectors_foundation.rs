@@ -3352,7 +3352,10 @@ impl FoundationRuntime {
         // including its Swift-name aliases; the batch stub
         // must not shadow it (initWithContentsOfFile: on a
         // missing file is nil, not the receiver).
-        if matches!(class, "NSCharacterSet" | "NSMutableCharacterSet") {
+        if matches!(
+            class,
+            "NSCharacterSet" | "NSMutableCharacterSet" | "NSISO8601DateFormatter"
+        ) {
             return None;
         }
         if !batch_contains(class, selector) {
@@ -3368,7 +3371,10 @@ impl FoundationRuntime {
         selector: &str,
         args: &[FoundationValue],
     ) -> Option<FResult> {
-        if matches!(class, "NSCharacterSet" | "NSMutableCharacterSet") {
+        if matches!(
+            class,
+            "NSCharacterSet" | "NSMutableCharacterSet" | "NSISO8601DateFormatter"
+        ) {
             return None;
         }
         if !batch_contains(class, selector) {

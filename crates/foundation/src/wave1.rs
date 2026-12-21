@@ -6229,6 +6229,7 @@ impl FoundationRuntime {
             "NSTextBlock" => self.nstextblock_class(selector, args),
             "NSTextList" => self.nstextlist_class(selector, args),
             "NSCache" => self.nscache_class(selector, args),
+            "NSISO8601DateFormatter" => self.iso8601_class(selector, args),
             "NSCharacterSet" => self.nscharset_class(selector, args),
             "NSMutableCharacterSet" => self.nsmutablecharset_class(selector, args),
             "NSIndexPath" => self.nsindexpath_class(selector, args),
@@ -20587,9 +20588,12 @@ impl FoundationRuntime {
             "NSPersonNameComponentsFormatter" => {
                 FoundationObject::PersonNameFormatter { style: 0, phonetic: false }
             }
-            "NSISO8601DateFormatter" => {
-                FoundationObject::Iso8601Formatter { options: 0, time_zone: None }
-            }
+            // Default formatOptions is withInternetDateTime
+            // (955) and the default time zone is GMT.
+            "NSISO8601DateFormatter" => FoundationObject::Iso8601Formatter {
+                options: ISO8601_INTERNET_DATE_TIME,
+                time_zone: None,
+            },
             "NSEnergyFormatter" => FoundationObject::EnergyFormatter {
                 number_formatter: None,
                 for_food: false,
@@ -33971,27 +33975,61 @@ impl FoundationRuntime {
         }
     }
 
+    fn iso8601_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
+        match selector {
+            // +stringFromDate:timeZone:formatOptions: is the
+            // one-shot form; a nil zone means GMT.
+            "stringFromDate:timeZone:formatOptions:" => {
+                let Some(date_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let date = self.date_value(date_id)?;
+                let zone_name = match a_opt_obj(args, 1) {
+                    Some(id) => self.time_zone_name_of(id),
+                    None => "UTC".to_string(),
+                };
+                let options = a_int(args, 2, selector)?;
+                let offset = zone_offset_seconds(&zone_name, date);
+                let text = format_iso8601(date, options, offset);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            _ => Err(no_method("NSISO8601DateFormatter", selector)),
+        }
+    }
+
     fn iso8601_formatter_send(
         &mut self,
         selector: &str,
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
-        let (options, _tz) = match self.objects.get(&receiver) {
+        let (options, tz) = match self.objects.get(&receiver) {
             Some(FoundationObject::Iso8601Formatter { options, time_zone }) => {
                 (*options, *time_zone)
             }
             _ => return Err(missing("NSISO8601DateFormatter")),
         };
+        // Unset (or nil-set) zone is GMT, never the system zone.
+        let zone_name = match tz {
+            Some(id) => self.time_zone_name_of(id),
+            None => "UTC".to_string(),
+        };
         match selector {
             "stringFromDate:" => {
-                let date = self.date_value(a_obj(args, 0, selector)?)?;
-                let text = format_iso8601(date, options);
+                let Some(date_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let date = self.date_value(date_id)?;
+                let offset = zone_offset_seconds(&zone_name, date);
+                let text = format_iso8601(date, options, offset);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "dateFromString:" => {
-                let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                match parse_iso8601(&text) {
+                let Some(text_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let text = self.string_of(text_id, selector)?;
+                match parse_iso8601_options(&text, options, &zone_name) {
                     Some(date) => Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::Date(date)),
                     )),
@@ -34012,7 +34050,7 @@ impl FoundationRuntime {
             // set with setTimeZone: is the one reported.
             "timeZone" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::TimeZone {
-                    name: match _tz {
+                    name: match tz {
                         Some(id) => self.time_zone_name_of(id),
                         None => "UTC".to_string(),
                     },
@@ -34761,14 +34799,19 @@ pub(crate) fn format_date_interval(state: &DateIntervalFormatterState, from: f64
     format!("{start} – {end}")
 }
 
-pub(crate) fn format_iso8601(date: f64, options: i64) -> String {
-    let options = if options == 0 {
-        // withInternetDateTime
-        1 | 2 | 8 | 16 | 32 | 128 | 256 | 512
-    } else {
-        options
-    };
-    let local = date + REFERENCE_DATE_EPOCH;
+/// NSISO8601DateFormatOptions.withInternetDateTime: full
+/// date, full time, dash/colon separators, time zone.
+pub(crate) const ISO8601_INTERNET_DATE_TIME: i64 = 1 | 2 | 8 | 16 | 32 | 128 | 256 | 512;
+
+pub(crate) fn format_iso8601(date: f64, options: i64, offset_seconds: i64) -> String {
+    // Wall time in the formatter zone; the zone suffix is
+    // Z only at zero offset, else a signed hh:mm (colon
+    // only with withColonSeparatorInTimeZone, 512).
+    let mut local = date + REFERENCE_DATE_EPOCH + offset_seconds as f64;
+    if options & 1024 != 0 {
+        // Fractional seconds print three digits, rounded.
+        local = (local * 1000.0).round() / 1000.0;
+    }
     let whole = local.floor() as i64;
     let days = whole.div_euclid(86_400);
     let secs = whole.rem_euclid(86_400);
@@ -34801,7 +34844,9 @@ pub(crate) fn format_iso8601(date: f64, options: i64) -> String {
         }
     }
     if options & 16 != 0 {
-        out.push(if options & 64 != 0 { ' ' } else { 'T' });
+        if !out.is_empty() {
+            out.push(if options & 64 != 0 { ' ' } else { 'T' });
+        }
         out.push_str(&format!("{hour:02}"));
         if options & 256 != 0 {
             out.push(':');
@@ -34813,21 +34858,77 @@ pub(crate) fn format_iso8601(date: f64, options: i64) -> String {
         out.push_str(&format!("{second:02}"));
         if options & 1024 != 0 {
             let fraction = local - local.floor();
-            out.push_str(&format!(".{:03}", (fraction * 1000.0) as i64));
+            out.push_str(&format!(".{:03}", (fraction * 1000.0).round() as i64));
         }
         if options & 32 != 0 {
-            out.push('Z');
+            if offset_seconds == 0 {
+                out.push('Z');
+            } else {
+                let sign = if offset_seconds < 0 { '-' } else { '+' };
+                let abs = offset_seconds.abs();
+                let colon = if options & 512 != 0 { ":" } else { "" };
+                out.push_str(&format!(
+                    "{sign}{:02}{colon}{:02}",
+                    abs / 3600,
+                    (abs % 3600) / 60
+                ));
+                if abs % 60 != 0 {
+                    out.push_str(&format!("{colon}{:02}", abs % 60));
+                }
+            }
         }
     }
     out
 }
 
 pub(crate) fn parse_iso8601(text: &str) -> Option<f64> {
+    parse_iso8601_inner(text, None, "UTC")
+}
+
+/// Option-aware parse: the string shape must match
+/// formatOptions. Fractional seconds need
+/// withFractionalSeconds, a date-only string needs no
+/// withTime (and a full date-time is rejected without it),
+/// and a zone suffix needs withTimeZone. A zone-less
+/// string reads as wall time in the formatter zone.
+pub(crate) fn parse_iso8601_options(text: &str, options: i64, zone_name: &str) -> Option<f64> {
+    parse_iso8601_inner(text, Some(options), zone_name)
+}
+
+fn parse_iso8601_inner(text: &str, options: Option<i64>, zone_name: &str) -> Option<f64> {
     let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let has_time = trimmed.contains('T')
+        || (trimmed.contains(' ') && trimmed.contains(':'));
+    let has_fraction = trimmed
+        .split(['T', ' '])
+        .nth(1)
+        .is_some_and(|time| time.contains('.'));
+    let has_zone = has_time
+        && (trimmed.ends_with('Z')
+            || trimmed.ends_with('z')
+            || trimmed
+                .rsplit(['T', ' '])
+                .next()
+                .is_some_and(|time| time.contains('+') || time[1..].contains('-')));
+    if let Some(options) = options {
+        if has_fraction && options & 1024 == 0 {
+            return None;
+        }
+        if has_time != (options & 16 != 0) {
+            return None;
+        }
+        if has_zone && options & 32 == 0 {
+            return None;
+        }
+    }
     // Try the common internet date-time forms.
     for pattern in [
         "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX",
         "yyyy-MM-dd'T'HH:mm:ssXXXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS",
         "yyyy-MM-dd'T'HH:mm:ss",
         "yyyy-MM-dd HH:mm:ss",
         "yyyy-MM-dd",
@@ -34835,6 +34936,12 @@ pub(crate) fn parse_iso8601(text: &str) -> Option<f64> {
         "yyyyMMdd",
     ] {
         if let Some(date) = parse_date_pattern(pattern, trimmed) {
+            // Zone-less strings are wall time in the
+            // formatter zone (GMT unless one was set).
+            if options.is_some() && !has_zone {
+                let offset = zone_offset_seconds(zone_name, date);
+                return Some(date - offset as f64);
+            }
             return Some(date);
         }
     }
@@ -42497,7 +42604,14 @@ impl FoundationRuntime {
                 let (tz_name, _, _, _) = self.formatter_zone_and_week(state);
                 parse_date_with_state(state, text, &tz_name)
             }
-            Some(FoundationObject::Iso8601Formatter { .. }) => parse_iso8601(text),
+            Some(FoundationObject::Iso8601Formatter { options, time_zone }) => {
+                let (options, time_zone) = (*options, *time_zone);
+                let zone_name = match time_zone {
+                    Some(id) => self.time_zone_name_of(id),
+                    None => "UTC".to_string(),
+                };
+                parse_iso8601_options(text, options, &zone_name)
+            }
             _ => None,
         }
     }

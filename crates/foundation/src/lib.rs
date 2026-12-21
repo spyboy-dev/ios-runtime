@@ -3134,6 +3134,11 @@ impl FoundationRuntime {
                 mutable,
             }),
             O::QueryItem { name, value } => self.alloc(O::QueryItem { name, value }),
+            // Formatters copy to a distinct formatter with
+            // the same options and zone (NSCopying).
+            O::Iso8601Formatter { options, time_zone } => {
+                self.alloc(O::Iso8601Formatter { options, time_zone })
+            }
             O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
             O::Number(_) | O::DecimalNumber(_) | O::Date(_) | O::Url(_) | O::Uuid(_)
             | O::Value(_) | O::Null | O::IndexPath(_) | O::Error { .. } => id,
@@ -6751,6 +6756,114 @@ mod tests {
         let info = rt.task_request_info(task).unwrap();
         assert_eq!(info.url, "https://example.com/");
         assert_eq!(info.method, "GET");
+    }
+
+    #[test]
+    fn wave1_iso8601_formatter_semantics() {
+        let mut rt = FoundationRuntime::new();
+        // 2023-11-14 22:13:20 UTC.
+        let epoch = 1_700_000_000.0;
+        let date = rt.nsdate(epoch);
+        let fmt = rt.alloc_default("NSISO8601DateFormatter").unwrap();
+        let string_from = |rt: &mut FoundationRuntime, fmt: ObjectId, date: ObjectId| {
+            let id = obj(send(rt, "NSISO8601DateFormatter", "stringFromDate:", fmt, &[FoundationValue::Object(date)]));
+            text(rt, id)
+        };
+        let parse = |rt: &mut FoundationRuntime, fmt: ObjectId, s: &str| {
+            let text_id = rt.nsstring(s);
+            send(rt, "NSISO8601DateFormatter", "dateFromString:", fmt, &[FoundationValue::Object(text_id)])
+        };
+        let zone = |rt: &mut FoundationRuntime, name: &str| {
+            let name_id = rt.nsstring(name);
+            obj(send_class(rt, "NSTimeZone", "timeZoneWithName:", &[FoundationValue::Object(name_id)]))
+        };
+        // Defaults: withInternetDateTime options, GMT zone.
+        assert_eq!(int(send(&mut rt, "NSISO8601DateFormatter", "formatOptions", fmt, &[])), 955);
+        let tz = obj(send(&mut rt, "NSISO8601DateFormatter", "timeZone", fmt, &[]));
+        let tz_name = obj(send(&mut rt, "NSTimeZone", "name", tz, &[]));
+        assert_eq!(text(&rt, tz_name), "UTC");
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14T22:13:20Z");
+        // A set zone shifts wall time and prints its offset.
+        let kolkata = zone(&mut rt, "Asia/Kolkata");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Object(kolkata)]);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-15T03:43:20+05:30");
+        let berlin = zone(&mut rt, "Europe/Berlin");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Object(berlin)]);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14T23:13:20+01:00");
+        let new_york = zone(&mut rt, "America/New_York");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Object(new_york)]);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14T17:13:20-05:00");
+        // Nil zone resets to GMT; nil date/string answer nil.
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Null]);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14T22:13:20Z");
+        assert_eq!(send(&mut rt, "NSISO8601DateFormatter", "stringFromDate:", fmt, &[FoundationValue::Null]), FoundationValue::Null);
+        assert_eq!(send(&mut rt, "NSISO8601DateFormatter", "dateFromString:", fmt, &[FoundationValue::Null]), FoundationValue::Null);
+        // Option shapes: full date, basic, space, empty,
+        // fractional rounding, week form.
+        let set_options = |rt: &mut FoundationRuntime, fmt: ObjectId, options: i64| {
+            let _ = send(rt, "NSISO8601DateFormatter", "setFormatOptions:", fmt, &[FoundationValue::Int(options)]);
+        };
+        set_options(&mut rt, fmt, 139);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14");
+        set_options(&mut rt, fmt, 955 | 64);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14 22:13:20Z");
+        set_options(&mut rt, fmt, 0);
+        assert_eq!(string_from(&mut rt, fmt, date), "");
+        set_options(&mut rt, fmt, 4);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-W46-2");
+        set_options(&mut rt, fmt, 955 | 1024);
+        let fractional = rt.nsdate(epoch + 0.1234);
+        assert_eq!(string_from(&mut rt, fmt, fractional), "2023-11-14T22:13:20.123Z");
+        let rounded = rt.nsdate(epoch + 0.9999);
+        assert_eq!(string_from(&mut rt, fmt, rounded), "2023-11-14T22:13:21.000Z");
+        // Basic form in Kolkata: no separators anywhere.
+        let kolkata = zone(&mut rt, "Asia/Kolkata");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Object(kolkata)]);
+        set_options(&mut rt, fmt, 1 | 2 | 8 | 16 | 32);
+        assert_eq!(string_from(&mut rt, fmt, date), "20231115T034320+0530");
+        // Class one-shot answers a string, not a stub object.
+        let kolkata = zone(&mut rt, "Asia/Kolkata");
+        let one_shot = send_class(&mut rt, "NSISO8601DateFormatter", "stringFromDate:timeZone:formatOptions:", &[FoundationValue::Object(date), FoundationValue::Object(kolkata), FoundationValue::Int(955)]);
+        assert_eq!(text(&rt, obj(one_shot)), "2023-11-15T03:43:20+05:30");
+        let one_shot_gmt = send_class(&mut rt, "NSISO8601DateFormatter", "stringFromDate:timeZone:formatOptions:", &[FoundationValue::Object(date), FoundationValue::Null, FoundationValue::Int(139)]);
+        assert_eq!(text(&rt, obj(one_shot_gmt)), "2023-11-14");
+        // Copy is distinct and independent.
+        let copy = rt.copy_object(fmt, false).unwrap();
+        assert_ne!(copy, fmt);
+        set_options(&mut rt, copy, 139);
+        assert_eq!(int(send(&mut rt, "NSISO8601DateFormatter", "formatOptions", fmt, &[])), 1 | 2 | 8 | 16 | 32);
+        // Strict parse shapes against formatOptions.
+        let fresh = rt.alloc_default("NSISO8601DateFormatter").unwrap();
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-14T22:13:20Z"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), epoch);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-15T03:43:20+05:30"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), epoch);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-15T03:43:20+0530"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), epoch);
+        // Fractional needs the option; date-only needs no
+        // withTime; garbage is nil.
+        assert_eq!(parse(&mut rt, fresh, "2023-11-14T22:13:20.123Z"), FoundationValue::Null);
+        assert_eq!(parse(&mut rt, fresh, "2023-11-14"), FoundationValue::Null);
+        assert_eq!(parse(&mut rt, fresh, "not a date"), FoundationValue::Null);
+        set_options(&mut rt, fresh, 955 | 1024);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-14T22:13:20.123Z"));
+        assert!((rt.nsdate_interval(parsed).unwrap() - (epoch + 0.123)).abs() < 0.001);
+        // Full-date formatter parses date-only at zone
+        // midnight and rejects a full date-time.
+        set_options(&mut rt, fresh, 139);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-14"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), 1_699_920_000.0);
+        assert_eq!(parse(&mut rt, fresh, "2023-11-14T22:13:20Z"), FoundationValue::Null);
+        let kolkata = zone(&mut rt, "Asia/Kolkata");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fresh, &[FoundationValue::Object(kolkata)]);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-14"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), 1_699_920_000.0 - 19_800.0);
+        // Zone-less reads as wall time in the formatter zone;
+        // a zone suffix is rejected without withTimeZone.
+        set_options(&mut rt, fresh, 955 & !32);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-15T03:43:20"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), epoch);
+        assert_eq!(parse(&mut rt, fresh, "2023-11-14T22:13:20Z"), FoundationValue::Null);
     }
 
     #[test]

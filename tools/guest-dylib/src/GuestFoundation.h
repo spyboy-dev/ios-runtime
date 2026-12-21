@@ -339,6 +339,45 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (void)removeCharactersInString:(NSString *)string;
 @end
 
+@class NSDate;
+@class NSTimeZone;
+
+// NSISO8601DateFormatOptions bits. withFullDate is
+// year|month|day|dash (139), withFullTime is
+// time|timeZone|colon|colonInTimeZone (816), and
+// withInternetDateTime is both (955), the default.
+typedef NSUInteger NSISO8601DateFormatOptions;
+enum {
+    NSISO8601DateFormatWithYear = 1,
+    NSISO8601DateFormatWithMonth = 2,
+    NSISO8601DateFormatWithWeekOfYear = 4,
+    NSISO8601DateFormatWithDay = 8,
+    NSISO8601DateFormatWithTime = 16,
+    NSISO8601DateFormatWithTimeZone = 32,
+    NSISO8601DateFormatWithSpaceBetweenDateAndTime = 64,
+    NSISO8601DateFormatWithDashSeparatorInDate = 128,
+    NSISO8601DateFormatWithColonSeparatorInTime = 256,
+    NSISO8601DateFormatWithColonSeparatorInTimeZone = 512,
+    NSISO8601DateFormatWithFractionalSeconds = 1024,
+    NSISO8601DateFormatWithFullDate = 139,
+    NSISO8601DateFormatWithFullTime = 816,
+    NSISO8601DateFormatWithInternetDateTime = 955,
+};
+
+// Host Foundation class; the default time zone is GMT,
+// not the system zone.
+@interface NSISO8601DateFormatter : NSObject
++ (NSString *)stringFromDate:(NSDate *)date
+                    timeZone:(NSTimeZone *)timeZone
+               formatOptions:(NSISO8601DateFormatOptions)options;
+- (NSString *)stringFromDate:(NSDate *)date;
+- (NSDate *)dateFromString:(NSString *)string;
+- (NSISO8601DateFormatOptions)formatOptions;
+- (void)setFormatOptions:(NSISO8601DateFormatOptions)options;
+- (NSTimeZone *)timeZone;
+- (void)setTimeZone:(NSTimeZone *)timeZone;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

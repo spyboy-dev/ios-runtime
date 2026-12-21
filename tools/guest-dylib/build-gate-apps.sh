@@ -50,6 +50,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSTextCheckingResult, _OBJC_METACLASS_$_NSTextCheckingResult, "
          "_OBJC_CLASS_$_NSScanner, _OBJC_METACLASS_$_NSScanner, "
          "_OBJC_CLASS_$_NSCharacterSet, _OBJC_METACLASS_$_NSCharacterSet, "
+         "_OBJC_CLASS_$_NSISO8601DateFormatter, _OBJC_METACLASS_$_NSISO8601DateFormatter, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -172,3 +173,4 @@ build_one measurement GateMeasurementApp com.example.gate.measurement
 build_one indexpath GateIndexPathApp com.example.gate.indexpath
 build_one cache GateCacheApp com.example.gate.cache
 build_one charset GateCharsetApp com.example.gate.charset
+build_one iso8601 GateIso8601App com.example.gate.iso8601
