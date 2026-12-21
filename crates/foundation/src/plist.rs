@@ -18,6 +18,11 @@ pub enum PlistValue {
     /// Seconds since 2001-01-01 (the plist date epoch).
     Date(f64),
     Uid(u64),
+    /// NSNull. Binary plists carry it as the simple null
+    /// marker; XML and OpenStep have no standard spelling, so
+    /// the writer uses <null/> and <*NULL> and the parsers
+    /// accept both back.
+    Null,
 }
 
 impl PlistValue {
@@ -329,6 +334,12 @@ impl XmlParser<'_> {
             }
             "true" => Ok(PlistValue::Bool(true)),
             "false" => Ok(PlistValue::Bool(false)),
+            "null" => {
+                if !self_close {
+                    self.expect_close("null")?;
+                }
+                Ok(PlistValue::Null)
+            }
             "data" => {
                 let text = self.read_text();
                 self.expect_close("data")?;
@@ -418,6 +429,7 @@ fn write_openstep_value(out: &mut String, value: &PlistValue, depth: usize) {
             out.push_str(&openstep_string(&format!("{seconds}")));
         }
         PlistValue::Uid(uid) => out.push_str(&uid.to_string()),
+        PlistValue::Null => out.push_str("<*NULL>"),
     }
 }
 
@@ -542,6 +554,7 @@ fn write_xml_value(out: &mut String, value: &PlistValue, depth: usize) {
                 "{indent}<dict>\n{indent}\t<key>CF$UID</key>\n{indent}\t<integer>{v}</integer>\n{indent}</dict>\n"
             ))
         }
+        PlistValue::Null => out.push_str(&format!("{indent}<null/>\n")),
     }
 }
 
@@ -730,7 +743,7 @@ impl<'a> BinaryReader<'a> {
         };
         match kind {
             0x0 => match info {
-                0x0 => Ok(PlistValue::String(String::new())), // null -> empty string slot
+                0x0 => Ok(PlistValue::Null),
                 0x8 => Ok(PlistValue::Bool(false)),
                 0x9 => Ok(PlistValue::Bool(true)),
                 0xF => Ok(PlistValue::String(String::new())), // fill
@@ -975,6 +988,7 @@ pub fn write_binary(value: &PlistValue) -> Vec<u8> {
     for object in &objects {
         offsets.push(out.len() as u64);
         match object {
+            PlistValue::Null => out.push(0x00),
             PlistValue::Bool(b) => out.push(if *b { 0x09 } else { 0x08 }),
             PlistValue::Int(v) => {
                 if *v >= 0 && *v < 256 {
@@ -1170,6 +1184,12 @@ impl OpenStepParser {
                 }
             }
             Some('<') => {
+                // <*NULL> is the OpenStep spelling of NSNull.
+                let tail: String = self.chars[self.pos..].iter().take(7).collect();
+                if tail == "<*NULL>" {
+                    self.pos += 7;
+                    return Ok(PlistValue::Null);
+                }
                 self.pos += 1;
                 let mut hex = String::new();
                 while matches!(self.peek(), Some(c) if c != '>') {
@@ -1338,6 +1358,7 @@ mod tests {
                     PlistValue::String("a".to_string()),
                     PlistValue::Int(-7),
                     PlistValue::Data(vec![1, 2, 3, 250]),
+                    PlistValue::Null,
                 ]),
             ),
             ("when".to_string(), PlistValue::Date(0.0)),
@@ -1377,6 +1398,16 @@ mod tests {
             strings.dict_get("plain"),
             Some(&PlistValue::String("other".to_string()))
         );
+    }
+
+    #[test]
+    fn null_round_trips_all_formats() {
+        // NSNull inside a container (gate-archive root) must
+        // survive binary, XML, and OpenStep round-trips.
+        let value = PlistValue::Array(vec![PlistValue::Null]);
+        assert_eq!(parse_binary(&write_binary(&value)).unwrap(), value);
+        assert_eq!(parse_xml(&write_xml(&value)).unwrap(), value);
+        assert_eq!(parse_openstep(&write_openstep(&value)).unwrap(), value);
     }
 
     #[test]

@@ -17762,6 +17762,7 @@ impl FoundationRuntime {
                     self.alloc(FoundationObject::Data(bytes.clone()))
                 }
             }
+            plist::PlistValue::Null => self.nsnull(),
             _ => self.plist_leaf_object(value),
         }
     }
@@ -17792,11 +17793,13 @@ impl FoundationRuntime {
             plist::PlistValue::Data(bytes) => self.alloc(FoundationObject::Data(bytes.clone())),
             plist::PlistValue::Date(seconds) => self.alloc(FoundationObject::Date(*seconds)),
             plist::PlistValue::Uid(uid) => self.alloc(FoundationObject::Number(NumberValue::UInt(*uid))),
+            plist::PlistValue::Null => self.nsnull(),
         }
     }
 
     fn object_to_plist(&mut self, id: ObjectId) -> Result<plist::PlistValue, FoundationError> {
         match self.objects.get(&id).cloned() {
+            Some(FoundationObject::Null) => Ok(plist::PlistValue::Null),
             Some(FoundationObject::String(s)) => Ok(plist::PlistValue::String(s)),
             Some(FoundationObject::MutableString(s)) => Ok(plist::PlistValue::String(s)),
             Some(FoundationObject::Number(v)) => Ok(match v {
@@ -19454,6 +19457,7 @@ impl FoundationRuntime {
             description: format!("archive references missing object {uid}"),
         })?;
         let id = match entry {
+            PlistValue::Null => self.nsnull(),
             PlistValue::String(s) => {
                 if s == "$null" {
                     self.nsnull()
