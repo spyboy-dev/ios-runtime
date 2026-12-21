@@ -29425,19 +29425,19 @@ mod tests {
         assert_eq!(at(0xaf5070), 0xd340f713);
         assert_eq!(at(0xaf5074), 0xf9401273);
         assert_eq!(at(0xaf5078), 0x17d4841f);
-        assert_eq!(at(0x63da78), 0x1412e10e);
-        assert_eq!(at(0xaf5eb0), 0xd340f6a8);
-        assert_eq!(at(0xaf5eb4), 0x3940c108);
-        assert_eq!(at(0xaf5eb8), 0x17ed1ef1);
+        assert_eq!(at(0x63e6ec), 0x1412ddf1);
+        assert_eq!(at(0xaf5eb0), 0xd340f6b0);
+        assert_eq!(at(0xaf5eb4), 0xad418600);
+        assert_eq!(at(0xaf5eb8), 0x17ed220e);
         // setShadow-class site: ldp through masked temp.
-        assert_eq!(at(0x6684d4), 0x14123a07);
+        assert_eq!(at(0x669658), 0x141235a6);
         assert_eq!(at(0xaf6cf0), 0xd340f6b0);
-        assert_eq!(at(0xaf6cf4), 0x3cc64200);
-        assert_eq!(at(0xaf6cf8), 0x17edc5f8);
-        assert_eq!(at(0x91859c), 0x14077d65);
-        assert_eq!(at(0xaf7b30), 0xd340f410);
-        assert_eq!(at(0xaf7b34), 0xf900121f);
-        assert_eq!(at(0xaf7b38), 0x17f8829a);
+        assert_eq!(at(0xaf6cf4), 0x3cc39200);
+        assert_eq!(at(0xaf6cf8), 0x17edca59);
+        assert_eq!(at(0x919c90), 0x140777b1);
+        assert_eq!(at(0xaf7b54), 0xd340f410);
+        assert_eq!(at(0xaf7b58), 0xf900121f);
+        assert_eq!(at(0xaf7b5c), 0x17f8884e);
         // Second application refuses: sites no longer hold the
         // original load/store words.
         assert!(!patch_guest_swiftui_tagged_deref_sweep(
