@@ -73,6 +73,17 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSParagraphStyle, _OBJC_METACLASS_$_NSParagraphStyle, "
          "_OBJC_CLASS_$_NSMutableParagraphStyle, _OBJC_METACLASS_$_NSMutableParagraphStyle, "
          "_OBJC_CLASS_$_NSTextTab, _OBJC_METACLASS_$_NSTextTab, "
+         "_OBJC_CLASS_$_NSMeasurement, _OBJC_METACLASS_$_NSMeasurement, "
+         "_OBJC_CLASS_$_NSUnit, _OBJC_METACLASS_$_NSUnit, "
+         "_OBJC_CLASS_$_NSDimension, _OBJC_METACLASS_$_NSDimension, "
+         "_OBJC_CLASS_$_NSUnitLength, _OBJC_METACLASS_$_NSUnitLength, "
+         "_OBJC_CLASS_$_NSUnitMass, _OBJC_METACLASS_$_NSUnitMass, "
+         "_OBJC_CLASS_$_NSUnitDuration, _OBJC_METACLASS_$_NSUnitDuration, "
+         "_OBJC_CLASS_$_NSUnitTemperature, _OBJC_METACLASS_$_NSUnitTemperature, "
+         "_OBJC_CLASS_$_NSUnitConverter, _OBJC_METACLASS_$_NSUnitConverter, "
+         "_OBJC_CLASS_$_NSUnitConverterLinear, _OBJC_METACLASS_$_NSUnitConverterLinear, "
+         "_OBJC_CLASS_$_NSMeasurementFormatter, _OBJC_METACLASS_$_NSMeasurementFormatter, "
+         "_OBJC_CLASS_$_NSNumberFormatter, _OBJC_METACLASS_$_NSNumberFormatter, "
          "_OBJC_CLASS_$_NSURL, _OBJC_METACLASS_$_NSURL, "
          "_OBJC_CLASS_$_NSDate, _OBJC_METACLASS_$_NSDate, "
          "_OBJC_CLASS_$_NSMutableData, _OBJC_METACLASS_$_NSMutableData, ")
@@ -156,3 +167,4 @@ build_one filemanager GateFileManagerApp com.example.gate.filemanager
 build_one archive GateArchiveApp com.example.gate.archive
 build_one predicate GatePredicateApp com.example.gate.predicate
 build_one attributed GateAttributedApp com.example.gate.attributed
+build_one measurement GateMeasurementApp com.example.gate.measurement

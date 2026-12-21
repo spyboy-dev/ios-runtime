@@ -317,12 +317,24 @@ impl Default for ByteCountFormatterState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MeasurementFormatterState {
     pub unit_style: i64,
     pub unit_options: i64,
     pub number_formatter: Option<ObjectId>,
     pub locale: Option<ObjectId>,
+}
+
+impl Default for MeasurementFormatterState {
+    fn default() -> Self {
+        // NSFormattingUnitStyleMedium; no unit options.
+        MeasurementFormatterState {
+            unit_style: 2,
+            unit_options: 0,
+            number_formatter: None,
+            locale: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -4032,6 +4044,8 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSUnitConverterLinear", &[
             ("initWithCoefficient:constant:", "@@:dd"),
+            ("coefficient", "d@:"),
+            ("constant", "d@:"),
         ]),
         cls("NSMeasurement", &[
             ("initWithValue:unit:", "@@:d@"),
@@ -33276,9 +33290,17 @@ impl FoundationRuntime {
             }
             "numberFormatter" => Ok(match state.number_formatter {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::NumberFormatter(
-                    NumberFormatterState::default(),
-                ))),
+                None => {
+                    let id = self.alloc(FoundationObject::NumberFormatter(
+                        NumberFormatterState::default(),
+                    ));
+                    if let Some(FoundationObject::MeasurementFormatter(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.number_formatter = Some(id);
+                    }
+                    FoundationValue::Object(id)
+                }
             }),
             "setNumberFormatter:" => {
                 let formatter = a_opt_obj(args, 0);
@@ -33291,9 +33313,17 @@ impl FoundationRuntime {
             }
             "locale" => Ok(match state.locale {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::Locale {
-                    identifier: "en_US".to_string(),
-                })),
+                None => {
+                    let id = self.alloc(FoundationObject::Locale {
+                        identifier: "en_US".to_string(),
+                    });
+                    if let Some(FoundationObject::MeasurementFormatter(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.locale = Some(id);
+                    }
+                    FoundationValue::Object(id)
+                }
             }),
             "setLocale:" => {
                 let locale = a_opt_obj(args, 0);
@@ -33328,7 +33358,7 @@ impl FoundationRuntime {
                 s
             }
         };
-        let natural = state.unit_options & 2 != 0;
+        let natural = state.unit_options & 2 != 0 && state.unit_options & 1 == 0;
         let (display_value, display_unit) = if natural {
             self.natural_scale_measurement(value, unit)
         } else {
@@ -33336,14 +33366,26 @@ impl FoundationRuntime {
         };
         let number_text = format_decimal(&number_state, display_value, false);
         if state.unit_options & 4 != 0 {
-            return Ok(number_text);
+            // temperatureWithoutUnit drops only temperature
+            // units, never e.g. kilometers.
+            let is_temperature = matches!(
+                self.objects.get(&display_unit),
+                Some(FoundationObject::Unit { dimension, .. })
+                    if dimension == "NSUnitTemperature"
+            );
+            if is_temperature {
+                return Ok(number_text);
+            }
         }
         let mut unit_text = self.unit_display_name(display_unit, state.unit_style);
-        if state.unit_style == 2 && display_value.abs() == 1.0 {
+        if state.unit_style == 3 && display_value.abs() == 1.0 {
             unit_text = singularize_unit_name(&unit_text);
         }
         if unit_text.is_empty() {
             Ok(number_text)
+        } else if state.unit_style == 1 {
+            // Short style joins number and symbol: 1.5km.
+            Ok(format!("{number_text}{unit_text}"))
         } else {
             Ok(format!("{number_text} {unit_text}"))
         }
@@ -34633,18 +34675,18 @@ pub(crate) fn energy_to_joules(value: f64, unit: i64) -> f64 {
 pub(crate) fn energy_unit_name(unit: i64, for_food: bool, style: i64) -> String {
     match (unit, for_food, style) {
         (0, _, 0) => "J".to_string(),
-        (0, _, 1) => "J".to_string(),
+        (0, _, 1 | 2) => "J".to_string(),
         (0, _, _) => "joules".to_string(),
         (1, _, 0) => "kJ".to_string(),
-        (1, _, 1) => "kJ".to_string(),
+        (1, _, 1 | 2) => "kJ".to_string(),
         (1, _, _) => "kilojoules".to_string(),
-        (2, true, 0) => "cal".to_string(),
+        (2, true, 0 | 1 | 2) => "cal".to_string(),
         (2, true, _) => "calories".to_string(),
-        (2, false, 0) => "cal".to_string(),
+        (2, false, 0 | 1 | 2) => "cal".to_string(),
         (2, false, _) => "calories".to_string(),
-        (3, true, 0) => "Cal".to_string(),
+        (3, true, 0 | 1 | 2) => "Cal".to_string(),
         (3, true, _) => "Calories".to_string(),
-        (3, false, 0) => "kcal".to_string(),
+        (3, false, 0 | 1 | 2) => "kcal".to_string(),
         (3, false, _) => "kilocalories".to_string(),
         _ => "J".to_string(),
     }
@@ -34684,16 +34726,16 @@ pub(crate) fn mass_to_kg(value: f64, unit: i64) -> f64 {
 pub(crate) fn mass_unit_name(unit: i64, style: i64) -> String {
     match (unit, style) {
         (0, 0) => "g".to_string(),
-        (0, 1) => "g".to_string(),
+        (0, 1 | 2) => "g".to_string(),
         (0, _) => "grams".to_string(),
         (1, 0) => "kg".to_string(),
-        (1, 1) => "kg".to_string(),
+        (1, 1 | 2) => "kg".to_string(),
         (1, _) => "kilograms".to_string(),
         (2, 0) => "oz".to_string(),
-        (2, 1) => "oz".to_string(),
+        (2, 1 | 2) => "oz".to_string(),
         (2, _) => "ounces".to_string(),
         (3, 0) => "lb".to_string(),
-        (3, 1) => "lb".to_string(),
+        (3, 1 | 2) => "lb".to_string(),
         (3, _) => "pounds".to_string(),
         (4, 0) => "st".to_string(),
         (4, _) => "stones".to_string(),
@@ -34738,28 +34780,28 @@ pub(crate) fn length_to_meters(value: f64, unit: i64) -> f64 {
 pub(crate) fn length_unit_name(unit: i64, style: i64) -> String {
     match (unit, style) {
         (0, 0) => "mm".to_string(),
-        (0, 1) => "mm".to_string(),
+        (0, 1 | 2) => "mm".to_string(),
         (0, _) => "millimeters".to_string(),
         (1, 0) => "cm".to_string(),
-        (1, 1) => "cm".to_string(),
+        (1, 1 | 2) => "cm".to_string(),
         (1, _) => "centimeters".to_string(),
         (2, 0) => "m".to_string(),
-        (2, 1) => "m".to_string(),
+        (2, 1 | 2) => "m".to_string(),
         (2, _) => "meters".to_string(),
         (3, 0) => "km".to_string(),
-        (3, 1) => "km".to_string(),
+        (3, 1 | 2) => "km".to_string(),
         (3, _) => "kilometers".to_string(),
         (4, 0) => "in".to_string(),
-        (4, 1) => "in".to_string(),
+        (4, 1 | 2) => "in".to_string(),
         (4, _) => "inches".to_string(),
         (5, 0) => "ft".to_string(),
-        (5, 1) => "ft".to_string(),
+        (5, 1 | 2) => "ft".to_string(),
         (5, _) => "feet".to_string(),
         (6, 0) => "yd".to_string(),
-        (6, 1) => "yd".to_string(),
+        (6, 1 | 2) => "yd".to_string(),
         (6, _) => "yards".to_string(),
         (7, 0) => "mi".to_string(),
-        (7, 1) => "mi".to_string(),
+        (7, 1 | 2) => "mi".to_string(),
         (7, _) => "miles".to_string(),
         _ => "m".to_string(),
     }
@@ -37833,7 +37875,9 @@ pub(crate) fn unit_display(
     style: i64,
 ) -> String {
     match style {
-        2 => unit_entries(dimension)
+        // NSFormattingUnitStyle: short 1, medium 2 (both the
+        // symbol), long 3 (spelled out).
+        3 => unit_entries(dimension)
             .iter()
             .find(|e| e.symbol == symbol)
             .map(|e| e.long.to_string())
@@ -38172,6 +38216,8 @@ impl FoundationRuntime {
                 let value = a_dbl(args, 0, selector)?;
                 Ok(FoundationValue::Double(unit_from_base(&symbol, coefficient, constant, value)))
             }
+            "coefficient" => Ok(FoundationValue::Double(coefficient)),
+            "constant" => Ok(FoundationValue::Double(constant)),
             "initWithCoefficient:constant:" => {
                 let coefficient = a_dbl(args, 0, selector)?;
                 let constant = a_dbl(args, 1, selector)?;
@@ -38212,9 +38258,16 @@ impl FoundationRuntime {
             "unit" => Ok(FoundationValue::Object(unit)),
             "canBeConvertedToUnit:" => {
                 let other = a_obj(args, 0, selector)?;
-                let (_, dimension, _, _) = self.unit_fields(unit)?;
-                let (_, other_dimension, _, _) = self.unit_fields(other)?;
-                Ok(FoundationValue::Bool(dimension == other_dimension))
+                let (symbol, dimension, _, _) = self.unit_fields(unit)?;
+                let (other_symbol, other_dimension, _, _) = self.unit_fields(other)?;
+                // A plain NSUnit converts only to its own
+                // symbol; dimensions convert within the class.
+                let ok = if dimension == "NSUnit" || other_dimension == "NSUnit" {
+                    dimension == other_dimension && symbol == other_symbol
+                } else {
+                    dimension == other_dimension
+                };
+                Ok(FoundationValue::Bool(ok))
             }
             "measurementByConvertingToUnit:" => {
                 let other = a_obj(args, 0, selector)?;

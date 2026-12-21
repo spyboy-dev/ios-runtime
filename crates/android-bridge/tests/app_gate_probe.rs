@@ -3723,6 +3723,74 @@ fn app_gate() {
         }
     }
 
+    // Measurement: NSMeasurement with NSUnit dimension
+    // subclasses and NSMeasurementFormatter. Ready checks
+    // symbols, base units, unit value equality/hash, the
+    // linear converter, conversions (temperature constant
+    // included), canBeConvertedToUnit: across dimensions,
+    // mixed-unit add/subtract, cross-unit equality/hash
+    // (1 km == 1000 m), description and copy. Format checks
+    // medium default style, providedUnit at short/medium/
+    // long (long singularizes), naturalScale 1500 m to
+    // 1.5 km, temperatureWithoutUnit dropping only
+    // temperature, and a custom number formatter. Custom
+    // checks a converter-built dimension and a plain
+    // symbol-only NSUnit. Swatch at 20,180,350,120 is red
+    // ready, green format, blue custom.
+    {
+        let path = fixture("gate-measurement-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-measurement SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-measurement", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("measurement render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Measurement Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Format") {
+                    return Err("tap Format not delivered".into());
+                }
+                expect(s, "Format Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Custom") {
+                    return Err("tap Custom not delivered".into());
+                }
+                expect(s, "Custom Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

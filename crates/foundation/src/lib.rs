@@ -2660,6 +2660,20 @@ impl FoundationRuntime {
             }
             (O::External { addr: p, .. }, O::External { addr: q, .. }) => p == q,
             (
+                O::Unit {
+                    symbol: s,
+                    dimension: d,
+                    coefficient: c,
+                    constant: k,
+                },
+                O::Unit {
+                    symbol: t,
+                    dimension: e,
+                    coefficient: f,
+                    constant: l,
+                },
+            ) => s == t && d == e && c == f && k == l,
+            (
                 O::Measurement {
                     value: v,
                     unit: u,
@@ -2669,9 +2683,46 @@ impl FoundationRuntime {
                     unit: x,
                 },
             ) => {
-                self.objects_equal_depth(*u, *x, depth + 1) && v == w
+                // Equal across units of one dimension: 1 km
+                // equals 1000 m, compared in the base unit. A
+                // plain NSUnit converts only to its own symbol.
+                match (self.measurement_base(*v, *u), self.measurement_base(*w, *x)) {
+                    (Some((d, base)), Some((e, other))) => d == e && base == other,
+                    _ => false,
+                }
             }
             _ => false,
+        }
+    }
+
+    /// (dimension key, base-unit value) for a measurement, or
+    /// None when its unit is not a unit object. A plain
+    /// NSUnit keys on its symbol, since it converts only to
+    /// itself; dimensions key on the dimension class.
+    pub(crate) fn measurement_base(
+        &self,
+        value: f64,
+        unit: ObjectId,
+    ) -> Option<(String, f64)> {
+        use FoundationObject as O;
+        match self.objects.get(&unit) {
+            Some(O::Unit {
+                symbol,
+                dimension,
+                coefficient,
+                constant,
+            }) => {
+                let key = if dimension == "NSUnit" {
+                    format!("NSUnit:{symbol}")
+                } else {
+                    dimension.clone()
+                };
+                Some((
+                    key,
+                    crate::wave1::unit_to_base(symbol, *coefficient, *constant, value),
+                ))
+            }
+            _ => None,
         }
     }
 
@@ -2798,6 +2849,32 @@ impl FoundationRuntime {
                 }
                 fnv(&bytes)
             }
+            Some(O::Unit {
+                symbol,
+                dimension,
+                coefficient,
+                constant,
+            }) => {
+                let mut bytes = dimension.as_bytes().to_vec();
+                bytes.push(0);
+                bytes.extend_from_slice(symbol.as_bytes());
+                bytes.extend_from_slice(&coefficient.to_bits().to_le_bytes());
+                bytes.extend_from_slice(&constant.to_bits().to_le_bytes());
+                fnv(&bytes)
+            }
+            Some(O::Measurement { value, unit }) => {
+                // Hash the base-unit value so equal measurements
+                // in different units hash equal.
+                match self.measurement_base(*value, *unit) {
+                    Some((key, base)) => {
+                        let mut bytes = key.into_bytes();
+                        let base = if base == 0.0 { 0.0 } else { base };
+                        bytes.extend_from_slice(&base.to_bits().to_le_bytes());
+                        fnv(&bytes)
+                    }
+                    None => id.0,
+                }
+            }
             Some(O::Value(p)) => fnv(&p.bytes()),
             Some(O::External { addr, .. }) => *addr,
             _ => id.0,
@@ -2904,6 +2981,24 @@ impl FoundationRuntime {
                 format!("Error Domain={domain} Code={code}")
             }
             O::AttributedString { text, .. } => text.clone(),
+            O::Unit { symbol, .. } => symbol.clone(),
+            O::Measurement { value, unit } => {
+                let symbol = match self.objects.get(unit) {
+                    Some(O::Unit { symbol, .. }) => symbol.clone(),
+                    _ => String::new(),
+                };
+                let number = if *value == value.trunc() && value.abs() < 1e15 {
+                    format!("{}", *value as i64)
+                } else {
+                    let text = format!("{value:.6}");
+                    text.trim_end_matches('0').trim_end_matches('.').to_string()
+                };
+                if symbol.is_empty() {
+                    number
+                } else {
+                    format!("{number} {symbol}")
+                }
+            }
             O::IndexPath(v) => {
                 let parts: Vec<String> = v.iter().map(|i| i.to_string()).collect();
                 format!("<NSIndexPath: {}>", parts.join(" "))
