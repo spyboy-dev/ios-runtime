@@ -2468,6 +2468,8 @@ fn value_classes() -> Vec<ObjCClass> {
             ("initWithString:", "@@:@"),
             ("initWithString:attributes:", "@@:@ @"),
             ("initWithAttributedString:", "@@:@"),
+            ("attributedStringWithString:", "@@:@"),
+            ("attributedStringWithString:attributes:", "@@:@ @"),
         ]),
         cls("NSMutableAttributedString", &[
             ("mutableString", "@@:"),
@@ -14149,7 +14151,14 @@ impl FoundationRuntime {
     fn normalize_runs(&self, runs: Vec<AttrRun>, text_length: u64) -> Vec<AttrRun> {
         let mut runs: Vec<AttrRun> = runs
             .into_iter()
-            .filter(|r| r.length > 0 && r.location < text_length)
+            .filter(|r| {
+                r.length > 0
+                    && r.location < text_length
+                    && !self
+                        .dict_entries(r.attributes)
+                        .map(|entries| entries.is_empty())
+                        .unwrap_or(false)
+            })
             .map(|mut r| {
                 if r.location + r.length > text_length {
                     r.length = text_length - r.location;
@@ -14190,6 +14199,39 @@ impl FoundationRuntime {
             }
         }
         None
+    }
+
+    /// Every segment of a range in order, including gaps with
+    /// no attributes (None), clipped to `limit`. Enumeration
+    /// and effective-range queries walk these so a gap does
+    /// not hide the runs after it.
+    pub fn attributed_segments(
+        &self,
+        id: ObjectId,
+        limit: (u64, u64),
+    ) -> Vec<(Option<ObjectId>, u64, u64)> {
+        let Ok((_, runs)) = self.attributed_parts(id) else {
+            return Vec::new();
+        };
+        let limit_end = limit.0 + limit.1;
+        let mut segments = Vec::new();
+        let mut cursor = limit.0;
+        for run in &runs {
+            let start = run.location.max(limit.0);
+            let end = (run.location + run.length).min(limit_end);
+            if end <= start {
+                continue;
+            }
+            if start > cursor {
+                segments.push((None, cursor, start - cursor));
+            }
+            segments.push((Some(run.attributes), start, end - start));
+            cursor = end;
+        }
+        if cursor < limit_end {
+            segments.push((None, cursor, limit_end - cursor));
+        }
+        segments
     }
 
     fn empty_attributes(&mut self) -> ObjectId {
@@ -14690,6 +14732,31 @@ impl FoundationRuntime {
                     mutable,
                 })))
             }
+            "attributedStringWithString:attributes:" => {
+                let value = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let length = units(&value).len() as u64;
+                let runs = match a_opt_obj(args, 1) {
+                    Some(dict)
+                        if length > 0
+                            && !self
+                                .dict_entries(dict)
+                                .map(|entries| entries.is_empty())
+                                .unwrap_or(false) =>
+                    {
+                        vec![AttrRun {
+                            location: 0,
+                            length,
+                            attributes: dict,
+                        }]
+                    }
+                    _ => Vec::new(),
+                };
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::AttributedString {
+                    text: value,
+                    runs,
+                    mutable,
+                })))
+            }
             _ => Err(no_method(
                 if mutable { "NSMutableAttributedString" } else { "NSAttributedString" },
                 selector,
@@ -14831,8 +14898,12 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::ParagraphStyle { fields: other_fields, .. }) =
                     self.objects.get(&other)
                 {
-                    let other_fields = other_fields.clone();
-                    set_field!(alignment, other_fields.alignment);
+                    fields = other_fields.clone();
+                    if let Some(slot) = self.objects.get_mut(&receiver) {
+                        if let FoundationObject::ParagraphStyle { fields: f, .. } = slot {
+                            *f = fields.clone();
+                        }
+                    }
                 }
                 Ok(FoundationValue::Void)
             }

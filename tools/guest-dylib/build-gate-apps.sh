@@ -68,6 +68,11 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSKeyedUnarchiver, _OBJC_METACLASS_$_NSKeyedUnarchiver, "
          "_OBJC_CLASS_$_NSPropertyListSerialization, "
          "_OBJC_METACLASS_$_NSPropertyListSerialization, "
+         "_OBJC_CLASS_$_NSAttributedString, _OBJC_METACLASS_$_NSAttributedString, "
+         "_OBJC_CLASS_$_NSMutableAttributedString, _OBJC_METACLASS_$_NSMutableAttributedString, "
+         "_OBJC_CLASS_$_NSParagraphStyle, _OBJC_METACLASS_$_NSParagraphStyle, "
+         "_OBJC_CLASS_$_NSMutableParagraphStyle, _OBJC_METACLASS_$_NSMutableParagraphStyle, "
+         "_OBJC_CLASS_$_NSTextTab, _OBJC_METACLASS_$_NSTextTab, "
          "_OBJC_CLASS_$_NSURL, _OBJC_METACLASS_$_NSURL, "
          "_OBJC_CLASS_$_NSDate, _OBJC_METACLASS_$_NSDate, "
          "_OBJC_CLASS_$_NSMutableData, _OBJC_METACLASS_$_NSMutableData, ")
@@ -150,3 +155,4 @@ build_one indexset GateIndexSetApp com.example.gate.indexset
 build_one filemanager GateFileManagerApp com.example.gate.filemanager
 build_one archive GateArchiveApp com.example.gate.archive
 build_one predicate GatePredicateApp com.example.gate.predicate
+build_one attributed GateAttributedApp com.example.gate.attributed

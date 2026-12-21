@@ -2589,6 +2589,36 @@ impl FoundationRuntime {
                     })
             }
             (
+                O::ParagraphStyle { fields: p, .. },
+                O::ParagraphStyle { fields: q, .. },
+            ) => {
+                p.alignment == q.alignment
+                    && p.line_spacing == q.line_spacing
+                    && p.paragraph_spacing == q.paragraph_spacing
+                    && p.paragraph_spacing_before == q.paragraph_spacing_before
+                    && p.first_line_head_indent == q.first_line_head_indent
+                    && p.head_indent == q.head_indent
+                    && p.tail_indent == q.tail_indent
+                    && p.line_break_mode == q.line_break_mode
+                    && p.minimum_line_height == q.minimum_line_height
+                    && p.maximum_line_height == q.maximum_line_height
+                    && p.line_height_multiple == q.line_height_multiple
+                    && p.hyphenation_factor == q.hyphenation_factor
+                    && p.default_tab_interval == q.default_tab_interval
+                    && p.allows_default_tightening == q.allows_default_tightening
+                    && p.line_break_strategy == q.line_break_strategy
+                    && p.tab_stops == q.tab_stops
+                    && p.base_writing_direction == q.base_writing_direction
+                    && p.text_blocks.len() == q.text_blocks.len()
+                    && p.text_blocks.iter().zip(q.text_blocks.iter()).all(|(x, y)| {
+                        self.objects_equal_depth(*x, *y, depth + 1)
+                    })
+                    && p.text_lists.len() == q.text_lists.len()
+                    && p.text_lists.iter().zip(q.text_lists.iter()).all(|(x, y)| {
+                        self.objects_equal_depth(*x, *y, depth + 1)
+                    })
+            }
+            (
                 O::Error {
                     domain: d,
                     code: c,
@@ -2724,6 +2754,48 @@ impl FoundationRuntime {
                 bytes.extend_from_slice(
                     selector.as_deref().unwrap_or("compare:").as_bytes(),
                 );
+                fnv(&bytes)
+            }
+            Some(O::AttributedString { text, runs, .. }) => {
+                // Equal attributed strings hash equal: text plus
+                // each run range and its attribute count. An
+                // empty-attribute run is normalized away, so a
+                // plain string and one with {} attributes agree.
+                let mut bytes = text.as_bytes().to_vec();
+                for run in runs {
+                    bytes.extend_from_slice(&run.location.to_le_bytes());
+                    bytes.extend_from_slice(&run.length.to_le_bytes());
+                    bytes.extend_from_slice(
+                        &(self.object_hash(run.attributes)).to_le_bytes(),
+                    );
+                }
+                fnv(&bytes)
+            }
+            Some(O::ParagraphStyle { fields, .. }) => {
+                let mut bytes = Vec::new();
+                bytes.extend_from_slice(&fields.alignment.to_le_bytes());
+                for value in [
+                    fields.line_spacing,
+                    fields.paragraph_spacing,
+                    fields.paragraph_spacing_before,
+                    fields.first_line_head_indent,
+                    fields.head_indent,
+                    fields.tail_indent,
+                    fields.minimum_line_height,
+                    fields.maximum_line_height,
+                    fields.line_height_multiple,
+                    fields.default_tab_interval,
+                ] {
+                    bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+                }
+                bytes.extend_from_slice(&fields.line_break_mode.to_le_bytes());
+                bytes.extend_from_slice(&fields.hyphenation_factor.to_bits().to_le_bytes());
+                bytes.push(fields.allows_default_tightening as u8);
+                bytes.extend_from_slice(&fields.line_break_strategy.to_le_bytes());
+                bytes.extend_from_slice(&fields.base_writing_direction.to_le_bytes());
+                for stop in &fields.tab_stops {
+                    bytes.extend_from_slice(&stop.to_bits().to_le_bytes());
+                }
                 fnv(&bytes)
             }
             Some(O::Value(p)) => fnv(&p.bytes()),
@@ -6081,6 +6153,124 @@ mod tests {
             &[],
         ));
         assert_eq!(text(&rt, always_format), "TRUEPREDICATE");
+    }
+
+    #[test]
+    fn wave1_attributed_string_paragraph_edges() {
+        let mut rt = FoundationRuntime::new();
+        // Class factories, with and without attributes. An
+        // empty attribute dictionary equals no attributes.
+        let hello = rt.nsstring("hello world");
+        let plain = obj(send_class(
+            &mut rt,
+            "NSAttributedString",
+            "attributedStringWithString:",
+            &[FoundationValue::Object(hello)],
+        ));
+        let empty = rt.nsdictionary(&[]).unwrap();
+        let hello = rt.nsstring("hello world");
+        let with_empty = obj(send_class(
+            &mut rt,
+            "NSAttributedString",
+            "attributedStringWithString:attributes:",
+            &[FoundationValue::Object(hello), FoundationValue::Object(empty)],
+        ));
+        assert!(rt.objects_equal(plain, with_empty));
+        assert_eq!(rt.object_hash(plain), rt.object_hash(with_empty));
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSAttributedString",
+                "isEqualToAttributedString:",
+                plain,
+                &[FoundationValue::Object(with_empty)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        // Segments include the attribute-free gap between runs.
+        let key = rt.nsstring("NSFont");
+        let bold = rt.nsstring("bold");
+        let attrs = rt.nsdictionary(&[(key, bold)]).unwrap();
+        let mutable = rt.alloc_default("NSMutableAttributedString").unwrap();
+        let text_id = rt.nsstring("aa--bb");
+        send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "initWithString:",
+            mutable,
+            &[FoundationValue::Object(text_id)],
+        );
+        send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "addAttributes:range:",
+            mutable,
+            &[
+                FoundationValue::Object(attrs),
+                FoundationValue::Range { location: 0, length: 2 },
+            ],
+        );
+        let key = rt.nsstring("NSFont");
+        let bold = rt.nsstring("bold");
+        let attrs = rt.nsdictionary(&[(key, bold)]).unwrap();
+        send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "addAttributes:range:",
+            mutable,
+            &[
+                FoundationValue::Object(attrs),
+                FoundationValue::Range { location: 4, length: 2 },
+            ],
+        );
+        let segments = rt.attributed_segments(mutable, (0, 6));
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[1], (None, 2, 2));
+        assert_eq!((segments[2].1, segments[2].2), (4, 2));
+        // Equal attributed strings built separately hash equal.
+        let copy = rt.copy_object(mutable, false).unwrap();
+        assert!(rt.objects_equal(mutable, copy));
+        assert_eq!(rt.object_hash(mutable), rt.object_hash(copy));
+        // setParagraphStyle: copies every field, and paragraph
+        // styles compare and hash by value.
+        let source = rt.alloc_default("NSMutableParagraphStyle").unwrap();
+        send(&mut rt, "NSMutableParagraphStyle", "setAlignment:", source, &[FoundationValue::Int(2)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setLineSpacing:", source, &[FoundationValue::Double(4.5)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setParagraphSpacing:", source, &[FoundationValue::Double(9.0)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setFirstLineHeadIndent:", source, &[FoundationValue::Double(18.0)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setLineBreakMode:", source, &[FoundationValue::Int(4)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setHyphenationFactor:", source, &[FoundationValue::Double(0.5)]);
+        let target = rt.alloc_default("NSMutableParagraphStyle").unwrap();
+        send(
+            &mut rt,
+            "NSMutableParagraphStyle",
+            "setParagraphStyle:",
+            target,
+            &[FoundationValue::Object(source)],
+        );
+        assert_eq!(int(send(&mut rt, "NSParagraphStyle", "alignment", target, &[])), 2);
+        assert!(matches!(
+            send(&mut rt, "NSParagraphStyle", "lineSpacing", target, &[]),
+            FoundationValue::Double(v) if (v - 4.5).abs() < 1e-9
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSParagraphStyle", "paragraphSpacing", target, &[]),
+            FoundationValue::Double(v) if (v - 9.0).abs() < 1e-9
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSParagraphStyle", "firstLineHeadIndent", target, &[]),
+            FoundationValue::Double(v) if (v - 18.0).abs() < 1e-9
+        ));
+        assert_eq!(int(send(&mut rt, "NSParagraphStyle", "lineBreakMode", target, &[])), 4);
+        assert!(rt.objects_equal(source, target));
+        assert_eq!(rt.object_hash(source), rt.object_hash(target));
+        let defaults = obj(send_class(
+            &mut rt,
+            "NSParagraphStyle",
+            "defaultParagraphStyle",
+            &[],
+        ));
+        assert!(!rt.objects_equal(source, defaults));
     }
 
     #[test]
