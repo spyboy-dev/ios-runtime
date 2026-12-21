@@ -6358,7 +6358,7 @@ fn foundation_interception(
             }
             Some(args)
         }
-        "initWithIndexes:length:" => {
+        "initWithIndexes:length:" | "indexPathWithIndexes:length:" => {
             let count = ints[1].min(1 << 24) as usize;
             let bytes = core.read_bytes(ints[0], count * 8).unwrap_or_default();
             Some(
@@ -6900,7 +6900,9 @@ fn foundation_interception(
     }
 
     // NSIndexPath index extraction.
-    if selector == "getIndexes:range:" && !call.is_class_method {
+    if (selector == "getIndexes:range:" || selector == "getIndexes:")
+        && !call.is_class_method
+    {
         if let Some(id) = state.foundation_id_of(core, call.object_addr) {
             let length = match state
                 .foundation
@@ -6909,8 +6911,12 @@ fn foundation_interception(
                 Ok(FoundationValue::Int(n)) => n.max(0) as u64,
                 _ => 0,
             };
-            let start = ints[1].min(length);
-            let count = ints[2].min(length - start);
+            let (start, count) = if selector == "getIndexes:" {
+                (0, length)
+            } else {
+                let start = ints[1].min(length);
+                (start, ints[2].min(length - start))
+            };
             let mut bytes = Vec::new();
             for position in start..start + count {
                 let index = match state.foundation.send_message(

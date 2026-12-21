@@ -250,8 +250,11 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 + (NSIndexPath *)indexPathForRow:(NSInteger)row inSection:(NSInteger)section;
 + (NSIndexPath *)indexPathForItem:(NSInteger)item inSection:(NSInteger)section;
 - (id)initWithIndexes:(const NSUInteger *)indexes length:(NSUInteger)length;
+- (id)initWithIndex:(NSUInteger)index;
 - (NSUInteger)length;
 - (NSUInteger)indexAtPosition:(NSUInteger)position;
+- (void)getIndexes:(NSUInteger *)indexes;
+- (void)getIndexes:(NSUInteger *)indexes range:(NSRange)range;
 - (NSInteger)section;
 - (NSInteger)row;
 - (NSInteger)item;

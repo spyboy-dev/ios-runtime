@@ -2649,6 +2649,7 @@ fn value_classes() -> Vec<ObjCClass> {
         cls("NSIndexPath", &[
             ("length", "Q@:"),
             ("indexAtPosition:", "Q@:Q"),
+            ("getIndexes:", "v@:^{Q}"),
             ("getIndexes:range:", &format!("v@:^{{Q}}{R}")),
             ("indexPathByAddingIndex:", "@@:Q"),
             ("indexPathByRemovingLastIndex", "@@:"),
@@ -16183,8 +16184,11 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Int(values[position as usize] as i64))
             }
+            // The bridge writes the indexes to guest memory;
+            // a direct foundation call has nowhere to write.
+            "getIndexes:" | "getIndexes:range:" => Ok(FoundationValue::Void),
             "indexPathByAddingIndex:" => {
-                let index = a_int(args, 0, selector)?.max(0) as u64;
+                let index = a_int(args, 0, selector)? as u64;
                 let mut out = values;
                 out.push(index);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::IndexPath(out.iter().map(|v| *v as i64).collect()))))
@@ -16209,7 +16213,7 @@ impl FoundationRuntime {
             "item" => Ok(FoundationValue::Int(values.get(1).copied().unwrap_or(0) as i64)),
             "row" => Ok(FoundationValue::Int(values.get(1).copied().unwrap_or(0) as i64)),
             "initWithIndex:" => {
-                let index = a_int(args, 0, selector)?.max(0) as u64;
+                let index = a_int(args, 0, selector)? as u64;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::IndexPath(vec![index as i64]);
                 }
@@ -16235,7 +16239,7 @@ impl FoundationRuntime {
     fn nsindexpath_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "indexPathWithIndex:" => {
-                let index = a_int(args, 0, selector)?.max(0) as u64;
+                let index = a_int(args, 0, selector)? as u64;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::IndexPath(vec![index as i64]))))
             }
             "indexPathWithIndexes:length:" => {
@@ -16248,15 +16252,15 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::IndexPath(out.iter().map(|v| *v as i64).collect()))))
             }
             "indexPathForItem:inSection:" => {
-                let item = a_int(args, 0, selector)?.max(0) as u64;
-                let section = a_int(args, 1, selector)?.max(0) as u64;
+                let item = a_int(args, 0, selector)? as u64;
+                let section = a_int(args, 1, selector)? as u64;
                 Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::IndexPath(vec![section as i64, item as i64])),
                 ))
             }
             "indexPathForRow:inSection:" => {
-                let row = a_int(args, 0, selector)?.max(0) as u64;
-                let section = a_int(args, 1, selector)?.max(0) as u64;
+                let row = a_int(args, 0, selector)? as u64;
+                let section = a_int(args, 1, selector)? as u64;
                 Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::IndexPath(vec![section as i64, row as i64])),
                 ))

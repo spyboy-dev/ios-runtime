@@ -168,3 +168,4 @@ build_one archive GateArchiveApp com.example.gate.archive
 build_one predicate GatePredicateApp com.example.gate.predicate
 build_one attributed GateAttributedApp com.example.gate.attributed
 build_one measurement GateMeasurementApp com.example.gate.measurement
+build_one indexpath GateIndexPathApp com.example.gate.indexpath

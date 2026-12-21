@@ -3000,8 +3000,14 @@ impl FoundationRuntime {
                 }
             }
             O::IndexPath(v) => {
-                let parts: Vec<String> = v.iter().map(|i| i.to_string()).collect();
-                format!("<NSIndexPath: {}>", parts.join(" "))
+                let parts: Vec<String> =
+                    v.iter().map(|i| (*i as u64).to_string()).collect();
+                format!(
+                    "<NSIndexPath: 0x{:x}>{{length = {}, path = {}}}",
+                    id.0,
+                    v.len(),
+                    parts.join(" - ")
+                )
             }
             O::IndexSet { ranges, mutable } => {
                 let count: u64 = ranges.iter().map(|(_, len)| *len).sum();
@@ -6248,6 +6254,65 @@ mod tests {
             &[],
         ));
         assert_eq!(text(&rt, always_format), "TRUEPREDICATE");
+    }
+
+    #[test]
+    fn wave1_indexpath_edges() {
+        let mut rt = FoundationRuntime::new();
+        let path = obj(send_class(
+            &mut rt,
+            "NSIndexPath",
+            "indexPathForRow:inSection:",
+            &[FoundationValue::Int(3), FoundationValue::Int(1)],
+        ));
+        let same = obj(send_class(
+            &mut rt,
+            "NSIndexPath",
+            "indexPathWithIndexes:length:",
+            &[FoundationValue::Int(1), FoundationValue::Int(3)],
+        ));
+        assert_eq!(rt.object_hash(path), rt.object_hash(same));
+        assert!(rt
+            .object_description(path)
+            .contains("{length = 2, path = 1 - 3}"));
+        // NSNotFound row and NSUIntegerMax index round-trip
+        // instead of clamping to zero.
+        let none = obj(send_class(
+            &mut rt,
+            "NSIndexPath",
+            "indexPathForRow:inSection:",
+            &[FoundationValue::Int(i64::MAX), FoundationValue::Int(0)],
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSIndexPath", "row", none, &[])),
+            i64::MAX
+        );
+        let max = obj(send_class(
+            &mut rt,
+            "NSIndexPath",
+            "indexPathWithIndex:",
+            &[FoundationValue::Int(-1)],
+        ));
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSIndexPath",
+                "indexAtPosition:",
+                max,
+                &[FoundationValue::Int(0)]
+            )),
+            -1
+        );
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSIndexPath",
+                "compare:",
+                max,
+                &[FoundationValue::Object(path)]
+            )),
+            1
+        );
     }
 
     #[test]
