@@ -27820,6 +27820,37 @@ mod tests {
     }
 
     #[test]
+    fn file_manager_out_param_encodings_align_error_arg() {
+        // An extra "@" in these encodings shifted the error
+        // out-parameter past its selector component, so a
+        // missing-source replace returned a dispatch error
+        // instead of NO + NSCocoaErrorDomain 260 (gate
+        // widening 40, Verify 50756960751).
+        let state = HleState::new();
+        for (selector, error_index) in [
+            (
+                "replaceItemAtURL:withItemAtURL:backupItemName:options:resultingItemURL:error:",
+                5,
+            ),
+            ("trashItemAtURL:resultingItemURL:error:", 2),
+        ] {
+            let types = foundation_method_types(&state, "NSFileManager", selector)
+                .expect("declared NSFileManager encoding");
+            let (_, arg_types) = parse_method_types(&types);
+            assert_eq!(
+                arg_types.len(),
+                selector.matches(':').count(),
+                "{selector} encoding {types}"
+            );
+            assert_eq!(
+                error_arg_index(Some(&types), selector),
+                Some(error_index),
+                "{selector} encoding {types}"
+            );
+        }
+    }
+
+    #[test]
     fn guest_swiftui_render_assert_patch_is_guarded() {
         let mut bytes = vec![0u8; 0x15732c + 12];
         for (i, w) in [0x3700_0276u32, 0xb000_5b68, 0xf941_4d15].iter().enumerate() {
