@@ -465,6 +465,13 @@ pub struct HleState {
     /// stale snapshots for reused guest slots.
     materialize_cache: HashMap<u64, ObjectId>,
     materialize_depth: usize,
+    /// Guest address of the [NSNull null] singleton, learned
+    /// when a guest NSNull materializes. The guest singleton
+    /// is a static that never deallocs, so the slot is never
+    /// reused. Host Null results return this address so
+    /// identity holds across the bridge (an unarchived NSNull
+    /// element must equal [NSNull null], gate-archive F:169).
+    guest_null_addr: u64,
     cstr_cache: HashMap<ObjectId, u64>,
     string_constants: HashMap<String, u64>,
     data_constants: HashMap<String, u64>,
@@ -688,6 +695,7 @@ impl HleState {
             cf_ids: HashMap::new(),
             materialize_cache: HashMap::new(),
             materialize_depth: 0,
+            guest_null_addr: 0,
             cstr_cache: HashMap::new(),
             string_constants: HashMap::new(),
             data_constants: HashMap::new(),
@@ -870,8 +878,13 @@ impl HleState {
                 // Guest NSNull must become the host Null
                 // singleton: as an External it archives as a
                 // class dict instead of UID 0 and never reads
-                // back as [NSNull null].
-                "NSNull" => Some(self.foundation.nsnull()),
+                // back as [NSNull null]. Remember the guest
+                // singleton address so host Null results can
+                // return it and identity holds.
+                "NSNull" => {
+                    self.guest_null_addr = addr;
+                    Some(self.foundation.nsnull())
+                }
                 "NSSet" | "NSMutableSet" => self.materialize_guest_set(core, addr),
                 _ => None,
             };
@@ -1193,6 +1206,12 @@ impl HleState {
             .foundation
             .object_class_name(id)
             .unwrap_or_else(|_| "NSObject".to_string());
+        // Host Null is the guest [NSNull null] singleton when
+        // its address is known; a fresh bridge object would
+        // break pointer identity for unarchived elements.
+        if class == "NSNull" && self.guest_null_addr != 0 {
+            return MsgSendResult::Value(self.guest_null_addr);
+        }
         MsgSendResult::Object {
             class,
             handle: id.0,
