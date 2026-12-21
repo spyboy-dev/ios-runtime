@@ -4039,15 +4039,26 @@ fn service_classes() -> Vec<ObjCClass> {
             ("localizedStringForLocaleIdentifier:", "@@:@"),
         ]),
         cls("NSDateInterval", &[
+            ("init", "@@:"),
             ("initWithStartDate:duration:", "@@:@ d"),
             ("initWithStartDate:endDate:", "@@:@ @"),
+            ("initWithStart:duration:", "@@:@ d"),
+            ("initWithStart:end:", "@@:@ @"),
             ("startDate", "@@:"),
             ("endDate", "@@:"),
             ("duration", "d@:"),
             ("containsDate:", "c@:@"),
+            ("contains:", "c@:@"),
             ("intersectsDateInterval:", "c@:@"),
+            ("intersects:", "c@:@"),
             ("intersectionWithDateInterval:", "@@:@"),
+            ("intersectionWith:", "@@:@"),
             ("isEqualToDateInterval:", "c@:@"),
+            ("isEqualTo:", "c@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("description", "@@:"),
             ("compare:", "q@:@"),
         ]),
         cls("NSUnit", &[
@@ -20445,6 +20456,10 @@ pub(crate) fn io_error(e: &std::io::Error) -> FoundationError {
 
 impl FoundationRuntime {
     fn alloc_service_default(&mut self, class: &str) -> Option<FoundationObject> {
+        // NSDateInterval -init starts at the current date
+        // with zero duration; +alloc lands there too since
+        // the bridge -init is a no-op retain.
+        let now_reference = self.now_reference();
         Some(match class {
             "NSNotificationCenter" => {
                 FoundationObject::NotificationCenter(NotificationCenterState::default())
@@ -20724,7 +20739,7 @@ impl FoundationRuntime {
             }
             "NSTimeZone" => FoundationObject::TimeZone { name: "UTC".to_string() },
             "NSLocale" => FoundationObject::Locale { identifier: "en_US".to_string() },
-            "NSDateInterval" => FoundationObject::DateInterval { start: 0.0, duration: 0.0 },
+            "NSDateInterval" => FoundationObject::DateInterval { start: now_reference, duration: 0.0 },
             "NSFormatter" => FoundationObject::Formatter,
             "NSDateFormatter" => {
                 FoundationObject::DateFormatter(DateFormatterState::default())
@@ -29931,18 +29946,70 @@ impl FoundationRuntime {
             Some(FoundationObject::DateInterval { start, duration }) => (*start, *duration),
             _ => return Err(missing("NSDateInterval")),
         };
+        // Closed interval [start, start + duration]; a
+        // negative (or NaN) duration and nil dates raise
+        // NSInvalidArgumentException, as on Apple platforms.
+        // The Swift-name selectors are aliases of the ObjC
+        // ones, not batch stubs.
+        fn invalid(value: String) -> FoundationError {
+            FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException".to_string(),
+                code: 0,
+                description: value,
+            }
+        }
+        // The other interval argument: None for nil, an
+        // error for a non-interval object.
+        let other = |rt: &Self| -> Result<Option<(f64, f64)>, FoundationError> {
+            match a_opt_obj(args, 0) {
+                None => Ok(None),
+                Some(id) => match rt.objects.get(&id) {
+                    Some(FoundationObject::DateInterval { start, duration }) => {
+                        Ok(Some((*start, *duration)))
+                    }
+                    _ => Err(invalid(format!(
+                        "NSDateInterval {selector}: argument is not an NSDateInterval"
+                    ))),
+                },
+            }
+        };
+        let date_arg = |rt: &Self, i: usize| -> Result<f64, FoundationError> {
+            match a_opt_obj(args, i) {
+                None => Err(invalid(format!(
+                    "NSDateInterval {selector}: nil date argument"
+                ))),
+                Some(id) => rt.date_value(id),
+            }
+        };
         match selector {
-            "initWithStartDate:duration:" => {
-                let start = self.date_value(a_obj(args, 0, selector)?)?;
+            "init" => {
+                let now = self.now_reference();
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DateInterval { start: now, duration: 0.0 };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithStartDate:duration:" | "initWithStart:duration:" => {
+                let start = date_arg(self, 0)?;
                 let duration = a_dbl(args, 1, selector)?;
+                if !(duration >= 0.0) {
+                    return Err(invalid(format!(
+                        "NSDateInterval {selector}: duration {duration} is less than zero"
+                    )));
+                }
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::DateInterval { start, duration };
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "initWithStartDate:endDate:" => {
-                let start = self.date_value(a_obj(args, 0, selector)?)?;
-                let end = self.date_value(a_obj(args, 1, selector)?)?;
+            "initWithStartDate:endDate:" | "initWithStart:end:" => {
+                let start = date_arg(self, 0)?;
+                let end = date_arg(self, 1)?;
+                if !(end >= start) {
+                    return Err(invalid(format!(
+                        "NSDateInterval {selector}: end date is before start date"
+                    )));
+                }
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::DateInterval { start, duration: end - start };
                 }
@@ -29955,59 +30022,68 @@ impl FoundationRuntime {
                 self.alloc(FoundationObject::Date(start + duration)),
             )),
             "duration" => Ok(FoundationValue::Double(duration)),
-            "containsDate:" => {
-                let date = self.date_value(a_obj(args, 0, selector)?)?;
+            "containsDate:" | "contains:" => {
+                let date = date_arg(self, 0)?;
                 Ok(FoundationValue::Bool(date >= start && date <= start + duration))
             }
-            "intersectsDateInterval:" => {
-                let other = a_obj(args, 0, selector)?;
-                let (other_start, other_duration) = match self.objects.get(&other) {
-                    Some(FoundationObject::DateInterval { start, duration }) => {
-                        (*start, *duration)
-                    }
-                    _ => return Err(missing("NSDateInterval")),
-                };
-                Ok(FoundationValue::Bool(
+            "intersectsDateInterval:" | "intersects:" => match other(self)? {
+                // Nil intersects nothing.
+                None => Ok(FoundationValue::Bool(false)),
+                Some((other_start, other_duration)) => Ok(FoundationValue::Bool(
                     start <= other_start + other_duration && other_start <= start + duration,
-                ))
-            }
-            "intersectionWithDateInterval:" => {
-                let other = a_obj(args, 0, selector)?;
-                let (other_start, other_duration) = match self.objects.get(&other) {
-                    Some(FoundationObject::DateInterval { start, duration }) => {
-                        (*start, *duration)
+                )),
+            },
+            "intersectionWithDateInterval:" | "intersectionWith:" => match other(self)? {
+                None => Ok(FoundationValue::Null),
+                Some((other_start, other_duration)) => {
+                    let new_start = start.max(other_start);
+                    let new_end = (start + duration).min(other_start + other_duration);
+                    if new_end < new_start {
+                        Ok(FoundationValue::Null)
+                    } else {
+                        // Touching intervals intersect in a
+                        // zero-duration interval, not nil.
+                        Ok(FoundationValue::Object(self.alloc(
+                            FoundationObject::DateInterval {
+                                start: new_start,
+                                duration: new_end - new_start,
+                            },
+                        )))
                     }
-                    _ => return Err(missing("NSDateInterval")),
-                };
-                let new_start = start.max(other_start);
-                let new_end = (start + duration).min(other_start + other_duration);
-                if new_end < new_start {
-                    Ok(FoundationValue::Null)
-                } else {
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::DateInterval {
-                        start: new_start,
-                        duration: new_end - new_start,
-                    })))
                 }
-            }
-            "isEqualToDateInterval:" => {
-                let other = a_obj(args, 0, selector)?;
-                let (other_start, other_duration) = match self.objects.get(&other) {
-                    Some(FoundationObject::DateInterval { start, duration }) => {
-                        (*start, *duration)
-                    }
-                    _ => return Err(missing("NSDateInterval")),
+            },
+            "isEqualToDateInterval:" | "isEqualTo:" | "isEqual:" => {
+                // Equal start and duration; nil and other
+                // classes are simply not equal.
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::DateInterval {
+                            start: other_start,
+                            duration: other_duration,
+                        }) => start == *other_start && duration == *other_duration,
+                        _ => false,
+                    },
+                    None => false,
                 };
-                Ok(FoundationValue::Bool(start == other_start && duration == other_duration))
+                Ok(FoundationValue::Bool(equal))
             }
+            "hash" => Ok(FoundationValue::Int(self.object_hash(receiver) as i64)),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::DateInterval { start, duration },
+            ))),
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(self.object_description(receiver)),
+            ))),
             "compare:" => {
-                let other = a_obj(args, 0, selector)?;
-                let (other_start, other_duration) = match self.objects.get(&other) {
-                    Some(FoundationObject::DateInterval { start, duration }) => {
-                        (*start, *duration)
+                let (other_start, other_duration) = match other(self)? {
+                    Some(pair) => pair,
+                    None => {
+                        return Err(invalid(
+                            "NSDateInterval compare:: nil argument".to_string(),
+                        ))
                     }
-                    _ => return Err(missing("NSDateInterval")),
                 };
+                // Start date first, then duration.
                 let order = if start != other_start {
                     start.partial_cmp(&other_start).unwrap_or(std::cmp::Ordering::Equal)
                 } else {

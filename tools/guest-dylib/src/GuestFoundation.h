@@ -429,6 +429,34 @@ enum {
 - (void)setAllowsNonnumericFormatting:(BOOL)allowsNonnumericFormatting;
 @end
 
+// Host Foundation class. Closed interval [startDate,
+// endDate]; negative durations raise. The Swift-name
+// selectors are aliases of the ObjC ones.
+@interface NSDateInterval : NSObject
+- (instancetype)initWithStartDate:(NSDate *)startDate
+                         duration:(double)duration;
+- (instancetype)initWithStartDate:(NSDate *)startDate
+                          endDate:(NSDate *)endDate;
+- (instancetype)initWithStart:(NSDate *)start
+                     duration:(double)duration;
+- (instancetype)initWithStart:(NSDate *)start
+                          end:(NSDate *)end;
+- (NSDate *)startDate;
+- (NSDate *)endDate;
+- (double)duration;
+- (BOOL)containsDate:(NSDate *)date;
+- (BOOL)contains:(NSDate *)date;
+- (BOOL)intersectsDateInterval:(NSDateInterval *)dateInterval;
+- (BOOL)intersects:(NSDateInterval *)dateInterval;
+- (NSDateInterval *)intersectionWithDateInterval:
+    (NSDateInterval *)dateInterval;
+- (NSDateInterval *)intersectionWith:
+    (NSDateInterval *)dateInterval;
+- (BOOL)isEqualToDateInterval:(NSDateInterval *)dateInterval;
+- (BOOL)isEqualTo:(NSDateInterval *)dateInterval;
+- (NSInteger)compare:(NSDateInterval *)dateInterval;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

@@ -3348,7 +3348,8 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> Option<FResult> {
-        // NSCharacterSet and NSByteCountFormatter have real
+        // NSCharacterSet, NSByteCountFormatter and
+        // NSDateInterval have real
         // wave1 implementations,
         // including its Swift-name aliases; the batch stub
         // must not shadow it (initWithContentsOfFile: on a
@@ -3359,6 +3360,7 @@ impl FoundationRuntime {
             | "NSMutableCharacterSet"
             | "NSISO8601DateFormatter"
             | "NSByteCountFormatter"
+            | "NSDateInterval"
         ) {
             return None;
         }
@@ -3381,6 +3383,7 @@ impl FoundationRuntime {
             | "NSMutableCharacterSet"
             | "NSISO8601DateFormatter"
             | "NSByteCountFormatter"
+            | "NSDateInterval"
         ) {
             return None;
         }
