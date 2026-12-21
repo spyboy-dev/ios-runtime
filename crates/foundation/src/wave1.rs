@@ -3745,6 +3745,7 @@ fn service_classes() -> Vec<ObjCClass> {
             ("adaptive", "c@:"),
             ("stringForObjectValue:", "@@:@"),
             ("stringFromMeasurement:", "@@:@"),
+            ("stringFromMeasurement:countStyle:", "@@:@Q"),
             ("getObjectValue:forString:range:error:", &format!("c@:^^@@^{R}^@")),
         ]),
         cls("NSMeasurementFormatter", &[
@@ -3819,6 +3820,7 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setCalendar:", "v@:@"),
         ]),
         cls("NSISO8601DateFormatter", &[
+            ("stringFromDate:timeZone:formatOptions:", "@@:@@Q"),
             ("stringFromDate:", "@@:@"),
             ("dateFromString:", "@@:@"),
             ("formatOptions", "Q@:"),
@@ -21314,6 +21316,30 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSByteCountFormatter" => match selector {
+                "stringFromMeasurement:countStyle:" => {
+                    let Some(id) = a_opt_obj(args, 0) else {
+                        return Ok(FoundationValue::Null);
+                    };
+                    let style = a_int(args, 1, selector)?;
+                    let bytes = match self.objects.get(&id) {
+                        Some(FoundationObject::Measurement { value, unit }) => {
+                            let (value, unit) = (*value, *unit);
+                            self.measurement_base(value, unit).map(|(_, base)| base)
+                        }
+                        _ => None,
+                    };
+                    match bytes {
+                        Some(bytes) => {
+                            let mut state = ByteCountFormatterState::default();
+                            state.count_style = style;
+                            let text = format_byte_count(&state, bytes.round() as i64);
+                            Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::String(text)),
+                            ))
+                        }
+                        None => Ok(FoundationValue::Null),
+                    }
+                }
                 "stringFromByteCount:countStyle:" => {
                     let count = a_int(args, 0, selector)?;
                     let style = a_int(args, 1, selector)?;

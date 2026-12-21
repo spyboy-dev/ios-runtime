@@ -7528,7 +7528,9 @@ fn expand_format_values(
         let conv = chars[i];
         i += 1;
         match conv {
-            '@' => {
+            // %K is the predicate key-path conversion; its
+            // argument is an NSString object like %@.
+            '@' | 'K' => {
                 let addr = cursor.next_int(core);
                 match state.foundation_id_or_external(core, addr) {
                     Some(id) => values.push(FoundationValue::Object(id)),
