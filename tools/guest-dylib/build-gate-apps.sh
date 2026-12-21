@@ -59,7 +59,14 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSSet, _OBJC_METACLASS_$_NSSet, "
          "_OBJC_CLASS_$_NSMutableSet, _OBJC_METACLASS_$_NSMutableSet, "
          "_OBJC_CLASS_$_NSEnumerator, _OBJC_METACLASS_$_NSEnumerator, "
-         "_OBJC_CLASS_$_NSPredicate, _OBJC_METACLASS_$_NSPredicate, ")
+         "_OBJC_CLASS_$_NSPredicate, _OBJC_METACLASS_$_NSPredicate, "
+         "_OBJC_CLASS_$_NSKeyedArchiver, _OBJC_METACLASS_$_NSKeyedArchiver, "
+         "_OBJC_CLASS_$_NSKeyedUnarchiver, _OBJC_METACLASS_$_NSKeyedUnarchiver, "
+         "_OBJC_CLASS_$_NSPropertyListSerialization, "
+         "_OBJC_METACLASS_$_NSPropertyListSerialization, "
+         "_OBJC_CLASS_$_NSURL, _OBJC_METACLASS_$_NSURL, "
+         "_OBJC_CLASS_$_NSDate, _OBJC_METACLASS_$_NSDate, "
+         "_OBJC_CLASS_$_NSMutableData, _OBJC_METACLASS_$_NSMutableData, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
@@ -137,3 +144,4 @@ build_one decimal GateDecimalApp com.example.gate.decimal
 build_one orderedset GateOrderedSetApp com.example.gate.orderedset
 build_one indexset GateIndexSetApp com.example.gate.indexset
 build_one filemanager GateFileManagerApp com.example.gate.filemanager
+build_one archive GateArchiveApp com.example.gate.archive

@@ -4977,6 +4977,110 @@ mod tests {
     }
 
     #[test]
+    fn archive_class_check_and_plist_mutability() {
+        let mut rt = FoundationRuntime::new();
+        let key = rt.nsstring("name");
+        let value = rt.nsstring("Spy");
+        let dict = rt.nsdictionary(&[(key, value)]).unwrap();
+        let data = obj(send_class(
+            &mut rt,
+            "NSKeyedArchiver",
+            "archivedDataWithRootObject:",
+            &[FoundationValue::Object(dict)],
+        ));
+        // Wrong root class is a 4864 error, not the object.
+        let array_class = rt.external(101, "NSArray");
+        let wrong = rt.send_class_message(
+            "NSKeyedUnarchiver",
+            "unarchivedObjectOfClass:fromData:error:",
+            &[
+                FoundationValue::Object(array_class),
+                FoundationValue::Object(data),
+                FoundationValue::GuestAddr(0),
+            ],
+        );
+        assert!(matches!(
+            wrong,
+            Err(FoundationError::Cocoa { code: 4864, .. })
+        ));
+        let dict_class = rt.external(102, "NSDictionary");
+        let classes = rt.alloc(FoundationObject::Set(vec![array_class, dict_class]));
+        let ok = obj(send_class(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "unarchivedObjectOfClasses:fromData:error:",
+            &[
+                FoundationValue::Object(classes),
+                FoundationValue::Object(data),
+                FoundationValue::GuestAddr(0),
+            ],
+        ));
+        assert_eq!(rt.class_name_of(ok).unwrap(), "NSDictionary");
+        // No class-name substitution registered by default.
+        let name = send_class(
+            &mut rt,
+            "NSKeyedArchiver",
+            "classNameForClass:",
+            &[FoundationValue::Object(dict_class)],
+        );
+        assert!(matches!(name, FoundationValue::Null));
+        // Plist mutability options and invalid format.
+        let plist = obj(send_class(
+            &mut rt,
+            "NSPropertyListSerialization",
+            "dataWithPropertyList:format:options:error:",
+            &[
+                FoundationValue::Object(dict),
+                FoundationValue::Int(200),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+            ],
+        ));
+        let mutable = obj(send_class(
+            &mut rt,
+            "NSPropertyListSerialization",
+            "propertyListWithData:options:format:error:",
+            &[
+                FoundationValue::Object(plist),
+                FoundationValue::Int(2),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0),
+            ],
+        ));
+        assert_eq!(rt.class_name_of(mutable).unwrap(), "NSMutableDictionary");
+        let leaf_key = rt.nsstring("name");
+        let leaf = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            mutable,
+            &[FoundationValue::Object(leaf_key)],
+        ));
+        assert_eq!(rt.class_name_of(leaf).unwrap(), "NSMutableString");
+        let invalid = rt.send_class_message(
+            "NSPropertyListSerialization",
+            "dataWithPropertyList:format:options:error:",
+            &[
+                FoundationValue::Object(dict),
+                FoundationValue::Int(999),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+            ],
+        );
+        assert!(matches!(
+            invalid,
+            Err(FoundationError::Cocoa { code: 3840, .. })
+        ));
+        let valid = send_class(
+            &mut rt,
+            "NSPropertyListSerialization",
+            "propertyList:isValidForFormat:",
+            &[FoundationValue::Object(dict), FoundationValue::Int(999)],
+        );
+        assert!(matches!(valid, FoundationValue::Bool(false)));
+    }
+
+    #[test]
     fn wave1_notifications_and_timers() {
         let mut rt = FoundationRuntime::new();
         let center = obj(send_class(&mut rt, "NSNotificationCenter", "defaultCenter", &[]));

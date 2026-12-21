@@ -17634,23 +17634,25 @@ impl FoundationRuntime {
         match selector {
             "propertyListWithData:options:format:error:" => {
                 let data_id = a_obj(args, 0, selector)?;
+                let options = a_int(args, 1, selector)?;
                 let bytes = self.data_value(data_id).ok_or_else(|| missing(selector))?;
                 let (value, _) = plist::parse(&bytes).map_err(|e| FoundationError::Cocoa {
                     domain: "NSCocoaErrorDomain".to_string(),
                     code: 3840,
                     description: format!("The data could not be read because it is not in the correct format: {e}"),
                 })?;
-                Ok(FoundationValue::Object(self.plist_to_object(&value)))
+                Ok(FoundationValue::Object(self.plist_to_object_mutable(&value, options)))
             }
             "propertyListFromData:mutabilityOption:format:errorDescription:" => {
                 let data_id = a_obj(args, 0, selector)?;
+                let options = a_int(args, 1, selector)?;
                 let bytes = self.data_value(data_id).ok_or_else(|| missing(selector))?;
                 let (value, _) = plist::parse(&bytes).map_err(|e| FoundationError::Cocoa {
                     domain: "NSCocoaErrorDomain".to_string(),
                     code: 3840,
                     description: format!("The data could not be read because it is not in the correct format: {e}"),
                 })?;
-                Ok(FoundationValue::Object(self.plist_to_object(&value)))
+                Ok(FoundationValue::Object(self.plist_to_object_mutable(&value, options)))
             }
             "dataWithPropertyList:format:options:error:" => {
                 let object = a_obj(args, 0, selector)?;
@@ -17659,23 +17661,34 @@ impl FoundationRuntime {
                 let bytes = match format {
                     200 => plist::write_binary(&value),
                     1 => plist::write_openstep(&value).into_bytes(),
-                    _ => plist::write_xml(&value).into_bytes(),
+                    100 => plist::write_xml(&value).into_bytes(),
+                    _ => {
+                        return Err(FoundationError::Cocoa {
+                            domain: "NSCocoaErrorDomain".to_string(),
+                            code: 3840,
+                            description: format!("Property list invalid for format ({format})"),
+                        });
+                    }
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Data(bytes))))
             }
             "propertyList:isValidForFormat:" => {
                 let object = a_obj(args, 0, selector)?;
-                Ok(FoundationValue::Bool(self.object_to_plist(object).is_ok()))
+                let format = a_int(args, 1, selector)?;
+                Ok(FoundationValue::Bool(
+                    matches!(format, 1 | 100 | 200) && self.object_to_plist(object).is_ok(),
+                ))
             }
             "propertyListWithStream:options:format:error:" => {
                 let stream = a_obj(args, 0, selector)?;
+                let options = a_int(args, 1, selector)?;
                 let bytes = self.stream_read_all(stream)?;
                 let (value, _format) = plist::parse(&bytes).map_err(|e| FoundationError::Cocoa {
                     domain: "NSCocoaErrorDomain".to_string(),
                     code: 3840,
                     description: format!("The data could not be read because it is not in the correct format: {e}"),
                 })?;
-                Ok(FoundationValue::Object(self.plist_to_object(&value)))
+                Ok(FoundationValue::Object(self.plist_to_object_mutable(&value, options)))
             }
             "writePropertyList:toStream:format:options:error:" => {
                 let object = a_obj(args, 0, selector)?;
@@ -17685,7 +17698,14 @@ impl FoundationRuntime {
                 let bytes = match format {
                     200 => plist::write_binary(&value),
                     1 => plist::write_openstep(&value).into_bytes(),
-                    _ => plist::write_xml(&value).into_bytes(),
+                    100 => plist::write_xml(&value).into_bytes(),
+                    _ => {
+                        return Err(FoundationError::Cocoa {
+                            domain: "NSCocoaErrorDomain".to_string(),
+                            code: 3840,
+                            description: format!("Property list invalid for format ({format})"),
+                        });
+                    }
                 };
                 let length = bytes.len() as i64;
                 self.stream_write(stream, &bytes)?;
@@ -17696,6 +17716,57 @@ impl FoundationRuntime {
     }
 
     fn plist_to_object(&mut self, value: &plist::PlistValue) -> ObjectId {
+        self.plist_to_object_mutable(value, 0)
+    }
+
+    // NSPropertyListMutabilityOptions: 1 mutable containers,
+    // 2 mutable containers and leaves.
+    fn plist_to_object_mutable(&mut self, value: &plist::PlistValue, options: i64) -> ObjectId {
+        let containers = options == 1 || options == 2;
+        let leaves = options == 2;
+        match value {
+            plist::PlistValue::Dict(members) => {
+                let mut entries = Vec::new();
+                for (key, member) in members {
+                    let key_id = self.alloc(FoundationObject::String(key.clone()));
+                    let value_id = self.plist_to_object_mutable(member, options);
+                    entries.push((key_id, value_id));
+                }
+                self.alloc(FoundationObject::Dictionary {
+                    entries,
+                    mutable: containers,
+                })
+            }
+            plist::PlistValue::Array(items) => {
+                let ids: Vec<ObjectId> = items
+                    .iter()
+                    .map(|item| self.plist_to_object_mutable(item, options))
+                    .collect();
+                if containers {
+                    self.alloc(FoundationObject::MutableArray(ids))
+                } else {
+                    self.alloc(FoundationObject::Array(ids))
+                }
+            }
+            plist::PlistValue::String(s) => {
+                if leaves {
+                    self.alloc(FoundationObject::MutableString(s.clone()))
+                } else {
+                    self.alloc(FoundationObject::String(s.clone()))
+                }
+            }
+            plist::PlistValue::Data(bytes) => {
+                if leaves {
+                    self.alloc(FoundationObject::MutableData(bytes.clone()))
+                } else {
+                    self.alloc(FoundationObject::Data(bytes.clone()))
+                }
+            }
+            _ => self.plist_leaf_object(value),
+        }
+    }
+
+    fn plist_leaf_object(&mut self, value: &plist::PlistValue) -> ObjectId {
         match value {
             plist::PlistValue::Dict(members) => {
                 let mut entries = Vec::new();
@@ -17741,7 +17812,6 @@ impl FoundationRuntime {
                 NumberValue::ULongLong(x) => plist::PlistValue::UInt(x),
                 NumberValue::Float(x) => plist::PlistValue::Real(x as f64),
             }),
-            Some(FoundationObject::DecimalNumber(d)) => Ok(plist::PlistValue::Real(d.double_value())),
             Some(FoundationObject::Data(bytes)) => Ok(plist::PlistValue::Data(bytes)),
             Some(FoundationObject::MutableData(bytes)) => Ok(plist::PlistValue::Data(bytes)),
             Some(FoundationObject::Date(seconds)) => Ok(plist::PlistValue::Date(seconds)),
@@ -17760,8 +17830,6 @@ impl FoundationRuntime {
                 }
                 Ok(plist::PlistValue::Dict(members))
             }
-            Some(FoundationObject::Url(parts)) => Ok(plist::PlistValue::String(parts.string.clone())),
-            Some(FoundationObject::Uuid(text)) => Ok(plist::PlistValue::String(text.clone())),
             Some(_) => Err(FoundationError::Cocoa {
                 domain: "NSCocoaErrorDomain".to_string(),
                 code: 3840,
@@ -23277,8 +23345,19 @@ impl FoundationRuntime {
             }
             "classNameForClass:" => {
                 let class_id = a_obj(args, 0, selector)?;
-                let name = self.class_name_of(class_id)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(name))))
+                let class = self.class_name_of(class_id)?;
+                // Real NSKeyedArchiver returns nil when no
+                // substitute name was registered for the class.
+                match self
+                    .default_archiver_class_names
+                    .iter()
+                    .find(|(original, _)| *original == class)
+                {
+                    Some((_, mapped)) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(mapped.clone())),
+                    )),
+                    None => Ok(FoundationValue::Null),
+                }
             }
             "setClassName:forClass:" => {
                 let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
@@ -23534,9 +23613,21 @@ impl FoundationRuntime {
                 // dictionary when no root object was set.
                 let mut entries = Vec::new();
                 for (key, field) in &fields {
-                    if let ArchivedField::Object(Some(id)) = field {
+                    let value = match field {
+                        ArchivedField::Object(Some(id)) => Some(*id),
+                        ArchivedField::Object(None) => {
+                            Some(self.alloc(FoundationObject::Null))
+                        }
+                        ArchivedField::Int(v) => Some(self.nsnumber_int(*v)),
+                        ArchivedField::Double(v) => Some(self.nsnumber_double(*v)),
+                        ArchivedField::Bool(v) => Some(self.nsnumber_bool(*v)),
+                        ArchivedField::Bytes(bytes) => {
+                            Some(self.alloc(FoundationObject::Data(bytes.clone())))
+                        }
+                    };
+                    if let Some(id) = value {
                         let key_id = self.alloc(FoundationObject::String(key.clone()));
-                        entries.push((key_id, *id));
+                        entries.push((key_id, id));
                     }
                 }
                 self.alloc(FoundationObject::Dictionary { entries, mutable: false })
@@ -23573,6 +23664,32 @@ impl FoundationRuntime {
         Ok(())
     }
 
+    fn check_unarchived_class(
+        &self,
+        object: ObjectId,
+        allowed: &[String],
+    ) -> Result<(), FoundationError> {
+        let mut current = self.class_name_of(object)?;
+        loop {
+            if allowed.iter().any(|name| name == &current) {
+                return Ok(());
+            }
+            match foundation_superclass(&current) {
+                Some(parent) => current = parent.to_string(),
+                None => {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSCocoaErrorDomain".to_string(),
+                        code: 4864,
+                        description: format!(
+                            "value for key 'root' was of unexpected class {}",
+                            self.class_name_of(object).unwrap_or_default()
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
     fn unarchiver_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "unarchiveObjectWithData:" => {
@@ -23593,17 +23710,23 @@ impl FoundationRuntime {
                 }
             }
             "unarchivedObjectOfClass:fromData:error:" => {
-                let data = a_obj(args, 1, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
-                match self.keyed_unarchive_data(&bytes, &self.default_unarchiver_class_map.clone()) {
-                    Ok(object) => Ok(FoundationValue::Object(object)),
-                    Err(e) => Err(e),
-                }
-            }
-            "unarchivedObjectOfClasses:fromData:error:" => {
+                let allowed = self.class_name_of(a_obj(args, 0, selector)?)?;
                 let data = a_obj(args, 1, selector)?;
                 let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
                 let object = self.keyed_unarchive_data(&bytes, &self.default_unarchiver_class_map.clone())?;
+                self.check_unarchived_class(object, &[allowed])?;
+                Ok(FoundationValue::Object(object))
+            }
+            "unarchivedObjectOfClasses:fromData:error:" => {
+                let classes = self.set_items(a_obj(args, 0, selector)?)?;
+                let mut allowed = Vec::new();
+                for class_id in classes {
+                    allowed.push(self.class_name_of(class_id)?);
+                }
+                let data = a_obj(args, 1, selector)?;
+                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
+                let object = self.keyed_unarchive_data(&bytes, &self.default_unarchiver_class_map.clone())?;
+                self.check_unarchived_class(object, &allowed)?;
                 Ok(FoundationValue::Object(object))
             }
             "classForClassName:" => {
@@ -23678,10 +23801,13 @@ impl FoundationRuntime {
             }
             "decodeBoolForKey:" => {
                 let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                Ok(FoundationValue::Bool(matches!(
-                    self.decode_field(receiver, &key)?,
-                    Some(ArchivedField::Bool(true))
-                )))
+                Ok(FoundationValue::Bool(match self.decode_field(receiver, &key)? {
+                    Some(ArchivedField::Bool(v)) => v,
+                    Some(ArchivedField::Object(Some(id))) => {
+                        self.nsnumber_int_value(id).unwrap_or(0) != 0
+                    }
+                    _ => false,
+                }))
             }
             "decodeIntForKey:" | "decodeInt32ForKey:" | "decodeInt64ForKey:"
             | "decodeIntegerForKey:" => {
@@ -23690,6 +23816,9 @@ impl FoundationRuntime {
                     Some(ArchivedField::Int(v)) => v,
                     Some(ArchivedField::Double(v)) => v as i64,
                     Some(ArchivedField::Bool(b)) => b as i64,
+                    Some(ArchivedField::Object(Some(id))) => {
+                        self.nsnumber_int_value(id).unwrap_or(0)
+                    }
                     _ => 0,
                 }))
             }
@@ -23698,6 +23827,9 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Double(match self.decode_field(receiver, &key)? {
                     Some(ArchivedField::Double(v)) => v,
                     Some(ArchivedField::Int(v)) => v as f64,
+                    Some(ArchivedField::Object(Some(id))) => {
+                        self.nsnumber_double_value(id).unwrap_or(0.0)
+                    }
                     _ => 0.0,
                 }))
             }
@@ -23976,10 +24108,13 @@ impl FoundationRuntime {
             }
             "decodeBoolForKey:" => {
                 let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                Ok(FoundationValue::Bool(matches!(
-                    self.decode_field(receiver, &key)?,
-                    Some(ArchivedField::Bool(true))
-                )))
+                Ok(FoundationValue::Bool(match self.decode_field(receiver, &key)? {
+                    Some(ArchivedField::Bool(v)) => v,
+                    Some(ArchivedField::Object(Some(id))) => {
+                        self.nsnumber_int_value(id).unwrap_or(0) != 0
+                    }
+                    _ => false,
+                }))
             }
             "decodeIntForKey:" | "decodeInt32ForKey:" | "decodeInt64ForKey:"
             | "decodeIntegerForKey:" => {
@@ -23988,6 +24123,9 @@ impl FoundationRuntime {
                     Some(ArchivedField::Int(v)) => v,
                     Some(ArchivedField::Double(v)) => v as i64,
                     Some(ArchivedField::Bool(b)) => b as i64,
+                    Some(ArchivedField::Object(Some(id))) => {
+                        self.nsnumber_int_value(id).unwrap_or(0)
+                    }
                     _ => 0,
                 }))
             }
@@ -23996,6 +24134,9 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Double(match self.decode_field(receiver, &key)? {
                     Some(ArchivedField::Double(v)) => v,
                     Some(ArchivedField::Int(v)) => v as f64,
+                    Some(ArchivedField::Object(Some(id))) => {
+                        self.nsnumber_double_value(id).unwrap_or(0.0)
+                    }
                     _ => 0.0,
                 }))
             }
