@@ -42379,6 +42379,22 @@ impl FoundationRuntime {
                     }
                 }
             }
+            // Strings are leaves here: archived_fields_of
+            // synthesizes an NS.string field holding a freshly
+            // allocated copy of the same string, so descending
+            // into it allocates a new string forever and the
+            // visited set never repeats (gate-archive hung in
+            // archivedDataWithRootObject: on a root dictionary
+            // whose first value was a string). Every other
+            // synthetic string field (NSURL NS.relative, NSError
+            // NS.domain, ...) ends at this same leaf.
+            if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::String(_))
+                    | Some(FoundationObject::MutableString(_))
+            ) {
+                continue;
+            }
             for (_, field) in self.archived_fields_of(id) {
                 if let ArchivedField::Object(Some(child)) = field {
                     stack.push(child);

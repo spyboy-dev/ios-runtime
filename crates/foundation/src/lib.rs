@@ -4998,6 +4998,23 @@ mod tests {
     }
 
     #[test]
+    fn encode_candidates_treats_strings_as_leaves() {
+        // Regression: encode_candidates walked the synthetic
+        // NS.string field of every NSString, which allocates a
+        // fresh string each call, so archiving any graph
+        // containing a string looped forever (gate-archive).
+        let mut rt = FoundationRuntime::new();
+        let name_key = rt.nsstring("name");
+        let name_value = rt.nsstring("Spy");
+        let guest_key = rt.nsstring("guest");
+        let guest = rt.external(0x1234, "GateGuestObject");
+        let dict = rt
+            .nsdictionary(&[(name_key, name_value), (guest_key, guest)])
+            .unwrap();
+        assert_eq!(rt.encode_candidates(dict), vec![guest]);
+    }
+
+    #[test]
     fn archive_class_check_and_plist_mutability() {
         let mut rt = FoundationRuntime::new();
         let key = rt.nsstring("name");
