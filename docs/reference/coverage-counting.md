@@ -14,6 +14,7 @@ NM=<llvm-nm> python3 tools/ipa-audit/swift-inventory.py \
 head -1 swift-foundation.tsv > swift-inv.tsv
 tail -n +2 swift-foundation.tsv >> swift-inv.tsv
 tail -n +2 swift-combine.tsv >> swift-inv.tsv
+tail -n +2 tools/ipa-audit/swiftui-proven.tsv >> swift-inv.tsv
 ipa-audit --registry --guest-inventory guest-inv.tsv \
   --swift-inventory swift-inv.tsv
 ```
@@ -36,9 +37,24 @@ registry totals and do not change.
   demangles to the registry type path or `Type.member`, and
   the registry entry's framework is the inventory row's
   module.
-- SwiftUI counts 0 until a SwiftUI fixture renders a frame.
-  A built, bind-proven dylib with no rendered frame is not
-  behavior an app can observe.
+- SwiftUI counted 0 until a SwiftUI fixture rendered a
+  frame; that condition is met (guest Count 0->1, tester
+  50769298719). SwiftUI now credits only the curated
+  inventory in `tools/ipa-audit/swiftui-proven.tsv`: type
+  rows labeled `real` for surface the fixture actually
+  renders/taps, with the evidence named per row. Rows
+  labeled `stub` or `unproven` (present in the guest
+  OpenSwiftUI dylib, no frame/tap proof) are tallied by
+  the tool and never credited; unknown verdicts fail
+  closed. There is no SwiftUI export inventory: counting
+  every exported OpenSwiftUI symbol would credit stub
+  bodies as behavior. SwiftUI function rows stay
+  uncredited until matching is signature-exact, because
+  base-name matching credits every overload (one
+  `WindowGroup.init` row would credit 32 registry
+  entries). Legacy export inventories (Foundation,
+  Combine) carry no verdict column and count real as
+  before.
 
 ## Guest verdicts
 

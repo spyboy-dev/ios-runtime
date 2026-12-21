@@ -1,0 +1,11 @@
+framework	kind	name	verdict	evidence
+SwiftUI	type	App	real	@main fixture launches, tester 50769298719
+SwiftUI	type	WindowGroup	real	fixture scene renders a frame, tester 50769298719
+SwiftUI	type	VStack	real	fixture rows lay out in frame, tester 50769298719
+SwiftUI	type	ForEach	real	three fixture rows render, tester 50769298719
+SwiftUI	type	Text	real	title/rows/Count render, tester 50769298719
+SwiftUI	type	Button	real	Increment tap proven, tester 50769298719
+SwiftUI	type	State	real	Count 0->1 after tap, tester 50769298719
+SwiftUI	type	HStack	unproven	present in guest SwiftUI dylib, no frame proof
+SwiftUI	type	ZStack	unproven	present in guest SwiftUI dylib, no frame proof
+SwiftUI	type	Spacer	unproven	present in guest SwiftUI dylib, no frame proof
