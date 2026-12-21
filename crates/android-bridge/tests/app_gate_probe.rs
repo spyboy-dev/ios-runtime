@@ -3858,6 +3858,71 @@ fn app_gate() {
     }
 
 
+    // NSCache: the image/data cache shape. Ready checks
+    // defaults, name copy and nil, evicts flag, equal-key
+    // lookup, value identity, NSNull values, replacement,
+    // removal and independent caches. Evict checks
+    // count-limit LRU eviction (a hit refreshes recency),
+    // delegate cache:willEvictObject: for limit eviction
+    // only, and shrinking the limit. Cost checks
+    // cost-limit eviction, replacement refreshing recency,
+    // and zero meaning no limit. Swatch at 20,180,350,120
+    // is red ready, green evict, blue cost.
+    {
+        let path = fixture("gate-cache-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-cache SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-cache", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("cache render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Cache Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Evict") {
+                    return Err("tap Evict not delivered".into());
+                }
+                expect(s, "Evict Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Cost") {
+                    return Err("tap Cost not delivered".into());
+                }
+                expect(s, "Cost Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

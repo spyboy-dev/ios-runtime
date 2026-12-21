@@ -10187,6 +10187,7 @@ struct DrainBatch {
     timers: Vec<foundation::wave1::PendingTimer>,
     xml_events: Vec<foundation::wave1::PendingXmlEvent>,
     blocks: Vec<foundation::wave1::PendingBlock>,
+    cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
 }
 
 impl DrainBatch {
@@ -10198,6 +10199,7 @@ impl DrainBatch {
             && self.timers.is_empty()
             && self.xml_events.is_empty()
             && self.blocks.is_empty()
+            && self.cache_evictions.is_empty()
     }
 }
 
@@ -10216,6 +10218,7 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
                 timers: state.foundation.take_pending_timers(),
                 xml_events: state.foundation.take_pending_xml_events(),
                 blocks: state.foundation.take_pending_blocks(),
+                cache_evictions: state.foundation.take_pending_cache_evictions(),
             }
         };
         if batch.is_empty() {
@@ -10241,6 +10244,9 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
         }
         for item in batch.blocks {
             deliver_block(cell, core, item);
+        }
+        for item in batch.cache_evictions {
+            deliver_cache_eviction(cell, core, item);
         }
     }
 }
@@ -10333,6 +10339,46 @@ fn deliver_kvo(
                         None => FoundationValue::Null,
                     },
                     FoundationValue::GuestAddr(item.context),
+                ],
+            );
+        }
+    }
+}
+
+fn deliver_cache_eviction(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    item: foundation::wave1::PendingCacheEviction,
+) {
+    let delegate_addr = {
+        let state = cell.borrow_mut();
+        state.foundation.external_addr(item.delegate)
+    };
+    match delegate_addr {
+        Some(addr) if addr != 0 => {
+            let cache_addr = addr_of_id(cell, core, item.cache);
+            let object_addr = addr_of_id(cell, core, item.object);
+            let _ = guest_call(
+                cell,
+                core,
+                addr,
+                "cache:willEvictObject:",
+                &[cache_addr, object_addr],
+            );
+        }
+        _ => {
+            let mut state = cell.borrow_mut();
+            let class = state
+                .foundation
+                .object_class_name(item.delegate)
+                .unwrap_or_else(|_| "NSObject".to_string());
+            let _ = state.foundation.send_message(
+                &class,
+                "cache:willEvictObject:",
+                item.delegate,
+                &[
+                    FoundationValue::Object(item.cache),
+                    FoundationValue::Object(item.object),
                 ],
             );
         }

@@ -265,6 +265,28 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (NSUInteger)hash;
 @end
 
+@protocol NSCacheDelegate
+- (void)cache:(id)cache willEvictObject:(id)object;
+@end
+
+@interface NSCache : NSObject
+- (id)objectForKey:(id)key;
+- (void)setObject:(id)object forKey:(id)key;
+- (void)setObject:(id)object forKey:(id)key cost:(NSUInteger)cost;
+- (void)removeObjectForKey:(id)key;
+- (void)removeAllObjects;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (NSUInteger)countLimit;
+- (void)setCountLimit:(NSUInteger)limit;
+- (NSUInteger)totalCostLimit;
+- (void)setTotalCostLimit:(NSUInteger)limit;
+- (BOOL)evictsObjectsWithDiscardedContent;
+- (void)setEvictsObjectsWithDiscardedContent:(BOOL)flag;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

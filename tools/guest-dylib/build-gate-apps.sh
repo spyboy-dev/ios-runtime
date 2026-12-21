@@ -86,7 +86,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSNumberFormatter, _OBJC_METACLASS_$_NSNumberFormatter, "
          "_OBJC_CLASS_$_NSURL, _OBJC_METACLASS_$_NSURL, "
          "_OBJC_CLASS_$_NSDate, _OBJC_METACLASS_$_NSDate, "
-         "_OBJC_CLASS_$_NSMutableData, _OBJC_METACLASS_$_NSMutableData, ")
+         "_OBJC_CLASS_$_NSMutableData, _OBJC_METACLASS_$_NSMutableData, "
+         "_OBJC_CLASS_$_NSCache, _OBJC_METACLASS_$_NSCache, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
@@ -169,3 +170,4 @@ build_one predicate GatePredicateApp com.example.gate.predicate
 build_one attributed GateAttributedApp com.example.gate.attributed
 build_one measurement GateMeasurementApp com.example.gate.measurement
 build_one indexpath GateIndexPathApp com.example.gate.indexpath
+build_one cache GateCacheApp com.example.gate.cache

@@ -454,11 +454,14 @@ enum FoundationObject {
         mutable: bool,
     },
     Cache {
+        /// Entries in least-to-most recently used order;
+        /// limit eviction takes from the front.
         entries: Vec<(ObjectId, ObjectId, usize)>,
         count_limit: usize,
         total_cost_limit: usize,
-        name: String,
+        name: Option<String>,
         delegate: Option<ObjectId>,
+        evicts_discarded: bool,
     },
     UrlComponents(crate::wave1::UrlComponentsState),
     QueryItem {
@@ -1050,6 +1053,9 @@ pub struct FoundationRuntime {
     /// Block invocations waiting for bridge execution:
     /// (block address, integer arguments).
     pub(crate) pending_blocks: Vec<crate::wave1::PendingBlock>,
+    /// NSCache limit evictions waiting for bridge delivery
+    /// of cache:willEvictObject: to the delegate.
+    pub(crate) pending_cache_evictions: Vec<crate::wave1::PendingCacheEviction>,
     pub(crate) current_progress: Option<ObjectId>,
     pub(crate) start_time: f64,
     /// NSUserDefaults persistent domains by suite name.
@@ -1132,6 +1138,7 @@ impl FoundationRuntime {
             pending_timers: Vec::new(),
             pending_xml_events: Vec::new(),
             pending_blocks: Vec::new(),
+            pending_cache_evictions: Vec::new(),
             current_progress: None,
             start_time,
             defaults_stores: HashMap::new(),
@@ -5830,6 +5837,76 @@ mod tests {
         let list = rt.nsarray(&[a, b, c]);
         let joined = obj(send_class(&mut rt, "NSListFormatter", "localizedStringByJoiningStrings:", &[FoundationValue::Object(list)]));
         assert_eq!(text(&rt, joined), "a, b, and c");
+    }
+
+    #[test]
+    fn cache_lru_eviction_and_delegate_queue() {
+        let mut rt = FoundationRuntime::new();
+        let cache = rt.alloc_default("NSCache").unwrap();
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        let _ = send(&mut rt, "NSCache", "setDelegate:", cache, &[FoundationValue::Object(delegate)]);
+        let _ = send(&mut rt, "NSCache", "setCountLimit:", cache, &[FoundationValue::Int(2)]);
+        let (ka, kb, kc) = (rt.nsstring("a"), rt.nsstring("b"), rt.nsstring("c"));
+        let (va, vb, vc) = (rt.nsstring("A"), rt.nsstring("B"), rt.nsstring("C"));
+        for (v, k) in [(va, ka), (vb, kb)] {
+            let _ = send(&mut rt, "NSCache", "setObject:forKey:", cache, &[FoundationValue::Object(v), FoundationValue::Object(k)]);
+        }
+        // Touching a makes b least recently used; inserting
+        // c evicts b and queues one delegate notice.
+        let hit = obj(send(&mut rt, "NSCache", "objectForKey:", cache, &[FoundationValue::Object(ka)]));
+        assert_eq!(text(&rt, hit), "A");
+        let _ = send(&mut rt, "NSCache", "setObject:forKey:", cache, &[FoundationValue::Object(vc), FoundationValue::Object(kc)]);
+        assert!(matches!(
+            send(&mut rt, "NSCache", "objectForKey:", cache, &[FoundationValue::Object(kb)]),
+            FoundationValue::Null
+        ));
+        let evictions = rt.take_pending_cache_evictions();
+        assert_eq!(evictions.len(), 1);
+        assert_eq!(evictions[0].delegate, delegate);
+        assert_eq!(evictions[0].cache, cache);
+        assert_eq!(text(&rt, evictions[0].object), "B");
+        // Explicit removal and same-key replacement queue
+        // no delegate notice.
+        let _ = send(&mut rt, "NSCache", "removeObjectForKey:", cache, &[FoundationValue::Object(ka)]);
+        let va2 = rt.nsstring("A2");
+        let _ = send(&mut rt, "NSCache", "setObject:forKey:", cache, &[FoundationValue::Object(va2), FoundationValue::Object(kc)]);
+        assert!(rt.take_pending_cache_evictions().is_empty());
+        // Cost limit evicts least recently used first.
+        let costed = rt.alloc_default("NSCache").unwrap();
+        let _ = send(&mut rt, "NSCache", "setTotalCostLimit:", costed, &[FoundationValue::Int(10)]);
+        let _ = send(&mut rt, "NSCache", "setObject:forKey:cost:", costed, &[FoundationValue::Object(va), FoundationValue::Object(ka), FoundationValue::Int(6)]);
+        let _ = send(&mut rt, "NSCache", "setObject:forKey:cost:", costed, &[FoundationValue::Object(vb), FoundationValue::Object(kb), FoundationValue::Int(6)]);
+        assert!(matches!(
+            send(&mut rt, "NSCache", "objectForKey:", costed, &[FoundationValue::Object(ka)]),
+            FoundationValue::Null
+        ));
+        // Defaults: empty name, evicts flag on, no limits;
+        // the flag and a nil name round-trip.
+        let fresh = rt.alloc_default("NSCache").unwrap();
+        let name = obj(send(&mut rt, "NSCache", "name", fresh, &[]));
+        assert_eq!(text(&rt, name), "");
+        assert!(matches!(
+            send(&mut rt, "NSCache", "evictsObjectsWithDiscardedContent", fresh, &[]),
+            FoundationValue::Bool(true)
+        ));
+        let _ = send(&mut rt, "NSCache", "setEvictsObjectsWithDiscardedContent:", fresh, &[FoundationValue::Bool(false)]);
+        assert!(matches!(
+            send(&mut rt, "NSCache", "evictsObjectsWithDiscardedContent", fresh, &[]),
+            FoundationValue::Bool(false)
+        ));
+        let _ = send(&mut rt, "NSCache", "setName:", fresh, &[FoundationValue::Null]);
+        assert!(matches!(
+            send(&mut rt, "NSCache", "name", fresh, &[]),
+            FoundationValue::Null
+        ));
+        // Nil object or key is an invalid-argument error,
+        // never a stored entry.
+        assert!(rt
+            .send_message("NSCache", "setObject:forKey:", fresh, &[FoundationValue::Null, FoundationValue::Object(ka)])
+            .is_err());
+        assert!(rt
+            .send_message("NSCache", "objectForKey:", fresh, &[FoundationValue::Null])
+            .is_err());
     }
 
     #[test]

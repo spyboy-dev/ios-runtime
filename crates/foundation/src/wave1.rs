@@ -1420,6 +1420,17 @@ pub struct PendingKvo {
     pub context: u64,
 }
 
+/// An NSCache limit eviction waiting for the bridge to
+/// deliver cache:willEvictObject: to the delegate. Explicit
+/// removal (removeObjectForKey:/removeAllObjects:) and
+/// same-key replacement never queue one, matching iOS.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingCacheEviction {
+    pub delegate: ObjectId,
+    pub cache: ObjectId,
+    pub object: ObjectId,
+}
+
 /// A performSelector request waiting for the bridge to
 /// deliver it (on-thread/main-thread/background variants).
 #[derive(Debug, Clone, PartialEq)]
@@ -5958,8 +5969,9 @@ impl FoundationRuntime {
                 entries: Vec::new(),
                 count_limit: 0,
                 total_cost_limit: 0,
-                name: String::new(),
+                name: Some(String::new()),
                 delegate: None,
+                evicts_discarded: true,
             },
             "NSTextTab" => FoundationObject::TextTab {
                 alignment: 0,
@@ -15234,6 +15246,77 @@ impl FoundationRuntime {
     }
 
     // --- NSCache ---
+    //
+    // Entries stay in least-to-most recently used order:
+    // objectForKey: and same-key replacement both refresh
+    // recency, and count/cost limit eviction takes from the
+    // front. Limit eviction queues cache:willEvictObject:
+    // for the delegate; explicit removal and replacement do
+    // not, matching iOS. Keys match by isEqual: and are not
+    // copied. A zero limit means no limit.
+
+    fn cache_nil_error(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("*** -[NSCache {selector}]: {what} cannot be nil"),
+        }
+    }
+
+    /// Evict from the front until both limits hold, queueing
+    /// a delegate eviction notice per evicted object.
+    fn cache_trim(&mut self, cache: ObjectId) {
+        loop {
+            let (over, delegate) = match self.objects.get(&cache) {
+                Some(FoundationObject::Cache {
+                    entries,
+                    count_limit,
+                    total_cost_limit,
+                    delegate,
+                    ..
+                }) => {
+                    let total: usize = entries.iter().map(|(_, _, c)| *c).sum();
+                    let over = (*count_limit > 0 && entries.len() > *count_limit)
+                        || (*total_cost_limit > 0 && total > *total_cost_limit);
+                    (over && !entries.is_empty(), *delegate)
+                }
+                _ => return,
+            };
+            if !over {
+                return;
+            }
+            let evicted = match self.objects.get_mut(&cache) {
+                Some(FoundationObject::Cache { entries, .. }) => entries.remove(0).1,
+                _ => return,
+            };
+            if let Some(delegate) = delegate {
+                self.pending_cache_evictions.push(PendingCacheEviction {
+                    delegate,
+                    cache,
+                    object: evicted,
+                });
+            }
+        }
+    }
+
+    fn cache_set(&mut self, cache: ObjectId, object: ObjectId, key: ObjectId, cost: usize) {
+        let entries = match self.objects.get(&cache) {
+            Some(FoundationObject::Cache { entries, .. }) => entries.clone(),
+            _ => return,
+        };
+        // Replacement refreshes recency and never notifies
+        // the delegate: the old value is replaced, not
+        // evicted.
+        let mut entries: Vec<(ObjectId, ObjectId, usize)> = entries
+            .into_iter()
+            .filter(|(k, _, _)| !self.objects_equal(*k, key))
+            .collect();
+        entries.push((key, object, cost));
+        if let Some(FoundationObject::Cache { entries: e, .. }) = self.objects.get_mut(&cache) {
+            *e = entries;
+        }
+        self.cache_trim(cache);
+    }
 
     fn nscache_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
         match selector {
@@ -15255,31 +15338,57 @@ impl FoundationRuntime {
             }
             "objectForKey:" => {
                 let key = a_obj(args, 0, selector)?;
-                match self.objects.get(&receiver) {
-                    Some(FoundationObject::Cache { entries, .. }) => {
-                        Ok(match entries.iter().find(|(k, _, _)| self.objects_equal(*k, key)) {
-                            Some((_, value, _)) => FoundationValue::Object(*value),
-                            None => FoundationValue::Null,
-                        })
+                if key.0 == 0 {
+                    return Err(Self::cache_nil_error(selector, "key"));
+                }
+                let entries = match self.objects.get(&receiver) {
+                    Some(FoundationObject::Cache { entries, .. }) => entries.clone(),
+                    _ => return Err(missing("NSCache")),
+                };
+                let found = entries
+                    .iter()
+                    .position(|(k, _, _)| self.objects_equal(*k, key));
+                match found {
+                    Some(index) => {
+                        // A hit is a use: move the entry to
+                        // the most-recent end so limit
+                        // eviction spares it.
+                        let mut entries = entries;
+                        let entry = entries.remove(index);
+                        let value = entry.1;
+                        entries.push(entry);
+                        if let Some(FoundationObject::Cache { entries: e, .. }) =
+                            self.objects.get_mut(&receiver)
+                        {
+                            *e = entries;
+                        }
+                        Ok(FoundationValue::Object(value))
                     }
-                    _ => Err(missing("NSCache")),
+                    None => Ok(FoundationValue::Null),
                 }
             }
-            "setObject:forKey:" => {
+            "setObject:forKey:" | "setObject:forKey:cost:" => {
                 let object = a_obj(args, 0, selector)?;
+                if object.0 == 0 {
+                    return Err(Self::cache_nil_error(selector, "object"));
+                }
                 let key = a_obj(args, 1, selector)?;
-                self.cache_set(receiver, object, key, 0);
-                Ok(FoundationValue::Void)
-            }
-            "setObject:forKey:cost:" => {
-                let object = a_obj(args, 0, selector)?;
-                let key = a_obj(args, 1, selector)?;
-                let cost = a_int(args, 2, selector)?.max(0) as usize;
+                if key.0 == 0 {
+                    return Err(Self::cache_nil_error(selector, "key"));
+                }
+                let cost = if selector == "setObject:forKey:cost:" {
+                    a_int(args, 2, selector)?.max(0) as usize
+                } else {
+                    0
+                };
                 self.cache_set(receiver, object, key, cost);
                 Ok(FoundationValue::Void)
             }
             "removeObjectForKey:" => {
                 let key = a_obj(args, 0, selector)?;
+                if key.0 == 0 {
+                    return Err(Self::cache_nil_error(selector, "key"));
+                }
                 let entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::Cache { entries, .. }) => entries.clone(),
                     _ => return Err(missing("NSCache")),
@@ -15300,13 +15409,20 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "name" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Cache { name, .. }) => {
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::String(name.clone()))))
-                }
+                Some(FoundationObject::Cache { name, .. }) => Ok(match name {
+                    Some(name) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::String(name.clone())))
+                    }
+                    None => FoundationValue::Null,
+                }),
                 _ => Err(missing("NSCache")),
             },
             "setName:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                // The name is copied; nil clears it.
+                let name = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector)?),
+                    None => None,
+                };
                 if let Some(FoundationObject::Cache { name: n, .. }) = self.objects.get_mut(&receiver) {
                     *n = name;
                 }
@@ -15320,16 +15436,12 @@ impl FoundationRuntime {
             },
             "setCountLimit:" => {
                 let limit = a_int(args, 0, selector)?.max(0) as usize;
-                if let Some(FoundationObject::Cache { count_limit, entries, .. }) =
+                if let Some(FoundationObject::Cache { count_limit, .. }) =
                     self.objects.get_mut(&receiver)
                 {
                     *count_limit = limit;
-                    if limit > 0 {
-                        while entries.len() > limit {
-                            entries.remove(0);
-                        }
-                    }
                 }
+                self.cache_trim(receiver);
                 Ok(FoundationValue::Void)
             }
             "totalCostLimit" => match self.objects.get(&receiver) {
@@ -15340,54 +15452,36 @@ impl FoundationRuntime {
             },
             "setTotalCostLimit:" => {
                 let limit = a_int(args, 0, selector)?.max(0) as usize;
-                if let Some(FoundationObject::Cache { total_cost_limit, entries, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(FoundationObject::Cache {
+                    total_cost_limit, ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *total_cost_limit = limit;
-                    if limit > 0 {
-                        while entries.iter().map(|(_, _, c)| *c).sum::<usize>() > limit
-                            && !entries.is_empty()
-                        {
-                            entries.remove(0);
-                        }
-                    }
+                }
+                self.cache_trim(receiver);
+                Ok(FoundationValue::Void)
+            }
+            "evictsObjectsWithDiscardedContent" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Cache {
+                    evicts_discarded, ..
+                }) => Ok(FoundationValue::Bool(*evicts_discarded)),
+                _ => Err(missing("NSCache")),
+            },
+            "setEvictsObjectsWithDiscardedContent:" => {
+                let flag = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => return Err(missing(selector)),
+                };
+                if let Some(FoundationObject::Cache {
+                    evicts_discarded, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *evicts_discarded = flag;
                 }
                 Ok(FoundationValue::Void)
             }
-            "evictsObjectsWithDiscardedContent" => Ok(FoundationValue::Bool(true)),
-            "setEvictsObjectsWithDiscardedContent:" => Ok(FoundationValue::Void),
             _ => Err(no_method("NSCache", selector)),
-        }
-    }
-
-    fn cache_set(&mut self, cache: ObjectId, object: ObjectId, key: ObjectId, cost: usize) {
-        let (mut entries, count_limit, total_cost_limit) = match self.objects.get(&cache) {
-            Some(FoundationObject::Cache { entries, count_limit, total_cost_limit, .. }) => {
-                (entries.clone(), *count_limit, *total_cost_limit)
-            }
-            _ => return,
-        };
-        match entries.iter_mut().find(|(k, _, _)| self.objects_equal(*k, key)) {
-            Some(slot) => {
-                slot.1 = object;
-                slot.2 = cost;
-            }
-            None => entries.push((key, object, cost)),
-        }
-        if count_limit > 0 {
-            while entries.len() > count_limit {
-                entries.remove(0);
-            }
-        }
-        if total_cost_limit > 0 {
-            while entries.iter().map(|(_, _, c)| *c).sum::<usize>() > total_cost_limit
-                && !entries.is_empty()
-            {
-                entries.remove(0);
-            }
-        }
-        if let Some(FoundationObject::Cache { entries: e, .. }) = self.objects.get_mut(&cache) {
-            *e = entries;
         }
     }
 
@@ -41860,6 +41954,10 @@ impl FoundationRuntime {
 
     pub fn take_pending_blocks(&mut self) -> Vec<PendingBlock> {
         std::mem::take(&mut self.pending_blocks)
+    }
+
+    pub fn take_pending_cache_evictions(&mut self) -> Vec<PendingCacheEviction> {
+        std::mem::take(&mut self.pending_cache_evictions)
     }
 
     /// Fires due timers and scheduled performs up to `limit`
