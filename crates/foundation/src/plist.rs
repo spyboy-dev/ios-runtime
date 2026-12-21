@@ -1339,7 +1339,12 @@ pub fn parse_openstep(text: &str) -> Result<PlistValue, PlistError> {
             }
         }
     }
-    parser.parse_value()
+    let value = parser.parse_value()?;
+    parser.skip_ws_and_comments();
+    if parser.peek().is_some() {
+        return Err(err("trailing data after OpenStep plist"));
+    }
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -1398,6 +1403,10 @@ mod tests {
             strings.dict_get("plain"),
             Some(&PlistValue::String("other".to_string()))
         );
+        // Bare words with trailing junk are not a plist
+        // (gate-archive checks nil + error 3840).
+        assert!(parse_openstep("not a plist").is_err());
+        assert!(parse(b"not a plist").is_err());
     }
 
     #[test]
