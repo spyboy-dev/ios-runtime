@@ -25,6 +25,7 @@ Class objc_getClass(const char *name);
 - (void)gu_syncAffineTransform:(CGAffineTransform)transform;
 - (void)gu_setMasksToBoundsFromView:(BOOL)masks;
 - (void)gu_viewSizeChanged;
+- (CGPoint)anchorPoint;
 @end
 
 // CoreGraphics entry points the color setters use. These
@@ -74,6 +75,19 @@ static CGFloat gu_ceil(CGFloat value) {
 static BOOL gu_rect_equal(CGRect a, CGRect b) {
     return a.origin.x == b.origin.x && a.origin.y == b.origin.y &&
            a.size.width == b.size.width && a.size.height == b.size.height;
+}
+
+// A view's center is its layer position: the anchor point
+// of the frame, not always the frame midpoint. SwiftUI's
+// display-list views set layer.anchorPoint to zero and
+// then set layer position to the frame origin; geometry
+// that hardcodes size/2 shifts every such view by
+// -size/2 when its bounds size is set after its position.
+static CGPoint gu_view_anchor_point(UIView *view) {
+    if (view->_layer) {
+        return [(id<GUViewLayerBinding>)view->_layer anchorPoint];
+    }
+    return CGPointMake(0.5, 0.5);
 }
 
 // --- Font metrics ---------------------------------------------
@@ -754,9 +768,10 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
     if (bounds.size.width != _frame.size.width ||
         bounds.size.height != _frame.size.height) {
         CGPoint center = [self center];
+        CGPoint anchor = gu_view_anchor_point(self);
         _frame.size = bounds.size;
-        _frame.origin = CGPointMake(center.x - bounds.size.width / 2,
-                                    center.y - bounds.size.height / 2);
+        _frame.origin = CGPointMake(center.x - anchor.x * bounds.size.width,
+                                    center.y - anchor.y * bounds.size.height);
         if (clampedWidth) {
             _frame.origin.x = 0.0;
             _frame.origin.y = gu_clamped_y(self);
@@ -772,13 +787,15 @@ static CGRect gu_finite_frame(id view, CGRect frame) {
 }
 
 - (CGPoint)center {
-    return CGPointMake(_frame.origin.x + _frame.size.width / 2,
-                       _frame.origin.y + _frame.size.height / 2);
+    CGPoint anchor = gu_view_anchor_point(self);
+    return CGPointMake(_frame.origin.x + anchor.x * _frame.size.width,
+                       _frame.origin.y + anchor.y * _frame.size.height);
 }
 
 - (void)setCenter:(CGPoint)center {
-    [self setFrame:CGRectMake(center.x - _frame.size.width / 2,
-                              center.y - _frame.size.height / 2,
+    CGPoint anchor = gu_view_anchor_point(self);
+    [self setFrame:CGRectMake(center.x - anchor.x * _frame.size.width,
+                              center.y - anchor.y * _frame.size.height,
                               _frame.size.width, _frame.size.height)];
 }
 

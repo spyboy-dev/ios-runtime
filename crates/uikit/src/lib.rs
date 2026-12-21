@@ -246,13 +246,20 @@ impl UIView {
         CGRect::new(0.0, 0.0, self.frame.width(), self.frame.height())
     }
 
+    /// The layer position: the anchor point of the frame.
+    /// SwiftUI display-list views set anchorPoint to zero
+    /// and position to the frame origin, so this is not
+    /// always the frame midpoint.
     pub fn center(&self) -> coregraphics::CGPoint {
-        self.frame.center()
+        coregraphics::CGPoint::new(
+            self.frame.x() + self.layer.anchor_point.x * self.frame.width(),
+            self.frame.y() + self.layer.anchor_point.y * self.frame.height(),
+        )
     }
 
     pub fn set_frame(&mut self, frame: CGRect) {
         self.frame = frame;
-        self.layer.frame = frame;
+        self.layer.set_frame_geometry(frame);
     }
 }
 
@@ -7981,6 +7988,55 @@ mod tests {
         rt.remove_from_superview(child).unwrap();
         assert_eq!(rt.view(root).unwrap().subviews.len(), 0);
         assert_eq!(rt.view(child).unwrap().superview, None);
+    }
+
+    #[test]
+    fn zero_anchor_bounds_resize_keeps_origin_at_position() {
+        // SwiftUI display-list sequence: anchorPoint zero,
+        // layer position set to the frame origin while the
+        // size is still zero, then bounds size set. The
+        // origin must stay at the position, not shift by
+        // -size/2 (phase19 SwiftUI tap).
+        let mut rt = UIKitRuntime::new();
+        let view = rt
+            .create_view("UIView", CGRect::new(164.0, 450.0, 2.0, 2.0))
+            .unwrap();
+        rt.view_mut(view).unwrap().layer.anchor_point =
+            coregraphics::CGPoint::new(0.0, 0.0);
+        rt.dispatch_value(
+            "UIView",
+            "setBounds:",
+            view.0 as u64,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, 62.0, 14.0))],
+        )
+        .unwrap();
+        let frame = rt.view(view).unwrap().frame;
+        assert_eq!((frame.x(), frame.y()), (164.0, 450.0));
+        assert_eq!((frame.width(), frame.height()), (62.0, 14.0));
+        assert_eq!(rt.view(view).unwrap().center().x, 164.0);
+        // Default anchor keeps the centre fixed on resize
+        // and setCenter: lands the midpoint on the point.
+        let plain = rt
+            .create_view("UIView", CGRect::new(100.0, 100.0, 50.0, 50.0))
+            .unwrap();
+        rt.dispatch_value(
+            "UIView",
+            "setBounds:",
+            plain.0 as u64,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, 70.0, 30.0))],
+        )
+        .unwrap();
+        let frame = rt.view(plain).unwrap().frame;
+        assert_eq!((frame.x(), frame.y()), (90.0, 110.0));
+        rt.dispatch_value(
+            "UIView",
+            "setCenter:",
+            plain.0 as u64,
+            &[DispatchArg::Point(CGPoint::new(200.0, 200.0))],
+        )
+        .unwrap();
+        let frame = rt.view(plain).unwrap().frame;
+        assert_eq!((frame.x(), frame.y()), (165.0, 185.0));
     }
 
     #[test]
