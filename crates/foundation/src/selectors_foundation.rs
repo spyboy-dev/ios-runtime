@@ -3348,13 +3348,17 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> Option<FResult> {
-        // NSCharacterSet has a real wave1 implementation,
+        // NSCharacterSet and NSByteCountFormatter have real
+        // wave1 implementations,
         // including its Swift-name aliases; the batch stub
         // must not shadow it (initWithContentsOfFile: on a
         // missing file is nil, not the receiver).
         if matches!(
             class,
-            "NSCharacterSet" | "NSMutableCharacterSet" | "NSISO8601DateFormatter"
+            "NSCharacterSet"
+            | "NSMutableCharacterSet"
+            | "NSISO8601DateFormatter"
+            | "NSByteCountFormatter"
         ) {
             return None;
         }
@@ -3373,7 +3377,10 @@ impl FoundationRuntime {
     ) -> Option<FResult> {
         if matches!(
             class,
-            "NSCharacterSet" | "NSMutableCharacterSet" | "NSISO8601DateFormatter"
+            "NSCharacterSet"
+            | "NSMutableCharacterSet"
+            | "NSISO8601DateFormatter"
+            | "NSByteCountFormatter"
         ) {
             return None;
         }
