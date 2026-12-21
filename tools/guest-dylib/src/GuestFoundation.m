@@ -2644,6 +2644,10 @@ extern int gs_off_ip_length __asm__("_OBJC_IVAR_$_NSIndexPath._length");
     return self;
 }
 
+- (id)initWithIndex:(NSUInteger)index {
+    return [self initWithIndexes:&index length:1];
+}
+
 + (NSIndexPath *)indexPathWithIndexes:(const NSUInteger *)indexes
                                length:(NSUInteger)length {
     return [[self alloc] initWithIndexes:indexes length:length];
@@ -2673,6 +2677,23 @@ extern int gs_off_ip_length __asm__("_OBJC_IVAR_$_NSIndexPath._length");
     }
     NSUInteger *indexes = *(NSUInteger **)((char *)self + gs_off_ip_indexes);
     return indexes[position];
+}
+
+- (void)getIndexes:(NSUInteger *)indexes {
+    [self getIndexes:indexes
+               range:NSMakeRange(0, [self length])];
+}
+
+- (void)getIndexes:(NSUInteger *)indexes range:(NSRange)range {
+    NSUInteger length = [self length];
+    NSUInteger start = range.location < length ? range.location : length;
+    NSUInteger count = range.length < length - start
+        ? range.length : length - start;
+    NSUInteger *mine =
+        *(NSUInteger **)((char *)self + gs_off_ip_indexes);
+    for (NSUInteger i = 0; i < count; i++) {
+        indexes[i] = mine[start + i];
+    }
 }
 
 - (NSInteger)section {
@@ -2753,8 +2774,8 @@ extern int gs_off_ip_length __asm__("_OBJC_IVAR_$_NSIndexPath._length");
 }
 
 - (id)copy {
-    NSUInteger *indexes = *(NSUInteger **)((char *)self + gs_off_ip_indexes);
-    return [NSIndexPath indexPathWithIndexes:indexes length:[self length]];
+    // Immutable value class: copy is self, as on iOS.
+    return self;
 }
 
 - (id)copyWithZone:(void *)zone {
@@ -2762,10 +2783,17 @@ extern int gs_off_ip_length __asm__("_OBJC_IVAR_$_NSIndexPath._length");
 }
 
 - (NSString *)description {
-    return [NSString stringWithFormat:@"<NSIndexPath: %lu indexes [%lu, %lu]>",
-            (unsigned long)[self length],
-            (unsigned long)[self indexAtPosition:0],
-            (unsigned long)[self indexAtPosition:1]];
+    NSMutableString *path = (NSMutableString *)[NSMutableString string];
+    for (NSUInteger i = 0; i < [self length]; i++) {
+        if (i > 0) {
+            [path appendString:@" - "];
+        }
+        [path appendFormat:@"%lu",
+            (unsigned long)[self indexAtPosition:i]];
+    }
+    return [NSString stringWithFormat:
+        @"<NSIndexPath: %p>{length = %lu, path = %@}",
+        self, (unsigned long)[self length], path];
 }
 
 @end

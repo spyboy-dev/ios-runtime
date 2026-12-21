@@ -454,11 +454,14 @@ enum FoundationObject {
         mutable: bool,
     },
     Cache {
+        /// Entries in least-to-most recently used order;
+        /// limit eviction takes from the front.
         entries: Vec<(ObjectId, ObjectId, usize)>,
         count_limit: usize,
         total_cost_limit: usize,
-        name: String,
+        name: Option<String>,
         delegate: Option<ObjectId>,
+        evicts_discarded: bool,
     },
     UrlComponents(crate::wave1::UrlComponentsState),
     QueryItem {
@@ -1050,6 +1053,9 @@ pub struct FoundationRuntime {
     /// Block invocations waiting for bridge execution:
     /// (block address, integer arguments).
     pub(crate) pending_blocks: Vec<crate::wave1::PendingBlock>,
+    /// NSCache limit evictions waiting for bridge delivery
+    /// of cache:willEvictObject: to the delegate.
+    pub(crate) pending_cache_evictions: Vec<crate::wave1::PendingCacheEviction>,
     pub(crate) current_progress: Option<ObjectId>,
     pub(crate) start_time: f64,
     /// NSUserDefaults persistent domains by suite name.
@@ -1132,6 +1138,7 @@ impl FoundationRuntime {
             pending_timers: Vec::new(),
             pending_xml_events: Vec::new(),
             pending_blocks: Vec::new(),
+            pending_cache_evictions: Vec::new(),
             current_progress: None,
             start_time,
             defaults_stores: HashMap::new(),
@@ -2592,6 +2599,36 @@ impl FoundationRuntime {
                     })
             }
             (
+                O::ParagraphStyle { fields: p, .. },
+                O::ParagraphStyle { fields: q, .. },
+            ) => {
+                p.alignment == q.alignment
+                    && p.line_spacing == q.line_spacing
+                    && p.paragraph_spacing == q.paragraph_spacing
+                    && p.paragraph_spacing_before == q.paragraph_spacing_before
+                    && p.first_line_head_indent == q.first_line_head_indent
+                    && p.head_indent == q.head_indent
+                    && p.tail_indent == q.tail_indent
+                    && p.line_break_mode == q.line_break_mode
+                    && p.minimum_line_height == q.minimum_line_height
+                    && p.maximum_line_height == q.maximum_line_height
+                    && p.line_height_multiple == q.line_height_multiple
+                    && p.hyphenation_factor == q.hyphenation_factor
+                    && p.default_tab_interval == q.default_tab_interval
+                    && p.allows_default_tightening == q.allows_default_tightening
+                    && p.line_break_strategy == q.line_break_strategy
+                    && p.tab_stops == q.tab_stops
+                    && p.base_writing_direction == q.base_writing_direction
+                    && p.text_blocks.len() == q.text_blocks.len()
+                    && p.text_blocks.iter().zip(q.text_blocks.iter()).all(|(x, y)| {
+                        self.objects_equal_depth(*x, *y, depth + 1)
+                    })
+                    && p.text_lists.len() == q.text_lists.len()
+                    && p.text_lists.iter().zip(q.text_lists.iter()).all(|(x, y)| {
+                        self.objects_equal_depth(*x, *y, depth + 1)
+                    })
+            }
+            (
                 O::Error {
                     domain: d,
                     code: c,
@@ -2611,6 +2648,15 @@ impl FoundationRuntime {
                         _ => false,
                     }
             }
+            (
+                O::SortDescriptor { key: k, ascending: a, selector: s },
+                O::SortDescriptor { key: l, ascending: b, selector: t },
+            ) => {
+                k == l
+                    && a == b
+                    && s.as_deref().unwrap_or("compare:")
+                        == t.as_deref().unwrap_or("compare:")
+            }
             (O::CountedSet(v), O::CountedSet(w)) => {
                 // Counted equality carries multiplicity: same
                 // distinct objects with the same counts.
@@ -2624,6 +2670,20 @@ impl FoundationRuntime {
             }
             (O::External { addr: p, .. }, O::External { addr: q, .. }) => p == q,
             (
+                O::Unit {
+                    symbol: s,
+                    dimension: d,
+                    coefficient: c,
+                    constant: k,
+                },
+                O::Unit {
+                    symbol: t,
+                    dimension: e,
+                    coefficient: f,
+                    constant: l,
+                },
+            ) => s == t && d == e && c == f && k == l,
+            (
                 O::Measurement {
                     value: v,
                     unit: u,
@@ -2633,9 +2693,46 @@ impl FoundationRuntime {
                     unit: x,
                 },
             ) => {
-                self.objects_equal_depth(*u, *x, depth + 1) && v == w
+                // Equal across units of one dimension: 1 km
+                // equals 1000 m, compared in the base unit. A
+                // plain NSUnit converts only to its own symbol.
+                match (self.measurement_base(*v, *u), self.measurement_base(*w, *x)) {
+                    (Some((d, base)), Some((e, other))) => d == e && base == other,
+                    _ => false,
+                }
             }
             _ => false,
+        }
+    }
+
+    /// (dimension key, base-unit value) for a measurement, or
+    /// None when its unit is not a unit object. A plain
+    /// NSUnit keys on its symbol, since it converts only to
+    /// itself; dimensions key on the dimension class.
+    pub(crate) fn measurement_base(
+        &self,
+        value: f64,
+        unit: ObjectId,
+    ) -> Option<(String, f64)> {
+        use FoundationObject as O;
+        match self.objects.get(&unit) {
+            Some(O::Unit {
+                symbol,
+                dimension,
+                coefficient,
+                constant,
+            }) => {
+                let key = if dimension == "NSUnit" {
+                    format!("NSUnit:{symbol}")
+                } else {
+                    dimension.clone()
+                };
+                Some((
+                    key,
+                    crate::wave1::unit_to_base(symbol, *coefficient, *constant, value),
+                ))
+            }
+            _ => None,
         }
     }
 
@@ -2716,6 +2813,82 @@ impl FoundationRuntime {
                     bytes.extend_from_slice(&hi.to_le_bytes());
                 }
                 fnv(&bytes)
+            }
+            Some(O::SortDescriptor { key, ascending, selector }) => {
+                let mut bytes = key.as_bytes().to_vec();
+                bytes.push(*ascending as u8);
+                bytes.extend_from_slice(
+                    selector.as_deref().unwrap_or("compare:").as_bytes(),
+                );
+                fnv(&bytes)
+            }
+            Some(O::AttributedString { text, runs, .. }) => {
+                // Equal attributed strings hash equal: text plus
+                // each run range and its attribute count. An
+                // empty-attribute run is normalized away, so a
+                // plain string and one with {} attributes agree.
+                let mut bytes = text.as_bytes().to_vec();
+                for run in runs {
+                    bytes.extend_from_slice(&run.location.to_le_bytes());
+                    bytes.extend_from_slice(&run.length.to_le_bytes());
+                    bytes.extend_from_slice(
+                        &(self.object_hash(run.attributes)).to_le_bytes(),
+                    );
+                }
+                fnv(&bytes)
+            }
+            Some(O::ParagraphStyle { fields, .. }) => {
+                let mut bytes = Vec::new();
+                bytes.extend_from_slice(&fields.alignment.to_le_bytes());
+                for value in [
+                    fields.line_spacing,
+                    fields.paragraph_spacing,
+                    fields.paragraph_spacing_before,
+                    fields.first_line_head_indent,
+                    fields.head_indent,
+                    fields.tail_indent,
+                    fields.minimum_line_height,
+                    fields.maximum_line_height,
+                    fields.line_height_multiple,
+                    fields.default_tab_interval,
+                ] {
+                    bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+                }
+                bytes.extend_from_slice(&fields.line_break_mode.to_le_bytes());
+                bytes.extend_from_slice(&fields.hyphenation_factor.to_bits().to_le_bytes());
+                bytes.push(fields.allows_default_tightening as u8);
+                bytes.extend_from_slice(&fields.line_break_strategy.to_le_bytes());
+                bytes.extend_from_slice(&fields.base_writing_direction.to_le_bytes());
+                for stop in &fields.tab_stops {
+                    bytes.extend_from_slice(&stop.to_bits().to_le_bytes());
+                }
+                fnv(&bytes)
+            }
+            Some(O::Unit {
+                symbol,
+                dimension,
+                coefficient,
+                constant,
+            }) => {
+                let mut bytes = dimension.as_bytes().to_vec();
+                bytes.push(0);
+                bytes.extend_from_slice(symbol.as_bytes());
+                bytes.extend_from_slice(&coefficient.to_bits().to_le_bytes());
+                bytes.extend_from_slice(&constant.to_bits().to_le_bytes());
+                fnv(&bytes)
+            }
+            Some(O::Measurement { value, unit }) => {
+                // Hash the base-unit value so equal measurements
+                // in different units hash equal.
+                match self.measurement_base(*value, *unit) {
+                    Some((key, base)) => {
+                        let mut bytes = key.into_bytes();
+                        let base = if base == 0.0 { 0.0 } else { base };
+                        bytes.extend_from_slice(&base.to_bits().to_le_bytes());
+                        fnv(&bytes)
+                    }
+                    None => id.0,
+                }
             }
             Some(O::Value(p)) => fnv(&p.bytes()),
             Some(O::External { addr, .. }) => *addr,
@@ -2824,9 +2997,33 @@ impl FoundationRuntime {
                 format!("Error Domain={domain} Code={code}")
             }
             O::AttributedString { text, .. } => text.clone(),
+            O::Unit { symbol, .. } => symbol.clone(),
+            O::Measurement { value, unit } => {
+                let symbol = match self.objects.get(unit) {
+                    Some(O::Unit { symbol, .. }) => symbol.clone(),
+                    _ => String::new(),
+                };
+                let number = if *value == value.trunc() && value.abs() < 1e15 {
+                    format!("{}", *value as i64)
+                } else {
+                    let text = format!("{value:.6}");
+                    text.trim_end_matches('0').trim_end_matches('.').to_string()
+                };
+                if symbol.is_empty() {
+                    number
+                } else {
+                    format!("{number} {symbol}")
+                }
+            }
             O::IndexPath(v) => {
-                let parts: Vec<String> = v.iter().map(|i| i.to_string()).collect();
-                format!("<NSIndexPath: {}>", parts.join(" "))
+                let parts: Vec<String> =
+                    v.iter().map(|i| (*i as u64).to_string()).collect();
+                format!(
+                    "<NSIndexPath: 0x{:x}>{{length = {}, path = {}}}",
+                    id.0,
+                    v.len(),
+                    parts.join(" - ")
+                )
             }
             O::IndexSet { ranges, mutable } => {
                 let count: u64 = ranges.iter().map(|(_, len)| *len).sum();
@@ -2938,10 +3135,16 @@ impl FoundationRuntime {
                 ranges,
                 mutable,
             }),
-            O::CharacterSet { ranges, .. } => self.alloc(O::CharacterSet {
-                ranges,
-                mutable,
-            }),
+            // Immutable character sets copy to themselves;
+            // mutableCopy (and copying a mutable set) is a
+            // distinct set with the requested mutability.
+            O::CharacterSet { ranges, mutable: was } => {
+                if !mutable && !was {
+                    id
+                } else {
+                    self.alloc(O::CharacterSet { ranges, mutable })
+                }
+            }
             O::AttributedString { text, runs, .. } => self.alloc(O::AttributedString {
                 text,
                 runs,
@@ -2952,6 +3155,11 @@ impl FoundationRuntime {
                 mutable,
             }),
             O::QueryItem { name, value } => self.alloc(O::QueryItem { name, value }),
+            // Formatters copy to a distinct formatter with
+            // the same options and zone (NSCopying).
+            O::Iso8601Formatter { options, time_zone } => {
+                self.alloc(O::Iso8601Formatter { options, time_zone })
+            }
             O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
             O::Number(_) | O::DecimalNumber(_) | O::Date(_) | O::Url(_) | O::Uuid(_)
             | O::Value(_) | O::Null | O::IndexPath(_) | O::Error { .. } => id,
@@ -5820,6 +6028,76 @@ mod tests {
     }
 
     #[test]
+    fn cache_lru_eviction_and_delegate_queue() {
+        let mut rt = FoundationRuntime::new();
+        let cache = rt.alloc_default("NSCache").unwrap();
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        let _ = send(&mut rt, "NSCache", "setDelegate:", cache, &[FoundationValue::Object(delegate)]);
+        let _ = send(&mut rt, "NSCache", "setCountLimit:", cache, &[FoundationValue::Int(2)]);
+        let (ka, kb, kc) = (rt.nsstring("a"), rt.nsstring("b"), rt.nsstring("c"));
+        let (va, vb, vc) = (rt.nsstring("A"), rt.nsstring("B"), rt.nsstring("C"));
+        for (v, k) in [(va, ka), (vb, kb)] {
+            let _ = send(&mut rt, "NSCache", "setObject:forKey:", cache, &[FoundationValue::Object(v), FoundationValue::Object(k)]);
+        }
+        // Touching a makes b least recently used; inserting
+        // c evicts b and queues one delegate notice.
+        let hit = obj(send(&mut rt, "NSCache", "objectForKey:", cache, &[FoundationValue::Object(ka)]));
+        assert_eq!(text(&rt, hit), "A");
+        let _ = send(&mut rt, "NSCache", "setObject:forKey:", cache, &[FoundationValue::Object(vc), FoundationValue::Object(kc)]);
+        assert!(matches!(
+            send(&mut rt, "NSCache", "objectForKey:", cache, &[FoundationValue::Object(kb)]),
+            FoundationValue::Null
+        ));
+        let evictions = rt.take_pending_cache_evictions();
+        assert_eq!(evictions.len(), 1);
+        assert_eq!(evictions[0].delegate, delegate);
+        assert_eq!(evictions[0].cache, cache);
+        assert_eq!(text(&rt, evictions[0].object), "B");
+        // Explicit removal and same-key replacement queue
+        // no delegate notice.
+        let _ = send(&mut rt, "NSCache", "removeObjectForKey:", cache, &[FoundationValue::Object(ka)]);
+        let va2 = rt.nsstring("A2");
+        let _ = send(&mut rt, "NSCache", "setObject:forKey:", cache, &[FoundationValue::Object(va2), FoundationValue::Object(kc)]);
+        assert!(rt.take_pending_cache_evictions().is_empty());
+        // Cost limit evicts least recently used first.
+        let costed = rt.alloc_default("NSCache").unwrap();
+        let _ = send(&mut rt, "NSCache", "setTotalCostLimit:", costed, &[FoundationValue::Int(10)]);
+        let _ = send(&mut rt, "NSCache", "setObject:forKey:cost:", costed, &[FoundationValue::Object(va), FoundationValue::Object(ka), FoundationValue::Int(6)]);
+        let _ = send(&mut rt, "NSCache", "setObject:forKey:cost:", costed, &[FoundationValue::Object(vb), FoundationValue::Object(kb), FoundationValue::Int(6)]);
+        assert!(matches!(
+            send(&mut rt, "NSCache", "objectForKey:", costed, &[FoundationValue::Object(ka)]),
+            FoundationValue::Null
+        ));
+        // Defaults: empty name, evicts flag on, no limits;
+        // the flag and a nil name round-trip.
+        let fresh = rt.alloc_default("NSCache").unwrap();
+        let name = obj(send(&mut rt, "NSCache", "name", fresh, &[]));
+        assert_eq!(text(&rt, name), "");
+        assert!(matches!(
+            send(&mut rt, "NSCache", "evictsObjectsWithDiscardedContent", fresh, &[]),
+            FoundationValue::Bool(true)
+        ));
+        let _ = send(&mut rt, "NSCache", "setEvictsObjectsWithDiscardedContent:", fresh, &[FoundationValue::Bool(false)]);
+        assert!(matches!(
+            send(&mut rt, "NSCache", "evictsObjectsWithDiscardedContent", fresh, &[]),
+            FoundationValue::Bool(false)
+        ));
+        let _ = send(&mut rt, "NSCache", "setName:", fresh, &[FoundationValue::Null]);
+        assert!(matches!(
+            send(&mut rt, "NSCache", "name", fresh, &[]),
+            FoundationValue::Null
+        ));
+        // Nil object or key is an invalid-argument error,
+        // never a stored entry.
+        assert!(rt
+            .send_message("NSCache", "setObject:forKey:", fresh, &[FoundationValue::Null, FoundationValue::Object(ka)])
+            .is_err());
+        assert!(rt
+            .send_message("NSCache", "objectForKey:", fresh, &[FoundationValue::Null])
+            .is_err());
+    }
+
+    #[test]
     fn wave1_number_formatter_locale_and_rounding() {
         let mut rt = FoundationRuntime::new();
         let fmt = |rt: &mut FoundationRuntime, style: i64, locale: &str| {
@@ -6053,6 +6331,371 @@ mod tests {
         let home = obj(send(&mut rt, "NSFileManager", "homeDirectoryForCurrentUser", manager, &[]));
         assert_eq!(path_of(&mut rt, home), "/");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wave1_predicate_sort_descriptor_edges() {
+        let mut rt = FoundationRuntime::new();
+        // Nil-key descriptor compares the objects themselves;
+        // key/keyPath are nil, reversed flips the order.
+        let nil_key = obj(send_class(
+            &mut rt,
+            "NSSortDescriptor",
+            "sortDescriptorWithKey:ascending:",
+            &[FoundationValue::Null, FoundationValue::Bool(true)],
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSSortDescriptor", "key", nil_key, &[]),
+            FoundationValue::Null
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSSortDescriptor", "keyPath", nil_key, &[]),
+            FoundationValue::Null
+        ));
+        let words = {
+            let a = rt.nsstring("pear");
+            let b = rt.nsstring("apple");
+            let c = rt.nsstring("kiwi");
+            rt.nsarray(&[a, b, c])
+        };
+        let descriptors = rt.nsarray(&[nil_key]);
+        let sorted = obj(send(
+            &mut rt,
+            "NSArray",
+            "sortedArrayUsingDescriptors:",
+            words,
+            &[FoundationValue::Object(descriptors)],
+        ));
+        let items = rt.bridge_array_items(sorted);
+        assert_eq!(text(&rt, items[0]), "apple");
+        assert_eq!(text(&rt, items[2]), "pear");
+        let reversed = obj(send(
+            &mut rt,
+            "NSSortDescriptor",
+            "reversedSortDescriptor",
+            nil_key,
+            &[],
+        ));
+        let descriptors = rt.nsarray(&[reversed]);
+        let sorted = obj(send(
+            &mut rt,
+            "NSArray",
+            "sortedArrayUsingDescriptors:",
+            words,
+            &[FoundationValue::Object(descriptors)],
+        ));
+        assert_eq!(text(&rt, rt.bridge_array_items(sorted)[0]), "pear");
+        // initWithKeyPath:ascending: and value equality/hash:
+        // explicit compare: equals the default selector.
+        let name = rt.nsstring("name");
+        let by_name = rt.alloc_default("NSSortDescriptor").unwrap();
+        send(
+            &mut rt,
+            "NSSortDescriptor",
+            "initWithKeyPath:ascending:",
+            by_name,
+            &[FoundationValue::Object(name), FoundationValue::Bool(false)],
+        );
+        let key_path = obj(send(&mut rt, "NSSortDescriptor", "keyPath", by_name, &[]));
+        assert_eq!(text(&rt, key_path), "name");
+        let name = rt.nsstring("name");
+        let explicit = obj(send_class(
+            &mut rt,
+            "NSSortDescriptor",
+            "sortDescriptorWithKey:ascending:selector:",
+            &[
+                FoundationValue::Object(name),
+                FoundationValue::Bool(false),
+                FoundationValue::String("compare:".to_string()),
+            ],
+        ));
+        assert!(rt.objects_equal(by_name, explicit));
+        assert_eq!(rt.object_hash(by_name), rt.object_hash(explicit));
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSSortDescriptor",
+                "isEqual:",
+                by_name,
+                &[FoundationValue::Object(explicit)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        send(&mut rt, "NSSortDescriptor", "allowEvaluation", by_name, &[]);
+        // Missing key values sort first ascending.
+        let named = {
+            let k = rt.nsstring("name");
+            let v = rt.nsstring("b");
+            rt.nsdictionary(&[(k, v)]).unwrap()
+        };
+        let unnamed = {
+            let k = rt.nsstring("age");
+            let v = rt.nsnumber_int(3);
+            rt.nsdictionary(&[(k, v)]).unwrap()
+        };
+        let people = rt.nsarray(&[named, unnamed]);
+        let name = rt.nsstring("name");
+        let ascending = obj(send_class(
+            &mut rt,
+            "NSSortDescriptor",
+            "sortDescriptorWithKey:ascending:",
+            &[FoundationValue::Object(name), FoundationValue::Bool(true)],
+        ));
+        let descriptors = rt.nsarray(&[ascending]);
+        let sorted = obj(send(
+            &mut rt,
+            "NSArray",
+            "sortedArrayUsingDescriptors:",
+            people,
+            &[FoundationValue::Object(descriptors)],
+        ));
+        assert_eq!(rt.bridge_array_items(sorted)[0], unnamed);
+        // Predicate initializers and format round-trip with
+        // comparison options attached to the operator.
+        let format = rt.nsstring("name BEGINSWITH[cd] %@");
+        let argument = rt.nsstring("cafe");
+        let arguments = rt.nsarray(&[argument]);
+        let predicate = rt.alloc_default("NSPredicate").unwrap();
+        send(
+            &mut rt,
+            "NSPredicate",
+            "initWithFormat:argumentArray:",
+            predicate,
+            &[
+                FoundationValue::Object(format),
+                FoundationValue::Object(arguments),
+            ],
+        );
+        let person = {
+            let k = rt.nsstring("name");
+            let v = rt.nsstring("Café Central");
+            rt.nsdictionary(&[(k, v)]).unwrap()
+        };
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSPredicate",
+                "evaluateWithObject:",
+                predicate,
+                &[FoundationValue::Object(person)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        let printed_id = obj(send(
+            &mut rt,
+            "NSPredicate",
+            "predicateFormat",
+            predicate,
+            &[],
+        ));
+        let printed = text(&rt, printed_id);
+        assert!(printed.contains("BEGINSWITH[cd]"), "{printed}");
+        let described = obj(send(&mut rt, "NSPredicate", "description", predicate, &[]));
+        assert_eq!(text(&rt, described), printed);
+        send(&mut rt, "NSPredicate", "allowEvaluation", predicate, &[]);
+        let always = rt.alloc_default("NSPredicate").unwrap();
+        send(
+            &mut rt,
+            "NSPredicate",
+            "initWithValue:",
+            always,
+            &[FoundationValue::Bool(true)],
+        );
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSPredicate",
+                "evaluateWithObject:",
+                always,
+                &[FoundationValue::Object(person)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        let always_format = obj(send(
+            &mut rt,
+            "NSPredicate",
+            "predicateFormat",
+            always,
+            &[],
+        ));
+        assert_eq!(text(&rt, always_format), "TRUEPREDICATE");
+    }
+
+    #[test]
+    fn wave1_indexpath_edges() {
+        let mut rt = FoundationRuntime::new();
+        let path = obj(send_class(
+            &mut rt,
+            "NSIndexPath",
+            "indexPathForRow:inSection:",
+            &[FoundationValue::Int(3), FoundationValue::Int(1)],
+        ));
+        let same = obj(send_class(
+            &mut rt,
+            "NSIndexPath",
+            "indexPathWithIndexes:length:",
+            &[FoundationValue::Int(1), FoundationValue::Int(3)],
+        ));
+        assert_eq!(rt.object_hash(path), rt.object_hash(same));
+        assert!(rt
+            .object_description(path)
+            .contains("{length = 2, path = 1 - 3}"));
+        // NSNotFound row and NSUIntegerMax index round-trip
+        // instead of clamping to zero.
+        let none = obj(send_class(
+            &mut rt,
+            "NSIndexPath",
+            "indexPathForRow:inSection:",
+            &[FoundationValue::Int(i64::MAX), FoundationValue::Int(0)],
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSIndexPath", "row", none, &[])),
+            i64::MAX
+        );
+        let max = obj(send_class(
+            &mut rt,
+            "NSIndexPath",
+            "indexPathWithIndex:",
+            &[FoundationValue::Int(-1)],
+        ));
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSIndexPath",
+                "indexAtPosition:",
+                max,
+                &[FoundationValue::Int(0)]
+            )),
+            -1
+        );
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSIndexPath",
+                "compare:",
+                max,
+                &[FoundationValue::Object(path)]
+            )),
+            1
+        );
+    }
+
+    #[test]
+    fn wave1_attributed_string_paragraph_edges() {
+        let mut rt = FoundationRuntime::new();
+        // Class factories, with and without attributes. An
+        // empty attribute dictionary equals no attributes.
+        let hello = rt.nsstring("hello world");
+        let plain = obj(send_class(
+            &mut rt,
+            "NSAttributedString",
+            "attributedStringWithString:",
+            &[FoundationValue::Object(hello)],
+        ));
+        let empty = rt.nsdictionary(&[]).unwrap();
+        let hello = rt.nsstring("hello world");
+        let with_empty = obj(send_class(
+            &mut rt,
+            "NSAttributedString",
+            "attributedStringWithString:attributes:",
+            &[FoundationValue::Object(hello), FoundationValue::Object(empty)],
+        ));
+        assert!(rt.objects_equal(plain, with_empty));
+        assert_eq!(rt.object_hash(plain), rt.object_hash(with_empty));
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSAttributedString",
+                "isEqualToAttributedString:",
+                plain,
+                &[FoundationValue::Object(with_empty)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        // Segments include the attribute-free gap between runs.
+        let key = rt.nsstring("NSFont");
+        let bold = rt.nsstring("bold");
+        let attrs = rt.nsdictionary(&[(key, bold)]).unwrap();
+        let mutable = rt.alloc_default("NSMutableAttributedString").unwrap();
+        let text_id = rt.nsstring("aa--bb");
+        send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "initWithString:",
+            mutable,
+            &[FoundationValue::Object(text_id)],
+        );
+        send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "addAttributes:range:",
+            mutable,
+            &[
+                FoundationValue::Object(attrs),
+                FoundationValue::Range { location: 0, length: 2 },
+            ],
+        );
+        let key = rt.nsstring("NSFont");
+        let bold = rt.nsstring("bold");
+        let attrs = rt.nsdictionary(&[(key, bold)]).unwrap();
+        send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "addAttributes:range:",
+            mutable,
+            &[
+                FoundationValue::Object(attrs),
+                FoundationValue::Range { location: 4, length: 2 },
+            ],
+        );
+        let segments = rt.attributed_segments(mutable, (0, 6));
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[1], (None, 2, 2));
+        assert_eq!((segments[2].1, segments[2].2), (4, 2));
+        // Equal attributed strings built separately hash equal.
+        let copy = rt.copy_object(mutable, false).unwrap();
+        assert!(rt.objects_equal(mutable, copy));
+        assert_eq!(rt.object_hash(mutable), rt.object_hash(copy));
+        // setParagraphStyle: copies every field, and paragraph
+        // styles compare and hash by value.
+        let source = rt.alloc_default("NSMutableParagraphStyle").unwrap();
+        send(&mut rt, "NSMutableParagraphStyle", "setAlignment:", source, &[FoundationValue::Int(2)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setLineSpacing:", source, &[FoundationValue::Double(4.5)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setParagraphSpacing:", source, &[FoundationValue::Double(9.0)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setFirstLineHeadIndent:", source, &[FoundationValue::Double(18.0)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setLineBreakMode:", source, &[FoundationValue::Int(4)]);
+        send(&mut rt, "NSMutableParagraphStyle", "setHyphenationFactor:", source, &[FoundationValue::Double(0.5)]);
+        let target = rt.alloc_default("NSMutableParagraphStyle").unwrap();
+        send(
+            &mut rt,
+            "NSMutableParagraphStyle",
+            "setParagraphStyle:",
+            target,
+            &[FoundationValue::Object(source)],
+        );
+        assert_eq!(int(send(&mut rt, "NSParagraphStyle", "alignment", target, &[])), 2);
+        assert!(matches!(
+            send(&mut rt, "NSParagraphStyle", "lineSpacing", target, &[]),
+            FoundationValue::Double(v) if (v - 4.5).abs() < 1e-9
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSParagraphStyle", "paragraphSpacing", target, &[]),
+            FoundationValue::Double(v) if (v - 9.0).abs() < 1e-9
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSParagraphStyle", "firstLineHeadIndent", target, &[]),
+            FoundationValue::Double(v) if (v - 18.0).abs() < 1e-9
+        ));
+        assert_eq!(int(send(&mut rt, "NSParagraphStyle", "lineBreakMode", target, &[])), 4);
+        assert!(rt.objects_equal(source, target));
+        assert_eq!(rt.object_hash(source), rt.object_hash(target));
+        let defaults = obj(send_class(
+            &mut rt,
+            "NSParagraphStyle",
+            "defaultParagraphStyle",
+            &[],
+        ));
+        assert!(!rt.objects_equal(source, defaults));
     }
 
     #[test]
@@ -6401,6 +7044,114 @@ mod tests {
     }
 
     #[test]
+    fn wave1_iso8601_formatter_semantics() {
+        let mut rt = FoundationRuntime::new();
+        // 2023-11-14 22:13:20 UTC.
+        let epoch = 1_700_000_000.0;
+        let date = rt.nsdate(epoch);
+        let fmt = rt.alloc_default("NSISO8601DateFormatter").unwrap();
+        let string_from = |rt: &mut FoundationRuntime, fmt: ObjectId, date: ObjectId| {
+            let id = obj(send(rt, "NSISO8601DateFormatter", "stringFromDate:", fmt, &[FoundationValue::Object(date)]));
+            text(rt, id)
+        };
+        let parse = |rt: &mut FoundationRuntime, fmt: ObjectId, s: &str| {
+            let text_id = rt.nsstring(s);
+            send(rt, "NSISO8601DateFormatter", "dateFromString:", fmt, &[FoundationValue::Object(text_id)])
+        };
+        let zone = |rt: &mut FoundationRuntime, name: &str| {
+            let name_id = rt.nsstring(name);
+            obj(send_class(rt, "NSTimeZone", "timeZoneWithName:", &[FoundationValue::Object(name_id)]))
+        };
+        // Defaults: withInternetDateTime options, GMT zone.
+        assert_eq!(int(send(&mut rt, "NSISO8601DateFormatter", "formatOptions", fmt, &[])), 955);
+        let tz = obj(send(&mut rt, "NSISO8601DateFormatter", "timeZone", fmt, &[]));
+        let tz_name = obj(send(&mut rt, "NSTimeZone", "name", tz, &[]));
+        assert_eq!(text(&rt, tz_name), "UTC");
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14T22:13:20Z");
+        // A set zone shifts wall time and prints its offset.
+        let kolkata = zone(&mut rt, "Asia/Kolkata");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Object(kolkata)]);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-15T03:43:20+05:30");
+        let berlin = zone(&mut rt, "Europe/Berlin");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Object(berlin)]);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14T23:13:20+01:00");
+        let new_york = zone(&mut rt, "America/New_York");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Object(new_york)]);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14T17:13:20-05:00");
+        // Nil zone resets to GMT; nil date/string answer nil.
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Null]);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14T22:13:20Z");
+        assert_eq!(send(&mut rt, "NSISO8601DateFormatter", "stringFromDate:", fmt, &[FoundationValue::Null]), FoundationValue::Null);
+        assert_eq!(send(&mut rt, "NSISO8601DateFormatter", "dateFromString:", fmt, &[FoundationValue::Null]), FoundationValue::Null);
+        // Option shapes: full date, basic, space, empty,
+        // fractional rounding, week form.
+        let set_options = |rt: &mut FoundationRuntime, fmt: ObjectId, options: i64| {
+            let _ = send(rt, "NSISO8601DateFormatter", "setFormatOptions:", fmt, &[FoundationValue::Int(options)]);
+        };
+        set_options(&mut rt, fmt, 139);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14");
+        set_options(&mut rt, fmt, 955 | 64);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-11-14 22:13:20Z");
+        set_options(&mut rt, fmt, 0);
+        assert_eq!(string_from(&mut rt, fmt, date), "");
+        set_options(&mut rt, fmt, 4);
+        assert_eq!(string_from(&mut rt, fmt, date), "2023-W46-2");
+        set_options(&mut rt, fmt, 955 | 1024);
+        let fractional = rt.nsdate(epoch + 0.1234);
+        assert_eq!(string_from(&mut rt, fmt, fractional), "2023-11-14T22:13:20.123Z");
+        let rounded = rt.nsdate(epoch + 0.9999);
+        assert_eq!(string_from(&mut rt, fmt, rounded), "2023-11-14T22:13:21.000Z");
+        // Basic form in Kolkata: no separators anywhere.
+        let kolkata = zone(&mut rt, "Asia/Kolkata");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fmt, &[FoundationValue::Object(kolkata)]);
+        set_options(&mut rt, fmt, 1 | 2 | 8 | 16 | 32);
+        assert_eq!(string_from(&mut rt, fmt, date), "20231115T034320+0530");
+        // Class one-shot answers a string, not a stub object.
+        let kolkata = zone(&mut rt, "Asia/Kolkata");
+        let one_shot = send_class(&mut rt, "NSISO8601DateFormatter", "stringFromDate:timeZone:formatOptions:", &[FoundationValue::Object(date), FoundationValue::Object(kolkata), FoundationValue::Int(955)]);
+        assert_eq!(text(&rt, obj(one_shot)), "2023-11-15T03:43:20+05:30");
+        let one_shot_gmt = send_class(&mut rt, "NSISO8601DateFormatter", "stringFromDate:timeZone:formatOptions:", &[FoundationValue::Object(date), FoundationValue::Null, FoundationValue::Int(139)]);
+        assert_eq!(text(&rt, obj(one_shot_gmt)), "2023-11-14");
+        // Copy is distinct and independent.
+        let copy = rt.copy_object(fmt, false).unwrap();
+        assert_ne!(copy, fmt);
+        set_options(&mut rt, copy, 139);
+        assert_eq!(int(send(&mut rt, "NSISO8601DateFormatter", "formatOptions", fmt, &[])), 1 | 2 | 8 | 16 | 32);
+        // Strict parse shapes against formatOptions.
+        let fresh = rt.alloc_default("NSISO8601DateFormatter").unwrap();
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-14T22:13:20Z"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), epoch);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-15T03:43:20+05:30"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), epoch);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-15T03:43:20+0530"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), epoch);
+        // Fractional needs the option; date-only needs no
+        // withTime; garbage is nil.
+        assert_eq!(parse(&mut rt, fresh, "2023-11-14T22:13:20.123Z"), FoundationValue::Null);
+        assert_eq!(parse(&mut rt, fresh, "2023-11-14"), FoundationValue::Null);
+        assert_eq!(parse(&mut rt, fresh, "not a date"), FoundationValue::Null);
+        set_options(&mut rt, fresh, 955 | 1024);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-14T22:13:20.123Z"));
+        assert!((rt.nsdate_interval(parsed).unwrap() - (epoch + 0.123)).abs() < 0.001);
+        // Full-date formatter parses date-only at zone
+        // midnight and rejects a full date-time.
+        set_options(&mut rt, fresh, 139);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-14"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), 1_699_920_000.0);
+        assert_eq!(parse(&mut rt, fresh, "2023-11-14T22:13:20Z"), FoundationValue::Null);
+        let kolkata = zone(&mut rt, "Asia/Kolkata");
+        let _ = send(&mut rt, "NSISO8601DateFormatter", "setTimeZone:", fresh, &[FoundationValue::Object(kolkata)]);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-14"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), 1_699_920_000.0 - 19_800.0);
+        // Zone-less reads as wall time in the formatter zone;
+        // a zone suffix is rejected without withTimeZone.
+        set_options(&mut rt, fresh, 955 & !32);
+        let parsed = obj(parse(&mut rt, fresh, "2023-11-15T03:43:20"));
+        assert_eq!(rt.nsdate_interval(parsed).unwrap(), epoch);
+        assert_eq!(parse(&mut rt, fresh, "2023-11-14T22:13:20Z"), FoundationValue::Null);
+    }
+
+    #[test]
     fn wave1_scanner_charset_semantics() {
         let mut rt = FoundationRuntime::new();
         let make_scanner = |rt: &mut FoundationRuntime, s: &str| {
@@ -6529,6 +7280,60 @@ mod tests {
             send_class(&mut rt, "NSCharacterSet", "characterSetWithContentsOfFile:", &[FoundationValue::Object(missing_path)]),
             FoundationValue::Null
         );
+        // Widen47: URL allowed sets never contain % (it must
+        // itself be percent-encoded); path/query differ on
+        // ? and /; host keeps [] for IP literals.
+        assert!(!member(&mut rt, query, "characterIsMember:", '%' as i64));
+        let path_set = obj(send_class(&mut rt, "NSCharacterSet", "URLPathAllowedCharacterSet", &[]));
+        assert!(member(&mut rt, path_set, "characterIsMember:", '/' as i64));
+        assert!(!member(&mut rt, path_set, "characterIsMember:", '?' as i64));
+        assert!(!member(&mut rt, path_set, "characterIsMember:", '%' as i64));
+        let host_set = obj(send_class(&mut rt, "NSCharacterSet", "URLHostAllowedCharacterSet", &[]));
+        assert!(member(&mut rt, host_set, "characterIsMember:", '[' as i64));
+        assert!(!member(&mut rt, host_set, "characterIsMember:", '/' as i64));
+        assert!(!member(&mut rt, host_set, "characterIsMember:", '%' as i64));
+        let user_set = obj(send_class(&mut rt, "NSCharacterSet", "URLUserAllowedCharacterSet", &[]));
+        assert!(!member(&mut rt, user_set, "characterIsMember:", '@' as i64));
+        assert!(!member(&mut rt, user_set, "characterIsMember:", '%' as i64));
+        // Immutable copy is self; mutableCopy is distinct and
+        // mutable; copying a mutable set is distinct.
+        assert_eq!(rt.copy_object(abc_a, false).unwrap(), abc_a);
+        let abc_mutable = rt.copy_object(abc_a, true).unwrap();
+        assert_ne!(abc_mutable, abc_a);
+        let d_text = rt.nsstring("d");
+        let _ = send(&mut rt, "NSMutableCharacterSet", "addCharactersInString:", abc_mutable, &[FoundationValue::Object(d_text)]);
+        assert!(member(&mut rt, abc_mutable, "characterIsMember:", 'd' as i64));
+        assert!(!member(&mut rt, abc_a, "characterIsMember:", 'd' as i64));
+        assert_ne!(rt.copy_object(abc_mutable, false).unwrap(), abc_mutable);
+        // Nil arguments raise invalid-argument, never a
+        // silent empty set.
+        assert!(rt.send_class_message("NSCharacterSet", "characterSetWithCharactersInString:", &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message("NSCharacterSet", "isSupersetOfSet:", abc_a, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message("NSMutableCharacterSet", "formUnionWithCharacterSet:", abc_mutable, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message("NSMutableCharacterSet", "addCharactersInString:", abc_mutable, &[FoundationValue::Null]).is_err());
+        // initWithContentsOfFile: missing file is nil, like
+        // the class factory.
+        let allocd = rt.alloc_default("NSCharacterSet").unwrap();
+        assert_eq!(
+            send(&mut rt, "NSCharacterSet", "initWithContentsOfFile:", allocd, &[FoundationValue::Object(missing_path)]),
+            FoundationValue::Null
+        );
+        // Empty set: superset of empty only; inverted is all.
+        let empty = rt.alloc_default("NSCharacterSet").unwrap();
+        assert!(matches!(send(&mut rt, "NSCharacterSet", "isSupersetOfSet:", abc_a, &[FoundationValue::Object(empty)]), FoundationValue::Bool(true)));
+        assert!(matches!(send(&mut rt, "NSCharacterSet", "isSupersetOfSet:", empty, &[FoundationValue::Object(abc_a)]), FoundationValue::Bool(false)));
+        // Swift-bridged aliases answer the real sets, not
+        // batch stubs.
+        let swift_letters = obj(send_class(&mut rt, "NSCharacterSet", "letters", &[]));
+        assert!(member(&mut rt, swift_letters, "characterIsMember:", 'a' as i64));
+        let swift_query = obj(send_class(&mut rt, "NSCharacterSet", "urlQueryAllowed", &[]));
+        assert!(!member(&mut rt, swift_query, "characterIsMember:", '%' as i64));
+        let swift_inverted = obj(send(&mut rt, "NSCharacterSet", "inverted", abc_a, &[]));
+        assert!(member(&mut rt, swift_inverted, "characterIsMember:", 'd' as i64));
+        assert!(matches!(send(&mut rt, "NSCharacterSet", "isSupersetOf:", abc_a, &[FoundationValue::Object(empty)]), FoundationValue::Bool(true)));
+        let all = obj(send(&mut rt, "NSCharacterSet", "invertedSet", empty, &[]));
+        assert!(member(&mut rt, all, "longCharacterIsMember:", 0x10FFFF));
+        assert!(!member(&mut rt, all, "longCharacterIsMember:", 0x110000));
     }
 
     #[test]

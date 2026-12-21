@@ -1302,6 +1302,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSFormatter" => "NSObject",
         "NSDateFormatter" => "NSFormatter",
         "NSNumberFormatter" => "NSFormatter",
+        "NSISO8601DateFormatter" => "NSFormatter",
         "NSUUID" => "NSObject",
         "NSRunLoop" => "NSObject",
         "NSThread" => "NSObject",
@@ -6648,7 +6649,7 @@ fn foundation_interception(
             }
             Some(args)
         }
-        "initWithIndexes:length:" => {
+        "initWithIndexes:length:" | "indexPathWithIndexes:length:" => {
             let count = ints[1].min(1 << 24) as usize;
             let bytes = core.read_bytes(ints[0], count * 8).unwrap_or_default();
             Some(
@@ -7209,7 +7210,9 @@ fn foundation_interception(
     }
 
     // NSIndexPath index extraction.
-    if selector == "getIndexes:range:" && !call.is_class_method {
+    if (selector == "getIndexes:range:" || selector == "getIndexes:")
+        && !call.is_class_method
+    {
         if let Some(id) = state.foundation_id_of(core, call.object_addr) {
             let length = match state
                 .foundation
@@ -7218,8 +7221,12 @@ fn foundation_interception(
                 Ok(FoundationValue::Int(n)) => n.max(0) as u64,
                 _ => 0,
             };
-            let start = ints[1].min(length);
-            let count = ints[2].min(length - start);
+            let (start, count) = if selector == "getIndexes:" {
+                (0, length)
+            } else {
+                let start = ints[1].min(length);
+                (start, ints[2].min(length - start))
+            };
             let mut bytes = Vec::new();
             for position in start..start + count {
                 let index = match state.foundation.send_message(
@@ -7925,30 +7932,38 @@ fn attributed_range_call(
         })
         .unwrap_or(0);
     let limit = (limit.0, limit.1.min(length.saturating_sub(limit.0)));
+    // Segments include attribute-free gaps, so the effective
+    // range of a gap is the whole gap, not one character.
+    // Longest merges adjacent equal segments in both
+    // directions (two gaps, or equal dicts split by an edit).
+    let segments = state.foundation.attributed_segments(id, limit);
     let mut range = (index.min(length), 0u64);
-    if let Some((dict, location, run_length)) = state.foundation.attributed_run_at(id, index, limit)
+    if let Some(pos) = segments
+        .iter()
+        .position(|(_, location, run_length)| {
+            index >= *location && index < location + run_length
+        })
     {
+        let (dict, location, run_length) = segments[pos];
         range = (location, run_length);
         if longest {
-            // Merge adjacent runs with equal attribute dicts.
-            loop {
-                let end = range.0 + range.1;
-                if end >= limit.0 + limit.1 {
-                    break;
-                }
-                match state.foundation.attributed_run_at(id, end, limit) {
-                    Some((next_dict, next_location, next_length))
-                        if next_location == end
-                            && state.foundation.objects_equal(dict, next_dict) =>
-                    {
-                        range.1 += next_length;
-                    }
-                    _ => break,
-                }
+            let same = |state: &HleState, other: Option<ObjectId>| match (dict, other) {
+                (None, None) => true,
+                (Some(a), Some(b)) => state.foundation.objects_equal(a, b),
+                _ => false,
+            };
+            let mut start = pos;
+            while start > 0 && same(state, segments[start - 1].0) {
+                start -= 1;
+                range.0 = segments[start].1;
+                range.1 += segments[start].2;
+            }
+            let mut end = pos;
+            while end + 1 < segments.len() && same(state, segments[end + 1].0) {
+                end += 1;
+                range.1 += segments[end].2;
             }
         }
-    } else if index < length {
-        range = (index, 1);
     }
     if range_ptr != 0 {
         core.write_u64(range_ptr, range.0);
@@ -9427,43 +9442,63 @@ fn enumerate_attributes(
         let id = state
             .foundation_id_of(core, call.object_addr)
             .ok_or_else(|| unknown_selector(&call.class, &call.selector))?;
-        let mut runs: Vec<(u64, u64, u64)> = Vec::new();
-        let mut cursor = range.0;
+        // Segments include attribute-free gaps: enumeration
+        // reports them (empty dict, or nil for one attribute)
+        // instead of stopping at the first gap. The longest
+        // option (1) coalesces adjacent equal values.
         let limit = (range.0, range.1);
         let attribute_name = if by_name {
             state.foundation_id_of(core, ints[0])
         } else {
             None
         };
-        while cursor < range.0 + range.1 {
-            let Some((dict, location, length)) =
-                state.foundation.attributed_run_at(id, cursor, limit)
-            else {
-                break;
-            };
-            let value_addr = if by_name {
-                match attribute_name {
-                    Some(name) => {
-                        let value = state.foundation.send_message(
-                            "NSDictionary",
-                            "objectForKey:",
-                            dict,
-                            &[FoundationValue::Object(name)],
-                        );
-                        match value {
-                            Ok(FoundationValue::Object(value_id)) => {
-                                state.addr_of(core, value_id)
-                            }
-                            _ => 0,
-                        }
-                    }
-                    None => 0,
+        let mut runs: Vec<(u64, u64, u64)> = Vec::new();
+        let mut last_value: Option<Option<ObjectId>> = None;
+        for (dict, location, length) in state.foundation.attributed_segments(id, limit) {
+            let value_id = if by_name {
+                match (dict, attribute_name) {
+                    (Some(dict), Some(name)) => match state.foundation.send_message(
+                        "NSDictionary",
+                        "objectForKey:",
+                        dict,
+                        &[FoundationValue::Object(name)],
+                    ) {
+                        Ok(FoundationValue::Object(value_id)) => Some(value_id),
+                        _ => None,
+                    },
+                    _ => None,
                 }
             } else {
-                state.addr_of(core, dict)
+                dict
+            };
+            if options & 1 != 0 {
+                if let Some(previous) = last_value {
+                    let equal = match (previous, value_id) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => state.foundation.objects_equal(a, b),
+                        _ => false,
+                    };
+                    if equal {
+                        if let Some(last) = runs.last_mut() {
+                            last.2 += length;
+                            continue;
+                        }
+                    }
+                }
+            }
+            last_value = Some(value_id);
+            let value_addr = match value_id {
+                Some(value_id) => state.addr_of(core, value_id),
+                None if by_name => 0,
+                None => {
+                    let empty = state
+                        .foundation
+                        .nsdictionary(&[])
+                        .expect("empty dictionary");
+                    state.addr_of(core, empty)
+                }
             };
             runs.push((value_addr, location, length));
-            cursor = location + length;
         }
         runs
     };
@@ -10526,6 +10561,7 @@ struct DrainBatch {
     timers: Vec<foundation::wave1::PendingTimer>,
     xml_events: Vec<foundation::wave1::PendingXmlEvent>,
     blocks: Vec<foundation::wave1::PendingBlock>,
+    cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
 }
 
 impl DrainBatch {
@@ -10537,6 +10573,7 @@ impl DrainBatch {
             && self.timers.is_empty()
             && self.xml_events.is_empty()
             && self.blocks.is_empty()
+            && self.cache_evictions.is_empty()
     }
 }
 
@@ -10555,6 +10592,7 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
                 timers: state.foundation.take_pending_timers(),
                 xml_events: state.foundation.take_pending_xml_events(),
                 blocks: state.foundation.take_pending_blocks(),
+                cache_evictions: state.foundation.take_pending_cache_evictions(),
             }
         };
         if batch.is_empty() {
@@ -10580,6 +10618,9 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
         }
         for item in batch.blocks {
             deliver_block(cell, core, item);
+        }
+        for item in batch.cache_evictions {
+            deliver_cache_eviction(cell, core, item);
         }
     }
 }
@@ -10672,6 +10713,46 @@ fn deliver_kvo(
                         None => FoundationValue::Null,
                     },
                     FoundationValue::GuestAddr(item.context),
+                ],
+            );
+        }
+    }
+}
+
+fn deliver_cache_eviction(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    item: foundation::wave1::PendingCacheEviction,
+) {
+    let delegate_addr = {
+        let state = cell.borrow_mut();
+        state.foundation.external_addr(item.delegate)
+    };
+    match delegate_addr {
+        Some(addr) if addr != 0 => {
+            let cache_addr = addr_of_id(cell, core, item.cache);
+            let object_addr = addr_of_id(cell, core, item.object);
+            let _ = guest_call(
+                cell,
+                core,
+                addr,
+                "cache:willEvictObject:",
+                &[cache_addr, object_addr],
+            );
+        }
+        _ => {
+            let mut state = cell.borrow_mut();
+            let class = state
+                .foundation
+                .object_class_name(item.delegate)
+                .unwrap_or_else(|_| "NSObject".to_string());
+            let _ = state.foundation.send_message(
+                &class,
+                "cache:willEvictObject:",
+                item.delegate,
+                &[
+                    FoundationValue::Object(item.cache),
+                    FoundationValue::Object(item.object),
                 ],
             );
         }
