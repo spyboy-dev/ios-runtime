@@ -19884,9 +19884,32 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
 /// offset is computed from the top descriptor alone; a
 /// real parent replays the load and continues at
 /// +0x31a490.
+///
+/// The v0.211.0 tester centre tap (SwiftUI phase19,
+/// hit-testing finally reaching the Increment button)
+/// dies in the same superclass walk one level deeper:
+/// `swift_conformsToProtocol` (+0x32c07c) ->
+/// conformance impl (+0x32d63c, return +0x32da1c) ->
+/// +0x32e6f4 (return +0x32e7d4) -> check helper
+/// +0x32be28, whose loop calls
+/// `getSuperclassForMaybeIncompleteMetadata` at
+/// +0x32bf90 and dereferences the returned superclass
+/// at +0x32bfa4 (`ldr x9,[x0]`) after only a null
+/// check at +0x32bf94. The returned superclass is
+/// again 0x100085: the entry guard above cannot help,
+/// because the input metadata is real and the bogus
+/// value comes out of its superclass field. Every
+/// return path of that function converges on the
+/// epilogue at +0x32cc4c, so the last site guards
+/// there: a small returned superclass becomes null
+/// (x1 preserved), ending the walk the way a root
+/// class does; a real superclass replays the epilogue
+/// load and continues at +0x32cc50. This also covers
+/// the conformance impl's own superclass loop at
+/// +0x32dabc, which null-checks the same return.
 fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave)
-    const SITES: [(usize, u32, usize); 9] = [
+    const SITES: [(usize, u32, usize); 10] = [
         // getSuperclassForMaybeIncompleteMetadata
         (0x32cbd4, 0xa9be_4ff4, 0x4a3000),
         // swift_class_getSuperclass
@@ -19905,6 +19928,9 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         (0x312a1c, 0xb940_0289, 0x4a3100),
         // getLocalGenericParams parent flags load
         (0x31a48c, 0xb940_014c, 0x4a3120),
+        // getSuperclassForMaybeIncompleteMetadata epilogue
+        // (returned-superclass guard, v0.211.0 centre tap)
+        (0x32cc4c, 0xa941_7bfd, 0x4a3140),
     ];
     // cmp x0, #0xff0, lsl #12 ; b.hs +0x10 ; mov x0, #0 ;
     // mov x1, #0 ; ret
@@ -19926,7 +19952,17 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
         if word(bytes, *site) != Some(*site_word) {
             return false;
         }
-        let cave_words = if index < 5 { 7 } else if index < 7 { 9 } else if index == 7 { 8 } else { 7 };
+        let cave_words = if index < 5 {
+            7
+        } else if index < 7 {
+            9
+        } else if index == 7 {
+            8
+        } else if index == 8 {
+            7
+        } else {
+            5
+        };
         for i in 0..cave_words {
             if word(bytes, cave + i * 4) != Some(0) {
                 return false;
@@ -19946,8 +19982,23 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
             // x10, #3 ; b.ne bad ; cmp x10, #0xff0, lsl
             // #12 ; b.hs good ; bad: b +0x31a494 (the
             // null-parent path) ; good: ldr w12, [x10] ;
-            // b +0x31a490.
-            let words: [u32; 8] = if index == 7 {
+            // b +0x31a490. Index 9: cmp x0, #0xff0, lsl
+            // #12 ; b.hs good ; mov x0, #0 ; good: replay
+            // epilogue ldp x29, x30, [sp, #16] ; b
+            // +0x32cc50. A small returned superclass
+            // becomes null; x1 is preserved.
+            let words: [u32; 8] = if index == 9 {
+                [
+                    0xf17f_c01f,
+                    0x5400_0042,
+                    0xd280_0000,
+                    *site_word,
+                    branch(cave + 0x10, 0x32cc50),
+                    0,
+                    0,
+                    0,
+                ]
+            } else if index == 7 {
                 [
                     0xf240_069f,
                     0x5400_0061,
@@ -19970,7 +20021,13 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
                     0,
                 ]
             };
-            let count = if index == 7 { 8 } else { 7 };
+            let count = if index == 7 {
+                8
+            } else if index == 8 {
+                7
+            } else {
+                5
+            };
             for (i, w) in words[..count].iter().enumerate() {
                 bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
             }
@@ -22377,6 +22434,9 @@ fn bridge_touch(
         }
         TouchPhase::Up | TouchPhase::Cancel => {
             let cancelled = phase == TouchPhase::Cancel;
+            tap_diag(format!(
+                "gd07_touch_ended enter guest=({x:.1},{y:.1}) cancelled={cancelled}"
+            ));
             let Some(touch) = cell.borrow_mut().touch_state.take() else {
                 return Ok(0);
             };
@@ -23216,6 +23276,9 @@ fn bridge_touch(
                 }
                 tap_diag(format!("recognizer reset addr={addr:#x}"));
             }
+            tap_diag(format!(
+                "gd07_touch_ended exit guest=({x:.1},{y:.1}) presses={presses}"
+            ));
             cell.borrow_mut().touch_ids.release(touch.touch_handle);
         }
     }
@@ -29446,7 +29509,7 @@ mod tests {
     }
     #[test]
     fn guest_swiftcore_small_metadata_guard_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x4a3140];
+        let mut bytes = vec![0u8; 0x4a3160];
         for (site, word) in [
             (0x32cbd4usize, 0xa9be_4ff4u32),
             (0x2d94f0, 0xa9bd_57f6),
@@ -29457,6 +29520,7 @@ mod tests {
             (0x312900, 0xa9bc_6ffc),
             (0x312a1c, 0xb940_0289),
             (0x31a48c, 0xb940_014c),
+            (0x32cc4c, 0xa941_7bfd),
         ] {
             bytes[site..site + 4].copy_from_slice(&word.to_le_bytes());
         }
@@ -29517,6 +29581,18 @@ mod tests {
         assert_eq!(at(0x4a3130), 0x17f9_dcd9);
         assert_eq!(at(0x4a3134), 0xb940_014c);
         assert_eq!(at(0x4a3138), 0x17f9_dcd6);
+        // Returned-superclass guard at the
+        // getSuperclassForMaybeIncompleteMetadata
+        // epilogue: small x0 becomes null, real x0
+        // replays the epilogue load and continues at
+        // +0x32cc50 (v0.211.0 centre-tap crash at
+        // +0x32bfa4 on returned superclass 0x100085).
+        assert_eq!(at(0x32cc4c), 0x1405_d93d);
+        assert_eq!(at(0x4a3140), 0xf17f_c01f);
+        assert_eq!(at(0x4a3144), 0x5400_0042);
+        assert_eq!(at(0x4a3148), 0xd280_0000);
+        assert_eq!(at(0x4a314c), 0xa941_7bfd);
+        assert_eq!(at(0x4a3150), 0x17fa_26c0);
         // Second application refuses: sites no longer hold
         // the original entry words.
         assert!(!patch_guest_swiftcore_small_metadata_guard(

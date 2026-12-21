@@ -41,7 +41,7 @@ HEAD_SHA="$(git rev-parse HEAD)"
 echo "OpenSwiftUI HEAD: $HEAD_SHA (pin $PIN_SHA)"
 [ "$HEAD_SHA" = "$PIN_SHA" ] || { echo "FAIL: pin mismatch"; exit 1; }
 
-# GD01+GD02+GD03+GD04+GD05+GD06 guest diagnostic patches (phase12-18): GD markers
+# GD01+GD02+GD03+GD04+GD05+GD06+GD07 guest diagnostic patches (phase12-20): GD markers
 # to stderr, zero behavior change.
 # Applied on the pristine pinned checkout, before module rename.
 for GD_PATCH in "$GC_DIR/patches/openswiftui-0.26.0-gd01.patch" \
@@ -49,7 +49,8 @@ for GD_PATCH in "$GC_DIR/patches/openswiftui-0.26.0-gd01.patch" \
                 "$GC_DIR/patches/openswiftui-0.26.0-gd03.patch" \
                 "$GC_DIR/patches/openswiftui-0.26.0-gd04.patch" \
                 "$GC_DIR/patches/openswiftui-0.26.0-gd05.patch" \
-                "$GC_DIR/patches/openswiftui-0.26.0-gd06.patch"; do
+                "$GC_DIR/patches/openswiftui-0.26.0-gd06.patch" \
+                "$GC_DIR/patches/openswiftui-0.26.0-gd07.patch"; do
   echo "GD patch $GD_PATCH sha256: $(shasum -a 256 "$GD_PATCH" | cut -d' ' -f1)"
   if git apply --check "$GD_PATCH" 2>/dev/null; then
     git apply "$GD_PATCH"
