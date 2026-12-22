@@ -673,6 +673,8 @@ pub struct OperationState {
     /// Queue the operation was added to, if any. An
     /// operation belongs to at most one queue.
     pub enqueued_queue: Option<ObjectId>,
+    /// Registry-declared void property storage.
+    pub void: bool,
 }
 
 impl Default for OperationState {
@@ -689,6 +691,7 @@ impl Default for OperationState {
             thread_priority: 0.5,
             barrier: false,
             enqueued_queue: None,
+            void: false,
         }
     }
 }
@@ -22704,6 +22707,17 @@ impl FoundationRuntime {
             }
             "waitUntilFinished" => {
                 self.start_operation(receiver);
+                Ok(FoundationValue::Void)
+            }
+            "void" | "isVoid" => Ok(FoundationValue::Bool(
+                self.operation_state(receiver).map(|s| s.void).unwrap_or(false),
+            )),
+            "setVoid:" => {
+                let value = a_bool(args, 0, selector)?;
+                if let Some(mut state) = self.operation_state(receiver) {
+                    state.void = value;
+                    self.set_operation_state(receiver, state);
+                }
                 Ok(FoundationValue::Void)
             }
             _ => Err(no_method("NSOperation", selector)),
