@@ -33,11 +33,9 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.PagerSnapHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.Random;
 
 /**
@@ -243,6 +241,9 @@ public class HomeView extends FrameLayout {
         gpuCard.setGravity(Gravity.CENTER_VERTICAL);
         gpuCard.setBackground(new Design.GlassDrawable(dp(Design.RADIUS_CHIP), true));
         gpuCard.setPadding(dp(16), dp(10), dp(16), dp(10));
+        // The card is a tap target (re-run the check), so it
+        // keeps a full 48dp touch height, not just text height.
+        gpuCard.setMinimumHeight(dp(48));
         gpuDot = new View(getContext());
         LinearLayout.LayoutParams gpuDotParams =
                 new LinearLayout.LayoutParams(dp(8), dp(8));
@@ -292,6 +293,10 @@ public class HomeView extends FrameLayout {
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         noticeParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         noticeParams.topMargin = dp(54);
+        // Long notices (install result, app names) wrap inside
+        // the capsule instead of running edge to edge.
+        noticeParams.leftMargin = dp(16);
+        noticeParams.rightMargin = dp(16);
         addView(noticeText, noticeParams);
 
         // Empty home: the Install mark, a headline and one
@@ -350,7 +355,8 @@ public class HomeView extends FrameLayout {
         pill.setGravity(Gravity.CENTER);
         pill.setBackground(new Design.GlassDrawable(dp(18), false));
         pill.setPadding(dp(16), dp(7), dp(16), dp(7));
-        pill.setMinHeight(dp(36));
+        // 44dp minimum touch height for Done / + in edit mode.
+        pill.setMinHeight(dp(44));
         if (!Design.reducedMotion(getContext())) {
             Design.addPressFeedback(pill, Design.PRESS_SCALE_SOFT);
         }
@@ -358,7 +364,10 @@ public class HomeView extends FrameLayout {
     }
 
     private void updateStatus() {
-        clockText.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
+        // Follow the device 12/24-hour setting, like the
+        // system status bar, instead of forcing 24-hour.
+        clockText.setText(android.text.format.DateFormat
+                .getTimeFormat(getContext()).format(new Date()));
         Intent battery = getContext().registerReceiver(
                 null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         if (battery != null) {
@@ -736,6 +745,7 @@ public class HomeView extends FrameLayout {
             badgeParams.gravity = Gravity.TOP | Gravity.LEFT;
             badgeParams.leftMargin = Math.max(0, (cellWidth - iconPx) / 2 - badgePx / 2);
             badgeParams.topMargin = -badgePx / 3;
+            badge.setContentDescription("Remove " + item.name);
             badge.setOnClickListener(v -> listener.onRemove(item));
             cell.addView(badge, badgeParams);
         }

@@ -1357,10 +1357,14 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSMassFormatter" => "NSFormatter",
         "NSLengthFormatter" => "NSFormatter",
         "NSUndoManager" => "NSObject",
+        "NSProgress" => "NSObject",
         "NSDateInterval" => "NSObject",
         "NSUUID" => "NSObject",
         "NSRunLoop" => "NSObject",
         "NSThread" => "NSObject",
+        "NSOperation" => "NSObject",
+        "NSBlockOperation" => "NSOperation",
+        "NSInvocationOperation" => "NSOperation",
         "NSOperationQueue" => "NSObject",
         "NSUserActivity" => "NSObject",
         "AVAudioSession" => "NSObject",
@@ -2835,8 +2839,8 @@ fn convert_guest_return(
                 "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(double_at(0), double_at(1), double_at(2), double_at(3))
                 }
-                "CGPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
-                "CGSize" => MsgSendResult::Size(double_at(0), double_at(1)),
+                "CGPoint" | "NSPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
+                "CGSize" | "NSSize" => MsgSendResult::Size(double_at(0), double_at(1)),
                 "CGAffineTransform" => MsgSendResult::AffineTransform(
                     buffer_at(0),
                     buffer_at(1),
@@ -4521,7 +4525,9 @@ fn convert_uikit_arg(
         }
         Some(':') => {
             let addr = cursor.next_int(call);
-            DispatchArg::Text(core.selector_name(addr).unwrap_or_default())
+            let name = core.selector_name(addr).unwrap_or_default();
+            core.note_selector(&name, addr);
+            DispatchArg::Text(name)
         }
         Some('c' | 'C' | 'B') => DispatchArg::Bool(cursor.next_int(call) != 0),
         Some('s') => DispatchArg::Int(cursor.next_int(call) as i16 as i64),
@@ -5988,7 +5994,9 @@ fn convert_arg(
         }
         Some(':') => {
             let addr = cursor.next_int(call);
-            FoundationValue::String(core.selector_name(addr).unwrap_or_default())
+            let name = core.selector_name(addr).unwrap_or_default();
+            core.note_selector(&name, addr);
+            FoundationValue::String(name)
         }
         Some('c' | 'B') => FoundationValue::Bool(cursor.next_int(call) != 0),
         Some('C') => FoundationValue::Int(cursor.next_int(call) as u8 as i64),
@@ -6015,10 +6023,10 @@ fn convert_arg(
                     location: cursor.next_int(call),
                     length: cursor.next_int(call),
                 },
-                "CGPoint" => {
+                "CGPoint" | "NSPoint" => {
                     FoundationValue::Point(cursor.next_double(call), cursor.next_double(call))
                 }
-                "CGSize" => {
+                "CGSize" | "NSSize" => {
                     FoundationValue::Size(cursor.next_double(call), cursor.next_double(call))
                 }
                 "CGRect" => FoundationValue::Rect(
@@ -6153,8 +6161,8 @@ fn zero_result(core: &mut BridgeCore, types: Option<&str>, call: &MsgCall) -> Ms
             let name = struct_name(enc).unwrap_or_default();
             match name.as_str() {
                 "_NSRange" | "NSRange" => MsgSendResult::Pair(u64::MAX, 0),
-                "CGPoint" => MsgSendResult::Point(0.0, 0.0),
-                "CGSize" => MsgSendResult::Size(0.0, 0.0),
+                "CGPoint" | "NSPoint" => MsgSendResult::Point(0.0, 0.0),
+                "CGSize" | "NSSize" => MsgSendResult::Size(0.0, 0.0),
                 "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(0.0, 0.0, 0.0, 0.0)
                 }
@@ -10692,6 +10700,11 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
         state.drain_depth -= 1;
         state.drain_depth == 0
     };
+    if outermost {
+        let mut state = cell.borrow_mut();
+        state.foundation.finish_progress_performs();
+        state.foundation.finish_current_operation_queue();
+    }
     if outermost && cell.borrow_mut().foundation.finish_pending_undos() {
         // Finishing posts Did notifications; deliver them.
         drain_foundation_pending(cell, core);
@@ -10960,6 +10973,30 @@ fn deliver_center_post(
     );
 }
 
+/// Build a guest NSString through the guest
+/// stringWithUTF8String: IMP, for handing host text to
+/// guest code that reads NSString ivars directly.
+fn guest_nsstring(core: &mut BridgeCore, text: &str) -> Option<u64> {
+    let imp = core
+        .guest_imp("NSString", "stringWithUTF8String:", true)
+        .map(|found| found.imp)?;
+    let class_addr = core.class_object("NSString")?;
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    let cstr = core.data_slot(&bytes);
+    let sel = core.intern_selector("stringWithUTF8String:");
+    let mut guest_args = MsgSendArgs {
+        ints: [0; 6],
+        floats: [0; 8],
+        stack: [0; 32],
+    };
+    guest_args.ints[0] = cstr;
+    let ret = core
+        .call_guest_method(imp, class_addr, sel, &guest_args, 0)
+        .ok()?;
+    (ret.x0 != 0).then_some(ret.x0)
+}
+
 fn deliver_perform(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -10971,13 +11008,53 @@ fn deliver_perform(
     };
     match target_addr {
         Some(addr) if addr != 0 => {
-            let object_addr = item.object.map(|id| addr_of_id(cell, core, id)).unwrap_or(0);
-            let args: Vec<u64> = if item.object.is_some() {
+            // A host NSString bridge address reads as length
+            // zero inside guest IMPs (its ivars are host
+            // state), so a string argument materialized from
+            // the guest (initWithTarget:selector:object:
+            // @"queued") must go back as a guest-built
+            // NSString or the invoked method sees "".
+            let host_text = item.object.and_then(|id| {
+                let state = cell.borrow();
+                if state.foundation.external_addr(id).is_some() {
+                    None
+                } else {
+                    state.foundation.string_value(id)
+                }
+            });
+            let object_addr = match host_text {
+                Some(text) => guest_nsstring(core, &text)
+                    .unwrap_or_else(|| {
+                        item.object
+                            .map(|id| addr_of_id(cell, core, id))
+                            .unwrap_or(0)
+                    }),
+                None => item
+                    .object
+                    .map(|id| addr_of_id(cell, core, id))
+                    .unwrap_or(0),
+            };
+            let args: Vec<u64> = if item.object.is_some()
+                || item.selector.contains(':')
+            {
                 vec![object_addr]
             } else {
                 Vec::new()
             };
-            let _ = guest_call(cell, core, addr, &item.selector, &args);
+            let result = guest_call(cell, core, addr, &item.selector, &args);
+            if let Some(operation) = item.capture_operation {
+                let result_id = match &result {
+                    Ok(result) => {
+                        let result_addr = result_addr(core, result);
+                        let mut state = cell.borrow_mut();
+                        state.foundation_id_or_external(core, result_addr)
+                    }
+                    Err(_) => None,
+                };
+                cell.borrow_mut()
+                    .foundation
+                    .capture_invocation_result(operation, result_id);
+            }
         }
         _ => {
             let mut state = cell.borrow_mut();
@@ -10987,11 +11064,23 @@ fn deliver_perform(
                 .unwrap_or_else(|_| "NSObject".to_string());
             let args: Vec<FoundationValue> = match item.object {
                 Some(object) => vec![FoundationValue::Object(object)],
+                None if item.selector.contains(':') => {
+                    vec![FoundationValue::Null]
+                }
                 None => Vec::new(),
             };
-            let _ = state
+            let result = state
                 .foundation
                 .send_message(&class, &item.selector, item.target, &args);
+            if let Some(operation) = item.capture_operation {
+                let result_id = match result {
+                    Ok(FoundationValue::Object(id)) => Some(id),
+                    _ => None,
+                };
+                state
+                    .foundation
+                    .capture_invocation_result(operation, result_id);
+            }
         }
     }
 }
@@ -20743,8 +20832,14 @@ fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8])
 /// fault in the Equatable witness thunk
 /// (libswiftCore+0x2ac234, witness table
 /// 0xb49f230000000000 for SwiftUI.BloomFilter metadata
-/// in IAG LayoutDescriptor compare). Sites already
-/// rewritten by the
+/// in IAG LayoutDescriptor compare). The save slots sit
+/// below the 128-byte red zone Apple platforms guarantee
+/// under sp: the earlier cave stored at [sp,#-32], inside
+/// that zone, clobbering leaf-function locals at any
+/// patched site in a leaf (the v0.221.0 tester guest then
+/// blocked inside launch, trail stopping after a
+/// DynamicPropertyCache.fields cache-miss store, with no
+/// crash). Sites already rewritten by the
 /// sweep or the x20 dictionary patch no longer carry the
 /// load word and are skipped by the scan. Guarded on the
 /// pinned image identity (the fault site and lookup
@@ -20757,7 +20852,7 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     const TEXT_START: usize = 0x4000;
     const TEXT_END: usize = 0x91d234;
     const CAVE_BASE: usize = 0xaf8500;
-    const CAVE_WORDS: usize = 8;
+    const CAVE_WORDS: usize = 10;
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < 0xafc000 {
         return false;
     }
@@ -20798,18 +20893,25 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     };
     for (index, (base, offset, dest)) in combos.iter().enumerate() {
         let cave = CAVE_BASE + index * CAVE_WORDS * 4;
+        // Save slots below the 128-byte red zone under
+        // the caller's sp: drop sp by 160 first, so the
+        // slots at [sp] and [sp,#16] land at
+        // [caller_sp,#-160] and [caller_sp,#-144], past
+        // the zone, never inside it.
         let cave_words = [
-            0xf81e_0fe8,                               // str x8,[sp,#-32]!
+            0xd102_83ff,                               // sub sp,sp,#160
+            0xf900_03e8,                               // str x8,[sp]
             0xf900_0bfe,                               // str x30,[sp,#16]
             0xd340_f400 | (base << 5) | 8,             // ubfx x8,xN,#0,#62
             load_word(8, *offset, 8),                  // ldr x8,[x8,#offset]
             0xaa08_03e0 | dest,                        // mov xD,x8
             0xf940_0bfe,                               // ldr x30,[sp,#16]
             if *dest == 8 {
-                0x9100_83ff // add sp,sp,#32 (result stays in x8)
+                0xd503_201f // nop (result stays in x8)
             } else {
-                0xf842_07e8 // ldr x8,[sp],#32
+                0xf940_03e8 // ldr x8,[sp]
             },
+            0x9102_83ff, // add sp,sp,#160
             0xd65f_03c0, // ret
         ];
         for (i, w) in cave_words.iter().enumerate() {
@@ -29809,15 +29911,20 @@ mod tests {
             let target = (site as i64 + imm as i64 * 4) as usize;
             assert!((0xaf8500..0xaf9000).contains(&target), "site {site:#x}");
             // Cave preserves x8 (unless it is the
-            // destination) and x30 around the replay.
-            assert_eq!(at(&bytes, target), 0xf81e_0fe8);
-            assert_eq!(at(&bytes, target + 4), 0xf900_0bfe);
-            assert_eq!(at(&bytes, target + 20), 0xf940_0bfe);
+            // destination) and x30 around the replay, with
+            // save slots below the 128-byte red zone under
+            // the caller's sp (drop 160, slots at the new
+            // sp), never inside the zone.
+            assert_eq!(at(&bytes, target), 0xd102_83ff);
+            assert_eq!(at(&bytes, target + 4), 0xf900_03e8);
+            assert_eq!(at(&bytes, target + 8), 0xf900_0bfe);
+            assert_eq!(at(&bytes, target + 24), 0xf940_0bfe);
             assert!(matches!(
-                at(&bytes, target + 24),
-                0xf842_07e8 | 0x9100_83ff
+                at(&bytes, target + 28),
+                0xf940_03e8 | 0xd503_201f
             ));
-            assert_eq!(at(&bytes, target + 28), 0xd65f_03c0);
+            assert_eq!(at(&bytes, target + 32), 0x9102_83ff);
+            assert_eq!(at(&bytes, target + 36), 0xd65f_03c0);
         }
         assert_eq!(at(&bytes, 0x1000c), 0xf940_0a69);
         // Second run refuses: caves are no longer zero.

@@ -755,6 +755,249 @@ enum {
 - (void)setUnitStyle:(NSInteger)unitStyle;
 @end
 
+// Host Foundation class. The matrix maps a point as
+// x' = m11*x + m21*y + tX, y' = m12*x + m22*y + tY.
+// appendTransform: applies its argument after the
+// receiver, prependTransform: before it. The
+// translate/rotate/scale conveniences prepend, like
+// AppKit context operations, so translate then rotate
+// turns around the translated origin. invert leaves a
+// singular matrix unchanged. transformSize: ignores
+// translation and keeps the sign. concat and set fold
+// into the current AppKit context; there is none here,
+// so they change nothing.
+typedef struct _NSPoint {
+    double x;
+    double y;
+} NSPoint;
+
+typedef struct _NSSize {
+    double width;
+    double height;
+} NSSize;
+
+typedef struct _NSAffineTransformStruct {
+    double m11;
+    double m12;
+    double m21;
+    double m22;
+    double tX;
+    double tY;
+} NSAffineTransformStruct;
+
+@interface NSAffineTransform : NSObject
++ (NSAffineTransform *)transform;
+- (id)initWithTransform:(NSAffineTransform *)transform;
+- (NSAffineTransformStruct)transformStruct;
+- (void)setTransformStruct:(NSAffineTransformStruct)transformStruct;
+- (void)translateXBy:(double)deltaX yBy:(double)deltaY;
+- (void)rotateByDegrees:(double)angle;
+- (void)rotateByRadians:(double)angle;
+- (void)scaleBy:(double)scale;
+- (void)scaleXBy:(double)scaleX yBy:(double)scaleY;
+- (void)invert;
+- (void)appendTransform:(NSAffineTransform *)transform;
+- (void)prependTransform:(NSAffineTransform *)transform;
+- (NSPoint)transformPoint:(NSPoint)point;
+- (NSSize)transformSize:(NSSize)size;
+- (void)concat;
+- (void)set;
+@end
+
+// NSProgress tree: progressWithTotalUnitCount: made
+// while a progress is current becomes its implicit
+// child contributing the pending count;
+// discreteProgressWithTotalUnitCount: never attaches.
+// fractionCompleted rolls children up clamped 0..1,
+// finished children add their pending count to the
+// parent completedUnitCount. Defaults cancellable,
+// not pausable, total -1 indeterminate. Cancel, pause
+// and resume propagate to children, handlers once per
+// transition. File/throughput properties are views
+// onto the NSProgress*Key userInfo entries.
+@interface NSProgress : NSObject
++ (NSProgress *)progressWithTotalUnitCount:(long long)total;
++ (NSProgress *)discreteProgressWithTotalUnitCount:(long long)total;
++ (NSProgress *)progressWithTotalUnitCount:(long long)total
+    parent:(NSProgress *)parent
+    pendingUnitCount:(long long)pending;
++ (NSProgress *)currentProgress;
++ (id)addSubscriberForFileURL:(id)url
+    withPublishingHandler:(void (^)(NSProgress *progress))handler;
++ (void)removeSubscriber:(id)subscriber;
+- (id)initWithParent:(NSProgress *)parent
+    userInfo:(NSDictionary *)userInfo;
+- (void)becomeCurrentWithPendingUnitCount:(long long)pending;
+- (void)resignCurrent;
+- (void)performAsCurrentWithPendingUnitCount:(long long)pending
+    usingBlock:(void (^)(void))block;
+- (void)addChild:(NSProgress *)child
+    withPendingUnitCount:(long long)pending;
+- (long long)totalUnitCount;
+- (void)setTotalUnitCount:(long long)total;
+- (long long)completedUnitCount;
+- (void)setCompletedUnitCount:(long long)completed;
+- (double)fractionCompleted;
+- (BOOL)isIndeterminate;
+- (BOOL)indeterminate;
+- (BOOL)isFinished;
+- (BOOL)finished;
+- (BOOL)isCancellable;
+- (BOOL)cancellable;
+- (void)setCancellable:(BOOL)cancellable;
+- (BOOL)isCancelled;
+- (BOOL)cancelled;
+- (void)cancel;
+- (BOOL)isPausable;
+- (BOOL)pausable;
+- (void)setPausable:(BOOL)pausable;
+- (BOOL)isPaused;
+- (BOOL)paused;
+- (void)pause;
+- (void)resume;
+- (BOOL)isOld;
+- (BOOL)old;
+- (BOOL)isVoid;
+- (BOOL)void;
+- (void)setVoid:(BOOL)isVoid;
+- (void)setCancellationHandler:(void (^)(void))handler;
+- (void)setPausingHandler:(void (^)(void))handler;
+- (void)setResumingHandler:(void (^)(void))handler;
+- (NSString *)kind;
+- (void)setKind:(NSString *)kind;
+- (NSDictionary *)userInfo;
+- (void)setUserInfoObject:(id)object forKey:(NSString *)key;
+- (NSString *)localizedDescription;
+- (void)setLocalizedDescription:(NSString *)description;
+- (NSString *)localizedAdditionalDescription;
+- (void)setLocalizedAdditionalDescription:(NSString *)description;
+- (long long)fileTotalCount;
+- (void)setFileTotalCount:(long long)count;
+- (long long)fileCompletedCount;
+- (void)setFileCompletedCount:(long long)count;
+- (NSString *)fileOperationKind;
+- (void)setFileOperationKind:(NSString *)kind;
+- (id)fileURL;
+- (void)setFileURL:(id)url;
+- (NSNumber *)throughput;
+- (void)setThroughput:(NSNumber *)throughput;
+- (NSNumber *)estimatedTimeRemaining;
+- (void)setEstimatedTimeRemaining:(NSNumber *)remaining;
+- (void)publish;
+- (void)unpublish;
+@end
+
+// Host Foundation classes. Ready operations run
+// highest queuePriority first; dependencies and
+// barriers order the rest (a barrier waits for every
+// earlier operation, later operations wait for it).
+// Suspended queues and maxConcurrentOperationCount 0
+// hold operations; finished operations leave
+// -operations. A cancelled operation finishes without
+// running its blocks, completion block still runs, and
+// cancelling a finished operation does nothing.
+// +currentQueue is the queue inside its operation
+// blocks and nil outside; +mainQueue is serial.
+// -progress counts lifetime added/finished operations.
+@interface NSOperation : NSObject
+- (void)start;
+- (void)main;
+- (void)cancel;
+- (BOOL)isCancelled;
+- (BOOL)cancelled;
+- (BOOL)isExecuting;
+- (BOOL)executing;
+- (BOOL)isFinished;
+- (BOOL)finished;
+- (BOOL)isReady;
+- (BOOL)ready;
+- (BOOL)isConcurrent;
+- (BOOL)concurrent;
+- (BOOL)isAsynchronous;
+- (BOOL)asynchronous;
+- (void)addDependency:(NSOperation *)operation;
+- (void)removeDependency:(NSOperation *)operation;
+- (NSArray *)dependencies;
+- (void (^)(void))completionBlock;
+- (void)setCompletionBlock:(void (^)(void))block;
+- (NSInteger)queuePriority;
+- (void)setQueuePriority:(NSInteger)priority;
+- (NSInteger)qualityOfService;
+- (void)setQualityOfService:(NSInteger)qualityOfService;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (double)threadPriority;
+- (void)setThreadPriority:(double)priority;
+- (void)waitUntilFinished;
+@end
+
+@interface NSBlockOperation : NSOperation
++ (NSBlockOperation *)blockOperationWithBlock:(void (^)(void))block;
+- (void)addExecutionBlock:(void (^)(void))block;
+- (NSArray *)executionBlocks;
+@end
+
+// Host Foundation classes. An invocation operation
+// invokes its NSInvocation when it runs (directly or on
+// a queue); -result is nil before it runs and the
+// invoked method's return value after. A cancelled
+// operation never invokes. initWithInvocation: keeps
+// the exact invocation and retains its arguments.
+@interface NSMethodSignature : NSObject
++ (NSMethodSignature *)signatureWithObjCTypes:(const char *)types;
+- (NSUInteger)numberOfArguments;
+@end
+
+@interface NSInvocation : NSObject
++ (NSInvocation *)invocationWithMethodSignature:
+    (NSMethodSignature *)signature;
+- (NSMethodSignature *)methodSignature;
+- (id)target;
+- (void)setTarget:(id)target;
+- (SEL)selector;
+- (void)setSelector:(SEL)selector;
+- (void)setArgument:(void *)argument atIndex:(NSInteger)index;
+- (void)getArgument:(void *)argument atIndex:(NSInteger)index;
+- (void)retainArguments;
+- (BOOL)argumentsRetained;
+- (void)invoke;
+- (void)invokeWithTarget:(id)target;
+@end
+
+@interface NSInvocationOperation : NSOperation
+- (id)initWithTarget:(id)target selector:(SEL)selector
+    object:(id)object;
+- (id)initWithInvocation:(NSInvocation *)invocation;
+- (NSInvocation *)invocation;
+- (id)result;
+@end
+
+@interface NSOperationQueue : NSObject
++ (NSOperationQueue *)mainQueue;
++ (NSOperationQueue *)currentQueue;
+- (void)addOperation:(NSOperation *)operation;
+- (void)addOperations:(NSArray *)operations
+    waitUntilFinished:(BOOL)wait;
+- (void)addOperationWithBlock:(void (^)(void))block;
+- (void)addBarrierBlock:(void (^)(void))block;
+- (NSArray *)operations;
+- (NSUInteger)operationCount;
+- (NSInteger)maxConcurrentOperationCount;
+- (void)setMaxConcurrentOperationCount:(NSInteger)count;
+- (BOOL)isSuspended;
+- (BOOL)suspended;
+- (void)setSuspended:(BOOL)suspended;
+- (void)cancelAllOperations;
+- (void)waitUntilAllOperationsAreFinished;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (NSInteger)qualityOfService;
+- (void)setQualityOfService:(NSInteger)qualityOfService;
+- (id)underlyingQueue;
+- (void)setUnderlyingQueue:(id)queue;
+- (NSProgress *)progress;
+@end
+
 // Host Foundation class. Selector and handler actions
 // run in reverse registration order; registrations made
 // while undoing become the redo group (and vice versa),

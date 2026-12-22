@@ -667,6 +667,14 @@ pub struct OperationState {
     pub quality_of_service: i64,
     pub name: Option<String>,
     pub thread_priority: f64,
+    /// addBarrierBlock: operation: waits for every
+    /// earlier operation, later ones wait for it.
+    pub barrier: bool,
+    /// Queue the operation was added to, if any. An
+    /// operation belongs to at most one queue.
+    pub enqueued_queue: Option<ObjectId>,
+    /// Registry-declared void property storage.
+    pub void: bool,
 }
 
 impl Default for OperationState {
@@ -681,6 +689,9 @@ impl Default for OperationState {
             quality_of_service: -1,
             name: None,
             thread_priority: 0.5,
+            barrier: false,
+            enqueued_queue: None,
+            void: false,
         }
     }
 }
@@ -689,6 +700,20 @@ impl Default for OperationState {
 pub struct BlockOperationState {
     pub op: OperationState,
     pub blocks: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InvocationOperationState {
+    pub op: OperationState,
+    pub invocation: Option<ObjectId>,
+    pub result: Option<ObjectId>,
+    /// The invocation ran (host) or its guest return was
+    /// captured by the bridge; before that -result is nil.
+    pub result_ready: bool,
+    /// The invoked method returns void: -result raises
+    /// NSInvocationOperationVoidResultException.
+    pub void_result: bool,
+    pub invoked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -700,6 +725,9 @@ pub struct OperationQueueState {
     pub quality_of_service: i64,
     pub underlying_queue: u64,
     pub progress: Option<ObjectId>,
+    /// Lifetime added/finished counts backing -progress.
+    pub progress_total: i64,
+    pub progress_completed: i64,
 }
 
 impl Default for OperationQueueState {
@@ -712,6 +740,8 @@ impl Default for OperationQueueState {
             quality_of_service: -1,
             underlying_queue: 0,
             progress: None,
+            progress_total: 0,
+            progress_completed: 0,
         }
     }
 }
@@ -798,6 +828,9 @@ pub struct InvocationState {
     pub target_addr: u64,
     pub selector: String,
     pub arguments: Vec<Vec<u8>>,
+    /// Object argument from
+    /// NSInvocationOperation initWithTarget:selector:object:.
+    pub argument: Option<ObjectId>,
     pub return_value: Vec<u8>,
     pub retained: bool,
 }
@@ -926,6 +959,7 @@ pub struct ProgressState {
     pub throughput: Option<i64>,
     pub estimated_time_remaining: Option<f64>,
     pub published: bool,
+    pub void: bool,
 }
 
 impl Default for ProgressState {
@@ -938,7 +972,7 @@ impl Default for ProgressState {
             cancellable: true,
             cancelled: false,
             cancellation_handler: 0,
-            pausable: true,
+            pausable: false,
             paused: false,
             pausing_handler: 0,
             resuming_handler: 0,
@@ -954,6 +988,7 @@ impl Default for ProgressState {
             throughput: None,
             estimated_time_remaining: None,
             published: false,
+            void: false,
         }
     }
 }
@@ -1490,6 +1525,9 @@ pub struct PendingPerform {
     pub target: ObjectId,
     pub selector: String,
     pub object: Option<ObjectId>,
+    /// NSInvocationOperation waiting for this perform's
+    /// return value as its -result.
+    pub capture_operation: Option<ObjectId>,
 }
 
 /// A performSelector:withObject:afterDelay: registration.
@@ -2997,8 +3035,8 @@ fn service_classes() -> Vec<ObjCClass> {
             ("addDependency:", "v@:@"),
             ("removeDependency:", "v@:@"),
             ("dependencies", "@@:"),
-            ("completionBlock", "@@:"),
-            ("setCompletionBlock:", "v@:@"),
+            ("completionBlock", "@?@:"),
+            ("setCompletionBlock:", "v@:@?"),
             ("queuePriority", "q@:"),
             ("setQueuePriority:", "v@:q"),
             ("qualityOfService", "q@:"),
@@ -3008,24 +3046,37 @@ fn service_classes() -> Vec<ObjCClass> {
             ("threadPriority", "d@:"),
             ("setThreadPriority:", "v@:d"),
             ("waitUntilFinished", "v@:"),
+            ("cancelled", "c@:"),
+            ("executing", "c@:"),
+            ("finished", "c@:"),
+            ("ready", "c@:"),
+            ("concurrent", "c@:"),
+            ("asynchronous", "c@:"),
         ]),
         cls("NSBlockOperation", &[
-            ("blockOperationWithBlock:", "@@:@"),
-            ("addExecutionBlock:", "v@:@"),
+            ("blockOperationWithBlock:", "@@:@?"),
+            ("addExecutionBlock:", "v@:@?"),
             ("executionBlocks", "@@:"),
+        ]),
+        cls("NSInvocationOperation", &[
+            ("initWithTarget:selector:object:", "@@:@:@"),
+            ("initWithInvocation:", "@@:@"),
+            ("invocation", "@@:"),
+            ("result", "@@:"),
         ]),
         cls("NSOperationQueue", &[
             ("mainQueue", "@@:"),
             ("currentQueue", "@@:"),
             ("addOperation:", "v@:@"),
             ("addOperations:waitUntilFinished:", "v@:@ c"),
-            ("addOperationWithBlock:", "v@:@"),
-            ("addBarrierBlock:", "v@:@"),
+            ("addOperationWithBlock:", "v@:@?"),
+            ("addBarrierBlock:", "v@:@?"),
             ("operations", "@@:"),
             ("operationCount", "Q@:"),
             ("maxConcurrentOperationCount", "q@:"),
             ("setMaxConcurrentOperationCount:", "v@:q"),
             ("isSuspended", "c@:"),
+            ("suspended", "c@:"),
             ("setSuspended:", "v@:c"),
             ("cancelAllOperations", "v@:"),
             ("waitUntilAllOperationsAreFinished", "v@:"),
@@ -3353,12 +3404,12 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setCancellable:", "v@:c"),
             ("isPausable", "c@:"),
             ("setPausable:", "v@:c"),
-            ("cancellationHandler", "@@:"),
-            ("setCancellationHandler:", "v@:@"),
-            ("pausingHandler", "@@:"),
-            ("setPausingHandler:", "v@:@"),
-            ("resumingHandler", "@@:"),
-            ("setResumingHandler:", "v@:@"),
+            ("cancellationHandler", "@?@:"),
+            ("setCancellationHandler:", "v@:@?"),
+            ("pausingHandler", "@?@:"),
+            ("setPausingHandler:", "v@:@?"),
+            ("resumingHandler", "@?@:"),
+            ("setResumingHandler:", "v@:@?"),
             ("kind", "@@:"),
             ("setKind:", "v@:@"),
             ("userInfo", "@@:"),
@@ -3375,6 +3426,32 @@ fn service_classes() -> Vec<ObjCClass> {
             ("publish", "v@:"),
             ("unpublish", "v@:"),
             ("isOld", "c@:"),
+            ("discreteProgressWithTotalUnitCount:", "@@:q"),
+            ("progressWithTotalUnitCount:parent:pendingUnitCount:", "@@:q@ q"),
+            ("addSubscriberForFileURL:withPublishingHandler:", "@@:@ @?"),
+            ("removeSubscriber:", "v@:@"),
+            ("cancellable", "c@:"),
+            ("cancelled", "c@:"),
+            ("pausable", "c@:"),
+            ("paused", "c@:"),
+            ("finished", "c@:"),
+            ("indeterminate", "c@:"),
+            ("isIndeterminate", "c@:"),
+            ("old", "c@:"),
+            ("void", "c@:"),
+            ("isVoid", "c@:"),
+            ("setVoid:", "v@:c"),
+            ("fileOperationKind", "@@:"),
+            ("setFileOperationKind:", "v@:@"),
+            ("fileURL", "@@:"),
+            ("setFileURL:", "v@:@"),
+            ("setFileTotalCount:", "v@:q"),
+            ("setFileCompletedCount:", "v@:q"),
+            ("setLocalizedDescription:", "v@:@"),
+            ("setLocalizedAdditionalDescription:", "v@:@"),
+            ("setThroughput:", "v@:@"),
+            ("setEstimatedTimeRemaining:", "v@:@"),
+            ("performAsCurrentWithPendingUnitCount:usingBlock:", "v@:q@?"),
         ]),
         cls("NSLock", &[
             ("lock", "v@:"),
@@ -3979,6 +4056,34 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setForPersonHeightUse:", "v@:c"),
             ("unitStyle", "q@:"),
             ("setUnitStyle:", "v@:q"),
+        ]),
+        cls("NSAffineTransform", &[
+            ("transform", "@@:"),
+            ("init", "@@:"),
+            ("initWithTransform:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("transformStruct", "{NSAffineTransformStruct=dddddd}@:"),
+            ("setTransformStruct:", "v@:{NSAffineTransformStruct=dddddd}"),
+            ("translateXBy:yBy:", "v@:dd"),
+            ("rotateByDegrees:", "v@:d"),
+            ("rotateByRadians:", "v@:d"),
+            ("scaleBy:", "v@:d"),
+            ("scaleXBy:yBy:", "v@:dd"),
+            ("invert", "v@:"),
+            ("appendTransform:", "v@:@"),
+            ("append:", "v@:@"),
+            ("prependTransform:", "v@:@"),
+            ("prepend:", "v@:@"),
+            ("transformPoint:", "{NSPoint=dd}@:{NSPoint=dd}"),
+            ("transform:", "{NSPoint=dd}@:{NSPoint=dd}"),
+            ("transformSize:", "{NSSize=dd}@:{NSSize=dd}"),
+            ("concat", "v@:"),
+            ("set", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSCalendar", &[
             ("currentCalendar", "@@:"),
@@ -6693,6 +6798,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -6703,6 +6809,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -6713,6 +6820,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -6723,6 +6831,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -6733,6 +6842,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -9986,6 +10096,7 @@ impl FoundationRuntime {
                 target: element,
                 selector: selector.to_string(),
                 object,
+                capture_operation: None,
             });
             Ok(FoundationValue::Void)
         }
@@ -11445,6 +11556,7 @@ impl FoundationRuntime {
                         target: item,
                         selector: sel.clone(),
                         object: None,
+                    capture_operation: None,
                     });
                 }
                 Ok(FoundationValue::Void)
@@ -11458,6 +11570,7 @@ impl FoundationRuntime {
                         target: item,
                         selector: sel.clone(),
                         object,
+                        capture_operation: None,
                     });
                 }
                 Ok(FoundationValue::Void)
@@ -20634,6 +20747,9 @@ impl FoundationRuntime {
             "NSBlockOperation" => {
                 FoundationObject::BlockOperation(BlockOperationState::default())
             }
+            "NSInvocationOperation" => FoundationObject::InvocationOperation(
+                InvocationOperationState::default(),
+            ),
             "NSOperationQueue" => {
                 FoundationObject::OperationQueue(OperationQueueState::default())
             }
@@ -20881,6 +20997,9 @@ impl FoundationRuntime {
                 for_person: false,
                 unit_style: 2,
             },
+            "NSAffineTransform" => FoundationObject::AffineTransform {
+                matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            },
             "NSBundleResourceRequest" => FoundationObject::BundleResourceRequest {
                 tags: Vec::new(),
                 priority: 0.5,
@@ -20972,6 +21091,9 @@ impl FoundationRuntime {
             "NSRunLoop" => self.runloop_send(selector, receiver, args),
             "NSOperation" => self.operation_send(selector, receiver, args),
             "NSBlockOperation" => self.block_operation_send(selector, receiver, args),
+            "NSInvocationOperation" => {
+                self.invocation_operation_send(selector, receiver, args)
+            }
             "NSOperationQueue" => self.operation_queue_send(selector, receiver, args),
             "NSUndoManager" => self.undo_manager_send(selector, receiver, args),
             "NSLock" | "NSRecursiveLock" => self.lock_send(selector, receiver, args),
@@ -21099,6 +21221,9 @@ impl FoundationRuntime {
             "NSEnergyFormatter" => self.energy_formatter_send(selector, receiver, args),
             "NSMassFormatter" => self.mass_formatter_send(selector, receiver, args),
             "NSLengthFormatter" => self.length_formatter_send(selector, receiver, args),
+            "NSAffineTransform" => {
+                self.affine_transform_send(selector, receiver, args)
+            }
             "NSRegularExpression" => self.regex_send(selector, receiver, args),
             "NSTextCheckingResult" => self.text_checking_send(selector, receiver, args),
             "NSPredicate" | "NSComparisonPredicate" | "NSCompoundPredicate" => {
@@ -21145,6 +21270,16 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match class {
+            "NSAffineTransform" => match selector {
+                // +transform is the identity transform, a
+                // fresh instance on every call.
+                "transform" => Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::AffineTransform {
+                        matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                    },
+                ))),
+                _ => Err(no_method(class, selector)),
+            },
             "NSNotificationCenter" => match selector {
                 "defaultCenter" => Ok(FoundationValue::Object(self.get_or_make_singleton(
                     "notificationCenter",
@@ -21269,14 +21404,13 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSOperationQueue" => match selector {
-                "mainQueue" => Ok(FoundationValue::Object(self.get_or_make_singleton(
-                    "operationQueue.main",
-                    FoundationObject::OperationQueue(OperationQueueState::default()),
-                ))),
-                "currentQueue" => Ok(FoundationValue::Object(self.get_or_make_singleton(
-                    "operationQueue.main",
-                    FoundationObject::OperationQueue(OperationQueueState::default()),
-                ))),
+                "mainQueue" => Ok(FoundationValue::Object(self.main_operation_queue())),
+                // Nil outside an operation block; the queue
+                // whose blocks await bridge delivery inside.
+                "currentQueue" => Ok(match self.current_operation_queue {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                }),
                 _ => Err(no_method(class, selector)),
             },
             "NSBlockOperation" => match selector {
@@ -21408,11 +21542,58 @@ impl FoundationRuntime {
             "NSFileHandle" => self.file_handle_class(selector, args),
             "NSProgress" => match selector {
                 "progressWithTotalUnitCount:" => {
+                    // Implicit child of the current progress,
+                    // contributing its pending unit count.
+                    // discreteProgressWithTotalUnitCount: is
+                    // the opt-out and never attaches.
+                    let total = a_int(args, 0, selector)?;
+                    let mut state = ProgressState::default();
+                    state.total = total;
+                    let id = self.alloc(FoundationObject::Progress(state));
+                    if let Some(parent) = self
+                        .current_progress
+                        .or_else(|| self.progress_stack.last().copied())
+                    {
+                        let pending = match self.objects.get(&parent) {
+                            Some(FoundationObject::Progress(parent_state)) => {
+                                parent_state.pending_from_parent
+                            }
+                            _ => 0,
+                        };
+                        self.progress_attach(parent, id, pending);
+                    }
+                    Ok(FoundationValue::Object(id))
+                }
+                "discreteProgressWithTotalUnitCount:" => {
                     let total = a_int(args, 0, selector)?;
                     let mut state = ProgressState::default();
                     state.total = total;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Progress(state))))
                 }
+                "progressWithTotalUnitCount:parent:pendingUnitCount:" => {
+                    let total = a_int(args, 0, selector)?;
+                    let parent = a_opt_obj(args, 1);
+                    let pending = a_int(args, 2, selector)?;
+                    let mut state = ProgressState::default();
+                    state.total = total;
+                    let id = self.alloc(FoundationObject::Progress(state));
+                    if let Some(parent) = parent {
+                        self.progress_attach(parent, id, pending);
+                    }
+                    Ok(FoundationValue::Object(id))
+                }
+                "addSubscriberForFileURL:withPublishingHandler:" => {
+                    // Publishing to other processes has no
+                    // peer here; answer a token the caller
+                    // can hand back to removeSubscriber:.
+                    let _ = a_opt_obj(args, 0);
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(
+                            "NSProgressSubscriber".to_string(),
+                        )),
+                    ))
+                }
+                "removeSubscriber:" => Ok(FoundationValue::Void),
                 "currentProgress" => {
                     let current = self.current_progress.or_else(|| self.progress_stack.last().copied());
                     Ok(match current {
@@ -22221,6 +22402,7 @@ impl FoundationRuntime {
                             target: perform.target,
                             selector: perform.selector.clone(),
                             object: perform.object,
+                    capture_operation: None,
                         });
                     } else {
                         let args = match perform.object {
@@ -22375,6 +22557,7 @@ impl FoundationRuntime {
         match self.objects.get(&id) {
             Some(FoundationObject::Operation(state)) => Some(state.clone()),
             Some(FoundationObject::BlockOperation(state)) => Some(state.op.clone()),
+            Some(FoundationObject::InvocationOperation(state)) => Some(state.op.clone()),
             _ => None,
         }
     }
@@ -22383,6 +22566,7 @@ impl FoundationRuntime {
         match self.objects.get_mut(&id) {
             Some(FoundationObject::Operation(slot)) => *slot = state,
             Some(FoundationObject::BlockOperation(slot)) => slot.op = state,
+            Some(FoundationObject::InvocationOperation(slot)) => slot.op = state,
             _ => {}
         }
     }
@@ -22398,35 +22582,64 @@ impl FoundationRuntime {
                 self.start_operation(receiver);
                 Ok(FoundationValue::Void)
             }
-            "main" => Ok(FoundationValue::Void),
-            "cancel" => {
-                if let Some(mut state) = self.operation_state(receiver) {
-                    state.cancelled = true;
-                    self.set_operation_state(receiver, state);
+            "main" => {
+                // Guest dispatch resolves -main to the
+                // declaring NSOperation, so an invocation
+                // operation must invoke here too; the
+                // invoked flag keeps a later -start from
+                // invoking again.
+                let cancelled = self
+                    .operation_state(receiver)
+                    .map(|s| s.cancelled)
+                    .unwrap_or(false);
+                if !cancelled {
+                    self.run_invocation_operation(receiver);
                 }
                 Ok(FoundationValue::Void)
             }
-            "isCancelled" => Ok(FoundationValue::Bool(
+            "cancel" => {
+                // Cancelling a finished operation does
+                // nothing; isCancelled stays NO.
+                if let Some(mut state) = self.operation_state(receiver) {
+                    if !state.finished {
+                        state.cancelled = true;
+                        self.set_operation_state(receiver, state);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isCancelled" | "cancelled" => Ok(FoundationValue::Bool(
                 self.operation_state(receiver).map(|s| s.cancelled).unwrap_or(false),
             )),
-            "isExecuting" => Ok(FoundationValue::Bool(
+            "isExecuting" | "executing" => Ok(FoundationValue::Bool(
                 self.operation_state(receiver).map(|s| s.executing).unwrap_or(false),
             )),
-            "isFinished" => Ok(FoundationValue::Bool(
+            "isFinished" | "finished" => Ok(FoundationValue::Bool(
                 self.operation_state(receiver).map(|s| s.finished).unwrap_or(false),
             )),
-            "isReady" => {
+            "isReady" | "ready" => {
                 let state = self.operation_state(receiver).unwrap_or_default();
                 let ready = state.dependencies.iter().all(|dep| {
                     self.operation_state(*dep).map(|s| s.finished).unwrap_or(true)
                 });
-                Ok(FoundationValue::Bool(ready && !state.finished))
+                Ok(FoundationValue::Bool(
+                    ready && !state.finished && !state.executing,
+                ))
             }
-            "isConcurrent" | "isAsynchronous" => Ok(FoundationValue::Bool(false)),
+            "isConcurrent" | "isAsynchronous" | "concurrent" | "asynchronous" => {
+                Ok(FoundationValue::Bool(false))
+            }
             "addDependency:" => {
                 let dep = a_obj(args, 0, selector)?;
                 if let Some(mut state) = self.operation_state(receiver) {
-                    if !state.dependencies.contains(&dep) {
+                    // Self-dependencies and dependencies
+                    // added after execution starts are
+                    // ignored, as are duplicates.
+                    if dep != receiver
+                        && !state.finished
+                        && !state.executing
+                        && !state.dependencies.contains(&dep)
+                    {
                         state.dependencies.push(dep);
                     }
                     self.set_operation_state(receiver, state);
@@ -22501,13 +22714,24 @@ impl FoundationRuntime {
             "setThreadPriority:" => {
                 let priority = a_dbl(args, 0, selector)?;
                 if let Some(mut state) = self.operation_state(receiver) {
-                    state.thread_priority = priority;
+                    state.thread_priority = priority.clamp(0.0, 1.0);
                     self.set_operation_state(receiver, state);
                 }
                 Ok(FoundationValue::Void)
             }
             "waitUntilFinished" => {
                 self.start_operation(receiver);
+                Ok(FoundationValue::Void)
+            }
+            "void" | "isVoid" => Ok(FoundationValue::Bool(
+                self.operation_state(receiver).map(|s| s.void).unwrap_or(false),
+            )),
+            "setVoid:" => {
+                let value = a_bool(args, 0, selector)?;
+                if let Some(mut state) = self.operation_state(receiver) {
+                    state.void = value;
+                    self.set_operation_state(receiver, state);
+                }
                 Ok(FoundationValue::Void)
             }
             _ => Err(no_method("NSOperation", selector)),
@@ -22525,10 +22749,24 @@ impl FoundationRuntime {
         let mut state = state;
         state.executing = true;
         self.set_operation_state(operation, state.clone());
-        // Block operations run their blocks through the bridge.
-        let blocks = match self.objects.get(&operation) {
-            Some(FoundationObject::BlockOperation(block_state)) => block_state.blocks.clone(),
-            _ => Vec::new(),
+        if let Some(queue) = state.enqueued_queue {
+            self.current_operation_queue = Some(queue);
+        }
+        // A cancelled operation finishes without running
+        // its blocks or invocation; its completion block
+        // still runs.
+        if !state.cancelled {
+            self.run_invocation_operation(operation);
+        }
+        let blocks = if state.cancelled {
+            Vec::new()
+        } else {
+            match self.objects.get(&operation) {
+                Some(FoundationObject::BlockOperation(block_state)) => {
+                    block_state.blocks.clone()
+                }
+                _ => Vec::new(),
+            }
         };
         for block in blocks {
             if block != 0 {
@@ -22542,6 +22780,9 @@ impl FoundationRuntime {
         state.executing = false;
         state.finished = true;
         self.set_operation_state(operation, state.clone());
+        if let Some(queue) = state.enqueued_queue {
+            self.note_queue_operation_finished(queue);
+        }
         if state.completion_block != 0 {
             self.pending_blocks.push(PendingBlock {
                 block: state.completion_block,
@@ -22563,7 +22804,11 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::BlockOperation(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    state.blocks.push(block);
+                    // Blocks added after execution starts
+                    // (or finishes) never run; drop them.
+                    if !state.op.executing && !state.op.finished {
+                        state.blocks.push(block);
+                    }
                 }
                 Ok(FoundationValue::Void)
             }
@@ -22587,6 +22832,80 @@ impl FoundationRuntime {
         }
     }
 
+    fn main_operation_queue(&mut self) -> ObjectId {
+        // The main queue is serial and named; operations
+        // added to it run as currentQueue == mainQueue.
+        self.get_or_make_singleton(
+            "operationQueue.main",
+            FoundationObject::OperationQueue(OperationQueueState {
+                max_concurrent: 1,
+                name: Some("NSOperationQueue Main Queue".to_string()),
+                ..OperationQueueState::default()
+            }),
+        )
+    }
+
+    /// Bridge hook: operation blocks delivered, so
+    /// +currentQueue answers nil again.
+    pub fn finish_current_operation_queue(&mut self) {
+        self.current_operation_queue = None;
+    }
+
+    fn sync_queue_progress(&mut self, queue: ObjectId) {
+        let (progress, total, completed) = match self.objects.get(&queue) {
+            Some(FoundationObject::OperationQueue(state)) => {
+                (state.progress, state.progress_total, state.progress_completed)
+            }
+            _ => return,
+        };
+        if let Some(progress) = progress {
+            if let Some(FoundationObject::Progress(state)) =
+                self.objects.get_mut(&progress)
+            {
+                state.total = total;
+                state.completed = completed;
+            }
+        }
+    }
+
+    fn note_queue_operation_finished(&mut self, queue: ObjectId) {
+        if let Some(FoundationObject::OperationQueue(state)) =
+            self.objects.get_mut(&queue)
+        {
+            state.progress_completed += 1;
+        }
+        self.sync_queue_progress(queue);
+    }
+
+    /// Add an operation to a queue once: duplicates,
+    /// finished operations, and operations already in
+    /// another queue are ignored. Queue QoS is inherited
+    /// by operations that never set their own.
+    fn enqueue_operation(&mut self, queue: ObjectId, operation: ObjectId) {
+        let Some(mut op_state) = self.operation_state(operation) else {
+            return;
+        };
+        if op_state.finished || op_state.enqueued_queue.is_some() {
+            return;
+        }
+        let queue_qos = match self.objects.get(&queue) {
+            Some(FoundationObject::OperationQueue(state)) => state.quality_of_service,
+            _ => return,
+        };
+        op_state.enqueued_queue = Some(queue);
+        if op_state.quality_of_service < 0 && queue_qos >= 0 {
+            op_state.quality_of_service = queue_qos;
+        }
+        self.set_operation_state(operation, op_state);
+        if let Some(FoundationObject::OperationQueue(state)) =
+            self.objects.get_mut(&queue)
+        {
+            state.operations.push(operation);
+            state.progress_total += 1;
+        }
+        self.sync_queue_progress(queue);
+    }
+
     fn operation_queue_send(
         &mut self,
         selector: &str,
@@ -22596,27 +22915,17 @@ impl FoundationRuntime {
         match selector {
             "addOperation:" => {
                 let operation = a_obj(args, 0, selector)?;
-                if let Some(FoundationObject::OperationQueue(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.operations.push(operation);
-                }
+                self.enqueue_operation(receiver, operation);
                 self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
             "addOperations:waitUntilFinished:" => {
                 let operations = self.array_items(a_obj(args, 0, selector)?)?;
-                let wait = a_bool(args, 1, selector)?;
-                if let Some(FoundationObject::OperationQueue(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.operations.extend(operations);
+                let _wait = a_bool(args, 1, selector)?;
+                for operation in operations {
+                    self.enqueue_operation(receiver, operation);
                 }
-                if wait {
-                    self.drain_operation_queue(receiver);
-                } else {
-                    self.drain_operation_queue(receiver);
-                }
+                self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
             "addOperationWithBlock:" => {
@@ -22624,11 +22933,7 @@ impl FoundationRuntime {
                 let mut state = BlockOperationState::default();
                 state.blocks.push(block);
                 let operation = self.alloc(FoundationObject::BlockOperation(state));
-                if let Some(FoundationObject::OperationQueue(queue)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    queue.operations.push(operation);
-                }
+                self.enqueue_operation(receiver, operation);
                 self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
@@ -22636,18 +22941,23 @@ impl FoundationRuntime {
                 let block = a_addr(args, 0);
                 let mut state = BlockOperationState::default();
                 state.blocks.push(block);
+                state.op.barrier = true;
                 let operation = self.alloc(FoundationObject::BlockOperation(state));
-                if let Some(FoundationObject::OperationQueue(queue)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    queue.operations.push(operation);
-                }
+                self.enqueue_operation(receiver, operation);
                 self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
             "operations" => {
+                // Finished operations leave the queue.
                 let operations = match self.objects.get(&receiver) {
-                    Some(FoundationObject::OperationQueue(state)) => state.operations.clone(),
+                    Some(FoundationObject::OperationQueue(state)) => state
+                        .operations
+                        .iter()
+                        .copied()
+                        .filter(|op| {
+                            !self.operation_state(*op).map(|s| s.finished).unwrap_or(true)
+                        })
+                        .collect(),
                     _ => Vec::new(),
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(operations))))
@@ -22679,7 +22989,7 @@ impl FoundationRuntime {
                 self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
-            "isSuspended" => match self.objects.get(&receiver) {
+            "isSuspended" | "suspended" => match self.objects.get(&receiver) {
                 Some(FoundationObject::OperationQueue(state)) => {
                     Ok(FoundationValue::Bool(state.suspended))
                 }
@@ -22704,10 +23014,15 @@ impl FoundationRuntime {
                 };
                 for operation in operations {
                     if let Some(mut state) = self.operation_state(operation) {
-                        state.cancelled = true;
-                        self.set_operation_state(operation, state);
+                        if !state.finished {
+                            state.cancelled = true;
+                            self.set_operation_state(operation, state);
+                        }
                     }
                 }
+                // Cancelled operations finish promptly
+                // unless the queue is suspended.
+                self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
             "waitUntilAllOperationsAreFinished" => {
@@ -22776,6 +23091,7 @@ impl FoundationRuntime {
                         {
                             state.progress = Some(id);
                         }
+                        self.sync_queue_progress(receiver);
                         Ok(FoundationValue::Object(id))
                     }
                 }
@@ -22786,34 +23102,80 @@ impl FoundationRuntime {
 
     fn drain_operation_queue(&mut self, queue: ObjectId) {
         loop {
-            let (suspended, operations) = match self.objects.get(&queue) {
+            let (suspended, max_concurrent, operations) = match self.objects.get(&queue) {
                 Some(FoundationObject::OperationQueue(state)) => {
-                    (state.suspended, state.operations.clone())
+                    (state.suspended, state.max_concurrent, state.operations.clone())
                 }
                 _ => return,
             };
-            if suspended {
+            // Suspended queues and a zero concurrency cap
+            // hold every operation.
+            if suspended || max_concurrent == 0 {
                 return;
             }
-            let mut progressed = false;
-            for operation in operations {
-                let state = match self.operation_state(operation) {
-                    Some(state) => state,
-                    None => continue,
+            // Ready operations run highest queuePriority
+            // first, insertion order breaking ties. A
+            // barrier waits for every earlier operation;
+            // operations after a barrier wait for it.
+            let mut ready: Vec<(usize, ObjectId)> = Vec::new();
+            for (index, operation) in operations.iter().enumerate() {
+                let Some(state) = self.operation_state(*operation) else {
+                    continue;
                 };
-                if state.finished {
+                if state.finished || state.executing {
                     continue;
                 }
-                let ready = state.dependencies.iter().all(|dep| {
+                let deps_done = state.dependencies.iter().all(|dep| {
                     self.operation_state(*dep).map(|s| s.finished).unwrap_or(true)
                 });
-                if ready {
-                    self.start_operation(operation);
-                    progressed = true;
+                if !deps_done {
+                    continue;
+                }
+                let barrier_blocked = operations[..index].iter().any(|earlier| {
+                    match self.operation_state(*earlier) {
+                        Some(earlier_state) => {
+                            !earlier_state.finished
+                                && (state.barrier || earlier_state.barrier)
+                        }
+                        None => false,
+                    }
+                });
+                if !barrier_blocked {
+                    ready.push((index, *operation));
                 }
             }
-            if !progressed {
+            if ready.is_empty() {
                 break;
+            }
+            ready.sort_by_key(|(index, operation)| {
+                let priority = self
+                    .operation_state(*operation)
+                    .map(|s| s.queue_priority)
+                    .unwrap_or(0);
+                (std::cmp::Reverse(priority), *index)
+            });
+            // Synchronous drain: run the single best ready
+            // operation, then re-evaluate (its completion
+            // may unblock dependents or a barrier).
+            self.start_operation(ready[0].1);
+        }
+        // Prune finished operations from the queue list.
+        let finished: Vec<ObjectId> = match self.objects.get(&queue) {
+            Some(FoundationObject::OperationQueue(state)) => state
+                .operations
+                .iter()
+                .copied()
+                .filter(|op| {
+                    self.operation_state(*op).map(|s| s.finished).unwrap_or(true)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if !finished.is_empty() {
+            if let Some(FoundationObject::OperationQueue(state)) =
+                self.objects.get_mut(&queue)
+            {
+                state.operations.retain(|op| !finished.contains(op));
             }
         }
     }
@@ -23291,6 +23653,7 @@ impl FoundationRuntime {
                         target,
                         selector: action.selector.clone(),
                         object: action.object,
+                    capture_operation: None,
                     });
                     queued = true;
                 } else {
@@ -23830,6 +24193,7 @@ impl FoundationRuntime {
                         target,
                         selector: sel,
                         object,
+                        capture_operation: None,
                     });
                 } else {
                     let call_args = match object {
@@ -23940,6 +24304,7 @@ impl FoundationRuntime {
                             target,
                             selector: sel,
                             object,
+                            capture_operation: None,
                         });
                     } else {
                         let perform_args = match object {
@@ -23957,6 +24322,7 @@ impl FoundationRuntime {
                         target,
                         selector: sel,
                         object,
+                        capture_operation: None,
                     });
                 }
                 if let Some(FoundationObject::Thread { executing, finished, .. }) =
@@ -25116,10 +25482,17 @@ impl FoundationRuntime {
         };
         let parsed = parse_signature_types(&types);
         match selector {
-            "numberOfArguments" => Ok(FoundationValue::Int(parsed.len() as i64)),
+            "numberOfArguments" => {
+                // Self and _cmd count; the return type does not.
+                Ok(FoundationValue::Int(
+                    parsed.len().saturating_sub(1) as i64,
+                ))
+            }
             "getArgumentTypeAtIndex:" => {
                 let index = a_int(args, 0, selector)? as usize;
-                match parsed.get(index) {
+                // Index 0 is self, 1 is _cmd; parsed[0]
+                // is the return type.
+                match parsed.get(index + 1) {
                     Some(t) => Ok(FoundationValue::String(t.clone())),
                     None => Err(FoundationError::Cocoa {
                         domain: "NSRangeException".to_string(),
@@ -25208,12 +25581,12 @@ impl FoundationRuntime {
                 _ => Err(missing("NSInvocation")),
             },
             "invoke" => {
-                self.invoke_invocation(receiver, None)?;
+                self.invoke_invocation(receiver, None, None)?;
                 Ok(FoundationValue::Void)
             }
             "invokeWithTarget:" => {
                 let target = a_opt_obj(args, 0);
-                self.invoke_invocation(receiver, target)?;
+                self.invoke_invocation(receiver, target, None)?;
                 Ok(FoundationValue::Void)
             }
             _ => Err(no_method("NSInvocation", selector)),
@@ -25224,7 +25597,8 @@ impl FoundationRuntime {
         &mut self,
         invocation: ObjectId,
         target_override: Option<ObjectId>,
-    ) -> Result<(), FoundationError> {
+        capture_operation: Option<ObjectId>,
+    ) -> Result<FoundationValue, FoundationError> {
         let state = match self.objects.get(&invocation) {
             Some(FoundationObject::Invocation(state)) => state.clone(),
             _ => return Err(missing("NSInvocation")),
@@ -25237,20 +25611,53 @@ impl FoundationRuntime {
             }
         })?;
         if self.is_external(target) {
-            // Guest targets are invoked by the bridge.
+            // Guest targets are invoked by the bridge; an
+            // invocation operation captures the return.
+            let object = state.argument.or_else(|| {
+                // initWithInvocation: argument set through
+                // setArgument:atIndex: as a guest address.
+                let bytes = state.arguments.get(2)?;
+                if bytes.len() < 8 {
+                    return None;
+                }
+                let addr = u64::from_le_bytes(bytes[..8].try_into().ok()?);
+                if addr == 0 {
+                    None
+                } else {
+                    Some(self.external_object(addr, "NSObject"))
+                }
+            });
             self.pending_performs.push(PendingPerform {
                 target,
                 selector: state.selector.clone(),
-                object: None,
+                object,
+                capture_operation,
             });
-            return Ok(());
+            return Ok(FoundationValue::Null);
         }
         let parsed = parse_signature_types(&state.signature_types);
         let mut call_args: Vec<FoundationValue> = Vec::new();
-        for (index, arg_type) in parsed.iter().enumerate().skip(2) {
+        if parsed.len() <= 2 && state.selector.contains(':') {
+            // initWithTarget:selector:object: form: the
+            // single object argument (nil allowed).
+            call_args.push(match state.argument {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            });
+        }
+        // parsed[0] is the return type, [1] self, [2]
+        // _cmd; setArgument:atIndex:2 is parsed[3], stored
+        // at arguments[2].
+        for (index, arg_type) in parsed.iter().enumerate().skip(3) {
+            if index == 3 {
+                if let Some(id) = state.argument {
+                    call_args.push(FoundationValue::Object(id));
+                    continue;
+                }
+            }
             let bytes = state
                 .arguments
-                .get(index)
+                .get(index - 1)
                 .cloned()
                 .unwrap_or_else(|| vec![0u8; type_size(arg_type)]);
             call_args.push(decode_invocation_arg(&bytes, arg_type));
@@ -25281,7 +25688,206 @@ impl FoundationRuntime {
         if let Some(FoundationObject::Invocation(state)) = self.objects.get_mut(&invocation) {
             state.return_value = return_bytes;
         }
-        Ok(())
+        Ok(result)
+    }
+
+    /// Run an NSInvocationOperation's invocation once,
+    /// capturing an object result; guest targets capture
+    /// through the bridge perform drain instead.
+    fn run_invocation_operation(&mut self, operation: ObjectId) {
+        let (invocation, invoked) = match self.objects.get(&operation) {
+            Some(FoundationObject::InvocationOperation(state)) => {
+                (state.invocation, state.invoked)
+            }
+            _ => return,
+        };
+        let Some(invocation) = invocation else { return };
+        if invoked {
+            return;
+        }
+        if let Some(FoundationObject::InvocationOperation(state)) =
+            self.objects.get_mut(&operation)
+        {
+            state.invoked = true;
+        }
+        let guest_target = match self.objects.get(&invocation) {
+            Some(FoundationObject::Invocation(state)) => {
+                state.target.map(|t| self.is_external(t)).unwrap_or(false)
+            }
+            _ => false,
+        };
+        match self.invoke_invocation(invocation, None, Some(operation)) {
+            Ok(result) if !guest_target => {
+                if let Some(FoundationObject::InvocationOperation(state)) =
+                    self.objects.get_mut(&operation)
+                {
+                    state.result_ready = true;
+                    match result {
+                        FoundationValue::Object(id) => state.result = Some(id),
+                        FoundationValue::Void => state.void_result = true,
+                        _ => state.result = None,
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Bridge hook: a guest invocation perform returned;
+    /// store its object (nil allowed) as the operation
+    /// result.
+    pub fn capture_invocation_result(
+        &mut self,
+        operation: ObjectId,
+        result: Option<ObjectId>,
+    ) {
+        if let Some(FoundationObject::InvocationOperation(state)) =
+            self.objects.get_mut(&operation)
+        {
+            state.result = result;
+            state.result_ready = true;
+        }
+    }
+
+    fn invocation_operation_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "initWithTarget:selector:object:" => {
+                let target = a_opt_obj(args, 0);
+                let sel = self.selector_arg(args, 1, selector).unwrap_or_default();
+                let (Some(target), false) = (target, sel.is_empty()) else {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSInvalidArgumentException".to_string(),
+                        code: 0,
+                        description:
+                            "NSInvocationOperation needs a target and selector"
+                                .to_string(),
+                    });
+                };
+                let mut invocation = InvocationState::default();
+                invocation.signature_types = if sel.contains(':') {
+                    "@@:@".to_string()
+                } else {
+                    "@@:".to_string()
+                };
+                invocation.target = Some(target);
+                invocation.target_addr =
+                    self.external_addr(target).unwrap_or(0);
+                invocation.selector = sel;
+                invocation.argument = a_opt_obj(args, 2);
+                invocation.retained = true;
+                let invocation_id =
+                    self.alloc(FoundationObject::Invocation(invocation));
+                if let Some(FoundationObject::InvocationOperation(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *state = InvocationOperationState::default();
+                    state.invocation = Some(invocation_id);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithInvocation:" => {
+                let invocation_id = a_opt_obj(args, 0);
+                let valid = invocation_id.and_then(|id| {
+                    match self.objects.get(&id) {
+                        Some(FoundationObject::Invocation(state))
+                            if state.target.is_some()
+                                && !state.selector.is_empty() =>
+                        {
+                            Some(
+                                parse_signature_types(&state.signature_types)
+                                    .first()
+                                    .map(|t| t == "v")
+                                    .unwrap_or(false),
+                            )
+                        }
+                        _ => None,
+                    }
+                });
+                let (Some(invocation_id), Some(void_result)) =
+                    (invocation_id, valid)
+                else {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSInvalidArgumentException".to_string(),
+                        code: 0,
+                        description:
+                            "NSInvocationOperation needs an invocation with target and selector set"
+                                .to_string(),
+                    });
+                };
+                if let Some(FoundationObject::Invocation(state)) =
+                    self.objects.get_mut(&invocation_id)
+                {
+                    state.retained = true;
+                }
+                if let Some(FoundationObject::InvocationOperation(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *state = InvocationOperationState::default();
+                    state.invocation = Some(invocation_id);
+                    state.void_result = void_result;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "invocation" => {
+                let invocation = match self.objects.get(&receiver) {
+                    Some(FoundationObject::InvocationOperation(state)) => {
+                        state.invocation
+                    }
+                    _ => None,
+                };
+                Ok(match invocation {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "result" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::InvocationOperation(state)) => {
+                        state.clone()
+                    }
+                    _ => return Err(missing("NSInvocationOperation")),
+                };
+                if state.op.cancelled {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSInvocationOperationCancelledException"
+                            .to_string(),
+                        code: 0,
+                        description: "operation was cancelled".to_string(),
+                    });
+                }
+                if state.void_result {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSInvocationOperationVoidResultException"
+                            .to_string(),
+                        code: 0,
+                        description: "invoked method returns void".to_string(),
+                    });
+                }
+                if !state.result_ready {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(match state.result {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "main" => {
+                let cancelled = self
+                    .operation_state(receiver)
+                    .map(|s| s.cancelled)
+                    .unwrap_or(false);
+                if !cancelled {
+                    self.run_invocation_operation(receiver);
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => self.operation_send(selector, receiver, args),
+        }
     }
 
     /// Bridge hook: store an argument's bytes on an invocation.
@@ -27233,12 +27839,96 @@ impl FoundationRuntime {
                 }
                 let mut completed = state.completed as f64;
                 for (child, pending) in &state.children {
-                    completed += *pending as f64 * self.progress_fraction(*child);
+                    completed +=
+                        (*pending).max(0) as f64 * self.progress_fraction(*child);
                 }
-                (completed / state.total as f64).min(1.0)
+                (completed / state.total as f64).clamp(0.0, 1.0)
             }
             _ => 0.0,
         }
+    }
+
+    /// Attach child to parent with a pending unit count.
+    /// Re-attaching the same child updates its pending
+    /// count instead of double-counting it, and moving a
+    /// child drops it from its previous parent.
+    fn progress_attach(&mut self, parent: ObjectId, child: ObjectId, pending: i64) {
+        if parent == child {
+            return;
+        }
+        let old_parent = match self.objects.get(&child) {
+            Some(FoundationObject::Progress(state)) => state.parent,
+            _ => return,
+        };
+        if let Some(old) = old_parent {
+            if old != parent {
+                if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&old) {
+                    state.children.retain(|(id, _)| *id != child);
+                }
+            }
+        }
+        if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&child) {
+            state.parent = Some(parent);
+            state.pending_from_parent = pending;
+        }
+        if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&parent) {
+            match state.children.iter_mut().find(|(id, _)| *id == child) {
+                Some(slot) => slot.1 = pending,
+                None => state.children.push((child, pending)),
+            }
+        }
+    }
+
+    /// Cancel/pause/resume propagate to children; each
+    /// handler fires once, on the transition.
+    fn progress_propagate(&mut self, id: ObjectId, action: &str, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        let (handler, children) = match self.objects.get_mut(&id) {
+            Some(FoundationObject::Progress(state)) => {
+                let handler = match action {
+                    "cancel" if !state.cancelled => {
+                        state.cancelled = true;
+                        state.cancellation_handler
+                    }
+                    "pause" if !state.paused => {
+                        state.paused = true;
+                        state.pausing_handler
+                    }
+                    "resume" if state.paused => {
+                        state.paused = false;
+                        state.resuming_handler
+                    }
+                    _ => 0,
+                };
+                (handler, state.children.clone())
+            }
+            _ => return,
+        };
+        if handler != 0 {
+            self.pending_blocks.push(PendingBlock {
+                block: handler,
+                objects: Vec::new(),
+                ints: Vec::new(),
+            });
+        }
+        for (child, _) in children {
+            self.progress_propagate(child, action, depth + 1);
+        }
+    }
+
+    /// Resign progresses made current by
+    /// performAsCurrentWithPendingUnitCount:usingBlock:
+    /// once the bridge has delivered their blocks.
+    pub fn finish_progress_performs(&mut self) {
+        let resign: Vec<ObjectId> = std::mem::take(&mut self.progress_perform_resign);
+        for id in resign {
+            if let Some(pos) = self.progress_stack.iter().rposition(|x| *x == id) {
+                self.progress_stack.remove(pos);
+            }
+        }
+        self.current_progress = self.progress_stack.last().copied();
     }
 
     fn progress_send(
@@ -27263,16 +27953,7 @@ impl FoundationRuntime {
                         }
                         _ => 0,
                     };
-                    if let Some(FoundationObject::Progress(state)) =
-                        self.objects.get_mut(&receiver)
-                    {
-                        state.parent = Some(parent);
-                    }
-                    if let Some(FoundationObject::Progress(parent_state)) =
-                        self.objects.get_mut(&parent)
-                    {
-                        parent_state.children.push((receiver, pending));
-                    }
+                    self.progress_attach(parent, receiver, pending);
                 }
                 if let Some(info) = user_info {
                     let entries = self.dict_entries(info)?;
@@ -27302,7 +27983,15 @@ impl FoundationRuntime {
             }
             "completedUnitCount" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => {
-                    Ok(FoundationValue::Int(state.completed))
+                    // A finished child contributes its whole
+                    // pending count to the parent.
+                    let mut completed = state.completed;
+                    for (child, pending) in &state.children {
+                        if self.progress_fraction(*child) >= 1.0 {
+                            completed += (*pending).max(0);
+                        }
+                    }
+                    Ok(FoundationValue::Int(completed))
                 }
                 _ => Err(missing("NSProgress")),
             },
@@ -27315,72 +28004,115 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "fractionCompleted" => Ok(FoundationValue::Double(self.progress_fraction(receiver))),
-            "isCancelled" => match self.objects.get(&receiver) {
+            "isCancelled" | "cancelled" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => {
                     Ok(FoundationValue::Bool(state.cancelled))
                 }
                 _ => Err(missing("NSProgress")),
             },
-            "isPaused" => match self.objects.get(&receiver) {
+            "isPaused" | "paused" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => Ok(FoundationValue::Bool(state.paused)),
                 _ => Err(missing("NSProgress")),
             },
-            "isFinished" => {
-                let fraction = self.progress_fraction(receiver);
-                Ok(FoundationValue::Bool(fraction >= 1.0))
-            }
-            "cancel" => {
-                let handler = match self.objects.get_mut(&receiver) {
-                    Some(FoundationObject::Progress(state)) => {
-                        state.cancelled = true;
-                        state.cancellation_handler
-                    }
-                    _ => 0,
+            "isFinished" | "finished" => {
+                let total = match self.objects.get(&receiver) {
+                    Some(FoundationObject::Progress(state)) => state.total,
+                    _ => -1,
                 };
-                if handler != 0 {
+                Ok(FoundationValue::Bool(
+                    total > 0 && self.progress_fraction(receiver) >= 1.0,
+                ))
+            }
+            "isIndeterminate" | "indeterminate" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Progress(state)) => {
+                    Ok(FoundationValue::Bool(state.total < 0))
+                }
+                _ => Err(missing("NSProgress")),
+            },
+            "isVoid" | "void" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Progress(state)) => {
+                    Ok(FoundationValue::Bool(state.void))
+                }
+                _ => Err(missing("NSProgress")),
+            },
+            "setVoid:" => {
+                let value = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::Progress(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.void = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "fileOperationKind" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Progress(state)) => {
+                    Ok(opt_string_value(self, state.file_kind.clone()))
+                }
+                _ => Err(missing("NSProgress")),
+            },
+            "setFileOperationKind:" => {
+                let kind = a_opt_obj(args, 0)
+                    .map(|id| self.string_of(id, selector))
+                    .transpose()?;
+                if let Some(FoundationObject::Progress(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.file_kind = kind;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "fileURL" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Progress(state)) => Ok(match state.file_url {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                }),
+                _ => Err(missing("NSProgress")),
+            },
+            "setFileURL:" => {
+                let url = a_opt_obj(args, 0);
+                if let Some(FoundationObject::Progress(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.file_url = url;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "performAsCurrentWithPendingUnitCount:usingBlock:" => {
+                let pending = a_int(args, 0, selector)?;
+                let block = a_addr(args, 1);
+                self.progress_stack.push(receiver);
+                self.current_progress = Some(receiver);
+                if let Some(FoundationObject::Progress(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.pending_from_parent = pending;
+                }
+                if block != 0 {
                     self.pending_blocks.push(PendingBlock {
-                        block: handler,
+                        block,
                         objects: Vec::new(),
                         ints: Vec::new(),
                     });
                 }
+                // Resign after the bridge delivers the
+                // block, so currentProgress inside it is
+                // the receiver.
+                self.progress_perform_resign.push(receiver);
+                Ok(FoundationValue::Void)
+            }
+            "cancel" => {
+                self.progress_propagate(receiver, "cancel", 0);
                 Ok(FoundationValue::Void)
             }
             "pause" => {
-                let handler = match self.objects.get_mut(&receiver) {
-                    Some(FoundationObject::Progress(state)) => {
-                        state.paused = true;
-                        state.pausing_handler
-                    }
-                    _ => 0,
-                };
-                if handler != 0 {
-                    self.pending_blocks.push(PendingBlock {
-                        block: handler,
-                        objects: Vec::new(),
-                        ints: Vec::new(),
-                    });
-                }
+                self.progress_propagate(receiver, "pause", 0);
                 Ok(FoundationValue::Void)
             }
             "resume" => {
-                let handler = match self.objects.get_mut(&receiver) {
-                    Some(FoundationObject::Progress(state)) => {
-                        state.paused = false;
-                        state.resuming_handler
-                    }
-                    _ => 0,
-                };
-                if handler != 0 {
-                    self.pending_blocks.push(PendingBlock {
-                        block: handler,
-                        objects: Vec::new(),
-                        ints: Vec::new(),
-                    });
-                }
+                self.progress_propagate(receiver, "resume", 0);
                 Ok(FoundationValue::Void)
             }
-            "isCancellable" => match self.objects.get(&receiver) {
+            "isCancellable" | "cancellable" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => {
                     Ok(FoundationValue::Bool(state.cancellable))
                 }
@@ -27394,7 +28126,7 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             },
-            "isPausable" => match self.objects.get(&receiver) {
+            "isPausable" | "pausable" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => {
                     Ok(FoundationValue::Bool(state.pausable))
                 }
@@ -27467,10 +28199,44 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             },
             "userInfo" => {
-                let pairs = match self.objects.get(&receiver) {
+                let mut pairs = match self.objects.get(&receiver) {
                     Some(FoundationObject::Progress(state)) => state.user_info.clone(),
                     _ => Vec::new(),
                 };
+                // Typed setters surface under their keys.
+                if let Some(FoundationObject::Progress(state)) = self.objects.get(&receiver) {
+                    let state = state.clone();
+                    let mut typed: Vec<(&str, ObjectId)> = Vec::new();
+                    if state.file_total >= 0 {
+                        typed.push(("NSProgressFileTotalCountKey",
+                            self.alloc(FoundationObject::Number(NumberValue::Int(state.file_total)))));
+                    }
+                    if state.file_completed != 0 {
+                        typed.push(("NSProgressFileCompletedCountKey",
+                            self.alloc(FoundationObject::Number(NumberValue::Int(state.file_completed)))));
+                    }
+                    if let Some(v) = state.throughput {
+                        typed.push(("NSProgressThroughputKey",
+                            self.alloc(FoundationObject::Number(NumberValue::Int(v)))));
+                    }
+                    if let Some(v) = state.estimated_time_remaining {
+                        typed.push(("NSProgressEstimatedTimeRemainingKey",
+                            self.alloc(FoundationObject::Number(NumberValue::Double(v)))));
+                    }
+                    if let Some(kind) = &state.file_kind {
+                        typed.push(("NSProgressFileOperationKindKey",
+                            self.alloc(FoundationObject::String(kind.clone()))));
+                    }
+                    if let Some(url) = state.file_url {
+                        typed.push(("NSProgressFileURLKey", url));
+                    }
+                    for (key, value) in typed {
+                        match pairs.iter_mut().find(|(k, _)| k == key) {
+                            Some(slot) => slot.1 = value,
+                            None => pairs.push((key.to_string(), value)),
+                        }
+                    }
+                }
                 let mut entries = Vec::new();
                 for (key, value) in pairs {
                     let key_id = self.alloc(FoundationObject::String(key));
@@ -27484,8 +28250,32 @@ impl FoundationRuntime {
             "setUserInfoObject:forKey:" => {
                 let value = a_opt_obj(args, 0);
                 let key = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                // The typed file/throughput properties are
+                // views onto these userInfo keys.
+                let number = value
+                    .map(|id| self.number_value(id).map(|n| (n.as_i64(), n.as_f64())))
+                    .transpose()
+                    .unwrap_or(None);
+                let text = value.and_then(|id| self.string_of(id, selector).ok());
                 if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&receiver)
                 {
+                    match key.as_str() {
+                        "NSProgressFileTotalCountKey" => {
+                            state.file_total = number.map(|n| n.0).unwrap_or(-1)
+                        }
+                        "NSProgressFileCompletedCountKey" => {
+                            state.file_completed = number.map(|n| n.0).unwrap_or(0)
+                        }
+                        "NSProgressThroughputKey" => {
+                            state.throughput = number.map(|n| n.0)
+                        }
+                        "NSProgressEstimatedTimeRemainingKey" => {
+                            state.estimated_time_remaining = number.map(|n| n.1)
+                        }
+                        "NSProgressFileOperationKindKey" => state.file_kind = text,
+                        "NSProgressFileURLKey" => state.file_url = value,
+                        _ => {}
+                    }
                     match value {
                         Some(id) => match state.user_info.iter_mut().find(|(k, _)| *k == key) {
                             Some(slot) => slot.1 = id,
@@ -27507,23 +28297,16 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "resignCurrent" => {
-                self.progress_stack.retain(|id| *id != receiver);
+                if let Some(pos) = self.progress_stack.iter().rposition(|id| *id == receiver) {
+                    self.progress_stack.remove(pos);
+                }
                 self.current_progress = self.progress_stack.last().copied();
                 Ok(FoundationValue::Void)
             }
             "addChild:withPendingUnitCount:" => {
                 let child = a_obj(args, 0, selector)?;
                 let pending = a_int(args, 1, selector)?;
-                if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&receiver)
-                {
-                    state.children.push((child, pending));
-                }
-                if let Some(FoundationObject::Progress(child_state)) =
-                    self.objects.get_mut(&child)
-                {
-                    child_state.parent = Some(receiver);
-                    child_state.pending_from_parent = pending;
-                }
+                self.progress_attach(receiver, child, pending);
                 Ok(FoundationValue::Void)
             }
             "localizedDescription" => {
@@ -27650,7 +28433,7 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "isOld" => Ok(FoundationValue::Bool(false)),
+            "isOld" | "old" => Ok(FoundationValue::Bool(false)),
             _ => Err(no_method("NSProgress", selector)),
         }
     }
@@ -35942,6 +36725,235 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             _ => Err(no_method("NSLengthFormatter", selector)),
+        }
+    }
+
+    fn affine_transform_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Matrix order is NSAffineTransformStruct order:
+        // m11, m12, m21, m22, tX, tY, mapping a point as
+        // x' = m11*x + m21*y + tX, y' = m12*x + m22*y + tY.
+        // appendTransform: applies the argument after the
+        // receiver; prependTransform: applies it before.
+        // The translate/rotate/scale conveniences prepend,
+        // like AppKit context operations: each new operation
+        // acts in the space the earlier ones established, so
+        // translate then rotate turns around the translated
+        // origin.
+        fn compose(first: [f64; 6], second: [f64; 6]) -> [f64; 6] {
+            [
+                first[0] * second[0] + first[1] * second[2],
+                first[0] * second[1] + first[1] * second[3],
+                first[2] * second[0] + first[3] * second[2],
+                first[2] * second[1] + first[3] * second[3],
+                first[4] * second[0] + first[5] * second[2] + second[4],
+                first[4] * second[1] + first[5] * second[3] + second[5],
+            ]
+        }
+        let matrix = match self.objects.get(&receiver) {
+            Some(FoundationObject::AffineTransform { matrix }) => *matrix,
+            _ => return Err(missing("NSAffineTransform")),
+        };
+        let store = |runtime: &mut Self, next: [f64; 6]| {
+            if let Some(FoundationObject::AffineTransform { matrix: slot }) =
+                runtime.objects.get_mut(&receiver)
+            {
+                *slot = next;
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                // A fresh transform is the identity; the
+                // coder form has no archived matrix to read
+                // in this runtime and also starts identity.
+                store(self, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTransform:" => {
+                // Copies the argument's matrix; nil leaves
+                // the identity, another class is rejected.
+                if let Some(other) = a_opt_obj(args, 0) {
+                    match self.objects.get(&other) {
+                        Some(FoundationObject::AffineTransform { matrix: source }) => {
+                            let source = *source;
+                            store(self, source);
+                        }
+                        _ => {
+                            return Err(FoundationError::TypeMismatch {
+                                expected: "NSAffineTransform",
+                                value: self.class_name_of(other).unwrap_or_default(),
+                            });
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::AffineTransform { matrix }),
+            )),
+            "transformStruct" => Ok(FoundationValue::Transform(matrix)),
+            "setTransformStruct:" => {
+                let next = match args.first() {
+                    Some(FoundationValue::Transform(values)) => *values,
+                    Some(FoundationValue::StructBytes(bytes)) if bytes.len() >= 48 => {
+                        let mut values = [0.0; 6];
+                        for (i, value) in values.iter_mut().enumerate() {
+                            let word: [u8; 8] =
+                                bytes[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]);
+                            *value = f64::from_le_bytes(word);
+                        }
+                        values
+                    }
+                    _ => return Err(missing(selector)),
+                };
+                store(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "translateXBy:yBy:" => {
+                let dx = a_dbl(args, 0, selector)?;
+                let dy = a_dbl(args, 1, selector)?;
+                store(self, compose([1.0, 0.0, 0.0, 1.0, dx, dy], matrix));
+                Ok(FoundationValue::Void)
+            }
+            "rotateByDegrees:" | "rotateByRadians:" => {
+                let given = a_dbl(args, 0, selector)?;
+                let angle = if selector == "rotateByDegrees:" {
+                    given * std::f64::consts::PI / 180.0
+                } else {
+                    given
+                };
+                let (sin, cos) = angle.sin_cos();
+                store(self, compose([cos, sin, -sin, cos, 0.0, 0.0], matrix));
+                Ok(FoundationValue::Void)
+            }
+            "scaleBy:" => {
+                let scale = a_dbl(args, 0, selector)?;
+                store(self, compose([scale, 0.0, 0.0, scale, 0.0, 0.0], matrix));
+                Ok(FoundationValue::Void)
+            }
+            "scaleXBy:yBy:" => {
+                let sx = a_dbl(args, 0, selector)?;
+                let sy = a_dbl(args, 1, selector)?;
+                store(self, compose([sx, 0.0, 0.0, sy, 0.0, 0.0], matrix));
+                Ok(FoundationValue::Void)
+            }
+            "invert" => {
+                // A singular matrix has no inverse and is
+                // left unchanged, matching
+                // CGAffineTransformInvert.
+                let det = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+                if det != 0.0 {
+                    store(
+                        self,
+                        [
+                            matrix[3] / det,
+                            -matrix[1] / det,
+                            -matrix[2] / det,
+                            matrix[0] / det,
+                            (matrix[2] * matrix[5] - matrix[3] * matrix[4]) / det,
+                            (matrix[1] * matrix[4] - matrix[0] * matrix[5]) / det,
+                        ],
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            "appendTransform:" | "append:" | "prependTransform:" | "prepend:" => {
+                // Nil is a no-op; another class is rejected.
+                if let Some(other) = a_opt_obj(args, 0) {
+                    let source = match self.objects.get(&other) {
+                        Some(FoundationObject::AffineTransform { matrix: source }) => *source,
+                        _ => {
+                            return Err(FoundationError::TypeMismatch {
+                                expected: "NSAffineTransform",
+                                value: self.class_name_of(other).unwrap_or_default(),
+                            });
+                        }
+                    };
+                    let next = if selector.starts_with("append") {
+                        compose(matrix, source)
+                    } else {
+                        compose(source, matrix)
+                    };
+                    store(self, next);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "transformPoint:" | "transform:" => {
+                let (x, y) = match args.first() {
+                    Some(FoundationValue::Point(x, y)) => (*x, *y),
+                    Some(FoundationValue::StructBytes(bytes)) if bytes.len() >= 16 => {
+                        let word = |i: usize| {
+                            let raw: [u8; 8] =
+                                bytes[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]);
+                            f64::from_le_bytes(raw)
+                        };
+                        (word(0), word(1))
+                    }
+                    _ => return Err(missing(selector)),
+                };
+                Ok(FoundationValue::Point(
+                    matrix[0] * x + matrix[2] * y + matrix[4],
+                    matrix[1] * x + matrix[3] * y + matrix[5],
+                ))
+            }
+            "transformSize:" => {
+                // Sizes ignore translation and keep their
+                // sign; no absolute value is taken.
+                let (w, h) = match args.first() {
+                    Some(FoundationValue::Size(w, h)) => (*w, *h),
+                    Some(FoundationValue::StructBytes(bytes)) if bytes.len() >= 16 => {
+                        let word = |i: usize| {
+                            let raw: [u8; 8] =
+                                bytes[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]);
+                            f64::from_le_bytes(raw)
+                        };
+                        (word(0), word(1))
+                    }
+                    _ => return Err(missing(selector)),
+                };
+                Ok(FoundationValue::Size(
+                    matrix[0] * w + matrix[2] * h,
+                    matrix[1] * w + matrix[3] * h,
+                ))
+            }
+            "concat" | "set" => {
+                // These fold the matrix into the current
+                // AppKit graphics context; Foundation has no
+                // current context here, so they change
+                // nothing, including the receiver.
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => matches!(
+                        self.objects.get(&other),
+                        Some(FoundationObject::AffineTransform { matrix: source })
+                            if *source == matrix
+                    ),
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for value in matrix {
+                    hash ^= value.to_bits();
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(format!(
+                    "{{m11={}, m12={}, m21={}, m22={}, tX={}, tY={}}}",
+                    matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]
+                )),
+            ))),
+            _ => Err(no_method("NSAffineTransform", selector)),
         }
     }
 
@@ -44487,8 +45499,10 @@ impl FoundationRuntime {
     ) -> Option<String> {
         match self.objects.get(&invocation) {
             Some(FoundationObject::Invocation(state)) => {
+                // Guest argument indices start at self;
+                // parsed[0] is the return type.
                 parse_signature_types(&state.signature_types)
-                    .get(index)
+                    .get(index + 1)
                     .cloned()
             }
             _ => None,
@@ -44496,7 +45510,14 @@ impl FoundationRuntime {
     }
 
     pub fn invocation_return_type(&self, invocation: ObjectId) -> Option<String> {
-        self.invocation_argument_type(invocation, 0)
+        match self.objects.get(&invocation) {
+            Some(FoundationObject::Invocation(state)) => {
+                parse_signature_types(&state.signature_types)
+                    .first()
+                    .cloned()
+            }
+            _ => None,
+        }
     }
 
     /// (start, end, contentsEnd) of the line containing the

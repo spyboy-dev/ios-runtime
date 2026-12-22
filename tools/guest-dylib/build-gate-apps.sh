@@ -69,6 +69,22 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSLengthFormatter, "
          "_OBJC_CLASS_$_NSUndoManager, "
          "_OBJC_METACLASS_$_NSUndoManager, "
+         "_OBJC_CLASS_$_NSProgress, "
+         "_OBJC_METACLASS_$_NSProgress, "
+         "_OBJC_CLASS_$_NSOperation, "
+         "_OBJC_METACLASS_$_NSOperation, "
+         "_OBJC_CLASS_$_NSBlockOperation, "
+         "_OBJC_METACLASS_$_NSBlockOperation, "
+         "_OBJC_CLASS_$_NSOperationQueue, "
+         "_OBJC_METACLASS_$_NSOperationQueue, "
+         "_OBJC_CLASS_$_NSInvocationOperation, "
+         "_OBJC_METACLASS_$_NSInvocationOperation, "
+         "_OBJC_CLASS_$_NSInvocation, "
+         "_OBJC_METACLASS_$_NSInvocation, "
+         "_OBJC_CLASS_$_NSMethodSignature, "
+         "_OBJC_METACLASS_$_NSMethodSignature, "
+         "_OBJC_CLASS_$_NSAffineTransform, "
+         "_OBJC_METACLASS_$_NSAffineTransform, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -203,3 +219,7 @@ build_one energy GateEnergyApp com.example.gate.energy
 build_one mass GateMassApp com.example.gate.mass
 build_one length GateLengthApp com.example.gate.length
 build_one undo GateUndoApp com.example.gate.undo
+build_one nsprogress GateNSProgressApp com.example.gate.nsprogress
+build_one opqueue GateOpQueueApp com.example.gate.opqueue
+build_one invop GateInvOpApp com.example.gate.invop
+build_one affine GateAffineApp com.example.gate.affine

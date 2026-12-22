@@ -126,4 +126,34 @@ public class HomeViewGpuTest {
                 "Adreno 618 \u00b7 Vulkan 1.1 \u00b7 depth D32_SFLOAT \u00b7 tier small"
                         + " \u00b7 missing shaderOutputLayer, shaderOutputViewportIndex"));
     }
+
+    @Test
+    public void gpuCardKeepsTouchHeightAndNoticeKeepsSideMargins() {
+        Context context = RuntimeEnvironment.getApplication();
+        HomeView home = new HomeView(context, new Listener());
+        float density = context.getResources().getDisplayMetrics().density;
+        int width = Math.round(390 * density);
+        int height = Math.round(844 * density);
+        home.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        home.layout(0, 0, width, height);
+
+        // The GPU card is the recheck tap target: at least
+        // 48dp tall, not just its 13sp text line.
+        View card = findByDescription(home, "GPU check unavailable");
+        assertNotNull(card);
+        assertTrue(card.getHeight() >= Math.round(48 * density));
+
+        // Long notices wrap inside the capsule with side
+        // margins instead of running edge to edge.
+        home.showNotice("App installed. Metal apps use CPU rendering on this GPU.");
+        TextView notice = findText(home,
+                "App installed. Metal apps use CPU rendering on this GPU.");
+        assertNotNull(notice);
+        ViewGroup.MarginLayoutParams params =
+                (ViewGroup.MarginLayoutParams) notice.getLayoutParams();
+        assertEquals(Math.round(16 * density), params.leftMargin);
+        assertEquals(Math.round(16 * density), params.rightMargin);
+    }
 }

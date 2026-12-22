@@ -162,6 +162,16 @@ public class MainActivity extends AppCompatActivity {
     private volatile String runtimeStatus = "Runtime starting";
     /** Entry behind the current runner, for placeholder retry. */
     private volatile AppLibrary.Entry currentEntry;
+    /**
+     * Launch generation: bumped per tile tap and when the
+     * user leaves the runner, so a load that returns late
+     * (guest launch can block the single worker for a long
+     * time, v0.221.0 SwiftUI) never resurrects a runner the
+     * user already left.
+     */
+    private volatile int launchGeneration;
+    /** True while a tile-tap load has not returned yet. */
+    private volatile boolean launchPending;
     /** Exact native launch diagnostics for the last load. */
     private volatile String lastLaunchDiagnostics = "";
     private volatile String lastLaunchName = "";
@@ -1003,7 +1013,12 @@ public class MainActivity extends AppCompatActivity {
     private View alertButtonRow(String[] buttons, boolean[] destructive,
                                 Runnable[] actions) {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        // More than three actions (snapshot restore/delete
+        // lists) stack full-width; side by side they squeeze
+        // each label into a narrow column that clips.
+        boolean stacked = buttons.length > 3;
+        row.setOrientation(stacked
+                ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         AlertDialog[] holder = new AlertDialog[1];
         for (int i = 0; i < buttons.length; i++) {
             TextView button = new TextView(this);
@@ -1012,6 +1027,9 @@ public class MainActivity extends AppCompatActivity {
             Design.text(button, 17,
                     destructive[i] ? Design.DESTRUCTIVE : 0xFF0A84FF, emphasized);
             button.setGravity(Gravity.CENTER);
+            button.setSingleLine(true);
+            button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            button.setPadding(dp(12), 0, dp(12), 0);
             android.graphics.drawable.GradientDrawable normal =
                     new android.graphics.drawable.GradientDrawable();
             normal.setColor(0x29787880);
@@ -1034,10 +1052,16 @@ public class MainActivity extends AppCompatActivity {
                     actions[index].run();
                 }
             });
-            LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
-                    0, dp(48), 1f);
+            LinearLayout.LayoutParams buttonParams = stacked
+                    ? new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+                    : new LinearLayout.LayoutParams(0, dp(48), 1f);
             if (i > 0) {
-                buttonParams.leftMargin = dp(10);
+                if (stacked) {
+                    buttonParams.topMargin = dp(10);
+                } else {
+                    buttonParams.leftMargin = dp(10);
+                }
             }
             row.addView(button, buttonParams);
         }
@@ -1537,6 +1561,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void leaveApp() {
+        // Leaving while a load is still blocked on the
+        // worker invalidates that launch: when it finally
+        // returns it must not reopen the runner.
+        launchGeneration++;
+        launchPending = false;
         animateClose(() -> {
             runnerVisible = false;
             runnerScreen.setVisibility(View.GONE);
@@ -1979,16 +2008,47 @@ public class MainActivity extends AppCompatActivity {
 
     private void launchEntry(AppLibrary.Entry entry) {
         currentEntry = entry;
+        int generation = ++launchGeneration;
+        launchPending = true;
+        // Show the runner immediately. The native load runs
+        // the guest synchronously on the single worker and
+        // only returns once the guest launch finishes; a
+        // guest that blocks inside launch (v0.221.0 SwiftUI
+        // tile tap) otherwise leaves the launcher home on
+        // screen with no sign the tap registered. The
+        // starting caption names the state, and a late
+        // return is generation-guarded in loadAndShow.
+        runOnUiThread(() -> showStarting(entry.name, generation));
         worker.execute(() -> {
             if (!entry.ipaFile().isFile()) {
+                launchPending = false;
                 showError("Could not read " + entry.name,
                         "The stored IPA file is missing.");
                 return;
             }
             bridge.nativeSetSandboxDir(entry.sandboxDir().getAbsolutePath());
             bridge.nativeSetTimeZone(java.util.TimeZone.getDefault().getID());
-            loadAndShow(entry.ipaFile(), entry.name);
+            loadAndShow(entry.ipaFile(), entry.name, generation);
         });
+    }
+
+    /** Optimistic runner while the guest load is blocked. */
+    private void showStarting(String appName, int generation) {
+        if (generation != launchGeneration) {
+            return;
+        }
+        guestFrameMode = false;
+        showRunner(appName);
+        placeholderCaption.setText("Starting " + appName + "\u2026");
+        placeholderCaption.setVisibility(View.VISIBLE);
+        placeholderCaption.postDelayed(() -> {
+            if (generation == launchGeneration && launchPending
+                    && placeholderCaption.getVisibility() == View.VISIBLE) {
+                placeholderCaption.setText("Still starting " + appName
+                        + "\u2026\nGuest launch has not returned yet."
+                        + "\nBack leaves; diagnostics are in Share logs.");
+            }
+        }, 20000);
     }
 
     /** App-owned sandbox for import-time loads, before an entry exists. */
@@ -2095,11 +2155,16 @@ public class MainActivity extends AppCompatActivity {
         startActivity(Intent.createChooser(share, "Share logs"));
     }
 
-    private void loadAndShow(File ipaFile, String fallbackName) {
+    private void loadAndShow(File ipaFile, String fallbackName, int generation) {
         int loaded = bridge.nativeLoadIpaFile(ipaFile.getAbsolutePath());
+        if (generation == launchGeneration) {
+            launchPending = false;
+        }
         if (loaded != 0) {
-            showError("IPA load failed",
-                    IpaImport.loadErrorMessage(bridge.nativeLoadError(), loaded));
+            if (generation == launchGeneration) {
+                showError("IPA load failed",
+                        IpaImport.loadErrorMessage(bridge.nativeLoadError(), loaded));
+            }
             return;
         }
         ipaLoaded = true;
@@ -2116,6 +2181,13 @@ public class MainActivity extends AppCompatActivity {
         lastLaunchDiagnostics = failure == null ? "" : failure;
         lastLaunchName = name;
         StartupTrail.note("LAUNCHDIAG guestWindow=" + guestWindow + " " + lastLaunchDiagnostics);
+        if (generation != launchGeneration) {
+            // The user left while this load was blocked; the
+            // session stays loaded for Settings/status, but
+            // the runner must not reopen over the home.
+            runtimeStatus = name + " loaded after leaving its runner.";
+            return;
+        }
         runOnUiThread(() -> {
             frameView.requestLayout();
             showRunner(name);

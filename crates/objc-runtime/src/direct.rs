@@ -6176,6 +6176,15 @@ impl BridgeCore {
     }
 
     /// Intern a selector name: returns a stable SEL pointer.
+    /// Record a guest selector reference so a later
+    /// intern_selector for the same name returns the
+    /// guest's own SEL pointer (pointer equality).
+    pub fn note_selector(&mut self, name: &str, addr: u64) {
+        if addr != 0 && !name.is_empty() {
+            self.selectors.entry(name.to_string()).or_insert(addr);
+        }
+    }
+
     pub fn intern_selector(&mut self, name: &str) -> u64 {
         if let Some(&addr) = self.selectors.get(name) {
             return addr;
