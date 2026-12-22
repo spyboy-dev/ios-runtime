@@ -684,7 +684,20 @@ pub mod libsys_fn {
     // darwin-kernel.
     pub const SEM_UNLINK: u32 = 1231;
     pub const SEM_TRYWAIT: u32 = 1232;
-    pub const LAST: u32 = 1232;
+    // Resource limits and path configuration
+    // (syscalls.master getdtablesize 89, pathconf 191,
+    // fpathconf 192, getrlimit 194, setrlimit 195) past
+    // the named semaphores so no existing index moves:
+    // all five had no symbol alias and answered ENOSYS
+    // on the svc route, despite the round4 pathconf
+    // table and the host-grounded RLIMIT_NOFILE state
+    // existing host-side in darwin-kernel.
+    pub const GETDTABLESIZE: u32 = 1233;
+    pub const PATHCONF: u32 = 1234;
+    pub const FPATHCONF: u32 = 1235;
+    pub const GETRLIMIT: u32 = 1236;
+    pub const SETRLIMIT: u32 = 1237;
+    pub const LAST: u32 = 1237;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -782,6 +795,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_pipe2" => f::PIPE2,
         "_isatty" => f::ISATTY,
         "_fsync" => f::FSYNC,
+        "_getdtablesize" => f::GETDTABLESIZE,
+        "_pathconf" => f::PATHCONF,
+        "_fpathconf" => f::FPATHCONF,
+        "_getrlimit" => f::GETRLIMIT,
+        "_setrlimit" => f::SETRLIMIT,
         "_opendir" => f::OPENDIR,
         "_readdir" => f::READDIR,
         "_closedir" => f::CLOSEDIR,
@@ -1787,6 +1805,16 @@ pub struct LibSysState {
     /// handles, guest `sem_t` address -> semaphore id.
     posix_sem_world: Rc<RefCell<darwin_kernel::round5::NamedSemWorld5>>,
     posix_sem_handles: HashMap<u64, u64>,
+    /// Resource limits (`sys/resource.h` RLIMIT_* 0-8):
+    /// RLIMIT_NOFILE is the host-grounded pair, the rest
+    /// start at RLIM_INFINITY like the round4 batch and
+    /// move only through guest setrlimit. Lowering a
+    /// limit records it; nothing here kills or truncates
+    /// the guest for crossing one (no SIGXCPU/SIGXFSZ
+    /// model), so the pair is the contract guest code
+    /// reads back, not an enforcement wall.
+    nofile_limit: darwin_kernel::fileport::NofileState,
+    rlimits: HashMap<i32, (u64, u64)>,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2026,6 +2054,8 @@ impl LibSysState {
                 darwin_kernel::round5::NamedSemWorld5::new(),
             )),
             posix_sem_handles: HashMap::new(),
+            nofile_limit: darwin_kernel::fileport::NofileState::grounded(),
+            rlimits: HashMap::new(),
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -3108,6 +3138,7 @@ const ESPIPE: i32 = 29;
 const ERANGE: i32 = 34;
 const ENOATTR: i32 = 93;
 const EOVERFLOW: i32 = 75;
+const EPERM: i32 = 1;
 
 fn read_cstr_lossy(core: &BridgeCore, addr: u64) -> String {
     if addr == 0 {
@@ -4815,6 +4846,128 @@ fn parse_iovecs(core: &BridgeCore, addr: u64, count: i32) -> Result<Vec<(u64, u6
     Ok(iovecs)
 }
 
+
+/// Resource limits and path configuration:
+/// getdtablesize (89), pathconf (191), fpathconf (192),
+/// getrlimit (194), setrlimit (195). `struct rlimit` is
+/// two u64 (rlim_cur, rlim_max); RLIM_INFINITY is
+/// u64::MAX. Resource indexes are Darwin `sys/resource.h`
+/// (CPU 0, FSIZE 1, DATA 2, STACK 3, CORE 4, RSS/AS 5,
+/// MEMLOCK 6, NPROC 7, NOFILE 8); anything else is
+/// EINVAL, a NULL rlimit pointer EFAULT. NOFILE is the
+/// host-grounded pair (fileport), the rest start at
+/// RLIM_INFINITY like the round4 batch. setrlimit rules
+/// are Darwin's: soft past hard is EINVAL, raising the
+/// hard limit is EPERM (one unprivileged guest identity).
+/// Honest limit: a lowered limit is recorded and read
+/// back, but crossing one raises no SIGXCPU/SIGXFSZ and
+/// truncates nothing; there is no such signal model.
+/// getdtablesize is the NOFILE soft limit, capped at
+/// OPEN_MAX 10240 (the sysconf _SC_OPEN_MAX answer).
+/// pathconf/fpathconf answer from the round4 table;
+/// the path must exist in the guest view (ENOENT) and
+/// the fd must be open (EBADF), an unknown _PC_ name is
+/// -1/EINVAL.
+fn rlimit_pathconf_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    const RLIMIT_NOFILE: i32 = 8;
+    match index {
+        f::GETDTABLESIZE => {
+            let (soft, _) = state.libsys.nofile_limit.get();
+            Ok(soft.min(10240) as i64)
+        }
+        f::GETRLIMIT | f::SETRLIMIT => {
+            let which = x[0] as i32;
+            if !(0..=RLIMIT_NOFILE).contains(&which) {
+                return Err(EINVAL);
+            }
+            if x[1] == 0 {
+                return Err(EFAULT);
+            }
+            if index == f::GETRLIMIT {
+                let (soft, hard) = if which == RLIMIT_NOFILE {
+                    state.libsys.nofile_limit.get()
+                } else {
+                    state
+                        .libsys
+                        .rlimits
+                        .get(&which)
+                        .copied()
+                        .unwrap_or((u64::MAX, u64::MAX))
+                };
+                let mut b = [0u8; 16];
+                b[0..8].copy_from_slice(&soft.to_le_bytes());
+                b[8..16].copy_from_slice(&hard.to_le_bytes());
+                put_bytes(core, x[1], &b);
+                Ok(0)
+            } else {
+                let bytes = guest_bytes(core, x[1], 16);
+                if bytes.len() != 16 {
+                    return Err(EFAULT);
+                }
+                let soft = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+                let hard = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+                if soft > hard {
+                    return Err(EINVAL);
+                }
+                let (_, current_hard) = if which == RLIMIT_NOFILE {
+                    state.libsys.nofile_limit.get()
+                } else {
+                    state
+                        .libsys
+                        .rlimits
+                        .get(&which)
+                        .copied()
+                        .unwrap_or((u64::MAX, u64::MAX))
+                };
+                if hard > current_hard {
+                    return Err(EPERM);
+                }
+                if which == RLIMIT_NOFILE {
+                    state
+                        .libsys
+                        .nofile_limit
+                        .set(soft, hard)
+                        .map_err(|_| EINVAL)?;
+                } else {
+                    state.libsys.rlimits.insert(which, (soft, hard));
+                }
+                Ok(0)
+            }
+        }
+        f::PATHCONF => {
+            if x[0] == 0 {
+                return Err(EFAULT);
+            }
+            let path = read_cstr_lossy(core, x[0]);
+            let (host, _) = state.libsys.resolve_path_checked(&path, true)?;
+            std::fs::metadata(&host).map_err(|e| errno_of(&e))?;
+            let value = darwin_kernel::round4::pathconf_value_for(x[1] as i32);
+            if value < 0 {
+                Err(EINVAL)
+            } else {
+                Ok(value)
+            }
+        }
+        f::FPATHCONF => {
+            if !state.libsys.fds.contains_key(&(x[0] as i32)) {
+                return Err(EBADF);
+            }
+            let value = darwin_kernel::round4::pathconf_value_for(x[1] as i32);
+            if value < 0 {
+                Err(EINVAL)
+            } else {
+                Ok(value)
+            }
+        }
+        _ => Err(ENOSYS),
+    }
+}
 
 /// POSIX named semaphores: sem_open (268), sem_close
 /// (269), sem_unlink (270), sem_wait (271), sem_trywait
@@ -10736,6 +10889,14 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::GETDTABLESIZE | f::PATHCONF | f::FPATHCONF | f::GETRLIMIT
+        | f::SETRLIMIT => {
+            let mut state = cell.borrow_mut();
+            match rlimit_pathconf_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -15970,4 +16131,200 @@ mod tests {
             assert_eq!(errno(&cell, &mut core), EFAULT, "index {index} NULL");
         }
     }
+    #[test]
+    fn rlimit_pathconf_family_symbols_and_guest_round_trip() {
+        // getdtablesize/pathconf/fpathconf/getrlimit/
+        // setrlimit (89/191/192/194/195) had no alias and
+        // answered ENOSYS; all five now resolve inside the
+        // libSystem range.
+        for (symbol, index) in [
+            ("_getdtablesize", libsys_fn::GETDTABLESIZE),
+            ("_pathconf", libsys_fn::PATHCONF),
+            ("_fpathconf", libsys_fn::FPATHCONF),
+            ("_getrlimit", libsys_fn::GETRLIMIT),
+            ("_setrlimit", libsys_fn::SETRLIMIT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Darwin constants pinned (sys/resource.h,
+        // unistd.h, sys/errno.h).
+        assert_eq!(darwin_kernel::round4::RLIMIT_NOFILE, 8);
+        assert_eq!(darwin_kernel::round4::RLIM_INFINITY, u64::MAX);
+        assert_eq!(darwin_kernel::round4::pathconf_value_for(4), 255);
+        assert_eq!(darwin_kernel::round4::pathconf_value_for(5), 1024);
+        assert_eq!(EPERM, 1);
+        // Deliberately still ENOSYS, never guessed.
+        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let rl = core.data_alloc(16, 8);
+        let read_rl = |core: &BridgeCore| -> (u64, u64) {
+            (
+                core.read_u64(rl).unwrap(),
+                core.read_u64(rl + 8).unwrap(),
+            )
+        };
+        let write_rl = |core: &mut BridgeCore, soft: u64, hard: u64| {
+            core.write_u64(rl, soft);
+            core.write_u64(rl + 8, hard);
+        };
+        const STACK: u64 = 3;
+        const NOFILE: u64 = 8;
+
+        // A non-NOFILE resource starts at RLIM_INFINITY.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETRLIMIT, [STACK, rl, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_rl(&core), (u64::MAX, u64::MAX));
+        // Lower soft and hard; the pair reads back.
+        write_rl(&mut core, 8 << 20, 64 << 20);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETRLIMIT, [STACK, rl, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETRLIMIT, [STACK, rl, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_rl(&core), (8 << 20, 64 << 20));
+        // Soft past hard is EINVAL; raising hard back is
+        // EPERM and leaves the pair untouched.
+        write_rl(&mut core, 128 << 20, 64 << 20);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETRLIMIT, [STACK, rl, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        write_rl(&mut core, 8 << 20, 128 << 20);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETRLIMIT, [STACK, rl, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETRLIMIT, [STACK, rl, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_rl(&core), (8 << 20, 64 << 20));
+        // Unknown resource EINVAL, NULL pointer EFAULT.
+        for index in [libsys_fn::GETRLIMIT, libsys_fn::SETRLIMIT] {
+            assert_eq!(
+                call(&mut core, index, [9, rl, 0, 0, 0, 0, 0, 0, 0]),
+                -1,
+                "index {index}"
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL, "index {index}");
+            assert_eq!(
+                call(&mut core, index, [STACK, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1,
+                "index {index} NULL"
+            );
+            assert_eq!(errno(&cell, &mut core), EFAULT, "index {index} NULL");
+        }
+        // NOFILE is host-grounded: a real finite pair, and
+        // getdtablesize is its soft limit capped at 10240.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETRLIMIT, [NOFILE, rl, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let (soft, hard) = read_rl(&core);
+        assert!(soft > 0 && soft <= hard, "nofile pair {soft}/{hard}");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDTABLESIZE, [0; 9]),
+            soft.min(10240) as i64
+        );
+        // Lowering NOFILE soft moves getdtablesize with it
+        // (only when the grounded soft is above the probe).
+        if soft > 64 {
+            write_rl(&mut core, 64, hard);
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::SETRLIMIT,
+                    [NOFILE, rl, 0, 0, 0, 0, 0, 0, 0]
+                ),
+                0
+            );
+            assert_eq!(call(&mut core, libsys_fn::GETDTABLESIZE, [0; 9]), 64);
+        }
+        // pathconf on the guest root, fpathconf on an open
+        // fd: NAME_MAX/PATH_MAX/PIPE_BUF from the table.
+        let root = core.data_alloc(2, 8);
+        core.write_bytes(root, b"/\0").unwrap();
+        for (name, want) in [(4u64, 255i64), (5, 1024), (6, 512)] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::PATHCONF,
+                    [root, name, 0, 0, 0, 0, 0, 0, 0]
+                ),
+                want,
+                "_PC_ {name}"
+            );
+        }
+        cell.borrow_mut().libsys.fds.insert(42, Fd::Stdin);
+        assert_eq!(
+            call(&mut core, libsys_fn::FPATHCONF, [42, 4, 0, 0, 0, 0, 0, 0, 0]),
+            255
+        );
+        cell.borrow_mut().libsys.fds.remove(&42);
+        // Edges: unknown _PC_ name EINVAL on both routes,
+        // missing path ENOENT, NULL path EFAULT, closed
+        // fd EBADF.
+        assert_eq!(
+            call(&mut core, libsys_fn::PATHCONF, [root, 999, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::FPATHCONF, [42, 4, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        let missing = core.data_alloc(24, 8);
+        core.write_bytes(missing, b"/no-such-guest-path-xyz\0").unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PATHCONF,
+                [missing, 4, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        assert_eq!(
+            call(&mut core, libsys_fn::PATHCONF, [0, 4, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+    }
+
 }
