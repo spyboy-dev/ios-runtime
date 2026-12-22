@@ -3710,12 +3710,24 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSOrthography", &[
             ("orthographyWithDominantScript:languageMap:", "@@:@ @"),
+            ("defaultOrthographyForLanguage:", "@@:@"),
+            ("supportsSecureCoding", "c@:"),
+            ("init", "@@:"),
             ("initWithDominantScript:languageMap:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("encodeWithCoder:", "v@:@"),
             ("dominantScript", "@@:"),
             ("languageMap", "@@:"),
             ("dominantLanguage", "@@:"),
             ("allScripts", "@@:"),
             ("allLanguages", "@@:"),
+            ("dominantLanguageForScript:", "@@:@"),
+            ("languagesForScript:", "@@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSLinguisticTagger", &[
             ("availableTagSchemesForLanguage:", "@@:@"),
@@ -19929,6 +19941,39 @@ impl FoundationRuntime {
                 }
                 fields
             }
+            Some(FoundationObject::Orthography {
+                dominant_script,
+                language_map,
+            }) => {
+                let dominant_script = dominant_script.clone();
+                let language_map = language_map.clone();
+                let mut entries = Vec::new();
+                for (script, languages) in language_map {
+                    let key = self.alloc_string(&script);
+                    let objects: Vec<ObjectId> = languages
+                        .iter()
+                        .map(|language| self.alloc_string(language))
+                        .collect();
+                    let value = self.alloc(FoundationObject::Array(objects));
+                    entries.push((key, value));
+                }
+                let map = self.alloc(FoundationObject::Dictionary {
+                    entries,
+                    mutable: false,
+                });
+                vec![
+                    (
+                        "NS.dominantScript".to_string(),
+                        ArchivedField::Object(Some(
+                            self.alloc_string(&dominant_script),
+                        )),
+                    ),
+                    (
+                        "NS.languageMap".to_string(),
+                        ArchivedField::Object(Some(map)),
+                    ),
+                ]
+            }
             Some(FoundationObject::OrderedSet(items))
             | Some(FoundationObject::MutableOrderedSet(items)) => {
                 let mut fields = Vec::new();
@@ -20686,6 +20731,27 @@ impl FoundationRuntime {
                 };
                 self.alloc(FoundationObject::Notification { name, object, user_info })
             }
+            "NSOrthography" => {
+                let dominant_script =
+                    decode_string(self, get("NS.dominantScript"), objects, decoded)?;
+                let language_map = match get("NS.languageMap") {
+                    Some(value) => match decode_uid(self, value, objects, decoded)? {
+                        Some(map_id) => self
+                            .language_map_arg(map_id, "initWithCoder:")
+                            .unwrap_or_default(),
+                        None => Vec::new(),
+                    },
+                    None => Vec::new(),
+                };
+                self.alloc(FoundationObject::Orthography {
+                    dominant_script: if dominant_script.is_empty() {
+                        "Latn".to_string()
+                    } else {
+                        normalize_script(&dominant_script)
+                    },
+                    language_map,
+                })
+            }
             "NSNull" => self.nsnull(),
             _ => {
                 // Guest (or unknown) class: record the fields
@@ -21158,7 +21224,10 @@ impl FoundationRuntime {
             },
             "NSOrthography" => FoundationObject::Orthography {
                 dominant_script: "Latn".to_string(),
-                language_map: Vec::new(),
+                language_map: vec![(
+                    "Latn".to_string(),
+                    vec!["en".to_string()],
+                )],
             },
             "NSPersonNameComponents" => FoundationObject::PersonNameComponents {
                 given_name: None,
@@ -21537,13 +21606,22 @@ impl FoundationRuntime {
             },
             "NSOrthography" => match selector {
                 "orthographyWithDominantScript:languageMap:" => {
-                    let script = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                    let map = self.language_map_arg(a_obj(args, 1, selector)?, selector)?;
+                    let (script, map) = self.orthography_parts(args, selector)?;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Orthography {
                         dominant_script: script,
                         language_map: map,
                     })))
                 }
+                "defaultOrthographyForLanguage:" => {
+                    let language = self.orthography_string_arg(args, 0, selector)?;
+                    let (script, map) = default_orthography_parts(&language)
+                        .ok_or_else(|| orthography_invalid(selector, "bad language"))?;
+                    Ok(FoundationValue::Object(self.alloc(FoundationObject::Orthography {
+                        dominant_script: script,
+                        language_map: map,
+                    })))
+                }
+                "supportsSecureCoding" => Ok(FoundationValue::Bool(true)),
                 _ => Err(no_method(class, selector)),
             },
             "NSLinguisticTagger" => match selector {
@@ -43032,6 +43110,113 @@ impl FoundationRuntime {
     }
 }
 
+/// NSInvalidArgumentException for a bad NSOrthography
+/// argument.
+fn orthography_invalid(selector: &str, detail: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: format!("-[NSOrthography {selector}]: {detail}"),
+    }
+}
+
+/// Canonical ISO 15924 script code: a four-letter code is
+/// title-cased ("latn"/"LATN" become "Latn"); anything
+/// else is kept as given.
+fn normalize_script(script: &str) -> String {
+    let script = script.trim();
+    if script.len() == 4 && script.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        let lower = script.to_ascii_lowercase();
+        let mut chars = lower.chars();
+        match chars.next() {
+            Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+            None => lower,
+        }
+    } else {
+        script.to_string()
+    }
+}
+
+/// The default orthography for a language tag, as
+/// +defaultOrthographyForLanguage: answers it: the
+/// language's usual script (an explicit script subtag
+/// wins, zh-Hant/zh-TW/zh-HK/zh-MO are Hant, the rest of
+/// zh is Hans) with a one-entry map of that script to the
+/// primary language subtag. An unknown language falls
+/// back to Latn. None for a tag with no usable primary
+/// subtag.
+fn default_orthography_parts(
+    language: &str,
+) -> Option<(String, Vec<(String, Vec<String>)>)> {
+    let tag = language.trim().replace('_', "-");
+    let mut subtags = tag.split('-').filter(|part| !part.is_empty());
+    let primary = subtags.next()?.to_ascii_lowercase();
+    if primary.len() < 2
+        || primary.len() > 3
+        || !primary.bytes().all(|byte| byte.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    let rest: Vec<String> = subtags.map(|part| part.to_string()).collect();
+    let explicit_script = rest
+        .iter()
+        .find(|part| {
+            part.len() == 4 && part.bytes().all(|byte| byte.is_ascii_alphabetic())
+        })
+        .map(|part| normalize_script(part));
+    let region = rest
+        .iter()
+        .find(|part| {
+            (part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_alphabetic()))
+                || (part.len() == 3 && part.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+        .map(|part| part.to_ascii_uppercase());
+    let script = explicit_script.unwrap_or_else(|| {
+        let script = match primary.as_str() {
+            "zh" => match region.as_deref() {
+                Some("TW" | "HK" | "MO") => "Hant",
+                _ => "Hans",
+            },
+            "ja" => "Jpan",
+            "ko" => "Kore",
+            "ru" | "uk" | "bg" | "sr" | "mk" | "be" | "kk" | "ky" | "tg" | "mn"
+            | "ab" | "av" | "ba" | "ce" | "cv" | "os" | "tt" | "udm" | "sah" => {
+                "Cyrl"
+            }
+            "el" => "Grek",
+            "ar" | "fa" | "ur" | "ps" | "ks" | "sd" | "ug" | "ckb" | "azb" => "Arab",
+            "he" | "yi" => "Hebr",
+            "hi" | "mr" | "ne" | "kok" | "mai" | "sa" => "Deva",
+            "bn" | "as" => "Beng",
+            "pa" => match region.as_deref() {
+                Some("PK") => "Arab",
+                _ => "Guru",
+            },
+            "gu" => "Gujr",
+            "or" => "Orya",
+            "ta" => "Taml",
+            "te" => "Telu",
+            "kn" => "Knda",
+            "ml" => "Mlym",
+            "th" => "Thai",
+            "lo" => "Laoo",
+            "ka" => "Geor",
+            "hy" => "Armn",
+            "am" | "ti" => "Ethi",
+            "my" => "Mymr",
+            "km" => "Khmr",
+            "si" => "Sinh",
+            "bo" | "dz" => "Tibt",
+            "dv" => "Thaa",
+            "chr" => "Cher",
+            "iu" => "Cans",
+            _ => "Latn",
+        };
+        script.to_string()
+    });
+    Some((script.clone(), vec![(script, vec![primary])]))
+}
+
 impl FoundationRuntime {
     // ---------------- Orthography and linguistic tagging ----------------
 
@@ -43047,10 +43232,48 @@ impl FoundationRuntime {
             }
             _ => return Err(missing("NSOrthography")),
         };
+        // Scripts in answer order: the dominant script
+        // first when it is in the map, then map order.
+        let ordered_scripts: Vec<String> = {
+            let mut scripts: Vec<String> = Vec::new();
+            if language_map.iter().any(|(script, _)| *script == dominant_script) {
+                scripts.push(dominant_script.clone());
+            }
+            for (script, _) in &language_map {
+                if !scripts.contains(script) {
+                    scripts.push(script.clone());
+                }
+            }
+            scripts
+        };
+        let languages_of = |script: &str| -> Option<Vec<String>> {
+            language_map
+                .iter()
+                .find(|(name, _)| name == script)
+                .map(|(_, languages)| languages.clone())
+        };
+        let string_array = |runtime: &mut Self, values: Vec<String>| {
+            let objects: Vec<ObjectId> = values
+                .into_iter()
+                .map(|value| runtime.alloc(FoundationObject::String(value)))
+                .collect();
+            FoundationValue::Object(runtime.alloc(FoundationObject::Array(objects)))
+        };
         match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Orthography {
+                        dominant_script: "Latn".to_string(),
+                        language_map: vec![(
+                            "Latn".to_string(),
+                            vec!["en".to_string()],
+                        )],
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "initWithDominantScript:languageMap:" => {
-                let script = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let map = self.language_map_arg(a_obj(args, 1, selector)?, selector)?;
+                let (script, map) = self.orthography_parts(args, selector)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::Orthography {
                         dominant_script: script,
@@ -43059,16 +43282,35 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Object(receiver))
             }
+            "initWithCoder:" => {
+                // Keyed unarchiving builds the object from
+                // the archived fields directly (see the
+                // NSOrthography decode arm); a direct call
+                // keeps the receiver as it stands.
+                Ok(FoundationValue::Object(receiver))
+            }
+            "encodeWithCoder:" => {
+                let coder = a_obj(args, 0, selector)?;
+                self.encode_object_into(coder, receiver)?;
+                Ok(FoundationValue::Void)
+            }
             "dominantScript" => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::String(dominant_script)),
             )),
             "languageMap" => {
+                // A fresh dictionary of fresh arrays on
+                // every call: mutating a returned map (or
+                // the map handed to init) never reaches
+                // the stored one.
                 let mut entries = Vec::new();
-                for (script, languages) in language_map {
-                    let key = self.alloc(FoundationObject::String(script));
+                for script in &ordered_scripts {
+                    let languages = languages_of(script).unwrap_or_default();
+                    let key = self.alloc(FoundationObject::String(script.clone()));
                     let objects: Vec<ObjectId> = languages
                         .into_iter()
-                        .map(|l| self.alloc(FoundationObject::String(l)))
+                        .map(|language| {
+                            self.alloc(FoundationObject::String(language))
+                        })
                         .collect();
                     let value = self.alloc(FoundationObject::Array(objects));
                     entries.push((key, value));
@@ -43078,38 +43320,105 @@ impl FoundationRuntime {
                     mutable: false,
                 })))
             }
-            "dominantLanguage" => {
-                let language = language_map
-                    .iter()
-                    .find(|(script, _)| *script == dominant_script)
-                    .and_then(|(_, languages)| languages.first().cloned())
-                    .unwrap_or_else(|| "en".to_string());
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(language))))
-            }
-            "allScripts" => {
-                let objects: Vec<ObjectId> = language_map
-                    .iter()
-                    .map(|(script, _)| self.alloc(FoundationObject::String(script.clone())))
-                    .collect();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
-            }
+            "dominantLanguage" => match languages_of(&dominant_script)
+                .and_then(|languages| languages.into_iter().next())
+            {
+                Some(language) => Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(language)),
+                )),
+                None => Ok(FoundationValue::Null),
+            },
+            "allScripts" => Ok(string_array(self, ordered_scripts)),
             "allLanguages" => {
                 let mut languages: Vec<String> = Vec::new();
-                for (_, langs) in &language_map {
-                    for lang in langs {
-                        if !languages.contains(lang) {
-                            languages.push(lang.clone());
+                for script in &ordered_scripts {
+                    for language in languages_of(script).unwrap_or_default() {
+                        if !languages.contains(&language) {
+                            languages.push(language);
                         }
                     }
                 }
-                let objects: Vec<ObjectId> = languages
-                    .into_iter()
-                    .map(|l| self.alloc(FoundationObject::String(l)))
-                    .collect();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
+                Ok(string_array(self, languages))
             }
+            "languagesForScript:" => {
+                let script = normalize_script(
+                    &self.orthography_string_arg(args, 0, selector)?,
+                );
+                match languages_of(&script) {
+                    Some(languages) => Ok(string_array(self, languages)),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "dominantLanguageForScript:" => {
+                let script = normalize_script(
+                    &self.orthography_string_arg(args, 0, selector)?,
+                );
+                match languages_of(&script)
+                    .and_then(|languages| languages.into_iter().next())
+                {
+                    Some(language) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(language)),
+                    )),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(match a_opt_obj(args, 0) {
+                Some(other) => self.objects_equal(receiver, other),
+                None => false,
+            })),
+            "hash" => Ok(FoundationValue::Int(
+                self.object_hash(receiver) as i64,
+            )),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Orthography {
+                    dominant_script,
+                    language_map,
+                }),
+            )),
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(self.object_description(receiver)),
+            ))),
             _ => Err(no_method("NSOrthography", selector)),
         }
+    }
+
+    /// A required NSString argument of an orthography
+    /// selector: nil or a non-string raises
+    /// NSInvalidArgumentException, as on Apple platforms.
+    fn orthography_string_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let Some(id) = a_opt_obj(args, index) else {
+            return Err(orthography_invalid(selector, "nil argument"));
+        };
+        self.string_of(id, selector)
+            .map_err(|_| orthography_invalid(selector, "argument is not an NSString"))
+    }
+
+    /// Validate and normalize the dominant script plus
+    /// language map of init/factory: both required, script
+    /// codes canonicalized to ISO 15924 title case, map
+    /// values must be arrays of non-empty language strings,
+    /// duplicate scripts merge and duplicate languages keep
+    /// their first position. The stored map is a snapshot.
+    fn orthography_parts(
+        &mut self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<(String, Vec<(String, Vec<String>)>), FoundationError> {
+        let script = self.orthography_string_arg(args, 0, selector)?;
+        if script.trim().is_empty() {
+            return Err(orthography_invalid(selector, "empty dominant script"));
+        }
+        let script = normalize_script(script.trim());
+        let Some(map_id) = a_opt_obj(args, 1) else {
+            return Err(orthography_invalid(selector, "nil language map"));
+        };
+        let map = self.language_map_arg(map_id, selector)?;
+        Ok((script, map))
     }
 
     fn language_map_arg(
@@ -43117,15 +43426,46 @@ impl FoundationRuntime {
         dict: ObjectId,
         selector: &str,
     ) -> Result<Vec<(String, Vec<String>)>, FoundationError> {
-        let mut map = Vec::new();
-        for (k, v) in self.dict_entries(dict)? {
-            let script = self.string_of(k, selector)?;
-            let items = self.array_items(v).unwrap_or_default();
-            let mut languages = Vec::new();
-            for item in items {
-                languages.push(self.string_of(item, selector)?);
+        let entries = self
+            .dict_entries(dict)
+            .map_err(|_| orthography_invalid(selector, "language map is not an NSDictionary"))?;
+        let mut map: Vec<(String, Vec<String>)> = Vec::new();
+        for (key_id, value_id) in entries {
+            let script = self
+                .string_of(key_id, selector)
+                .map_err(|_| orthography_invalid(selector, "script key is not an NSString"))?;
+            if script.trim().is_empty() {
+                return Err(orthography_invalid(selector, "empty script key"));
             }
-            map.push((script, languages));
+            let script = normalize_script(script.trim());
+            let items = match self.objects.get(&value_id) {
+                Some(FoundationObject::Array(items))
+                | Some(FoundationObject::MutableArray(items)) => items.clone(),
+                _ => {
+                    return Err(orthography_invalid(
+                        selector,
+                        "language map value is not an NSArray",
+                    ))
+                }
+            };
+            let slot = match map.iter_mut().find(|(name, _)| *name == script) {
+                Some((_, languages)) => languages,
+                None => {
+                    map.push((script, Vec::new()));
+                    &mut map.last_mut().expect("just pushed").1
+                }
+            };
+            for item in items {
+                let language = self.string_of(item, selector).map_err(|_| {
+                    orthography_invalid(selector, "language is not an NSString")
+                })?;
+                if language.trim().is_empty() {
+                    return Err(orthography_invalid(selector, "empty language"));
+                }
+                if !slot.contains(&language) {
+                    slot.push(language);
+                }
+            }
         }
         Ok(map)
     }

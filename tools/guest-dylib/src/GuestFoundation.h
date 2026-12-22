@@ -971,6 +971,37 @@ enum {
 - (id)initWithTypes:(NSTextCheckingTypes)types;
 - (NSTextCheckingTypes)checkingTypes;
 @end
+// Host Foundation class. NSOrthography carries a
+// dominant ISO 15924 script code plus a language map
+// (script -> languages in prevalence order). Script
+// codes canonicalize to title case, the dominant script
+// leads allScripts/allLanguages, an unknown script
+// answers nil from languagesForScript: and
+// dominantLanguageForScript:, and a dominant script
+// outside the map has no dominantLanguage.
+// defaultOrthographyForLanguage: maps a language tag to
+// its usual script (explicit script subtag wins,
+// zh-Hant/zh-TW/zh-HK/zh-MO are Hant, unknown languages
+// fall back to Latn). Nil or wrong-type arguments raise
+// NSInvalidArgumentException on the host. Plain init is
+// the English Latin orthography. Equality and hash
+// follow dominant script plus language map; keyed
+// archiving round-trips both.
+@interface NSOrthography : NSObject
++ (instancetype)orthographyWithDominantScript:(NSString *)dominantScript
+    languageMap:(NSDictionary *)languageMap;
++ (instancetype)defaultOrthographyForLanguage:(NSString *)language;
++ (BOOL)supportsSecureCoding;
+- (id)initWithDominantScript:(NSString *)dominantScript
+    languageMap:(NSDictionary *)languageMap;
+- (NSString *)dominantScript;
+- (NSDictionary *)languageMap;
+- (NSString *)dominantLanguage;
+- (NSArray *)allScripts;
+- (NSArray *)allLanguages;
+- (NSArray *)languagesForScript:(NSString *)script;
+- (NSString *)dominantLanguageForScript:(NSString *)script;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

@@ -1288,6 +1288,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSMutableParagraphStyle" => "NSParagraphStyle",
         "NSRegularExpression" => "NSObject",
         "NSDataDetector" => "NSRegularExpression",
+        "NSOrthography" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
