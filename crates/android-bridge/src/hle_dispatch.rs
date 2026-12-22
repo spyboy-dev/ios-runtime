@@ -1325,6 +1325,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSMapTable" => "NSObject",
         "NSPointerArray" => "NSObject",
         "NSPointerFunctions" => "NSObject",
+        "NSPipe" => "NSObject",
+        "NSFileHandle" => "NSObject",
         "NSProgress" => "NSObject",
         "NSDateInterval" => "NSObject",
         "NSUUID" => "NSObject",

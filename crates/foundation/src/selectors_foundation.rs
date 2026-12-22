@@ -3383,6 +3383,8 @@ impl FoundationRuntime {
             | "NSHashTable"
             | "NSMapTable"
             | "NSPointerArray"
+            | "NSPipe"
+            | "NSFileHandle"
         ) {
             return None;
         }
@@ -3428,6 +3430,8 @@ impl FoundationRuntime {
             | "NSHashTable"
             | "NSMapTable"
             | "NSPointerArray"
+            | "NSPipe"
+            | "NSFileHandle"
         ) {
             return None;
         }

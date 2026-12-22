@@ -100,6 +100,9 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSPointerArray, "
          "_OBJC_CLASS_$_NSPointerFunctions, "
          "_OBJC_METACLASS_$_NSPointerFunctions, "
+         "_OBJC_CLASS_$_NSPipe, _OBJC_METACLASS_$_NSPipe, "
+         "_OBJC_CLASS_$_NSFileHandle, "
+         "_OBJC_METACLASS_$_NSFileHandle, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -241,3 +244,4 @@ build_one affine GateAffineApp com.example.gate.affine
 build_one transformer GateTransformerApp com.example.gate.transformer
 build_one lock GateLockApp com.example.gate.lock
 build_one hashtable GateHashTableApp com.example.gate.hashtable
+build_one pipe GatePipeApp com.example.gate.pipe

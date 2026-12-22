@@ -538,6 +538,7 @@ enum FoundationObject {
     KeyedUnarchiver(crate::wave1::UnarchiverState),
     Coder(crate::wave1::CoderState),
     FileHandle(crate::wave1::FileHandleState),
+    Pipe(crate::wave1::PipeState),
     FileManager,
     Bundle(crate::wave1::BundleState),
     ProcessInfo,
@@ -943,6 +944,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMapTable" => "NSObject",
         "NSPointerArray" => "NSObject",
         "NSPointerFunctions" => "NSObject",
+        "NSPipe" => "NSObject",
+        "NSFileHandle" => "NSObject",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -1408,6 +1411,7 @@ impl FoundationRuntime {
             FoundationObject::KeyedUnarchiver(_) => "NSKeyedUnarchiver".to_string(),
             FoundationObject::Coder(_) => "NSCoder".to_string(),
             FoundationObject::FileHandle(_) => "NSFileHandle".to_string(),
+            FoundationObject::Pipe(_) => "NSPipe".to_string(),
             FoundationObject::FileManager => "NSFileManager".to_string(),
             FoundationObject::Bundle(_) => "NSBundle".to_string(),
             FoundationObject::ProcessInfo => "NSProcessInfo".to_string(),
@@ -8458,6 +8462,141 @@ mod tests {
         assert_eq!(matrix(&mut rt, inv), [2.0, 0.0, 0.0, 4.0, 10.0, 20.0]);
         let _ = send(&mut rt, class, "init", inv, &[]);
         assert_eq!(matrix(&mut rt, inv), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn pipe_file_handle_edges() {
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let objv = |id: ObjectId| FoundationValue::Object(id);
+        // NSPipe: one read and one write handle instance,
+        // distinct non-negative descriptors, bytes queue
+        // in order and drain in pieces.
+        let pipe = obj(send_class(&mut rt, "NSPipe", "pipe", &[]));
+        let read = obj(send(&mut rt, "NSPipe", "fileHandleForReading", pipe, &[]));
+        let write = obj(send(&mut rt, "NSPipe", "fileHandleForWriting", pipe, &[]));
+        assert_eq!(obj(send(&mut rt, "NSPipe", "fileHandleForReading", pipe, &[])), read);
+        assert_eq!(obj(send(&mut rt, "NSPipe", "fileHandleForWriting", pipe, &[])), write);
+        assert_ne!(read, write);
+        let read_fd = int(send(&mut rt, "NSFileHandle", "fileDescriptor", read, &[]));
+        let write_fd = int(send(&mut rt, "NSFileHandle", "fileDescriptor", write, &[]));
+        assert!(read_fd >= 0 && write_fd >= 0 && read_fd != write_fd);
+        let hello = rt.nsdata(b"hello");
+        let world = rt.nsdata(b" world");
+        send(&mut rt, "NSFileHandle", "writeData:", write, &[objv(hello)]);
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "writeData:error:", write, &[objv(world)]),
+            FoundationValue::Bool(true)
+        );
+        let piece = obj(send(&mut rt, "NSFileHandle", "readDataOfLength:", read, &[FoundationValue::Int(5)]));
+        assert_eq!(rt.nsdata_bytes(piece).unwrap(), b"hello");
+        let rest = obj(send(&mut rt, "NSFileHandle", "availableData", read, &[]));
+        assert_eq!(rt.nsdata_bytes(rest).unwrap(), b" world");
+        // Empty queue, writer open: empty, no block.
+        let empty = obj(send(&mut rt, "NSFileHandle", "availableData", read, &[]));
+        assert_eq!(rt.nsdata_bytes(empty).unwrap(), b"");
+        // Wrong direction raises; modern spellings
+        // answer NO/nil instead of raising.
+        let e = rt.send_message("NSFileHandle", "writeData:", read, &[objv(hello)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        let e = rt.send_message("NSFileHandle", "readDataToEndOfFile", write, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "readDataUpToLength:error:", write, &[FoundationValue::Int(1)]),
+            FoundationValue::Null
+        );
+        // nil / non-data write raises invalid argument,
+        // modern spelling answers NO.
+        let e = rt.send_message("NSFileHandle", "writeData:", write, &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let not_data = rt.nsstring("nope");
+        let e = rt.send_message("NSFileHandle", "writeData:", write, &[objv(not_data)]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "writeData:error:", write, &[FoundationValue::Null]),
+            FoundationValue::Bool(false)
+        );
+        // Pipes are not seekable.
+        for selector in ["offsetInFile", "seekToEndOfFile"] {
+            let e = rt.send_message("NSFileHandle", selector, read, &[]).unwrap_err();
+            assert_eq!(domain(&e), "NSFileHandleOperationException", "{selector}");
+        }
+        let e = rt.send_message("NSFileHandle", "seekToFileOffset:", read, &[FoundationValue::Int(0)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        let e = rt.send_message("NSFileHandle", "truncateFileAtOffset:", write, &[FoundationValue::Int(0)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "seekToOffset:error:", read, &[FoundationValue::Int(0)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "truncateAtOffset:error:", write, &[FoundationValue::Int(0)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "getOffset:error:", read, &[]),
+            FoundationValue::Bool(false)
+        );
+        // Closing the writer: queued bytes drain, then
+        // EOF empty; writes after close raise, modern
+        // close answers YES once then NO.
+        send(&mut rt, "NSFileHandle", "writeData:", write, &[objv(hello)]);
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "closeAndReturnError:", write, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "closeAndReturnError:", write, &[]),
+            FoundationValue::Bool(false)
+        );
+        let e = rt.send_message("NSFileHandle", "writeData:", write, &[objv(hello)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        let tail = obj(send(&mut rt, "NSFileHandle", "readDataToEndOfFileAndReturnError:", read, &[]));
+        assert_eq!(rt.nsdata_bytes(tail).unwrap(), b"hello");
+        let eof = obj(send(&mut rt, "NSFileHandle", "readDataToEndOfFile", read, &[]));
+        assert_eq!(rt.nsdata_bytes(eof).unwrap(), b"");
+        // Closing the reader makes writes fail.
+        let pipe2 = obj(send_class(&mut rt, "NSPipe", "pipe", &[]));
+        let read2 = obj(send(&mut rt, "NSPipe", "fileHandleForReading", pipe2, &[]));
+        let write2 = obj(send(&mut rt, "NSPipe", "fileHandleForWriting", pipe2, &[]));
+        send(&mut rt, "NSFileHandle", "closeFile", read2, &[]);
+        let e = rt.send_message("NSFileHandle", "writeData:", write2, &[objv(hello)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "writeData:error:", write2, &[objv(hello)]),
+            FoundationValue::Bool(false)
+        );
+        let e = rt.send_message("NSFileHandle", "readDataOfLength:", read2, &[FoundationValue::Int(1)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        // Re-init is a fresh pipe with new handles.
+        let pipe3 = obj(send(&mut rt, "NSPipe", "init", pipe2, &[]));
+        assert_eq!(pipe3, pipe2);
+        let read3 = obj(send(&mut rt, "NSPipe", "fileHandleForReading", pipe3, &[]));
+        let write3 = obj(send(&mut rt, "NSPipe", "fileHandleForWriting", pipe3, &[]));
+        assert_ne!(read3, read2);
+        send(&mut rt, "NSFileHandle", "writeData:", write3, &[objv(world)]);
+        let again = obj(send(&mut rt, "NSFileHandle", "availableData", read3, &[]));
+        assert_eq!(rt.nsdata_bytes(again).unwrap(), b" world");
+        // Standard handles keep 0/1/2, null device reads
+        // empty, accept on a non-socket raises.
+        for (selector, fd) in [
+            ("fileHandleWithStandardInput", 0),
+            ("fileHandleWithStandardOutput", 1),
+            ("fileHandleWithStandardError", 2),
+        ] {
+            let handle = obj(send_class(&mut rt, "NSFileHandle", selector, &[]));
+            assert_eq!(int(send(&mut rt, "NSFileHandle", "fileDescriptor", handle, &[])), fd);
+        }
+        let null = obj(send_class(&mut rt, "NSFileHandle", "fileHandleWithNullDevice", &[]));
+        let nothing = obj(send(&mut rt, "NSFileHandle", "readDataToEndOfFile", null, &[]));
+        assert_eq!(rt.nsdata_bytes(nothing).unwrap(), b"");
+        let e = rt.send_message("NSFileHandle", "acceptConnectionInBackgroundAndNotify", null, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        assert_eq!(foundation_superclass("NSPipe"), Some("NSObject"));
+        assert_eq!(foundation_superclass("NSFileHandle"), Some("NSObject"));
     }
 
     #[test]

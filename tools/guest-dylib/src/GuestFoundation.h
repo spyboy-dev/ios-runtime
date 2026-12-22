@@ -62,6 +62,7 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 // and guest-allocated instances through the same code path.
 @class NSArray;
 @class NSData;
+@class NSError;
 @class NSMutableArray;
 @class NSDictionary;
 @class NSMutableDictionary;
@@ -842,6 +843,48 @@ typedef struct _NSAffineTransformStruct {
 // slots count, allObjects skips them, compact
 // drops them, setCount: pads/truncates, range
 // errors raise NSRangeException on host.
+// Host Foundation classes. NSPipe queues bytes from
+// its write handle to its read handle in order; one
+// handle instance per end, distinct descriptors.
+// Closing the writer drains then EOF; closing the
+// reader makes writes fail. Wrong-direction and
+// seek/truncate/offset on a pipe raise
+// NSFileHandleOperationException on the host; the
+// modern error spellings answer NO/nil. An empty
+// queue with the writer open answers empty instead
+// of blocking. nil/non-data writeData: raises
+// NSInvalidArgumentException on the host.
+@interface NSFileHandle : NSObject
++ (instancetype)fileHandleWithStandardInput;
++ (instancetype)fileHandleWithStandardOutput;
++ (instancetype)fileHandleWithStandardError;
++ (instancetype)fileHandleWithNullDevice;
+- (int)fileDescriptor;
+- (NSData *)readDataToEndOfFile;
+- (NSData *)readDataOfLength:(NSUInteger)length;
+- (NSData *)availableData;
+- (void)writeData:(NSData *)data;
+- (unsigned long long)offsetInFile;
+- (void)seekToFileOffset:(unsigned long long)offset;
+- (unsigned long long)seekToEndOfFile;
+- (void)truncateFileAtOffset:(unsigned long long)offset;
+- (void)closeFile;
+- (void)synchronizeFile;
+- (NSData *)readDataUpToLength:(NSUInteger)length
+                         error:(NSError **)error;
+- (NSData *)readDataToEndOfFileAndReturnError:(NSError **)error;
+- (BOOL)writeData:(NSData *)data error:(NSError **)error;
+- (BOOL)closeAndReturnError:(NSError **)error;
+- (BOOL)seekToOffset:(unsigned long long)offset
+               error:(NSError **)error;
+- (BOOL)truncateAtOffset:(unsigned long long)offset
+                   error:(NSError **)error;
+@end
+@interface NSPipe : NSObject
++ (instancetype)pipe;
+- (NSFileHandle *)fileHandleForReading;
+- (NSFileHandle *)fileHandleForWriting;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

@@ -891,7 +891,26 @@ pub enum FileHandleKind {
     StandardOutput,
     StandardError,
     Descriptor { fd: i64 },
+    PipeRead { pipe: ObjectId, fd: i64 },
+    PipeWrite { pipe: ObjectId, fd: i64 },
 }
+
+/// Shared NSPipe buffer: bytes written to the write
+/// handle queue here for the read handle. Closing the
+/// write end gives EOF after the queue drains; closing
+/// the read end makes later writes fail. One read and
+/// one write handle instance per pipe.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PipeState {
+    pub queue: Vec<u8>,
+    pub read_handle: Option<ObjectId>,
+    pub write_handle: Option<ObjectId>,
+    pub read_closed: bool,
+    pub write_closed: bool,
+}
+
+static NEXT_PIPE_FD: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(64);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileHandleState {
@@ -3265,6 +3284,27 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setReadabilityHandler:", "v@:@"),
             ("writeabilityHandler", "@@:"),
             ("setWriteabilityHandler:", "v@:@"),
+            ("readDataUpToLength:error:", "@@:Q^@"),
+            ("readDataToEndOfFileAndReturnError:", "@@:^@"),
+            ("writeData:error:", "B@:@^@"),
+            ("closeAndReturnError:", "B@:^@"),
+            ("getOffset:error:", "B@:^Q^@"),
+            ("seekToOffset:error:", "B@:Q^@"),
+            ("seekToEndReturningOffset:error:", "B@:^Q^@"),
+            ("truncateAtOffset:error:", "B@:Q^@"),
+            ("synchronizeAndReturnError:", "B@:^@"),
+            ("readInBackgroundAndNotifyForModes:", "v@:@"),
+            ("readToEndOfFileInBackgroundAndNotifyForModes:", "v@:@"),
+            ("waitForDataInBackgroundAndNotify", "v@:"),
+            ("waitForDataInBackgroundAndNotifyForModes:", "v@:@"),
+            ("acceptConnectionInBackgroundAndNotify", "v@:"),
+            ("acceptConnectionInBackgroundAndNotifyForModes:", "v@:@"),
+        ]),
+        cls("NSPipe", &[
+            ("pipe", "@@:"),
+            ("init", "@@:"),
+            ("fileHandleForReading", "@@:"),
+            ("fileHandleForWriting", "@@:"),
         ]),
         cls("NSFileManager", &[
             ("defaultManager", "@@:"),
@@ -20921,6 +20961,7 @@ impl FoundationRuntime {
             }
             "NSCoder" => FoundationObject::Coder(CoderState::default()),
             "NSFileHandle" => FoundationObject::FileHandle(FileHandleState::default()),
+            "NSPipe" => FoundationObject::Pipe(PipeState::default()),
             "NSFileManager" => FoundationObject::FileManager,
             "NSBundle" => FoundationObject::Bundle(BundleState::default()),
             "NSProcessInfo" => FoundationObject::ProcessInfo,
@@ -21292,6 +21333,7 @@ impl FoundationRuntime {
             "NSBundle" => self.bundle_send(selector, receiver, args),
             "NSProcessInfo" => self.process_info_send(selector, receiver, args),
             "NSFileHandle" => self.file_handle_send(selector, receiver, args),
+            "NSPipe" => self.pipe_send(selector, receiver, args),
             "NSProgress" => self.progress_send(selector, receiver, args),
             "NSUserActivity" => self.user_activity_send(selector, receiver, args),
             "NSItemProvider" => self.item_provider_send(selector, receiver, args),
@@ -21682,6 +21724,14 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSFileHandle" => self.file_handle_class(selector, args),
+            "NSPipe" => match selector {
+                "pipe" => {
+                    let pipe = self.alloc(FoundationObject::Pipe(PipeState::default()));
+                    self.pipe_handles(pipe);
+                    Ok(FoundationValue::Object(pipe))
+                }
+                _ => Err(no_method(class, selector)),
+            },
             "NSProgress" => match selector {
                 "progressWithTotalUnitCount:" => {
                     // Implicit child of the current progress,
@@ -27583,6 +27633,62 @@ pub(crate) fn search_path_for(directory: i64) -> &'static str {
 impl FoundationRuntime {
     // ---------------- File handles ----------------
 
+    fn pipe_handles(&mut self, pipe: ObjectId) -> (ObjectId, ObjectId) {
+        let existing = match self.objects.get(&pipe) {
+            Some(FoundationObject::Pipe(state)) => (state.read_handle, state.write_handle),
+            _ => (None, None),
+        };
+        let read = existing.0.unwrap_or_else(|| {
+            let fd = NEXT_PIPE_FD.fetch_add(2, std::sync::atomic::Ordering::Relaxed);
+            self.alloc(FoundationObject::FileHandle(FileHandleState {
+                kind: FileHandleKind::PipeRead { pipe, fd },
+                ..FileHandleState::default()
+            }))
+        });
+        let write = existing.1.unwrap_or_else(|| {
+            let fd = match self.objects.get(&read) {
+                Some(FoundationObject::FileHandle(state)) => match state.kind {
+                    FileHandleKind::PipeRead { fd, .. } => fd + 1,
+                    _ => NEXT_PIPE_FD.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                },
+                _ => NEXT_PIPE_FD.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            };
+            self.alloc(FoundationObject::FileHandle(FileHandleState {
+                kind: FileHandleKind::PipeWrite { pipe, fd },
+                ..FileHandleState::default()
+            }))
+        });
+        if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&pipe) {
+            state.read_handle = Some(read);
+            state.write_handle = Some(write);
+        }
+        (read, write)
+    }
+
+    fn pipe_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        _args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                // Re-init is a fresh pipe: queue and end
+                // state reset, new handle instances.
+                if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&receiver) {
+                    *state = PipeState::default();
+                } else {
+                    return Err(missing("NSPipe"));
+                }
+                self.pipe_handles(receiver);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "fileHandleForReading" => Ok(FoundationValue::Object(self.pipe_handles(receiver).0)),
+            "fileHandleForWriting" => Ok(FoundationValue::Object(self.pipe_handles(receiver).1)),
+            _ => Err(no_method("NSPipe", selector)),
+        }
+    }
+
     fn file_handle_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "fileHandleForReadingAtPath:" => {
@@ -27742,6 +27848,8 @@ impl FoundationRuntime {
                         FileHandleKind::StandardInput => 0,
                         FileHandleKind::StandardOutput => 1,
                         FileHandleKind::StandardError => 2,
+                        FileHandleKind::PipeRead { fd, .. }
+                        | FileHandleKind::PipeWrite { fd, .. } => *fd,
                         _ => -1,
                     },
                 )),
@@ -27761,18 +27869,50 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Data(bytes))))
             }
             "writeData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
+                let bytes = self.write_bytes_arg(args, selector)?;
                 self.file_handle_write(receiver, &bytes)?;
                 Ok(FoundationValue::Void)
             }
-            "offsetInFile" => match self.objects.get(&receiver) {
-                Some(FoundationObject::FileHandle(state)) => {
-                    Ok(FoundationValue::Int(state.offset as i64))
+            "writeData:error:" => {
+                let bytes = match self.write_bytes_arg(args, selector) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Ok(FoundationValue::Bool(false)),
+                };
+                Ok(FoundationValue::Bool(
+                    self.file_handle_write(receiver, &bytes).is_ok(),
+                ))
+            }
+            "readDataUpToLength:error:" => {
+                let length = a_int(args, 0, selector)?.max(0) as usize;
+                match self.file_handle_read(receiver, length) {
+                    Ok(bytes) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::Data(bytes)),
+                    )),
+                    Err(_) => Ok(FoundationValue::Null),
                 }
-                _ => Err(missing("NSFileHandle")),
-            },
+            }
+            "readDataToEndOfFileAndReturnError:" => {
+                match self.file_handle_read(receiver, usize::MAX) {
+                    Ok(bytes) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::Data(bytes)),
+                    )),
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
+            "offsetInFile" => {
+                self.file_handle_seekable(receiver)?;
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileHandle(state)) => {
+                        Ok(FoundationValue::Int(state.offset as i64))
+                    }
+                    _ => Err(missing("NSFileHandle")),
+                }
+            }
+            "getOffset:error:" => Ok(FoundationValue::Bool(
+                self.file_handle_seekable(receiver).is_ok(),
+            )),
             "seekToFileOffset:" => {
+                self.file_handle_seekable(receiver)?;
                 let offset = a_int(args, 0, selector)?.max(0) as u64;
                 if let Some(FoundationObject::FileHandle(state)) =
                     self.objects.get_mut(&receiver)
@@ -27781,7 +27921,20 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
+            "seekToOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                let offset = a_int(args, 0, selector)?.max(0) as u64;
+                if let Some(FoundationObject::FileHandle(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.offset = offset;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
             "seekToEndOfFile" => {
+                self.file_handle_seekable(receiver)?;
                 let length = self.file_handle_length(receiver);
                 if let Some(FoundationObject::FileHandle(state)) =
                     self.objects.get_mut(&receiver)
@@ -27790,7 +27943,20 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Int(length as i64))
             }
+            "seekToEndReturningOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                let length = self.file_handle_length(receiver);
+                if let Some(FoundationObject::FileHandle(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.offset = length;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
             "truncateFileAtOffset:" => {
+                self.file_handle_seekable(receiver)?;
                 let offset = a_int(args, 0, selector)?.max(0) as u64;
                 let kind = match self.objects.get(&receiver) {
                     Some(FoundationObject::FileHandle(state)) => state.kind.clone(),
@@ -27822,16 +27988,41 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "closeFile" => {
-                if let Some(FoundationObject::FileHandle(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.closed = true;
+            "truncateAtOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
                 }
+                let offset = a_int(args, 0, selector)?.max(0) as u64;
+                match self.file_handle_send("truncateFileAtOffset:", receiver, &[FoundationValue::Int(offset as i64)]) {
+                    Ok(_) => Ok(FoundationValue::Bool(true)),
+                    Err(_) => Ok(FoundationValue::Bool(false)),
+                }
+            }
+            "closeFile" => {
+                self.file_handle_close(receiver);
                 Ok(FoundationValue::Void)
             }
+            "closeAndReturnError:" => {
+                let already = matches!(
+                    self.objects.get(&receiver),
+                    Some(FoundationObject::FileHandle(state)) if state.closed
+                );
+                self.file_handle_close(receiver);
+                Ok(FoundationValue::Bool(!already))
+            }
             "synchronizeFile" => Ok(FoundationValue::Void),
-            "readInBackgroundAndNotify" | "readToEndOfFileInBackgroundAndNotify" => {
+            "synchronizeAndReturnError:" => Ok(FoundationValue::Bool(true)),
+            "acceptConnectionInBackgroundAndNotify"
+            | "acceptConnectionInBackgroundAndNotifyForModes:" => Err(FoundationError::Cocoa {
+                domain: "NSFileHandleOperationException".to_string(),
+                code: 0,
+                description: "acceptConnection on a non-socket file handle".to_string(),
+            }),
+            "readInBackgroundAndNotify" | "readToEndOfFileInBackgroundAndNotify"
+            | "readInBackgroundAndNotifyForModes:"
+            | "readToEndOfFileInBackgroundAndNotifyForModes:"
+            | "waitForDataInBackgroundAndNotify"
+            | "waitForDataInBackgroundAndNotifyForModes:" => {
                 let bytes = self.file_handle_read(receiver, usize::MAX)?;
                 let data_id = self.alloc(FoundationObject::Data(bytes));
                 let key_id = self.alloc(FoundationObject::String(
@@ -27884,6 +28075,63 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             },
             _ => Err(no_method("NSFileHandle", selector)),
+        }
+    }
+
+    fn write_bytes_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Vec<u8>, FoundationError> {
+        let data = a_obj(args, 0, selector).map_err(|_| FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} requires non-nil NSData"),
+        })?;
+        self.data_value(data).ok_or_else(|| FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} requires NSData"),
+        })
+    }
+
+    /// Pipes and standard streams are not seekable:
+    /// offset/seek/truncate raise
+    /// NSFileHandleOperationException.
+    fn file_handle_seekable(&self, handle: ObjectId) -> Result<(), FoundationError> {
+        match self.objects.get(&handle) {
+            Some(FoundationObject::FileHandle(state)) => match state.kind {
+                FileHandleKind::File { .. } | FileHandleKind::Memory { .. } => Ok(()),
+                _ => Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "file handle is not seekable".to_string(),
+                }),
+            },
+            _ => Err(missing("NSFileHandle")),
+        }
+    }
+
+    fn file_handle_close(&mut self, handle: ObjectId) {
+        let pipe_end = match self.objects.get_mut(&handle) {
+            Some(FoundationObject::FileHandle(state)) => {
+                state.closed = true;
+                match state.kind {
+                    FileHandleKind::PipeRead { pipe, .. } => Some((pipe, true)),
+                    FileHandleKind::PipeWrite { pipe, .. } => Some((pipe, false)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some((pipe, is_read)) = pipe_end {
+            if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&pipe) {
+                if is_read {
+                    state.read_closed = true;
+                } else {
+                    state.write_closed = true;
+                }
+            }
         }
     }
 
@@ -27963,6 +28211,28 @@ impl FoundationRuntime {
                 };
                 data[start..end].to_vec()
             }
+            FileHandleKind::PipeWrite { .. } => {
+                return Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "read from the write end of a pipe".to_string(),
+                });
+            }
+            FileHandleKind::PipeRead { pipe, .. } => {
+                // Drain what is queued. An empty queue
+                // with the writer still open would block
+                // on Apple; this runtime answers empty
+                // instead of blocking the guest. After
+                // the writer closes, the drained queue
+                // is EOF (empty).
+                match self.objects.get_mut(pipe) {
+                    Some(FoundationObject::Pipe(pipe_state)) => {
+                        let take = length.min(pipe_state.queue.len());
+                        pipe_state.queue.drain(..take).collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
             _ => Vec::new(),
         };
         if let Some(FoundationObject::FileHandle(state)) = self.objects.get_mut(&handle) {
@@ -28011,6 +28281,28 @@ impl FoundationRuntime {
             }
             FileHandleKind::StandardOutput | FileHandleKind::StandardError => {
                 eprint!("{}", String::from_utf8_lossy(bytes));
+            }
+            FileHandleKind::PipeRead { .. } => {
+                return Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "write to the read end of a pipe".to_string(),
+                });
+            }
+            FileHandleKind::PipeWrite { pipe, .. } => {
+                match self.objects.get_mut(pipe) {
+                    Some(FoundationObject::Pipe(pipe_state)) => {
+                        if pipe_state.read_closed {
+                            return Err(FoundationError::Cocoa {
+                                domain: "NSFileHandleOperationException".to_string(),
+                                code: 0,
+                                description: "write to a pipe with no readers".to_string(),
+                            });
+                        }
+                        pipe_state.queue.extend_from_slice(bytes);
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
