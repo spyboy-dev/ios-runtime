@@ -465,6 +465,8 @@ pub struct HleState {
     /// stale snapshots for reused guest slots.
     materialize_cache: HashMap<u64, ObjectId>,
     materialize_depth: usize,
+    /// Reentrancy depth of drain_foundation_pending.
+    drain_depth: usize,
     /// Guest address of the [NSNull null] singleton, learned
     /// when a guest NSNull materializes. The guest singleton
     /// is a static that never deallocs, so the slot is never
@@ -695,6 +697,7 @@ impl HleState {
             cf_ids: HashMap::new(),
             materialize_cache: HashMap::new(),
             materialize_depth: 0,
+            drain_depth: 0,
             guest_null_addr: 0,
             cstr_cache: HashMap::new(),
             string_constants: HashMap::new(),
@@ -1352,6 +1355,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSPersonNameComponentsFormatter" => "NSFormatter",
         "NSEnergyFormatter" => "NSFormatter",
         "NSMassFormatter" => "NSFormatter",
+        "NSLengthFormatter" => "NSFormatter",
+        "NSUndoManager" => "NSObject",
         "NSDateInterval" => "NSObject",
         "NSUUID" => "NSObject",
         "NSRunLoop" => "NSObject",
@@ -6454,6 +6459,20 @@ fn write_aux_out_params(
             core.write_u64(ptr, used as u64);
         }
     }
+    if selector == "unitStringFromMeters:usedUnit:" && _class == "NSLengthFormatter" {
+        // usedUnit: is argument 1, an NSInteger out-pointer
+        // receiving the unit stringFromMeters: would
+        // pick.
+        let ptr = guest_addr(1);
+        if ptr != 0 {
+            let meters = f64::from_bits(call.args.floats[0] as u64);
+            let used = state
+                .foundation_id_of(core, call.object_addr)
+                .and_then(|id| state.foundation.length_formatter_used_unit(id, meters))
+                .unwrap_or(0);
+            core.write_u64(ptr, used as u64);
+        }
+    }
     if selector == "fileExistsAtPath:isDirectory:" {
         let ptr = guest_addr(1);
         if ptr != 0 {
@@ -10641,6 +10660,7 @@ struct DrainBatch {
     xml_events: Vec<foundation::wave1::PendingXmlEvent>,
     blocks: Vec<foundation::wave1::PendingBlock>,
     cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
+    center_posts: Vec<(String, Option<ObjectId>)>,
 }
 
 impl DrainBatch {
@@ -10653,6 +10673,7 @@ impl DrainBatch {
             && self.xml_events.is_empty()
             && self.blocks.is_empty()
             && self.cache_evictions.is_empty()
+            && self.center_posts.is_empty()
     }
 }
 
@@ -10660,6 +10681,24 @@ impl DrainBatch {
 /// objects, KVO, performs, notifications, timers, XML parser
 /// events, and completion blocks.
 fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
+    // Nested drains (a guest handler registering undo
+    // re-enters dispatch) must not close an undo/redo
+    // inverse group early: only the outermost drain,
+    // once its queue empties, finishes pending undos.
+    cell.borrow_mut().drain_depth += 1;
+    drain_foundation_pending_inner(cell, core);
+    let outermost = {
+        let mut state = cell.borrow_mut();
+        state.drain_depth -= 1;
+        state.drain_depth == 0
+    };
+    if outermost && cell.borrow_mut().foundation.finish_pending_undos() {
+        // Finishing posts Did notifications; deliver them.
+        drain_foundation_pending(cell, core);
+    }
+}
+
+fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
     for _ in 0..100_000 {
         let batch = {
             let mut state = cell.borrow_mut();
@@ -10672,6 +10711,7 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
                 xml_events: state.foundation.take_pending_xml_events(),
                 blocks: state.foundation.take_pending_blocks(),
                 cache_evictions: state.foundation.take_pending_cache_evictions(),
+                center_posts: state.foundation.take_pending_center_posts(),
             }
         };
         if batch.is_empty() {
@@ -10682,6 +10722,11 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
         }
         for item in batch.kvo {
             deliver_kvo(cell, core, item);
+        }
+        // Center posts before performs so a WillUndo post
+        // reaches observers before the undo action runs.
+        for (name, object) in batch.center_posts {
+            deliver_center_post(cell, core, &name, object);
         }
         for item in batch.performs {
             deliver_perform(cell, core, item);
@@ -10836,6 +10881,83 @@ fn deliver_cache_eviction(
             );
         }
     }
+}
+
+/// Post a host-originated notification through the guest
+/// NSNotificationCenter defaultCenter, where guest
+/// observers registered. Without a guest center the host
+/// center post already covered host observers.
+fn deliver_center_post(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    name: &str,
+    object: Option<ObjectId>,
+) {
+    if !core.is_guest_class("NSNotificationCenter") {
+        return;
+    }
+    let center_call = MsgCall {
+        class: "NSNotificationCenter".to_string(),
+        is_class_method: true,
+        object: None,
+        object_addr: core
+            .guest_class("NSNotificationCenter")
+            .map(|g| g.class_addr)
+            .unwrap_or(0),
+        selector: "defaultCenter".to_string(),
+        args: MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 32],
+        },
+        super_class: None,
+        stret_dest: 0,
+    };
+    let Ok(center) = dispatch_call(cell, core, &center_call) else {
+        return;
+    };
+    let center_addr = result_addr(core, &center);
+    if center_addr == 0 {
+        return;
+    }
+    // The guest center compares entry names with the guest
+    // isEqualToString: IMP, which reads the argument's
+    // guest ivars: a host object address reads as length
+    // zero there and never matches. Build a guest NSString
+    // through the guest stringWithUTF8String: IMP.
+    let name_addr = (|| {
+        let imp = core
+            .guest_imp("NSString", "stringWithUTF8String:", true)
+            .map(|found| found.imp)?;
+        let class_addr = core.class_object("NSString")?;
+        let mut bytes = name.as_bytes().to_vec();
+        bytes.push(0);
+        let cstr = core.data_slot(&bytes);
+        let sel = core.intern_selector("stringWithUTF8String:");
+        let mut guest_args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 32],
+        };
+        guest_args.ints[0] = cstr;
+        let ret = core
+            .call_guest_method(imp, class_addr, sel, &guest_args, 0)
+            .ok()?;
+        (ret.x0 != 0).then_some(ret.x0)
+    })()
+    .unwrap_or_else(|| {
+        let mut state = cell.borrow_mut();
+        let id = state.foundation.nsstring(name);
+        state.addr_of(core, id)
+    });
+    let object_addr = object.map(|id| addr_of_id(cell, core, id)).unwrap_or(0);
+    let _ = guest_call(
+        cell,
+        core,
+        center_addr,
+        "postNotificationName:object:",
+        &[name_addr, object_addr],
+    );
 }
 
 fn deliver_perform(
@@ -20605,12 +20727,24 @@ fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8])
 /// +40 through x20 into x0/x20) branches with `bl` to a
 /// shared cave per (base, offset, destination) in the
 /// __TEXT tail zero padding before the sweep caves. The
-/// cave saves x30, copies the base into x8 with the tag
-/// bits cleared (`ubfx x8,xN,#0,#62`), replays the load
-/// through x8, moves the result to the destination,
-/// restores x30, and returns; flags and every other
+/// cave saves x8 and x30, copies the base into x8 with
+/// the tag bits cleared (`ubfx x8,xN,#0,#62`), replays
+/// the load through x8, moves the result to the
+/// destination, restores x30 and (unless the destination
+/// is x8 itself) x8, and returns; flags and every other
 /// register are untouched, and masking is the identity
-/// under top-byte-ignore. Sites already rewritten by the
+/// under top-byte-ignore. The x8 save matters: the
+/// v0.218.0 cave clobbered x8 on every x0-destination
+/// site, and SwiftUI commonly holds a function pointer
+/// in x8 across `ldr x0,[xN,#16]` for the following
+/// `blr x8` (e.g. SwiftUI+0x3214bc), so the call went
+/// to the loaded argument instead. That corrupted
+/// downstream state until the v0.220.0 tester launch
+/// fault in the Equatable witness thunk
+/// (libswiftCore+0x2ac234, witness table
+/// 0xb49f230000000000 for SwiftUI.BloomFilter metadata
+/// in IAG LayoutDescriptor compare). Sites already
+/// rewritten by the
 /// sweep or the x20 dictionary patch no longer carry the
 /// load word and are skipped by the scan. Guarded on the
 /// pinned image identity (the fault site and lookup
@@ -20622,8 +20756,8 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     // at 0xaf9000.
     const TEXT_START: usize = 0x4000;
     const TEXT_END: usize = 0x91d234;
-    const CAVE_BASE: usize = 0xaf8b00;
-    const CAVE_WORDS: usize = 6;
+    const CAVE_BASE: usize = 0xaf8500;
+    const CAVE_WORDS: usize = 8;
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < 0xafc000 {
         return false;
     }
@@ -20665,12 +20799,18 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     for (index, (base, offset, dest)) in combos.iter().enumerate() {
         let cave = CAVE_BASE + index * CAVE_WORDS * 4;
         let cave_words = [
-            0xf81f_0ffe,                               // str x30,[sp,#-16]!
+            0xf81e_0fe8,                               // str x8,[sp,#-32]!
+            0xf900_0bfe,                               // str x30,[sp,#16]
             0xd340_f400 | (base << 5) | 8,             // ubfx x8,xN,#0,#62
             load_word(8, *offset, 8),                  // ldr x8,[x8,#offset]
             0xaa08_03e0 | dest,                        // mov xD,x8
-            0xf841_07fe,                               // ldr x30,[sp],#16
-            0xd65f_03c0,                               // ret
+            0xf940_0bfe,                               // ldr x30,[sp,#16]
+            if *dest == 8 {
+                0x9100_83ff // add sp,sp,#32 (result stays in x8)
+            } else {
+                0xf842_07e8 // ldr x8,[sp],#32
+            },
+            0xd65f_03c0, // ret
         ];
         for (i, w) in cave_words.iter().enumerate() {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
@@ -29667,9 +29807,17 @@ mod tests {
             assert_eq!(w & 0xfc00_0000, 0x9400_0000, "site {site:#x}");
             let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
             let target = (site as i64 + imm as i64 * 4) as usize;
-            assert!((0xaf8b00..0xaf9000).contains(&target), "site {site:#x}");
-            assert_eq!(at(&bytes, target), 0xf81f_0ffe);
-            assert_eq!(at(&bytes, target + 20), 0xd65f_03c0);
+            assert!((0xaf8500..0xaf9000).contains(&target), "site {site:#x}");
+            // Cave preserves x8 (unless it is the
+            // destination) and x30 around the replay.
+            assert_eq!(at(&bytes, target), 0xf81e_0fe8);
+            assert_eq!(at(&bytes, target + 4), 0xf900_0bfe);
+            assert_eq!(at(&bytes, target + 20), 0xf940_0bfe);
+            assert!(matches!(
+                at(&bytes, target + 24),
+                0xf842_07e8 | 0x9100_83ff
+            ));
+            assert_eq!(at(&bytes, target + 28), 0xd65f_03c0);
         }
         assert_eq!(at(&bytes, 0x1000c), 0xf940_0a69);
         // Second run refuses: caves are no longer zero.

@@ -1058,6 +1058,11 @@ pub struct FoundationRuntime {
     /// NSCache limit evictions waiting for bridge delivery
     /// of cache:willEvictObject: to the delegate.
     pub(crate) pending_cache_evictions: Vec<crate::wave1::PendingCacheEviction>,
+    /// Host-originated notifications (name, object) waiting
+    /// for the bridge to post through the guest
+    /// NSNotificationCenter defaultCenter, where guest
+    /// observers actually registered.
+    pub(crate) pending_center_posts: Vec<(String, Option<ObjectId>)>,
     pub(crate) current_progress: Option<ObjectId>,
     pub(crate) start_time: f64,
     /// NSUserDefaults persistent domains by suite name.
@@ -1141,6 +1146,7 @@ impl FoundationRuntime {
             pending_xml_events: Vec::new(),
             pending_blocks: Vec::new(),
             pending_cache_evictions: Vec::new(),
+            pending_center_posts: Vec::new(),
             current_progress: None,
             start_time,
             defaults_stores: HashMap::new(),
@@ -1664,6 +1670,19 @@ impl FoundationRuntime {
         match self.objects.get(&id) {
             Some(FoundationObject::MassFormatter { for_person, .. }) => {
                 Some(crate::wave1::mass_display(kg, *for_person).1)
+            }
+            _ => None,
+        }
+    }
+
+    /// The NSLengthFormatterUnit stringFromMeters: picks
+    /// for this formatter, for the bridge's usedUnit:
+    /// out-pointer write. None when the receiver is not a
+    /// length formatter.
+    pub fn length_formatter_used_unit(&self, id: ObjectId, meters: f64) -> Option<i64> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::LengthFormatter { for_person, .. }) => {
+                Some(crate::wave1::length_display(meters, *for_person).1)
             }
             _ => None,
         }
@@ -5631,6 +5650,116 @@ mod tests {
     }
 
     #[test]
+    fn undo_manager_groups_handler_levels_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let manager = rt.alloc_default("NSUndoManager").unwrap();
+        let doc = rt.nsmutable_string();
+        let set = |rt: &mut FoundationRuntime, value: &str| {
+            let old = rt.nsstring(&text(rt, doc));
+            let _ = send(
+                rt,
+                "NSUndoManager",
+                "registerUndoWithTarget:selector:object:",
+                manager,
+                &[
+                    FoundationValue::Object(doc),
+                    FoundationValue::String("setString:".to_string()),
+                    FoundationValue::Object(old),
+                ],
+            );
+            let new = rt.nsstring(value);
+            let _ = send(rt, "NSMutableString", "setString:", doc, &[FoundationValue::Object(new)]);
+        };
+        let ask = |rt: &mut FoundationRuntime, selector: &str| {
+            send(rt, "NSUndoManager", selector, manager, &[])
+        };
+        // Defaults: empty names, plain menu titles.
+        let v = ask(&mut rt, "undoActionName"); assert_eq!(strval(&rt, v), "");
+        let v = ask(&mut rt, "undoMenuItemTitle"); assert_eq!(strval(&rt, v), "Undo");
+        assert!(matches!(ask(&mut rt, "undoRegistrationEnabled"), FoundationValue::Bool(true)));
+        assert!(matches!(ask(&mut rt, "undoing"), FoundationValue::Bool(false)));
+        // Nested groups fold into one undo step.
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        set(&mut rt, "a");
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        assert!(matches!(ask(&mut rt, "groupingLevel"), FoundationValue::Int(2)));
+        set(&mut rt, "b");
+        let name = rt.nsstring("Inner");
+        let _ = send(&mut rt, "NSUndoManager", "setActionName:", manager, &[FoundationValue::Object(name)]);
+        let _ = ask(&mut rt, "endUndoGrouping");
+        set(&mut rt, "c");
+        let _ = ask(&mut rt, "endUndoGrouping");
+        let v = ask(&mut rt, "undoActionName"); assert_eq!(strval(&rt, v), "Inner");
+        let _ = ask(&mut rt, "undo");
+        assert_eq!(text(&rt, doc), "");
+        // setString: registers no inverse, so no redo.
+        assert!(matches!(ask(&mut rt, "canRedo"), FoundationValue::Bool(false)));
+        // undoNestedGroup runs only the innermost group.
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        set(&mut rt, "x");
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        set(&mut rt, "y");
+        let _ = ask(&mut rt, "undoNestedGroup");
+        assert_eq!(text(&rt, doc), "x");
+        assert!(matches!(ask(&mut rt, "groupingLevel"), FoundationValue::Int(1)));
+        let _ = ask(&mut rt, "endUndoGrouping");
+        let _ = ask(&mut rt, "undo");
+        assert_eq!(text(&rt, doc), "");
+        // Handler actions queue a pending block carrying
+        // the target; the inverse registered while it is
+        // in flight becomes the redo group on finish.
+        let guest = rt.external_object(0xabc0, "GateDoc");
+        let _ = send(
+            &mut rt,
+            "NSUndoManager",
+            "registerUndoWithTarget:handler:",
+            manager,
+            &[FoundationValue::Object(guest), FoundationValue::GuestAddr(4242)],
+        );
+        let _ = ask(&mut rt, "undo");
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 4242);
+        assert_eq!(blocks[0].objects, vec![guest]);
+        assert!(matches!(ask(&mut rt, "undoing"), FoundationValue::Bool(true)));
+        set(&mut rt, "redo-me");
+        rt.finish_pending_undos();
+        assert!(matches!(ask(&mut rt, "undoing"), FoundationValue::Bool(false)));
+        assert!(matches!(ask(&mut rt, "canRedo"), FoundationValue::Bool(true)));
+        let _ = ask(&mut rt, "redo");
+        assert_eq!(text(&rt, doc), "");
+        // levelsOfUndo trims at registration and when set.
+        let _ = send(&mut rt, "NSUndoManager", "setLevelsOfUndo:", manager, &[FoundationValue::Int(2)]);
+        set(&mut rt, "1");
+        set(&mut rt, "2");
+        set(&mut rt, "3");
+        let _ = ask(&mut rt, "undo");
+        let _ = ask(&mut rt, "undo");
+        assert_eq!(text(&rt, doc), "1");
+        assert!(matches!(ask(&mut rt, "canUndo"), FoundationValue::Bool(false)));
+        // Disabling nests.
+        let _ = ask(&mut rt, "disableUndoRegistration");
+        let _ = ask(&mut rt, "disableUndoRegistration");
+        set(&mut rt, "off");
+        let _ = ask(&mut rt, "enableUndoRegistration");
+        assert!(matches!(ask(&mut rt, "isUndoRegistrationEnabled"), FoundationValue::Bool(false)));
+        set(&mut rt, "still-off");
+        assert!(matches!(ask(&mut rt, "canUndo"), FoundationValue::Bool(false)));
+        let _ = ask(&mut rt, "enableUndoRegistration");
+        set(&mut rt, "on");
+        assert!(matches!(ask(&mut rt, "canUndo"), FoundationValue::Bool(true)));
+        // Discardable on the open group, then removeAll.
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        set(&mut rt, "gone");
+        let _ = send(&mut rt, "NSUndoManager", "setActionIsDiscardable:", manager, &[FoundationValue::Bool(true)]);
+        assert!(matches!(ask(&mut rt, "undoActionIsDiscardable"), FoundationValue::Bool(true)));
+        let _ = ask(&mut rt, "removeAllActions");
+        assert!(matches!(ask(&mut rt, "groupingLevel"), FoundationValue::Int(0)));
+        assert!(matches!(ask(&mut rt, "canUndo"), FoundationValue::Bool(false)));
+        assert!(matches!(ask(&mut rt, "undoActionIsDiscardable"), FoundationValue::Bool(false)));
+    }
+
+    #[test]
     fn wave1_file_manager_and_bundle() {
         let mut rt = FoundationRuntime::new();
         let root = std::env::temp_dir().join(format!("wave1-fm-{}", std::process::id()));
@@ -7722,6 +7851,230 @@ mod tests {
         );
         assert_eq!(
             send(&mut rt, class, "isForPersonMassUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+    }
+
+
+    #[test]
+    fn length_formatter_units_person_styles_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSLengthFormatter").unwrap();
+        let class = "NSLengthFormatter";
+        let meters = |rt: &mut FoundationRuntime, value: f64| {
+            let v = send(
+                rt,
+                class,
+                "stringFromMeters:",
+                fmt,
+                &[FoundationValue::Double(value)],
+            );
+            text(rt, obj(v))
+        };
+        // Defaults: medium unit style, not person height.
+        assert_eq!(
+            send(&mut rt, class, "unitStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, class, "isForPersonHeightUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, class, "forPersonHeightUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        // Millimeters under a centimeter, centimeters
+        // under a meter, meters under a kilometer,
+        // kilometers at and above; zero reads meters.
+        assert_eq!(meters(&mut rt, 0.0), "0 m");
+        assert_eq!(meters(&mut rt, 0.005), "5 mm");
+        assert_eq!(meters(&mut rt, 0.01), "1 cm");
+        assert_eq!(meters(&mut rt, 0.5), "50 cm");
+        assert_eq!(meters(&mut rt, 0.999), "99.9 cm");
+        assert_eq!(meters(&mut rt, 1.0), "1 m");
+        assert_eq!(meters(&mut rt, 1.5), "1.5 m");
+        assert_eq!(meters(&mut rt, -2.5), "-2.5 m");
+        assert_eq!(meters(&mut rt, 999.0), "999 m");
+        assert_eq!(meters(&mut rt, 1000.0), "1 km");
+        assert_eq!(meters(&mut rt, 1234000.0), "1,234 km");
+        // Value in a named unit converts through meters:
+        // millimeter=0, centimeter=1, meter=2,
+        // kilometer=3, inch=4, foot=5, yard=6, mile=7.
+        for (value, unit, want) in [
+            (250.0, 0, "25 cm"),
+            (100.0, 1, "1 m"),
+            (1.5, 2, "1.5 m"),
+            (2.0, 3, "2 km"),
+            (12.0, 4, "30.48 cm"),
+            (1.0, 5, "30.48 cm"),
+            (1.0, 6, "91.44 cm"),
+            (1.0, 7, "1.61 km"),
+        ] {
+            let v = send(
+                &mut rt,
+                class,
+                "stringFromValue:unit:",
+                fmt,
+                &[FoundationValue::Double(value), FoundationValue::Int(unit)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{value} unit {unit}");
+        }
+        // Long style reads words, singular at exactly one;
+        // short style reads the symbol like medium.
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(meters(&mut rt, 0.001), "1 millimeter");
+        assert_eq!(meters(&mut rt, 0.002), "2 millimeters");
+        assert_eq!(meters(&mut rt, 0.01), "1 centimeter");
+        assert_eq!(meters(&mut rt, 1.0), "1 meter");
+        assert_eq!(meters(&mut rt, 2.0), "2 meters");
+        assert_eq!(meters(&mut rt, 1000.0), "1 kilometer");
+        for (value, unit, want) in [
+            (1.0, 4, "inch"),
+            (2.0, 4, "inches"),
+            (1.0, 5, "foot"),
+            (2.0, 5, "feet"),
+            (1.0, 6, "yard"),
+            (2.0, 7, "miles"),
+        ] {
+            let v = send(
+                &mut rt,
+                class,
+                "unitStringFromValue:unit:",
+                fmt,
+                &[FoundationValue::Double(value), FoundationValue::Int(unit)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{value} unit {unit}");
+        }
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(meters(&mut rt, 1.5), "1.5 m");
+        // Person height reads feet and whole inches,
+        // rounding carrying into the next foot.
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(2)]);
+        let _ = send(
+            &mut rt,
+            class,
+            "setForPersonHeightUse:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "forPersonHeightUse", fmt, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(meters(&mut rt, 1.75), "5\u{2032} 9\u{2033}");
+        assert_eq!(meters(&mut rt, 1.8288), "6\u{2032} 0\u{2033}");
+        assert_eq!(meters(&mut rt, 1.828), "6\u{2032} 0\u{2033}");
+        assert_eq!(meters(&mut rt, 0.0), "0\u{2032} 0\u{2033}");
+        assert_eq!(meters(&mut rt, -1.75), "-5\u{2032} 9\u{2033}");
+        // unitStringFromMeters: names the picked unit;
+        // the used-unit helper behind the out-pointer
+        // agrees.
+        let v = send(
+            &mut rt,
+            class,
+            "unitStringFromMeters:usedUnit:",
+            fmt,
+            &[FoundationValue::Double(1.75), FoundationValue::GuestAddr(0)],
+        );
+        assert_eq!(text(&rt, obj(v)), "ft");
+        assert_eq!(rt.length_formatter_used_unit(fmt, 1.75), Some(5));
+        let _ = send(
+            &mut rt,
+            class,
+            "setForPersonHeightUse:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        assert_eq!(rt.length_formatter_used_unit(fmt, 0.005), Some(0));
+        assert_eq!(rt.length_formatter_used_unit(fmt, 0.5), Some(1));
+        assert_eq!(rt.length_formatter_used_unit(fmt, 1.5), Some(2));
+        assert_eq!(rt.length_formatter_used_unit(fmt, 1500.0), Some(3));
+        // stringForObjectValue: takes an NSNumber of
+        // meters only; nil and other classes answer nil.
+        let number = rt.alloc(FoundationObject::Number(NumberValue::Double(1.5)));
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(number)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1.5 m");
+        assert_eq!(
+            send(&mut rt, class, "stringForObjectValue:", fmt, &[FoundationValue::Null]),
+            FoundationValue::Null
+        );
+        let word = rt.nsstring("1.5");
+        assert_eq!(
+            send(
+                &mut rt,
+                class,
+                "stringForObjectValue:",
+                fmt,
+                &[FoundationValue::Object(word)],
+            ),
+            FoundationValue::Null
+        );
+        // Parsing is unsupported.
+        assert_eq!(
+            send(
+                &mut rt,
+                class,
+                "getObjectValue:forString:errorDescription:",
+                fmt,
+                &[
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::Object(word),
+                    FoundationValue::GuestAddr(0),
+                ],
+            ),
+            FoundationValue::Bool(false)
+        );
+        // The default number formatter is stable and edits
+        // through the getter stick.
+        let nf = obj(send(&mut rt, class, "numberFormatter", fmt, &[]));
+        assert_eq!(obj(send(&mut rt, class, "numberFormatter", fmt, &[])), nf);
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMaximumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(0)],
+        );
+        assert_eq!(meters(&mut rt, 1.567), "2 m");
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMinimumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(2)],
+        );
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMaximumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(2)],
+        );
+        assert_eq!(meters(&mut rt, 1.5), "1.50 m");
+        // Copies are distinct, keep the number formatter,
+        // and edits do not leak back.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        assert_eq!(
+            obj(send(&mut rt, class, "numberFormatter", copy, &[])),
+            nf
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setForPersonHeightUse:",
+            copy,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "isForPersonHeightUse", fmt, &[]),
             FoundationValue::Bool(false)
         );
     }

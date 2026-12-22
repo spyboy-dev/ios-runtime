@@ -723,26 +723,44 @@ pub struct UndoAction {
     pub selector: String,
     pub object: Option<ObjectId>,
     pub object_addr: u64,
+    /// Guest block for registerUndoWithTarget:handler:,
+    /// 0 for selector actions. The handler receives the
+    /// target when the action runs.
+    pub handler_block: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct UndoGroup {
     pub name: Option<String>,
     pub actions: Vec<UndoAction>,
+    pub discardable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UndoManagerState {
     pub undo_stack: Vec<UndoGroup>,
     pub redo_stack: Vec<UndoGroup>,
-    pub current_group: Option<UndoGroup>,
+    /// Open groups, innermost last. During undo/redo the
+    /// innermost group collects the inverse registrations
+    /// that become the redo/undo group.
+    pub open_groups: Vec<UndoGroup>,
     pub levels: i64,
     pub groups_by_event: bool,
     pub action_name: Option<String>,
     pub run_loop_modes: Vec<ObjectId>,
     pub is_undoing: bool,
     pub is_redoing: bool,
-    pub registration_enabled: bool,
+    /// Nested disableUndoRegistration count; registration
+    /// is enabled only at zero.
+    pub registration_disabled: i64,
+    /// Some(true) while an undo's guest actions are still
+    /// queued for bridge delivery, Some(false) for redo.
+    /// The bridge calls finish_pending_undos once its
+    /// drain empties, which closes the inverse group and
+    /// posts the Did notification; registrations the
+    /// guest makes while handling the actions land in
+    /// that group, as they do on Apple platforms.
+    pub pending_finish: Option<bool>,
 }
 
 impl Default for UndoManagerState {
@@ -750,14 +768,25 @@ impl Default for UndoManagerState {
         Self {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
-            current_group: None,
+            open_groups: Vec::new(),
             levels: 0,
             groups_by_event: true,
             action_name: None,
             run_loop_modes: Vec::new(),
             is_undoing: false,
             is_redoing: false,
-            registration_enabled: true,
+            registration_disabled: 0,
+            pending_finish: None,
+        }
+    }
+}
+
+/// levelsOfUndo 0 means unlimited; otherwise only the
+/// newest groups survive.
+fn trim_undo_levels(state: &mut UndoManagerState) {
+    if state.levels > 0 {
+        while state.undo_stack.len() > state.levels as usize {
+            state.undo_stack.remove(0);
         }
     }
 }
@@ -3011,12 +3040,15 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSUndoManager", &[
             ("prepareWithInvocationTarget:", "@@:@"),
             ("registerUndoWithTarget:selector:object:", "v@:@:@"),
+            ("registerUndoWithTarget:handler:", "v@:@@?"),
             ("undo", "v@:"),
             ("redo", "v@:"),
             ("canUndo", "c@:"),
             ("canRedo", "c@:"),
             ("isUndoing", "c@:"),
             ("isRedoing", "c@:"),
+            ("undoing", "c@:"),
+            ("redoing", "c@:"),
             ("beginUndoGrouping", "v@:"),
             ("endUndoGrouping", "v@:"),
             ("groupingLevel", "q@:"),
@@ -3036,9 +3068,13 @@ fn service_classes() -> Vec<ObjCClass> {
             ("runLoopModes", "@@:"),
             ("setRunLoopModes:", "v@:@"),
             ("isUndoRegistrationEnabled", "c@:"),
+            ("undoRegistrationEnabled", "c@:"),
             ("enableUndoRegistration", "v@:"),
             ("disableUndoRegistration", "v@:"),
             ("undoNestedGroup", "v@:"),
+            ("setActionIsDiscardable:", "v@:c"),
+            ("undoActionIsDiscardable", "c@:"),
+            ("redoActionIsDiscardable", "c@:"),
         ]),
         cls("NSMethodSignature", &[
             ("signatureWithObjCTypes:", "@@:r*"),
@@ -3931,9 +3967,15 @@ fn service_classes() -> Vec<ObjCClass> {
             ("stringFromValue:unit:", "@@:dq"),
             ("stringFromMeters:", "@@:d"),
             ("unitStringFromValue:unit:", "@@:dq"),
+            ("unitStringFromMeters:usedUnit:", "@@:d^q"),
+            ("stringForObjectValue:", "@@:@"),
+            ("getObjectValue:forString:errorDescription:", "c@:^^@@^^@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("numberFormatter", "@@:"),
             ("setNumberFormatter:", "v@:@"),
             ("isForPersonHeightUse", "c@:"),
+            ("forPersonHeightUse", "c@:"),
             ("setForPersonHeightUse:", "v@:c"),
             ("unitStyle", "q@:"),
             ("setUnitStyle:", "v@:q"),
@@ -22801,6 +22843,24 @@ impl FoundationRuntime {
                 self.register_undo(receiver, target, sel, object);
                 Ok(FoundationValue::Void)
             }
+            "registerUndoWithTarget:handler:" => {
+                let target = a_obj(args, 0, selector)?;
+                let handler = a_addr(args, 1);
+                if handler != 0 {
+                    self.register_undo_action(
+                        receiver,
+                        UndoAction {
+                            target: Some(target),
+                            target_addr: self.external_addr(target).unwrap_or(0),
+                            selector: String::new(),
+                            object: None,
+                            object_addr: 0,
+                            handler_block: handler,
+                        },
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
             "undo" => {
                 self.perform_undo(receiver);
                 Ok(FoundationValue::Void)
@@ -22810,9 +22870,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "canUndo" => match self.objects.get(&receiver) {
-                Some(FoundationObject::UndoManager(state)) => {
-                    Ok(FoundationValue::Bool(!state.undo_stack.is_empty()))
-                }
+                Some(FoundationObject::UndoManager(state)) => Ok(FoundationValue::Bool(
+                    !state.undo_stack.is_empty()
+                        || (!state.is_undoing
+                            && state
+                                .open_groups
+                                .iter()
+                                .any(|g| !g.actions.is_empty())),
+                )),
                 _ => Err(missing("NSUndoManager")),
             },
             "canRedo" => match self.objects.get(&receiver) {
@@ -22821,13 +22886,13 @@ impl FoundationRuntime {
                 }
                 _ => Err(missing("NSUndoManager")),
             },
-            "isUndoing" => match self.objects.get(&receiver) {
+            "isUndoing" | "undoing" => match self.objects.get(&receiver) {
                 Some(FoundationObject::UndoManager(state)) => {
                     Ok(FoundationValue::Bool(state.is_undoing))
                 }
                 _ => Err(missing("NSUndoManager")),
             },
-            "isRedoing" => match self.objects.get(&receiver) {
+            "isRedoing" | "redoing" => match self.objects.get(&receiver) {
                 Some(FoundationObject::UndoManager(state)) => {
                     Ok(FoundationValue::Bool(state.is_redoing))
                 }
@@ -22837,10 +22902,12 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::UndoManager(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    if state.current_group.is_none() {
-                        state.current_group = Some(UndoGroup::default());
-                    }
+                    state.open_groups.push(UndoGroup::default());
                 }
+                self.post_undo_notification(
+                    receiver,
+                    "NSUndoManagerDidOpenUndoGroupNotification",
+                );
                 Ok(FoundationValue::Void)
             }
             "endUndoGrouping" => {
@@ -22849,7 +22916,7 @@ impl FoundationRuntime {
             }
             "groupingLevel" => match self.objects.get(&receiver) {
                 Some(FoundationObject::UndoManager(state)) => {
-                    Ok(FoundationValue::Int(state.current_group.is_some() as i64))
+                    Ok(FoundationValue::Int(state.open_groups.len() as i64))
                 }
                 _ => Err(missing("NSUndoManager")),
             },
@@ -22860,9 +22927,16 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::UndoManager(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    state.action_name = name.clone();
-                    if let Some(group) = &mut state.current_group {
+                    // The name lands on the innermost open
+                    // group, else the group undo would run
+                    // next, else it is held for the next
+                    // group registered.
+                    if let Some(group) = state.open_groups.last_mut() {
                         group.name = name;
+                    } else if let Some(group) = state.undo_stack.last_mut() {
+                        group.name = name;
+                    } else {
+                        state.action_name = name;
                     }
                 }
                 Ok(FoundationValue::Void)
@@ -22870,33 +22944,46 @@ impl FoundationRuntime {
             "undoActionName" => {
                 let name = match self.objects.get(&receiver) {
                     Some(FoundationObject::UndoManager(state)) => state
-                        .undo_stack
+                        .open_groups
                         .last()
                         .and_then(|g| g.name.clone())
-                        .or_else(|| state.action_name.clone()),
-                    _ => None,
+                        .or_else(|| {
+                            state.undo_stack.last().and_then(|g| g.name.clone())
+                        })
+                        .unwrap_or_default(),
+                    _ => String::new(),
                 };
-                Ok(opt_string_value(self, name))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(name)),
+                ))
             }
             "redoActionName" => {
                 let name = match self.objects.get(&receiver) {
-                    Some(FoundationObject::UndoManager(state)) => {
-                        state.redo_stack.last().and_then(|g| g.name.clone())
-                    }
-                    _ => None,
+                    Some(FoundationObject::UndoManager(state)) => state
+                        .redo_stack
+                        .last()
+                        .and_then(|g| g.name.clone())
+                        .unwrap_or_default(),
+                    _ => String::new(),
                 };
-                Ok(opt_string_value(self, name))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(name)),
+                ))
             }
             "undoMenuItemTitle" => {
                 let name = match self.objects.get(&receiver) {
-                    Some(FoundationObject::UndoManager(state)) => {
-                        state.undo_stack.last().and_then(|g| g.name.clone())
-                    }
+                    Some(FoundationObject::UndoManager(state)) => state
+                        .open_groups
+                        .last()
+                        .and_then(|g| g.name.clone())
+                        .or_else(|| {
+                            state.undo_stack.last().and_then(|g| g.name.clone())
+                        }),
                     _ => None,
                 };
                 let title = match name {
-                    Some(name) => format!("Undo {name}"),
-                    None => "Undo".to_string(),
+                    Some(name) if !name.is_empty() => format!("Undo {name}"),
+                    _ => "Undo".to_string(),
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(title))))
             }
@@ -22908,22 +22995,34 @@ impl FoundationRuntime {
                     _ => None,
                 };
                 let title = match name {
-                    Some(name) => format!("Redo {name}"),
-                    None => "Redo".to_string(),
+                    Some(name) if !name.is_empty() => format!("Redo {name}"),
+                    _ => "Redo".to_string(),
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(title))))
             }
             "undoMenuTitleForUndoActionName:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(
-                    format!("Undo {name}"),
-                ))))
+                let name = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector)?,
+                    None => String::new(),
+                };
+                let title = if name.is_empty() {
+                    "Undo".to_string()
+                } else {
+                    format!("Undo {name}")
+                };
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(title))))
             }
             "redoMenuTitleForUndoActionName:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(
-                    format!("Redo {name}"),
-                ))))
+                let name = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector)?,
+                    None => String::new(),
+                };
+                let title = if name.is_empty() {
+                    "Redo".to_string()
+                } else {
+                    format!("Redo {name}")
+                };
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(title))))
             }
             "removeAllActions" => {
                 if let Some(FoundationObject::UndoManager(state)) =
@@ -22931,7 +23030,8 @@ impl FoundationRuntime {
                 {
                     state.undo_stack.clear();
                     state.redo_stack.clear();
-                    state.current_group = None;
+                    state.open_groups.clear();
+                    state.action_name = None;
                 }
                 Ok(FoundationValue::Void)
             }
@@ -22940,7 +23040,12 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::UndoManager(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    for group in state.undo_stack.iter_mut().chain(state.redo_stack.iter_mut()) {
+                    for group in state
+                        .undo_stack
+                        .iter_mut()
+                        .chain(state.redo_stack.iter_mut())
+                        .chain(state.open_groups.iter_mut())
+                    {
                         group.actions.retain(|a| a.target != Some(target));
                     }
                     state.undo_stack.retain(|g| !g.actions.is_empty());
@@ -22955,11 +23060,12 @@ impl FoundationRuntime {
                 _ => Err(missing("NSUndoManager")),
             },
             "setLevelsOfUndo:" => {
-                let levels = a_int(args, 0, selector)?;
+                let levels = a_int(args, 0, selector)?.max(0);
                 if let Some(FoundationObject::UndoManager(state)) =
                     self.objects.get_mut(&receiver)
                 {
                     state.levels = levels;
+                    trim_undo_levels(state);
                 }
                 Ok(FoundationValue::Void)
             }
@@ -22986,7 +23092,10 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(modes))))
             }
             "setRunLoopModes:" => {
-                let modes = self.array_items(a_obj(args, 0, selector)?)?;
+                let modes = match a_opt_obj(args, 0) {
+                    Some(id) => self.array_items(id)?,
+                    None => Vec::new(),
+                };
                 if let Some(FoundationObject::UndoManager(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -22994,17 +23103,20 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "isUndoRegistrationEnabled" => match self.objects.get(&receiver) {
-                Some(FoundationObject::UndoManager(state)) => {
-                    Ok(FoundationValue::Bool(state.registration_enabled))
+            "isUndoRegistrationEnabled" | "undoRegistrationEnabled" => {
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::UndoManager(state)) => Ok(FoundationValue::Bool(
+                        state.registration_disabled == 0,
+                    )),
+                    _ => Err(missing("NSUndoManager")),
                 }
-                _ => Err(missing("NSUndoManager")),
-            },
+            }
             "enableUndoRegistration" => {
                 if let Some(FoundationObject::UndoManager(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    state.registration_enabled = true;
+                    state.registration_disabled =
+                        (state.registration_disabled - 1).max(0);
                 }
                 Ok(FoundationValue::Void)
             }
@@ -23012,12 +23124,46 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::UndoManager(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    state.registration_enabled = false;
+                    state.registration_disabled += 1;
                 }
                 Ok(FoundationValue::Void)
             }
+            "setActionIsDiscardable:" => {
+                let discardable = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::UndoManager(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    if let Some(group) = state.open_groups.last_mut() {
+                        group.discardable = discardable;
+                    } else if let Some(group) = state.undo_stack.last_mut() {
+                        group.discardable = discardable;
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "undoActionIsDiscardable" => match self.objects.get(&receiver) {
+                Some(FoundationObject::UndoManager(state)) => Ok(FoundationValue::Bool(
+                    state
+                        .open_groups
+                        .last()
+                        .map(|g| g.discardable)
+                        .or_else(|| state.undo_stack.last().map(|g| g.discardable))
+                        .unwrap_or(false),
+                )),
+                _ => Err(missing("NSUndoManager")),
+            },
+            "redoActionIsDiscardable" => match self.objects.get(&receiver) {
+                Some(FoundationObject::UndoManager(state)) => Ok(FoundationValue::Bool(
+                    state
+                        .redo_stack
+                        .last()
+                        .map(|g| g.discardable)
+                        .unwrap_or(false),
+                )),
+                _ => Err(missing("NSUndoManager")),
+            },
             "undoNestedGroup" => {
-                self.perform_undo(receiver);
+                self.perform_undo_nested(receiver);
                 Ok(FoundationValue::Void)
             }
             _ => Err(no_method("NSUndoManager", selector)),
@@ -23033,62 +23179,120 @@ impl FoundationRuntime {
     ) {
         let target_addr = self.external_addr(target).unwrap_or(0);
         let object_addr = object.and_then(|id| self.external_addr(id)).unwrap_or(0);
+        self.register_undo_action(
+            manager,
+            UndoAction {
+                target: Some(target),
+                target_addr,
+                selector,
+                object,
+                object_addr,
+                handler_block: 0,
+            },
+        );
+    }
+
+    fn register_undo_action(&mut self, manager: ObjectId, action: UndoAction) {
         if let Some(FoundationObject::UndoManager(state)) = self.objects.get_mut(&manager) {
-            if !state.registration_enabled {
+            if state.registration_disabled > 0 {
                 return;
             }
-            let action = UndoAction { target: Some(target), target_addr, selector, object, object_addr };
             if state.is_undoing || state.is_redoing {
                 // Registrations during undo become the redo
-                // (and vice versa): perform_undo/perform_redo
-                // move current_group to the opposite stack.
-                match &mut state.current_group {
+                // (and vice versa): the collecting group is
+                // innermost while the actions run.
+                match state.open_groups.last_mut() {
                     Some(group) => group.actions.push(action),
-                    None => {
-                        state.current_group = Some(UndoGroup {
-                            name: None,
-                            actions: vec![action],
-                        });
-                    }
+                    None => state.open_groups.push(UndoGroup {
+                        name: None,
+                        actions: vec![action],
+                        discardable: false,
+                    }),
                 }
                 return;
             }
             state.redo_stack.clear();
-            match &mut state.current_group {
+            match state.open_groups.last_mut() {
                 Some(group) => group.actions.push(action),
                 None => {
-                    let mut group = UndoGroup::default();
-                    group.actions.push(action);
+                    let mut group = UndoGroup {
+                        name: state.action_name.take(),
+                        actions: vec![action],
+                        discardable: false,
+                    };
+                    group.name = group.name.filter(|n| !n.is_empty());
                     state.undo_stack.push(group);
-                    if state.levels > 0 {
-                        while state.undo_stack.len() > state.levels as usize {
-                            state.undo_stack.remove(0);
-                        }
-                    }
+                    trim_undo_levels(state);
                 }
             }
         }
     }
 
     fn end_undo_grouping(&mut self, manager: ObjectId) {
-        if let Some(FoundationObject::UndoManager(state)) = self.objects.get_mut(&manager) {
-            if let Some(group) = state.current_group.take() {
-                if !group.actions.is_empty() {
-                    state.undo_stack.push(group);
+        let closed = if let Some(FoundationObject::UndoManager(state)) =
+            self.objects.get_mut(&manager)
+        {
+            match state.open_groups.pop() {
+                Some(group) => {
+                    if !group.actions.is_empty() {
+                        match state.open_groups.last_mut() {
+                            // A nested group folds into its
+                            // parent; the parent name wins,
+                            // discardable sticks if either
+                            // level asked for it.
+                            Some(parent) => {
+                                if parent.name.is_none() {
+                                    parent.name = group.name;
+                                }
+                                parent.discardable |= group.discardable;
+                                parent.actions.extend(group.actions);
+                            }
+                            None => {
+                                state.undo_stack.push(group);
+                                trim_undo_levels(state);
+                            }
+                        }
+                    }
+                    true
                 }
+                None => false,
             }
+        } else {
+            false
+        };
+        if closed {
+            self.post_undo_notification(
+                manager,
+                "NSUndoManagerDidCloseUndoGroupNotification",
+            );
         }
     }
 
-    fn apply_undo_actions(&mut self, actions: Vec<UndoAction>) {
+    /// Run one group's actions in reverse. Returns true
+    /// when any action was queued for bridge delivery
+    /// (guest target or handler block), so the caller
+    /// leaves the inverse group open until the bridge
+    /// drain finishes.
+    fn apply_undo_actions(&mut self, actions: Vec<UndoAction>) -> bool {
+        let mut queued = false;
         for action in actions.into_iter().rev() {
-            if let Some(target) = action.target {
+            if action.handler_block != 0 {
+                if let Some(target) = action.target {
+                    self.pending_blocks.push(PendingBlock {
+                        block: action.handler_block,
+                        objects: vec![target],
+                        ints: Vec::new(),
+                    });
+                    queued = true;
+                }
+            } else if let Some(target) = action.target {
                 if self.is_external(target) {
                     self.pending_performs.push(PendingPerform {
                         target,
                         selector: action.selector.clone(),
                         object: action.object,
                     });
+                    queued = true;
                 } else {
                     let args = match action.object {
                         Some(id) => vec![FoundationValue::Object(id)],
@@ -23098,59 +23302,138 @@ impl FoundationRuntime {
                 }
             }
         }
+        queued
     }
 
     fn perform_undo(&mut self, manager: ObjectId) {
-        self.end_undo_grouping(manager);
+        // Undo closes every open group first, folding
+        // nested groups into the one group it then runs.
+        while matches!(
+            self.objects.get(&manager),
+            Some(FoundationObject::UndoManager(state)) if !state.open_groups.is_empty()
+        ) {
+            self.end_undo_grouping(manager);
+        }
+        let group = match self.objects.get_mut(&manager) {
+            Some(FoundationObject::UndoManager(state)) => state.undo_stack.pop(),
+            _ => None,
+        };
+        if let Some(group) = group {
+            self.run_undo_group(manager, group, true);
+        }
+    }
+
+    fn perform_undo_nested(&mut self, manager: ObjectId) {
+        // undoNestedGroup runs only the innermost open
+        // group; with none open it is a plain undo.
         let group = match self.objects.get_mut(&manager) {
             Some(FoundationObject::UndoManager(state)) => {
-                let group = state.undo_stack.pop();
-                if group.is_some() {
-                    state.is_undoing = true;
-                    state.current_group = Some(UndoGroup::default());
+                if state.open_groups.is_empty() {
+                    state.undo_stack.pop()
+                } else {
+                    state.open_groups.pop()
                 }
-                group
             }
             _ => None,
         };
         if let Some(group) = group {
-            self.apply_undo_actions(group.actions);
-            if let Some(FoundationObject::UndoManager(state)) = self.objects.get_mut(&manager) {
-                state.is_undoing = false;
-                if let Some(redo_group) = state.current_group.take() {
-                    if !redo_group.actions.is_empty() {
-                        state.redo_stack.push(redo_group);
-                    }
-                }
+            if !group.actions.is_empty() {
+                self.run_undo_group(manager, group, true);
             }
-            self.post_undo_notification(manager, "NSUndoManagerDidUndoNotification");
         }
     }
 
     fn perform_redo(&mut self, manager: ObjectId) {
         let group = match self.objects.get_mut(&manager) {
-            Some(FoundationObject::UndoManager(state)) => {
-                let group = state.redo_stack.pop();
-                if group.is_some() {
-                    state.is_redoing = true;
-                    state.current_group = Some(UndoGroup::default());
-                }
-                group
-            }
+            Some(FoundationObject::UndoManager(state)) => state.redo_stack.pop(),
             _ => None,
         };
         if let Some(group) = group {
-            self.apply_undo_actions(group.actions);
-            if let Some(FoundationObject::UndoManager(state)) = self.objects.get_mut(&manager) {
-                state.is_redoing = false;
-                if let Some(undo_group) = state.current_group.take() {
-                    if !undo_group.actions.is_empty() {
-                        state.undo_stack.push(undo_group);
+            self.run_undo_group(manager, group, false);
+        }
+    }
+
+    fn run_undo_group(&mut self, manager: ObjectId, group: UndoGroup, undo: bool) {
+        self.post_undo_notification(
+            manager,
+            if undo {
+                "NSUndoManagerWillUndoChangeNotification"
+            } else {
+                "NSUndoManagerWillRedoChangeNotification"
+            },
+        );
+        if let Some(FoundationObject::UndoManager(state)) = self.objects.get_mut(&manager) {
+            if undo {
+                state.is_undoing = true;
+            } else {
+                state.is_redoing = true;
+            }
+            // The inverse group inherits the name and
+            // discardable flag of the group being run.
+            state.open_groups.push(UndoGroup {
+                name: group.name.clone(),
+                actions: Vec::new(),
+                discardable: group.discardable,
+            });
+        }
+        let queued = self.apply_undo_actions(group.actions);
+        if queued {
+            if let Some(FoundationObject::UndoManager(state)) =
+                self.objects.get_mut(&manager)
+            {
+                state.pending_finish = Some(undo);
+            }
+        } else {
+            self.finish_undo_group(manager, undo);
+        }
+    }
+
+    fn finish_undo_group(&mut self, manager: ObjectId, undo: bool) {
+        if let Some(FoundationObject::UndoManager(state)) = self.objects.get_mut(&manager) {
+            state.is_undoing = false;
+            state.is_redoing = false;
+            state.pending_finish = None;
+            if let Some(inverse) = state.open_groups.pop() {
+                if !inverse.actions.is_empty() {
+                    if undo {
+                        state.redo_stack.push(inverse);
+                    } else {
+                        state.undo_stack.push(inverse);
+                        trim_undo_levels(state);
                     }
                 }
             }
-            self.post_undo_notification(manager, "NSUndoManagerDidRedoNotification");
         }
+        self.post_undo_notification(
+            manager,
+            if undo {
+                "NSUndoManagerDidUndoChangeNotification"
+            } else {
+                "NSUndoManagerDidRedoChangeNotification"
+            },
+        );
+    }
+
+    /// Bridge hook: the pending-delivery drain emptied, so
+    /// any undo/redo whose guest actions were queued can
+    /// close its inverse group now. Registrations made
+    /// while those actions ran are already in it.
+    pub fn finish_pending_undos(&mut self) -> bool {
+        let managers: Vec<(ObjectId, bool)> = self
+            .objects
+            .iter()
+            .filter_map(|(id, object)| match object {
+                FoundationObject::UndoManager(state) => {
+                    state.pending_finish.map(|undo| (*id, undo))
+                }
+                _ => None,
+            })
+            .collect();
+        let finished = !managers.is_empty();
+        for (manager, undo) in managers {
+            self.finish_undo_group(manager, undo);
+        }
+        finished
     }
 
     fn post_undo_notification(&mut self, manager: ObjectId, name: &str) {
@@ -23164,6 +23447,12 @@ impl FoundationRuntime {
             user_info: None,
         });
         self.post_notification(center, notification);
+        // Guest observers registered on the guest
+        // NSNotificationCenter defaultCenter, not the host
+        // center above: queue the same post for the bridge
+        // to deliver through the guest center.
+        self.pending_center_posts
+            .push((name.to_string(), Some(manager)));
     }
 }
 
@@ -35559,16 +35848,67 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "unitStringFromValue:unit:" => {
-                let _ = a_dbl(args, 0, selector)?;
+                let value = a_dbl(args, 0, selector)?;
                 let unit = a_int(args, 1, selector)?;
-                let text = length_unit_name(unit, unit_style);
+                let text = length_unit_name_for(value, unit, unit_style);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "unitStringFromMeters:usedUnit:" => {
+                // The unit string for the unit
+                // stringFromMeters: would pick; the bridge
+                // writes that unit through the usedUnit:
+                // out-pointer.
+                let meters = a_dbl(args, 0, selector)?;
+                let (value, unit) = length_display(meters, for_person);
+                let text = length_unit_name_for(value, unit, unit_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: an NSNumber of
+                // meters formats like stringFromMeters:;
+                // nil and other classes answer nil.
+                let Some(object_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let meters = match self.objects.get(&object_id) {
+                    Some(FoundationObject::Number(n)) => n.as_f64(),
+                    Some(FoundationObject::DecimalNumber(d)) => d.double_value(),
+                    _ => return Ok(FoundationValue::Null),
+                };
+                let text = format_length(self, number_formatter, meters, for_person, unit_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "getObjectValue:forString:errorDescription:" => {
+                // Parsing is not supported, as on Apple
+                // platforms; the bridge fills the error
+                // description out-parameter.
+                Ok(FoundationValue::Bool(false))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::LengthFormatter {
+                    number_formatter,
+                    for_person,
+                    unit_style,
+                },
+            ))),
             "numberFormatter" => Ok(match number_formatter {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::NumberFormatter(
-                    NumberFormatterState::default(),
-                ))),
+                None => {
+                    // Lazily create and keep the default
+                    // formatter so identity is stable and
+                    // edits through the getter stick.
+                    let mut state = NumberFormatterState::default();
+                    state.max_fraction_digits = 2;
+                    let id = self.alloc(FoundationObject::NumberFormatter(state));
+                    if let Some(FoundationObject::LengthFormatter {
+                        number_formatter: slot,
+                        ..
+                    }) = self.objects.get_mut(&receiver)
+                    {
+                        *slot = Some(id);
+                    }
+                    FoundationValue::Object(id)
+                }
             }),
             "setNumberFormatter:" => {
                 let formatter = a_opt_obj(args, 0);
@@ -35579,7 +35919,9 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "isForPersonHeightUse" => Ok(FoundationValue::Bool(for_person)),
+            "isForPersonHeightUse" | "forPersonHeightUse" => {
+                Ok(FoundationValue::Bool(for_person))
+            }
             "setForPersonHeightUse:" => {
                 let v = a_bool(args, 0, selector)?;
                 if let Some(FoundationObject::LengthFormatter { for_person: slot, .. }) =
@@ -36348,33 +36690,57 @@ pub(crate) fn length_to_meters(value: f64, unit: i64) -> f64 {
     }
 }
 
-pub(crate) fn length_unit_name(unit: i64, style: i64) -> String {
+/// NSFormattingUnitStyle: short=1, medium=2 (the
+/// default). Short and medium read the symbol; long (3)
+/// reads the word, singular for exactly one (or minus
+/// one). Foot is the irregular singular of feet.
+pub(crate) fn length_unit_name_for(value: f64, unit: i64, style: i64) -> String {
+    let singular = value.abs() == 1.0;
     match (unit, style) {
-        (0, 0) => "mm".to_string(),
         (0, 1 | 2) => "mm".to_string(),
+        (0, _) if singular => "millimeter".to_string(),
         (0, _) => "millimeters".to_string(),
-        (1, 0) => "cm".to_string(),
         (1, 1 | 2) => "cm".to_string(),
+        (1, _) if singular => "centimeter".to_string(),
         (1, _) => "centimeters".to_string(),
-        (2, 0) => "m".to_string(),
         (2, 1 | 2) => "m".to_string(),
+        (2, _) if singular => "meter".to_string(),
         (2, _) => "meters".to_string(),
-        (3, 0) => "km".to_string(),
         (3, 1 | 2) => "km".to_string(),
+        (3, _) if singular => "kilometer".to_string(),
         (3, _) => "kilometers".to_string(),
-        (4, 0) => "in".to_string(),
         (4, 1 | 2) => "in".to_string(),
+        (4, _) if singular => "inch".to_string(),
         (4, _) => "inches".to_string(),
-        (5, 0) => "ft".to_string(),
         (5, 1 | 2) => "ft".to_string(),
+        (5, _) if singular => "foot".to_string(),
         (5, _) => "feet".to_string(),
-        (6, 0) => "yd".to_string(),
         (6, 1 | 2) => "yd".to_string(),
+        (6, _) if singular => "yard".to_string(),
         (6, _) => "yards".to_string(),
-        (7, 0) => "mi".to_string(),
         (7, 1 | 2) => "mi".to_string(),
+        (7, _) if singular => "mile".to_string(),
         (7, _) => "miles".to_string(),
         _ => "m".to_string(),
+    }
+}
+
+/// The (value, unit) stringFromMeters: displays: person
+/// height reads in feet; other length reads millimeters
+/// under a centimeter, centimeters under a meter, meters
+/// under a kilometer, kilometers at and above. Zero reads
+/// meters.
+pub(crate) fn length_display(meters: f64, for_person: bool) -> (f64, i64) {
+    if for_person {
+        (meters / 0.3048, 5)
+    } else if meters.abs() >= 1000.0 {
+        (meters / 1000.0, 3)
+    } else if meters.abs() < 0.01 && meters != 0.0 {
+        (meters * 1000.0, 0)
+    } else if meters.abs() < 1.0 && meters != 0.0 {
+        (meters * 100.0, 1)
+    } else {
+        (meters, 2)
     }
 }
 
@@ -36387,22 +36753,23 @@ pub(crate) fn format_length(
 ) -> String {
     let state = rt.number_formatter_state_of(number_formatter);
     if for_person {
-        let feet_total = meters / 0.3048;
-        let feet = feet_total.floor() as i64;
-        let inches = ((feet_total - feet as f64) * 12.0).round() as i64;
-        return format!("{feet}′ {inches}″");
+        // Feet and whole inches, inches rounded from the
+        // total so 11.6 inches carries into the next foot
+        // instead of reading 12 inches.
+        let total_inches = (meters / 0.0254).round() as i64;
+        let feet = total_inches / 12;
+        let inches = (total_inches % 12).abs();
+        if total_inches < 0 && feet == 0 {
+            return format!("-0\u{2032} {inches}\u{2033}");
+        }
+        return format!("{feet}\u{2032} {inches}\u{2033}");
     }
-    let (value, unit) = if meters.abs() >= 1000.0 {
-        (meters / 1000.0, 3)
-    } else if meters.abs() < 0.01 && meters != 0.0 {
-        (meters * 1000.0, 0)
-    } else if meters.abs() < 1.0 && meters != 0.0 {
-        (meters * 100.0, 1)
-    } else {
-        (meters, 2)
-    };
+    let (value, unit) = length_display(meters, for_person);
     let number_text = format_decimal(&state, value, false);
-    format!("{number_text} {}", length_unit_name(unit, style))
+    format!(
+        "{number_text} {}",
+        length_unit_name_for(value, unit, style)
+    )
 }
 
 impl FoundationRuntime {
@@ -43476,6 +43843,10 @@ impl FoundationRuntime {
 
     pub fn take_pending_cache_evictions(&mut self) -> Vec<PendingCacheEviction> {
         std::mem::take(&mut self.pending_cache_evictions)
+    }
+
+    pub fn take_pending_center_posts(&mut self) -> Vec<(String, Option<ObjectId>)> {
+        std::mem::take(&mut self.pending_center_posts)
     }
 
     /// Fires due timers and scheduled performs up to `limit`

@@ -4641,6 +4641,138 @@ fn app_gate() {
         }
     }
 
+
+    // NSLengthFormatter: medium defaults, millimeters
+    // under a centimeter, centimeters under a meter,
+    // meters under a kilometer, kilometers at and above.
+    // Units checks named-unit conversion through meters,
+    // long words singular at one, short symbols, person
+    // height feet and inches. Edges checks
+    // unitStringFromMeters:usedUnit: out-pointer units,
+    // stringForObjectValue: NSNumber-only, parsing NO
+    // with error description, stable default number
+    // formatter, distinct independent copies. Swatch at
+    // 20,180,350,120 is red ready, green units, blue
+    // edges.
+    {
+        let path = fixture("gate-length-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-length SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-length", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("length render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Length Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Units") {
+                    return Err("tap Units not delivered".into());
+                }
+                expect(s, "Units Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") {
+                    return Err("tap Edges not delivered".into());
+                }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+    // NSUndoManager: selector actions round-trip with
+    // the action name carried to redo, fresh
+    // registration clears redo, will/did notifications.
+    // Groups checks nested groups folding into one undo,
+    // undoNestedGroup innermost only, undo closing an
+    // open group. Edges checks handler blocks, the
+    // invocation proxy, levelsOfUndo trimming, nested
+    // disable, discardable, removeAllActionsWithTarget:,
+    // runLoopModes. Swatch at
+    // 20,180,350,120 is red ready, green units, blue
+    // edges.
+    {
+        let path = fixture("gate-undo-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-undo SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-undo", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("undo render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Undo Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Groups") {
+                    return Err("tap Groups not delivered".into());
+                }
+                expect(s, "Groups Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") {
+                    return Err("tap Edges not delivered".into());
+                }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

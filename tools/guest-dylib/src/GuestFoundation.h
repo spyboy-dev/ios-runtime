@@ -723,6 +723,93 @@ enum {
 - (void)setUnitStyle:(NSInteger)unitStyle;
 @end
 
+// Host Foundation class. Units: 0 millimeter,
+// 1 centimeter, 2 meter, 3 kilometer, 4 inch, 5 foot,
+// 6 yard, 7 mile. Unit styles: 1 short and 2 medium
+// (default) read the symbol, 3 long reads the word,
+// singular at exactly one. Person height reads feet and
+// whole inches; other length reads millimeters under a
+// centimeter, centimeters under a meter, meters under a
+// kilometer, kilometers at and above. stringForObjectValue:
+// takes an NSNumber of meters only, nil and other classes
+// answer nil; parsing via
+// getObjectValue:forString:errorDescription: is
+// unsupported and answers NO with an error description.
+@interface NSLengthFormatter : NSObject
+- (NSString *)stringFromMeters:(double)meters;
+- (NSString *)stringFromValue:(double)value
+    unit:(NSInteger)unit;
+- (NSString *)unitStringFromValue:(double)value
+    unit:(NSInteger)unit;
+- (NSString *)unitStringFromMeters:(double)meters
+    usedUnit:(NSInteger *)usedUnit;
+- (NSString *)stringForObjectValue:(id)obj;
+- (BOOL)getObjectValue:(id *)obj
+    forString:(NSString *)string
+    errorDescription:(NSString **)error;
+- (NSNumberFormatter *)numberFormatter;
+- (void)setNumberFormatter:(NSNumberFormatter *)formatter;
+- (BOOL)isForPersonHeightUse;
+- (void)setForPersonHeightUse:(BOOL)forPersonHeightUse;
+- (NSInteger)unitStyle;
+- (void)setUnitStyle:(NSInteger)unitStyle;
+@end
+
+// Host Foundation class. Selector and handler actions
+// run in reverse registration order; registrations made
+// while undoing become the redo group (and vice versa),
+// keeping the action name and discardable flag. Groups
+// nest: ending an inner group folds it into its parent,
+// undo closes every open group first, undoNestedGroup
+// runs only the innermost. levelsOfUndo 0 is unlimited
+// and trims the oldest groups at once when set.
+// disableUndoRegistration nests and needs as many
+// enables. undoActionName/redoActionName answer the
+// empty string when there is no name. Will/Did undo and
+// redo change and group open/close notifications post
+// to the default center with the manager as object.
+@interface NSUndoManager : NSObject
+- (id)prepareWithInvocationTarget:(id)target;
+- (void)registerUndoWithTarget:(id)target
+    selector:(SEL)selector object:(id)object;
+- (void)registerUndoWithTarget:(id)target
+    handler:(void (^)(id target))handler;
+- (void)undo;
+- (void)redo;
+- (BOOL)canUndo;
+- (BOOL)canRedo;
+- (BOOL)isUndoing;
+- (BOOL)isRedoing;
+- (BOOL)undoing;
+- (BOOL)redoing;
+- (void)beginUndoGrouping;
+- (void)endUndoGrouping;
+- (NSInteger)groupingLevel;
+- (void)setActionName:(NSString *)name;
+- (NSString *)undoActionName;
+- (NSString *)redoActionName;
+- (NSString *)undoMenuItemTitle;
+- (NSString *)redoMenuItemTitle;
+- (NSString *)undoMenuTitleForUndoActionName:(NSString *)name;
+- (NSString *)redoMenuTitleForUndoActionName:(NSString *)name;
+- (void)removeAllActions;
+- (void)removeAllActionsWithTarget:(id)target;
+- (NSUInteger)levelsOfUndo;
+- (void)setLevelsOfUndo:(NSUInteger)levels;
+- (BOOL)groupsByEvent;
+- (void)setGroupsByEvent:(BOOL)groupsByEvent;
+- (NSArray *)runLoopModes;
+- (void)setRunLoopModes:(NSArray *)modes;
+- (BOOL)isUndoRegistrationEnabled;
+- (BOOL)undoRegistrationEnabled;
+- (void)enableUndoRegistration;
+- (void)disableUndoRegistration;
+- (void)undoNestedGroup;
+- (void)setActionIsDiscardable:(BOOL)discardable;
+- (BOOL)undoActionIsDiscardable;
+- (BOOL)redoActionIsDiscardable;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;
