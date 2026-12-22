@@ -675,7 +675,16 @@ pub mod libsys_fn {
     pub const FREMOVEXATTR: u32 = 1228;
     pub const LISTXATTR: u32 = 1229;
     pub const FLISTXATTR: u32 = 1230;
-    pub const LAST: u32 = 1230;
+    // POSIX named semaphores (syscalls.master 268-273)
+    // past xattr so no existing index moves: sem_open,
+    // sem_close, sem_wait, and sem_post held indices
+    // 685-688 but answered ENOSYS, and sem_unlink /
+    // sem_trywait had no alias at all, despite the round5
+    // named-semaphore world existing host-side in
+    // darwin-kernel.
+    pub const SEM_UNLINK: u32 = 1231;
+    pub const SEM_TRYWAIT: u32 = 1232;
+    pub const LAST: u32 = 1232;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1088,7 +1097,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_SCNetworkReachabilityUnscheduleFromRunLoop" => f::SC_REACH_UNSCHEDULE,
         "_sem_open" => f::SEM_OPEN,
         "_sem_close" => f::SEM_CLOSE,
+        "_sem_unlink" => f::SEM_UNLINK,
         "_sem_wait" => f::SEM_WAIT,
+        "_sem_trywait" => f::SEM_TRYWAIT,
         "_sem_post" => f::SEM_POST,
         "_signal" => f::SIGNAL,
         "_sigaction" => f::SIGACTION,
@@ -1771,6 +1782,11 @@ pub struct LibSysState {
     once_running: HashSet<u64>,
     mutex_counts: HashMap<u64, u32>,
     semaphores: HashMap<u64, i64>,
+    /// POSIX named semaphores: the round5 shared world
+    /// (name map and objects) plus this process's open
+    /// handles, guest `sem_t` address -> semaphore id.
+    posix_sem_world: Rc<RefCell<darwin_kernel::round5::NamedSemWorld5>>,
+    posix_sem_handles: HashMap<u64, u64>,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2006,6 +2022,10 @@ impl LibSysState {
             once_running: HashSet::new(),
             mutex_counts: HashMap::new(),
             semaphores: HashMap::new(),
+            posix_sem_world: Rc::new(RefCell::new(
+                darwin_kernel::round5::NamedSemWorld5::new(),
+            )),
+            posix_sem_handles: HashMap::new(),
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -3087,6 +3107,7 @@ const ELOOP: i32 = 62;
 const ESPIPE: i32 = 29;
 const ERANGE: i32 = 34;
 const ENOATTR: i32 = 93;
+const EOVERFLOW: i32 = 75;
 
 fn read_cstr_lossy(core: &BridgeCore, addr: u64) -> String {
     if addr == 0 {
@@ -4792,6 +4813,96 @@ fn parse_iovecs(core: &BridgeCore, addr: u64, count: i32) -> Result<Vec<(u64, u6
         iovecs.push((base, len));
     }
     Ok(iovecs)
+}
+
+
+/// POSIX named semaphores: sem_open (268), sem_close
+/// (269), sem_unlink (270), sem_wait (271), sem_trywait
+/// (272), sem_post (273), over the round5
+/// `NamedSemWorld5` (PSEMNAMLEN name cap, SEM_VALUE_MAX
+/// post cap, unlink frees the name at once while open
+/// handles keep the object). Darwin `O_CREAT`/`O_EXCL`
+/// (`sys/fcntl.h`) ride in the oflag argument; the
+/// variadic mode/value pair is read from the stack slots
+/// on the symbol route (Darwin arm64 variadic) and from
+/// x2/x3 on the svc route, whose gate carries no stack.
+/// Mode is not modeled: one guest identity (501/20), so
+/// there is no second uid to deny. `sem_wait` never
+/// blocks a host thread (one guest thread; the round5
+/// caller-driven model): at value zero the handle is
+/// recorded as a waiter and the call reports EAGAIN,
+/// exactly the would-block result `sem_trywait` gives.
+/// Failure is -1 with errno, except `sem_open`, whose
+/// failure the caller maps to SEM_FAILED, also -1.
+fn posix_sem_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+    sp: u64,
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    fn errno_of(e: darwin_kernel::DarwinError) -> i32 {
+        match e {
+            darwin_kernel::DarwinError::SystemCall { errno, .. } => errno,
+            _ => EINVAL,
+        }
+    }
+    let world = Rc::clone(&state.libsys.posix_sem_world);
+    match index {
+        f::SEM_OPEN => {
+            if x[0] == 0 {
+                return Err(EFAULT);
+            }
+            let name = read_cstr_lossy(core, x[0]);
+            let flags = x[1] as i32;
+            // Variadic (mode, value): stack slots when the
+            // symbol route supplied a stack, x2/x3 on svc.
+            let value = if sp != 0 {
+                core.read_u64(sp + 8).unwrap_or(0)
+            } else {
+                x[3]
+            } as u32;
+            let (_, sem_id) = world
+                .borrow_mut()
+                .open(&name, flags, value)
+                .map_err(errno_of)?;
+            let handle = core.data_alloc(32, 8);
+            state.libsys.posix_sem_handles.insert(handle, sem_id);
+            Ok(handle as i64)
+        }
+        f::SEM_UNLINK => {
+            if x[0] == 0 {
+                return Err(EFAULT);
+            }
+            let name = read_cstr_lossy(core, x[0]);
+            world.borrow_mut().unlink(&name).map_err(errno_of)
+        }
+        f::SEM_CLOSE => {
+            let sem_id = state
+                .libsys
+                .posix_sem_handles
+                .remove(&x[0])
+                .ok_or(EINVAL)?;
+            world.borrow_mut().close(sem_id);
+            Ok(0)
+        }
+        f::SEM_WAIT | f::SEM_TRYWAIT | f::SEM_POST => {
+            let sem_id = *state
+                .libsys
+                .posix_sem_handles
+                .get(&x[0])
+                .ok_or(EINVAL)?;
+            let mut world = world.borrow_mut();
+            match index {
+                f::SEM_WAIT => world.wait(sem_id, x[0]),
+                f::SEM_TRYWAIT => world.trywait(sem_id),
+                _ => world.post(sem_id),
+            }
+            .map_err(errno_of)
+        }
+        _ => Err(ENOSYS),
+    }
 }
 
 /// Vector IO: readv (120), writev (121), preadv (540),
@@ -10617,14 +10728,13 @@ fn call_libsys_fn_tail(
             }
         }
         f::SC_REACH_UNSCHEDULE => ret(gate, 1),
-        f::SEM_OPEN => {
+        f::SEM_OPEN | f::SEM_CLOSE | f::SEM_UNLINK | f::SEM_WAIT | f::SEM_TRYWAIT
+        | f::SEM_POST => {
             let mut state = cell.borrow_mut();
-            state.libsys.set_errno(core, ENOSYS);
-            ret(gate, u64::MAX);
-        }
-        f::SEM_CLOSE | f::SEM_WAIT | f::SEM_POST => {
-            let mut state = cell.borrow_mut();
-            fail(core, &mut state, gate, ENOSYS);
+            match posix_sem_guest(&mut state, core, index, &x, gate.sp) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
         }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
@@ -15617,5 +15727,247 @@ mod tests {
 
         cell.borrow_mut().libsys.fds.remove(&42);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn posix_sem_family_symbols_and_guest_round_trip() {
+        // POSIX named semaphores (268-273): sem_open,
+        // sem_close, sem_wait, and sem_post answered
+        // ENOSYS behind their indices; sem_unlink and
+        // sem_trywait had no alias. All six now resolve
+        // inside the libSystem range.
+        for (symbol, index) in [
+            ("_sem_open", libsys_fn::SEM_OPEN),
+            ("_sem_close", libsys_fn::SEM_CLOSE),
+            ("_sem_unlink", libsys_fn::SEM_UNLINK),
+            ("_sem_wait", libsys_fn::SEM_WAIT),
+            ("_sem_trywait", libsys_fn::SEM_TRYWAIT),
+            ("_sem_post", libsys_fn::SEM_POST),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Darwin constants pinned (sys/fcntl.h,
+        // sys/semaphore.h, sys/errno.h).
+        assert_eq!(darwin_kernel::files::O_CREAT, 0x0200);
+        assert_eq!(darwin_kernel::files::O_EXCL, 0x0800);
+        assert_eq!(darwin_kernel::round5::PSEMNAMLEN, 31);
+        assert_eq!(darwin_kernel::round5::SEM_VALUE_MAX, 32767);
+        assert_eq!(EOVERFLOW, 75);
+        // Deliberately still ENOSYS, never guessed.
+        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call_sp = |core: &mut BridgeCore, index: u32, x: [u64; 9], sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            call_sp(core, index, x, 0)
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let cstr = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 8);
+            core.write_bytes(addr, text.as_bytes()).unwrap();
+            core.write_bytes(addr + text.len() as u64, &[0]).unwrap();
+            addr
+        };
+        const O_CREAT: u64 = 0x0200;
+        const O_EXCL: u64 = 0x0800;
+
+        let name = cstr(&mut core, "/gate");
+        // No O_CREAT on a missing name: SEM_FAILED, ENOENT.
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_OPEN, [name, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        // Create at value 1 (svc route: mode/value in
+        // x2/x3, no stack).
+        let h1 = call(
+            &mut core,
+            libsys_fn::SEM_OPEN,
+            [name, O_CREAT, 0o600, 1, 0, 0, 0, 0, 0],
+        );
+        assert!(h1 > 0, "sem_open handle {h1}");
+        // O_CREAT|O_EXCL on the live name: EEXIST.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SEM_OPEN,
+                [name, O_CREAT | O_EXCL, 0o600, 9, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EEXIST);
+        // A second handle on the same object; the create
+        // value is ignored for an existing semaphore.
+        let h2 = call(
+            &mut core,
+            libsys_fn::SEM_OPEN,
+            [name, O_CREAT, 0o600, 9, 0, 0, 0, 0, 0],
+        );
+        assert!(h2 > 0 && h2 != h1, "second handle {h2}");
+        // One shared count: h1 takes the unit, h2 sees 0.
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_TRYWAIT, [h1 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_TRYWAIT, [h2 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EAGAIN);
+        // sem_wait at zero records the waiter and reports
+        // would-block; the next post wakes that waiter
+        // instead of raising the count.
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_WAIT, [h1 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EAGAIN);
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_POST, [h2 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_TRYWAIT, [h2 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EAGAIN);
+        // Post with no waiters raises the count; wait
+        // then takes it.
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_POST, [h2 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_WAIT, [h1 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Close drops one handle; closing again, or using
+        // an unknown handle, is EINVAL.
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_CLOSE, [h2 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        for index in [libsys_fn::SEM_CLOSE, libsys_fn::SEM_POST] {
+            assert_eq!(
+                call(&mut core, index, [h2 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1,
+                "index {index}"
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL, "index {index}");
+        }
+        // Unlink frees the name at once: open without
+        // O_CREAT misses, unlink again is ENOENT, and the
+        // still-open h1 keeps its object.
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_UNLINK, [name, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_OPEN, [name, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_UNLINK, [name, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_POST, [h1 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_CLOSE, [h1 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Symbol route: variadic mode/value ride the
+        // stack slots, not x2/x3 (garbage 999 here). A
+        // fresh create at stack value 0 proves it.
+        let slots = core.data_alloc(16, 8);
+        core.write_u64(slots, 0o600);
+        core.write_u64(slots + 8, 0);
+        let h3 = call_sp(
+            &mut core,
+            libsys_fn::SEM_OPEN,
+            [name, O_CREAT, 999, 999, 0, 0, 0, 0, 0],
+            slots,
+        );
+        assert!(h3 > 0, "stack-route handle {h3}");
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_TRYWAIT, [h3 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EAGAIN);
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_CLOSE, [h3 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_UNLINK, [name, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Edges: value past SEM_VALUE_MAX is EINVAL, post
+        // at SEM_VALUE_MAX is EOVERFLOW, a name past
+        // PSEMNAMLEN is ENAMETOOLONG, NULL name EFAULT.
+        let full = cstr(&mut core, "/full");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SEM_OPEN,
+                [full, O_CREAT, 0o600, 32768, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        let h4 = call(
+            &mut core,
+            libsys_fn::SEM_OPEN,
+            [full, O_CREAT, 0o600, 32767, 0, 0, 0, 0, 0],
+        );
+        assert!(h4 > 0, "full handle {h4}");
+        assert_eq!(
+            call(&mut core, libsys_fn::SEM_POST, [h4 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EOVERFLOW);
+        let long = cstr(&mut core, "/0123456789012345678901234567890");
+        for index in [libsys_fn::SEM_OPEN, libsys_fn::SEM_UNLINK] {
+            assert_eq!(
+                call(&mut core, index, [long, O_CREAT, 0o600, 0, 0, 0, 0, 0, 0]),
+                -1,
+                "index {index}"
+            );
+            assert_eq!(errno(&cell, &mut core), ENAMETOOLONG, "index {index}");
+            assert_eq!(
+                call(&mut core, index, [0, O_CREAT, 0o600, 0, 0, 0, 0, 0, 0]),
+                -1,
+                "index {index} NULL"
+            );
+            assert_eq!(errno(&cell, &mut core), EFAULT, "index {index} NULL");
+        }
     }
 }
