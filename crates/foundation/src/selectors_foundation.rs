@@ -3387,6 +3387,7 @@ impl FoundationRuntime {
             | "NSFileHandle"
             | "NSDataDetector"
             | "NSOrthography"
+            | "NSLinguisticTagger"
         ) {
             return None;
         }
@@ -3436,6 +3437,7 @@ impl FoundationRuntime {
             | "NSFileHandle"
             | "NSDataDetector"
             | "NSOrthography"
+            | "NSLinguisticTagger"
         ) {
             return None;
         }

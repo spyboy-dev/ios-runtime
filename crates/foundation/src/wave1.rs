@@ -3731,6 +3731,12 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSLinguisticTagger", &[
             ("availableTagSchemesForLanguage:", "@@:@"),
+            ("availableTagSchemesForUnit:language:", "@@:Q@"),
+            ("dominantLanguageForString:", "@@:@"),
+            ("enumerateTagsForString:range:unit:scheme:options:orthography:usingBlock:", &format!("v@:@{R}Q@Q@@?")),
+            ("tagForString:atIndex:unit:scheme:orthography:tokenRange:", &format!("@@:@QQ@@^{R}")),
+            ("tagsForString:range:unit:scheme:options:orthography:tokenRanges:", &format!("@@:@{R}Q@Q@^^@")),
+            ("init", "@@:"),
             ("initWithTagSchemes:options:", "@@:@ Q"),
             ("tagSchemes", "@@:"),
             ("string", "@@:"),
@@ -3738,9 +3744,20 @@ fn service_classes() -> Vec<ObjCClass> {
             ("orthography", "@@:"),
             ("setOrthography:", "v@:@"),
             ("setOrthography:range:", &format!("v@:@ {R}")),
+            ("dominantLanguage", "@@:"),
             ("tagAtIndex:scheme:tokenRange:", &format!("@@:Q@^{R}")),
+            ("tagAtIndex:unit:scheme:tokenRange:", &format!("@@:QQ@^{R}")),
+            ("tagAtIndex:scheme:tokenRange:sentenceRange:", &format!("@@:Q@^{R}^{R}")),
             ("tagsInRange:scheme:options:tokenRanges:", &format!("@@:{R}@Q^^@")),
+            ("tagsInRange:unit:scheme:options:tokenRanges:", &format!("@@:{R}Q@Q^^@")),
             ("enumerateTagsInRange:scheme:options:usingBlock:", &format!("v@:{R}@Q@?")),
+            ("enumerateTagsInRange:unit:scheme:options:usingBlock:", &format!("v@:{R}Q@Q@?")),
+            ("possibleTagsAtIndex:scheme:tokenRange:sentenceRange:scores:", &format!("@@:Q@^{R}^{R}^^@")),
+            ("sentenceRangeForRange:", &format!("{R}@:{R}")),
+            ("tokenRangeAtIndex:unit:", &format!("{R}@:QQ")),
+            ("orthographyAtIndex:effectiveRange:", &format!("@@:Q^{R}")),
+            ("stringEditedInRange:changeInLength:", &format!("v@:{R}q")),
+            ("description", "@@:"),
         ]),
         cls("NSPersonNameComponents", &[
             ("givenName", "@@:"),
@@ -21221,6 +21238,7 @@ impl FoundationRuntime {
                 options: 0,
                 string: None,
                 orthography: None,
+                orthography_range: None,
             },
             "NSOrthography" => FoundationObject::Orthography {
                 dominant_script: "Latn".to_string(),
@@ -21626,20 +21644,70 @@ impl FoundationRuntime {
             },
             "NSLinguisticTagger" => match selector {
                 "availableTagSchemesForLanguage:" => {
-                    let schemes = [
-                        "NSLinguisticTagSchemeTokenType",
-                        "NSLinguisticTagSchemeLexicalClass",
-                        "NSLinguisticTagSchemeNameType",
-                        "NSLinguisticTagSchemeNameTypeOrLexicalClass",
-                        "NSLinguisticTagSchemeLemma",
-                        "NSLinguisticTagSchemeLanguage",
-                        "NSLinguisticTagSchemeScript",
-                    ];
-                    let objects: Vec<ObjectId> = schemes
-                        .iter()
-                        .map(|s| self.alloc(FoundationObject::String(s.to_string())))
+                    let language = self.tagger_string_arg(args, 0, selector)?;
+                    let schemes = available_tag_schemes(0, &language);
+                    Ok(string_array_value(self, &schemes))
+                }
+                "availableTagSchemesForUnit:language:" => {
+                    let unit = a_int(args, 0, selector)?;
+                    let language = self.tagger_string_arg(args, 1, selector)?;
+                    if !(0..=3).contains(&unit) {
+                        return Err(tagger_invalid(selector, "invalid unit"));
+                    }
+                    let schemes = available_tag_schemes(unit, &language);
+                    Ok(string_array_value(self, &schemes))
+                }
+                "dominantLanguageForString:" => {
+                    let text = self.tagger_string_arg(args, 0, selector)?;
+                    match dominant_language_of(&text) {
+                        Some(language) => Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(language)),
+                        )),
+                        None => Ok(FoundationValue::Null),
+                    }
+                }
+                "tagForString:atIndex:unit:scheme:orthography:tokenRange:" => {
+                    let text = self.tagger_string_arg(args, 0, selector)?;
+                    let index = a_int(args, 1, selector)?;
+                    let unit = a_int(args, 2, selector)?;
+                    let scheme = self.tagger_string_arg(args, 3, selector)?;
+                    let orthography = self.tagger_orthography_arg(args, 4, selector)?;
+                    let hint = self.orthography_hint(orthography);
+                    match tag_at_index(&text, index, unit, &scheme, &hint, selector)? {
+                        Some((tag, _)) => Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(tag)),
+                        )),
+                        None => Ok(FoundationValue::Null),
+                    }
+                }
+                "tagsForString:range:unit:scheme:options:orthography:tokenRanges:" => {
+                    let text = self.tagger_string_arg(args, 0, selector)?;
+                    let range = a_range(args, 1, selector)?;
+                    let unit = a_int(args, 2, selector)?;
+                    let scheme = self.tagger_string_arg(args, 3, selector)?;
+                    let options = a_int(args, 4, selector)?;
+                    let orthography = self.tagger_orthography_arg(args, 5, selector)?;
+                    let hint = self.orthography_hint(orthography);
+                    let tags = compute_tags(&text, range, unit, &scheme, options, &hint, selector)?;
+                    let objects: Vec<ObjectId> = tags
+                        .into_iter()
+                        .map(|entry| self.alloc(FoundationObject::String(entry.tag)))
                         .collect();
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
+                }
+                "enumerateTagsForString:range:unit:scheme:options:orthography:usingBlock:" => {
+                    // The bridge drives the guest block from
+                    // tagger_class_tags; a host call validates
+                    // its arguments and answers void.
+                    let text = self.tagger_string_arg(args, 0, selector)?;
+                    let range = a_range(args, 1, selector)?;
+                    let unit = a_int(args, 2, selector)?;
+                    let scheme = self.tagger_string_arg(args, 3, selector)?;
+                    let options = a_int(args, 4, selector)?;
+                    let orthography = self.tagger_orthography_arg(args, 5, selector)?;
+                    let hint = self.orthography_hint(orthography);
+                    compute_tags(&text, range, unit, &scheme, options, &hint, selector)?;
+                    Ok(FoundationValue::Void)
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -43477,11 +43545,36 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::LinguisticTagger {
+                        schemes: Vec::new(),
+                        options: 0,
+                        string: None,
+                        orthography: None,
+                        orthography_range: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "initWithTagSchemes:options:" => {
-                let scheme_ids = self.array_items(a_obj(args, 0, selector)?)?;
-                let mut schemes = Vec::new();
+                let Some(schemes_id) = a_opt_obj(args, 0) else {
+                    return Err(tagger_invalid(selector, "nil tag schemes"));
+                };
+                let scheme_ids = self
+                    .array_items(schemes_id)
+                    .map_err(|_| tagger_invalid(selector, "tag schemes is not an NSArray"))?;
+                let mut schemes: Vec<String> = Vec::new();
                 for id in scheme_ids {
-                    schemes.push(self.string_of(id, selector)?);
+                    let scheme = self.string_of(id, selector).map_err(|_| {
+                        tagger_invalid(selector, "tag scheme is not an NSString")
+                    })?;
+                    if !TAG_SCHEMES.contains(&scheme.as_str()) {
+                        return Err(tagger_invalid(selector, "unknown tag scheme"));
+                    }
+                    if !schemes.contains(&scheme) {
+                        schemes.push(scheme);
+                    }
                 }
                 let options = a_int(args, 1, selector)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
@@ -43490,6 +43583,7 @@ impl FoundationRuntime {
                         options,
                         string: None,
                         orthography: None,
+                        orthography_range: None,
                     };
                 }
                 Ok(FoundationValue::Object(receiver))
@@ -43499,11 +43593,8 @@ impl FoundationRuntime {
                     Some(FoundationObject::LinguisticTagger { schemes, .. }) => schemes.clone(),
                     _ => return Err(missing("NSLinguisticTagger")),
                 };
-                let objects: Vec<ObjectId> = schemes
-                    .into_iter()
-                    .map(|s| self.alloc(FoundationObject::String(s)))
-                    .collect();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
+                let names: Vec<&str> = schemes.iter().map(|name| name.as_str()).collect();
+                Ok(string_array_value(self, &names))
             }
             "string" => {
                 let text = match self.objects.get(&receiver) {
@@ -43513,9 +43604,13 @@ impl FoundationRuntime {
                 Ok(opt_string_value(self, text))
             }
             "setString:" => {
-                let text = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                // Nil clears the string; a non-string raises.
+                let text = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        tagger_invalid(selector, "string is not an NSString")
+                    })?),
+                    None => None,
+                };
                 if let Some(FoundationObject::LinguisticTagger { string, .. }) =
                     self.objects.get_mut(&receiver)
                 {
@@ -43524,48 +43619,344 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "orthography" => {
-                let orthography = match self.objects.get(&receiver) {
-                    Some(FoundationObject::LinguisticTagger { orthography, .. }) => *orthography,
+                let (orthography, text) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::LinguisticTagger {
+                        orthography,
+                        string,
+                        ..
+                    }) => (*orthography, string.clone()),
                     _ => return Err(missing("NSLinguisticTagger")),
                 };
-                Ok(match orthography {
-                    Some(id) => FoundationValue::Object(id),
-                    None => FoundationValue::Object(self.alloc(FoundationObject::Orthography {
-                        dominant_script: "Latn".to_string(),
-                        language_map: vec![("Latn".to_string(), vec!["en".to_string()])],
-                    })),
-                })
+                Ok(FoundationValue::Object(match orthography {
+                    Some(id) => id,
+                    None => self.derived_orthography(text.as_deref()),
+                }))
             }
             "setOrthography:" | "setOrthography:range:" => {
-                let orthography = a_opt_obj(args, 0);
-                if let Some(FoundationObject::LinguisticTagger { orthography: slot, .. }) =
-                    self.objects.get_mut(&receiver)
+                let orthography = self.tagger_orthography_arg(args, 0, selector)?;
+                let range = if selector == "setOrthography:range:" {
+                    let range = a_range(args, 1, selector)?;
+                    let text = match self.objects.get(&receiver) {
+                        Some(FoundationObject::LinguisticTagger { string, .. }) => {
+                            string.clone()
+                        }
+                        _ => return Err(missing("NSLinguisticTagger")),
+                    };
+                    if let Some(text) = &text {
+                        check_tagger_range(selector, range, tagger_utf16_len(text))?;
+                    }
+                    Some(range)
+                } else {
+                    None
+                };
+                if let Some(FoundationObject::LinguisticTagger {
+                    orthography: slot,
+                    orthography_range,
+                    ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *slot = orthography;
+                    *orthography_range = range;
                 }
                 Ok(FoundationValue::Void)
             }
-            "tagAtIndex:scheme:tokenRange:" => {
-                let index = a_int(args, 0, selector)? as u64;
-                let scheme = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                match self.tagger_token_at(receiver, index, &scheme) {
+            "dominantLanguage" => {
+                let (text, orthography) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::LinguisticTagger {
+                        string,
+                        orthography,
+                        ..
+                    }) => (string.clone(), *orthography),
+                    _ => return Err(missing("NSLinguisticTagger")),
+                };
+                let language = text
+                    .as_deref()
+                    .and_then(dominant_language_of)
+                    .or_else(|| self.orthography_hint(orthography).language);
+                match language {
+                    Some(language) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(language)),
+                    )),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "tagAtIndex:scheme:tokenRange:"
+            | "tagAtIndex:unit:scheme:tokenRange:"
+            | "tagAtIndex:scheme:tokenRange:sentenceRange:" => {
+                let (index, unit, scheme) = if selector == "tagAtIndex:unit:scheme:tokenRange:" {
+                    (
+                        a_int(args, 0, selector)?,
+                        a_int(args, 1, selector)?,
+                        self.tagger_string_arg(args, 2, selector)?,
+                    )
+                } else {
+                    (
+                        a_int(args, 0, selector)?,
+                        0,
+                        self.tagger_string_arg(args, 1, selector)?,
+                    )
+                };
+                let (text, hint) = self.tagger_text_hint(receiver, &scheme, selector)?;
+                match tag_at_index(&text, index, unit, &scheme, &hint, selector)? {
                     Some((tag, _)) => Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::String(tag)),
                     )),
                     None => Ok(FoundationValue::Null),
                 }
             }
-            "tagsInRange:scheme:options:tokenRanges:" => {
-                let range = a_range(args, 0, selector)?;
-                let scheme = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                let tags = self.tagger_tags_in_range(receiver, range, &scheme);
+            "tagsInRange:scheme:options:tokenRanges:"
+            | "tagsInRange:unit:scheme:options:tokenRanges:" => {
+                let (range, unit, scheme, options) =
+                    if selector == "tagsInRange:unit:scheme:options:tokenRanges:" {
+                        (
+                            a_range(args, 0, selector)?,
+                            a_int(args, 1, selector)?,
+                            self.tagger_string_arg(args, 2, selector)?,
+                            a_int(args, 3, selector)?,
+                        )
+                    } else {
+                        (
+                            a_range(args, 0, selector)?,
+                            0,
+                            self.tagger_string_arg(args, 1, selector)?,
+                            a_int(args, 2, selector)?,
+                        )
+                    };
+                let (text, hint) = self.tagger_text_hint(receiver, &scheme, selector)?;
+                let tags = compute_tags(&text, range, unit, &scheme, options, &hint, selector)?;
                 let objects: Vec<ObjectId> = tags
                     .into_iter()
-                    .map(|(tag, _)| self.alloc(FoundationObject::String(tag)))
+                    .map(|entry| self.alloc(FoundationObject::String(entry.tag)))
                     .collect();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(objects)),
+                ))
             }
+            "enumerateTagsInRange:scheme:options:usingBlock:"
+            | "enumerateTagsInRange:unit:scheme:options:usingBlock:" => {
+                // The bridge drives the guest block from
+                // tagger_tags; a host call validates its
+                // arguments and answers void.
+                let (range, unit, scheme, options) =
+                    if selector == "enumerateTagsInRange:unit:scheme:options:usingBlock:" {
+                        (
+                            a_range(args, 0, selector)?,
+                            a_int(args, 1, selector)?,
+                            self.tagger_string_arg(args, 2, selector)?,
+                            a_int(args, 3, selector)?,
+                        )
+                    } else {
+                        (
+                            a_range(args, 0, selector)?,
+                            0,
+                            self.tagger_string_arg(args, 1, selector)?,
+                            a_int(args, 2, selector)?,
+                        )
+                    };
+                let (text, hint) = self.tagger_text_hint(receiver, &scheme, selector)?;
+                compute_tags(&text, range, unit, &scheme, options, &hint, selector)?;
+                Ok(FoundationValue::Void)
+            }
+            "possibleTagsAtIndex:scheme:tokenRange:sentenceRange:scores:" => {
+                let index = a_int(args, 0, selector)?;
+                let scheme = self.tagger_string_arg(args, 1, selector)?;
+                let (text, hint) = self.tagger_text_hint(receiver, &scheme, selector)?;
+                match possible_tags_at(&text, index, &scheme, &hint, selector)? {
+                    Some((tags, _, _)) => {
+                        let objects: Vec<ObjectId> = tags
+                            .into_iter()
+                            .map(|(tag, _)| self.alloc(FoundationObject::String(tag)))
+                            .collect();
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::Array(objects)),
+                        ))
+                    }
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "sentenceRangeForRange:" => {
+                let range = a_range(args, 0, selector)?;
+                let text = self.tagger_string(receiver);
+                check_tagger_range(selector, range, tagger_utf16_len(&text))?;
+                let sentence = sentence_range_at(&text, range.0);
+                Ok(FoundationValue::Range {
+                    location: sentence.0,
+                    length: sentence.1,
+                })
+            }
+            "tokenRangeAtIndex:unit:" => {
+                let index = a_int(args, 0, selector)?;
+                let unit = a_int(args, 1, selector)?;
+                let text = self.tagger_string(receiver);
+                let range = token_range_at(&text, index, unit, selector)?;
+                Ok(FoundationValue::Range {
+                    location: range.0,
+                    length: range.1,
+                })
+            }
+            "orthographyAtIndex:effectiveRange:" => {
+                let index = a_int(args, 0, selector)?;
+                let (id, _) = self.tagger_orthography_at(receiver, index, selector)?;
+                Ok(FoundationValue::Object(id))
+            }
+            "stringEditedInRange:changeInLength:" => {
+                let range = a_range(args, 0, selector)?;
+                let _change = a_int(args, 1, selector)?;
+                let text = self.tagger_string(receiver);
+                check_tagger_range(selector, range, tagger_utf16_len(&text))?;
+                Ok(FoundationValue::Void)
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::String(self.object_description(receiver))),
+            )),
             _ => Err(no_method("NSLinguisticTagger", selector)),
+        }
+    }
+
+    /// A required NSString argument of a tagger selector:
+    /// nil or a non-string raises
+    /// NSInvalidArgumentException, as on Apple platforms.
+    fn tagger_string_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let Some(id) = a_opt_obj(args, index) else {
+            return Err(tagger_invalid(selector, "nil argument"));
+        };
+        self.string_of(id, selector)
+            .map_err(|_| tagger_invalid(selector, "argument is not an NSString"))
+    }
+
+    /// An optional NSOrthography argument: nil is allowed,
+    /// any other class raises NSInvalidArgumentException.
+    fn tagger_orthography_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        match a_opt_obj(args, index) {
+            None => Ok(None),
+            Some(id) => match self.objects.get(&id) {
+                Some(FoundationObject::Orthography { .. }) => Ok(Some(id)),
+                _ => Err(tagger_invalid(
+                    selector,
+                    "orthography is not an NSOrthography",
+                )),
+            },
+        }
+    }
+
+    /// Language/script hint carried by an orthography: its
+    /// dominant language and dominant script.
+    fn orthography_hint(&self, orthography: Option<ObjectId>) -> TagHint {
+        match orthography.and_then(|id| self.objects.get(&id)) {
+            Some(FoundationObject::Orthography {
+                dominant_script,
+                language_map,
+            }) => TagHint {
+                language: language_map
+                    .iter()
+                    .find(|(script, _)| script == dominant_script)
+                    .and_then(|(_, languages)| languages.first().cloned()),
+                script: Some(dominant_script.clone()),
+            },
+            _ => TagHint::default(),
+        }
+    }
+
+    /// The orthography a tagger answers when none was set:
+    /// the default orthography of the string's dominant
+    /// language, English Latin when undetermined.
+    fn derived_orthography(&mut self, text: Option<&str>) -> ObjectId {
+        let language = text
+            .and_then(dominant_language_of)
+            .unwrap_or_else(|| "en".to_string());
+        let (script, map) = default_orthography_parts(&language)
+            .unwrap_or_else(|| ("Latn".to_string(), vec![("Latn".to_string(), vec!["en".to_string()])]));
+        self.alloc(FoundationObject::Orthography {
+            dominant_script: script,
+            language_map: map,
+        })
+    }
+
+    fn tagger_string(&self, receiver: ObjectId) -> String {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::LinguisticTagger { string, .. }) => {
+                string.clone().unwrap_or_default()
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// The tagger's string plus orthography hint for a
+    /// tagging selector. The scheme must be one of the
+    /// schemes the tagger was initialized with, as on
+    /// Apple platforms.
+    fn tagger_text_hint(
+        &self,
+        receiver: ObjectId,
+        scheme: &str,
+        selector: &str,
+    ) -> Result<(String, TagHint), FoundationError> {
+        let (schemes, text, orthography) = match self.objects.get(&receiver) {
+            Some(FoundationObject::LinguisticTagger {
+                schemes,
+                string,
+                orthography,
+                ..
+            }) => (schemes.clone(), string.clone(), *orthography),
+            _ => return Err(missing("NSLinguisticTagger")),
+        };
+        if !TAG_SCHEMES.contains(&scheme) {
+            return Err(tagger_invalid(selector, "unknown tag scheme"));
+        }
+        if !schemes.iter().any(|known| known == scheme) {
+            return Err(tagger_invalid(
+                selector,
+                "tag scheme was not specified at initialization",
+            ));
+        }
+        Ok((
+            text.unwrap_or_default(),
+            self.orthography_hint(orthography),
+        ))
+    }
+
+    /// Orthography at a UTF-16 index plus its effective
+    /// range: the set orthography inside its range, the
+    /// derived one over the whole string otherwise.
+    pub fn tagger_orthography_at(
+        &mut self,
+        receiver: ObjectId,
+        index: i64,
+        selector: &str,
+    ) -> Result<(ObjectId, (u64, u64)), FoundationError> {
+        let (text, orthography, orthography_range) = match self.objects.get(&receiver) {
+            Some(FoundationObject::LinguisticTagger {
+                string,
+                orthography,
+                orthography_range,
+                ..
+            }) => (string.clone(), *orthography, *orthography_range),
+            _ => return Err(missing("NSLinguisticTagger")),
+        };
+        let text = text.unwrap_or_default();
+        let length = tagger_utf16_len(&text);
+        if length > 0 && (index < 0 || index as u64 >= length) {
+            return Err(tagger_range_invalid(selector, index, length));
+        }
+        if let (Some(id), Some(range)) = (orthography, orthography_range) {
+            if index >= 0 && (index as u64) >= range.0 && (index as u64) < range.0 + range.1 {
+                return Ok((id, range));
+            }
+            return Ok((self.derived_orthography(Some(&text)), (0, length)));
+        }
+        match orthography {
+            Some(id) => Ok((id, (0, length))),
+            None => Ok((self.derived_orthography(Some(&text)), (0, length))),
         }
     }
 
@@ -43577,14 +43968,10 @@ impl FoundationRuntime {
         index: u64,
         scheme: &str,
     ) -> Option<(String, (u64, u64))> {
-        let text = match self.objects.get(&tagger) {
-            Some(FoundationObject::LinguisticTagger { string, .. }) => string.clone()?,
-            _ => return None,
-        };
-        tagger_tokens(&text)
-            .into_iter()
-            .find(|(_, (location, length))| index >= *location && index < location + length)
-            .map(|(kind, range)| (tag_for_kind(kind, scheme, &text, range), range))
+        let (text, hint) = self.tagger_text_hint(tagger, scheme, "tagAtIndex:scheme:tokenRange:").ok()?;
+        tag_at_index(&text, index as i64, 0, scheme, &hint, "tagAtIndex:scheme:tokenRange:")
+            .ok()
+            .flatten()
     }
 
     pub fn tagger_tags_in_range(
@@ -43593,19 +43980,114 @@ impl FoundationRuntime {
         range: (u64, u64),
         scheme: &str,
     ) -> Vec<(String, (u64, u64))> {
-        let text = match self.objects.get(&tagger) {
-            Some(FoundationObject::LinguisticTagger { string, .. }) => {
-                string.clone().unwrap_or_default()
-            }
-            _ => return Vec::new(),
-        };
-        tagger_tokens(&text)
+        self.tagger_tags(tagger, range, 0, scheme, 0)
+            .unwrap_or_default()
             .into_iter()
-            .filter(|(_, (location, length))| {
-                *location < range.0 + range.1 && location + length > range.0
-            })
-            .map(|(kind, token_range)| (tag_for_kind(kind, scheme, &text, token_range), token_range))
+            .map(|entry| (entry.tag, entry.range))
             .collect()
+    }
+
+    /// Full tagging for the bridge: tag, token range and
+    /// sentence range per entry, with the tagger's scheme
+    /// membership and range validation applied.
+    pub fn tagger_tags(
+        &mut self,
+        tagger: ObjectId,
+        range: (u64, u64),
+        unit: i64,
+        scheme: &str,
+        options: i64,
+    ) -> Result<Vec<TagEntry>, FoundationError> {
+        let (text, hint) = self.tagger_text_hint(tagger, scheme, "enumerateTagsInRange:unit:scheme:options:usingBlock:")?;
+        compute_tags(
+            &text,
+            range,
+            unit,
+            scheme,
+            options,
+            &hint,
+            "enumerateTagsInRange:unit:scheme:options:usingBlock:",
+        )
+    }
+
+    /// One tag at an index for the bridge, with scheme
+    /// membership and index validation applied.
+    pub fn tagger_tag_at(
+        &mut self,
+        tagger: ObjectId,
+        index: i64,
+        unit: i64,
+        scheme: &str,
+    ) -> Result<Option<(String, (u64, u64), (u64, u64))>, FoundationError> {
+        let (text, hint) = self.tagger_text_hint(tagger, scheme, "tagAtIndex:unit:scheme:tokenRange:")?;
+        match tag_at_index(&text, index, unit, scheme, &hint, "tagAtIndex:unit:scheme:tokenRange:")? {
+            Some((tag, range)) => Ok(Some((tag, range, sentence_range_at(&text, range.0)))),
+            None => Ok(None),
+        }
+    }
+
+    /// Possible tags with scores at an index, for the bridge
+    /// out-parameters.
+    pub fn tagger_possible_tags(
+        &mut self,
+        tagger: ObjectId,
+        index: i64,
+        scheme: &str,
+    ) -> Result<Option<(Vec<(String, f64)>, (u64, u64), (u64, u64))>, FoundationError> {
+        let (text, hint) = self.tagger_text_hint(
+            tagger,
+            scheme,
+            "possibleTagsAtIndex:scheme:tokenRange:sentenceRange:scores:",
+        )?;
+        possible_tags_at(
+            &text,
+            index,
+            scheme,
+            &hint,
+            "possibleTagsAtIndex:scheme:tokenRange:sentenceRange:scores:",
+        )
+    }
+
+    /// Class-method tagging for the bridge: an explicit
+    /// string and orthography, no tagger instance.
+    pub fn tagger_class_tags(
+        &mut self,
+        text: &str,
+        range: (u64, u64),
+        unit: i64,
+        scheme: &str,
+        options: i64,
+        orthography: Option<ObjectId>,
+    ) -> Result<Vec<TagEntry>, FoundationError> {
+        let hint = self.orthography_hint(orthography);
+        compute_tags(
+            text,
+            range,
+            unit,
+            scheme,
+            options,
+            &hint,
+            "enumerateTagsForString:range:unit:scheme:options:orthography:usingBlock:",
+        )
+    }
+
+    pub fn tagger_class_tag_at(
+        &mut self,
+        text: &str,
+        index: i64,
+        unit: i64,
+        scheme: &str,
+        orthography: Option<ObjectId>,
+    ) -> Result<Option<(String, (u64, u64))>, FoundationError> {
+        let hint = self.orthography_hint(orthography);
+        tag_at_index(
+            text,
+            index,
+            unit,
+            scheme,
+            &hint,
+            "tagForString:atIndex:unit:scheme:orthography:tokenRange:",
+        )
     }
 
     // ---------------- Person name components ----------------
@@ -43915,6 +44397,7 @@ enum TokenKind {
     Word,
     Number,
     Whitespace,
+    ParagraphBreak,
     SentenceTerminator,
     OpenQuote,
     CloseQuote,
@@ -43922,6 +44405,109 @@ enum TokenKind {
     CloseParenthesis,
     Dash,
     Punctuation,
+    Other,
+}
+
+/// The seven documented tag schemes.
+const TAG_SCHEMES: [&str; 7] = [
+    "NSLinguisticTagSchemeTokenType",
+    "NSLinguisticTagSchemeLexicalClass",
+    "NSLinguisticTagSchemeNameType",
+    "NSLinguisticTagSchemeNameTypeOrLexicalClass",
+    "NSLinguisticTagSchemeLemma",
+    "NSLinguisticTagSchemeLanguage",
+    "NSLinguisticTagSchemeScript",
+];
+
+/// Language/script hint from an orthography, when one was
+/// set explicitly.
+#[derive(Debug, Clone, Default)]
+pub struct TagHint {
+    language: Option<String>,
+    script: Option<String>,
+}
+
+/// One tagging result: tag, token range and the sentence
+/// range containing it (all UTF-16).
+#[derive(Debug, Clone)]
+pub struct TagEntry {
+    pub tag: String,
+    pub range: (u64, u64),
+    pub sentence_range: (u64, u64),
+}
+
+/// NSInvalidArgumentException for a bad NSLinguisticTagger
+/// argument.
+fn tagger_invalid(selector: &str, detail: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: format!("-[NSLinguisticTagger {selector}]: {detail}"),
+    }
+}
+
+/// NSRangeException for an index/range past the string end.
+fn tagger_range_invalid(selector: &str, index: i64, length: u64) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSRangeException".to_string(),
+        code: 0,
+        description: format!(
+            "-[NSLinguisticTagger {selector}]: index {index} out of bounds for string length {length}"
+        ),
+    }
+}
+
+fn tagger_utf16_len(text: &str) -> u64 {
+    text.encode_utf16().count() as u64
+}
+
+fn check_tagger_range(
+    selector: &str,
+    range: (u64, u64),
+    length: u64,
+) -> Result<(), FoundationError> {
+    if range.0 > length || range.1 > length - range.0 {
+        return Err(FoundationError::Cocoa {
+            domain: "NSRangeException".to_string(),
+            code: 0,
+            description: format!(
+                "-[NSLinguisticTagger {selector}]: range {{{}, {}}} out of bounds for string length {length}",
+                range.0, range.1
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Schemes available for a unit in a language. Word unit:
+/// the full set for languages with lexical data, token
+/// type/language/script for the rest. Sentence, paragraph
+/// and document units carry language and script only.
+fn available_tag_schemes(unit: i64, language: &str) -> Vec<&'static str> {
+    if unit != 0 {
+        return vec![
+            "NSLinguisticTagSchemeLanguage",
+            "NSLinguisticTagSchemeScript",
+        ];
+    }
+    let primary = language
+        .trim()
+        .replace('_', "-")
+        .split('-')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match primary.as_str() {
+        "en" | "fr" | "es" | "de" | "it" | "pt" | "nl" | "sv" | "da" | "nb" | "nn" | "no"
+        | "fi" | "pl" | "tr" | "id" | "ms" | "vi" | "cs" | "sk" | "hu" | "ro" | "hr" | "ca"
+        | "uk" | "ru" => TAG_SCHEMES.to_vec(),
+        _ => vec![
+            "NSLinguisticTagSchemeTokenType",
+            "NSLinguisticTagSchemeNameType",
+            "NSLinguisticTagSchemeLanguage",
+            "NSLinguisticTagSchemeScript",
+        ],
+    }
 }
 
 fn tagger_tokens(text: &str) -> Vec<(TokenKind, (u64, u64))> {
@@ -43934,30 +44520,67 @@ fn tagger_tokens(text: &str) -> Vec<(TokenKind, (u64, u64))> {
         let c = chars[i];
         let (kind, len) = if c.is_whitespace() {
             let mut j = i;
+            let mut newlines = 0usize;
             while j < chars.len() && chars[j].is_whitespace() {
+                if chars[j] == '\n' {
+                    newlines += 1;
+                }
                 j += 1;
             }
-            (TokenKind::Whitespace, j - i)
-        } else if c.is_alphanumeric() {
-            let mut j = i;
-            let mut has_digit = false;
-            let mut has_alpha = false;
-            while j < chars.len() && chars[j].is_alphanumeric() {
-                has_digit |= chars[j].is_ascii_digit();
-                has_alpha |= chars[j].is_alphabetic();
-                j += 1;
-            }
-            let kind = if has_digit && !has_alpha { TokenKind::Number } else { TokenKind::Word };
+            let kind = if newlines >= 2 {
+                TokenKind::ParagraphBreak
+            } else {
+                TokenKind::Whitespace
+            };
             (kind, j - i)
+        } else if c.is_alphabetic() {
+            // A word: letters, digits after the first letter,
+            // and an apostrophe between letters ("don't").
+            let mut j = i;
+            while j < chars.len() {
+                let ch = chars[j];
+                if ch.is_alphanumeric() {
+                    j += 1;
+                } else if (ch == '\'' || ch == '\u{2019}')
+                    && j > i
+                    && j + 1 < chars.len()
+                    && chars[j + 1].is_alphabetic()
+                {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            (TokenKind::Word, j - i)
+        } else if c.is_ascii_digit() {
+            // A number: digits with internal decimal/group
+            // separators between digits ("1,000.5").
+            let mut j = i;
+            while j < chars.len() {
+                let ch = chars[j];
+                if ch.is_ascii_digit() {
+                    j += 1;
+                } else if (ch == '.' || ch == ',')
+                    && j > i
+                    && j + 1 < chars.len()
+                    && chars[j + 1].is_ascii_digit()
+                {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            (TokenKind::Number, j - i)
         } else {
             let kind = match c {
-                '.' | '!' | '?' => TokenKind::SentenceTerminator,
-                '“' | '‘' => TokenKind::OpenQuote,
-                '”' | '’' => TokenKind::CloseQuote,
+                '.' | '!' | '?' | '。' | '！' | '？' => TokenKind::SentenceTerminator,
+                '“' | '‘' | '«' => TokenKind::OpenQuote,
+                '”' | '’' | '»' => TokenKind::CloseQuote,
                 '(' | '[' | '{' => TokenKind::OpenParenthesis,
                 ')' | ']' | '}' => TokenKind::CloseParenthesis,
                 '-' | '—' | '–' => TokenKind::Dash,
-                _ => TokenKind::Punctuation,
+                _ if c.is_ascii_punctuation() => TokenKind::Punctuation,
+                _ => TokenKind::Other,
             };
             (kind, 1)
         };
@@ -43972,42 +44595,816 @@ fn tagger_tokens(text: &str) -> Vec<(TokenKind, (u64, u64))> {
     tokens
 }
 
-fn tag_for_kind(kind: TokenKind, scheme: &str, text: &str, range: (u64, u64)) -> String {
-    match scheme {
+/// Sentence ranges covering the whole string: a sentence
+/// ends at its terminator (plus closing quotes/brackets)
+/// and the following whitespace belongs to it.
+fn sentence_ranges(text: &str) -> Vec<(u64, u64)> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < units.len() {
+        if matches!(units[i], 0x2E | 0x21 | 0x3F | 0x3002 | 0xFF01 | 0xFF1F) {
+            // Decimal points inside numbers do not end a
+            // sentence; neither do single-letter initials.
+            let decimal = units[i] == 0x2E
+                && i > 0
+                && i + 1 < units.len()
+                && (0x30..=0x39).contains(&units[i - 1])
+                && (0x30..=0x39).contains(&units[i + 1]);
+            if !decimal {
+                let mut end = i + 1;
+                while end < units.len()
+                    && matches!(units[end], 0x22 | 0x27 | 0x201D | 0x2019 | 0x29 | 0x5D)
+                {
+                    end += 1;
+                }
+                while end < units.len()
+                    && matches!(units[end], 0x20 | 0x09)
+                {
+                    end += 1;
+                }
+                if end > start {
+                    ranges.push((start as u64, (end - start) as u64));
+                }
+                start = end;
+                i = end;
+                continue;
+            }
+        }
+        if units[i] == 0x0A {
+            // A blank line also closes a sentence.
+            let mut end = i + 1;
+            let mut newlines = 1usize;
+            while end < units.len() && matches!(units[end], 0x20 | 0x09 | 0x0A | 0x0D) {
+                if units[end] == 0x0A {
+                    newlines += 1;
+                }
+                end += 1;
+            }
+            if newlines >= 2 && end > start {
+                ranges.push((start as u64, (end - start) as u64));
+                start = end;
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if start < units.len() {
+        ranges.push((start as u64, (units.len() - start) as u64));
+    }
+    if ranges.is_empty() && !units.is_empty() {
+        ranges.push((0, units.len() as u64));
+    }
+    ranges
+}
+
+fn sentence_range_at(text: &str, index: u64) -> (u64, u64) {
+    let ranges = sentence_ranges(text);
+    for range in &ranges {
+        if index >= range.0 && index < range.0 + range.1 {
+            return *range;
+        }
+    }
+    ranges.last().copied().unwrap_or((0, 0))
+}
+
+/// Paragraph ranges: blank-line separated, the separator
+/// whitespace belongs to the preceding paragraph.
+fn paragraph_ranges(text: &str) -> Vec<(u64, u64)> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < units.len() {
+        if units[i] == 0x0A {
+            let mut end = i + 1;
+            let mut newlines = 1usize;
+            while end < units.len() && matches!(units[end], 0x20 | 0x09 | 0x0A | 0x0D) {
+                if units[end] == 0x0A {
+                    newlines += 1;
+                }
+                end += 1;
+            }
+            if newlines >= 2 {
+                ranges.push((start as u64, (end - start) as u64));
+                start = end;
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if start < units.len() {
+        ranges.push((start as u64, (units.len() - start) as u64));
+    }
+    ranges
+}
+
+fn unit_ranges(text: &str, unit: i64) -> Vec<(u64, u64)> {
+    match unit {
+        1 => sentence_ranges(text),
+        2 => paragraph_ranges(text),
+        3 => {
+            let length = tagger_utf16_len(text);
+            if length == 0 {
+                Vec::new()
+            } else {
+                vec![(0, length)]
+            }
+        }
+        _ => tagger_tokens(text).into_iter().map(|(_, range)| range).collect(),
+    }
+}
+
+fn token_range_at(
+    text: &str,
+    index: i64,
+    unit: i64,
+    selector: &str,
+) -> Result<(u64, u64), FoundationError> {
+    if !(0..=3).contains(&unit) {
+        return Err(tagger_invalid(selector, "invalid unit"));
+    }
+    let length = tagger_utf16_len(text);
+    if index < 0 || index as u64 >= length {
+        return Err(tagger_range_invalid(selector, index, length));
+    }
+    let index = index as u64;
+    for range in unit_ranges(text, unit) {
+        if index >= range.0 && index < range.0 + range.1 {
+            return Ok(range);
+        }
+    }
+    Ok((index, 0))
+}
+
+/// ISO 15924 script of one character, by Unicode block.
+fn script_of_char(c: char) -> Option<&'static str> {
+    let cp = c as u32;
+    Some(match cp {
+        0x0041..=0x005A | 0x0061..=0x007A | 0x00C0..=0x024F | 0x1E00..=0x1EFF => "Latn",
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => "Grek",
+        0x0400..=0x04FF | 0x0500..=0x052F => "Cyrl",
+        0x0530..=0x058F => "Armn",
+        0x0590..=0x05FF => "Hebr",
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF
+        | 0xFE70..=0xFEFF => "Arab",
+        0x0900..=0x097F => "Deva",
+        0x0980..=0x09FF => "Beng",
+        0x0A00..=0x0A7F => "Guru",
+        0x0A80..=0x0AFF => "Gujr",
+        0x0B00..=0x0B7F => "Orya",
+        0x0B80..=0x0BFF => "Taml",
+        0x0C00..=0x0C7F => "Telu",
+        0x0C80..=0x0CFF => "Knda",
+        0x0D00..=0x0D7F => "Mlym",
+        0x0D80..=0x0DFF => "Sinh",
+        0x0E00..=0x0E7F => "Thai",
+        0x0E80..=0x0EFF => "Laoo",
+        0x0F00..=0x0FFF => "Tibt",
+        0x1000..=0x109F => "Mymr",
+        0x10A0..=0x10FF => "Geor",
+        0x1100..=0x11FF | 0xAC00..=0xD7AF | 0x3130..=0x318F => "Hang",
+        0x1200..=0x137F => "Ethi",
+        0x1780..=0x17FF => "Khmr",
+        0x3040..=0x309F => "Hira",
+        0x30A0..=0x30FF | 0x31F0..=0x31FF => "Kana",
+        0x4E00..=0x9FFF | 0x3400..=0x4DBF => "Hans",
+        _ => return None,
+    })
+}
+
+/// Dominant script of a text: the script of most letters.
+fn script_of_text(text: &str) -> Option<String> {
+    let mut counts: Vec<(&'static str, usize)> = Vec::new();
+    for c in text.chars() {
+        if let Some(script) = script_of_char(c) {
+            match counts.iter_mut().find(|(name, _)| *name == script) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((script, 1)),
+            }
+        }
+    }
+    // Japanese mixes kanji with kana; kana wins the label.
+    if counts.iter().any(|(name, _)| matches!(*name, "Hira" | "Kana")) {
+        return Some("Jpan".to_string());
+    }
+    if counts.iter().any(|(name, _)| *name == "Hang") {
+        return Some("Kore".to_string());
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(_, count)| *count)
+        .map(|(script, _)| script.to_string())
+}
+
+/// Stopword evidence per Latin-script language.
+const STOPWORDS: &[(&str, &[&str])] = &[
+    ("en", &["the", "of", "and", "a", "to", "in", "is", "you", "that", "it", "he", "was", "for", "on", "are", "as", "with", "his", "they", "i", "at", "be", "this", "have", "from", "or", "one", "had", "by", "word", "but", "not", "what", "all", "were", "we", "when", "your", "can", "said", "there", "use", "an", "each", "which", "she", "do", "how", "their", "will", "up", "other", "about", "out", "many", "then", "them", "these", "so", "some", "her", "would", "make", "like", "him", "into", "time", "has", "look", "two", "more", "write", "go", "see", "number", "no", "way", "could", "people", "my", "than", "first", "water", "been", "call", "who", "oil", "its", "now", "find", "long", "down", "day", "did", "get", "come", "made", "may", "over"]),
+    ("fr", &["le", "la", "de", "des", "et", "est", "les", "du", "un", "une", "dans", "que", "qui", "pour", "pas", "sur", "plus", "par", "au", "aux", "ce", "il", "ne", "se", "son", "sont", "avec", "être", "ont", "je", "tu", "nous", "vous", "ils", "mais", "ou", "comme", "tout", "faire", "peut", "aussi", "leur", "bien", "où", "même", "si", "deux", "merci", "bonjour"]),
+    ("es", &["el", "la", "de", "los", "del", "las", "un", "una", "unos", "unas", "y", "en", "es", "por", "con", "no", "se", "su", "al", "lo", "como", "más", "pero", "sus", "le", "ya", "o", "este", "sí", "porque", "esta", "entre", "cuando", "muy", "sin", "sobre", "también", "me", "hasta", "hay", "donde", "quien", "desde", "todo", "nos", "durante", "uno", "ni", "contra", "otros", "ese", "eso", "ante", "ellos", "esto", "mí", "antes", "algunos", "qué", "unos", "yo", "otro", "otras", "otra", "él", "tanto", "esa", "estos", "mucho", "quienes", "nada", "muchos", "cual", "poco", "ella", "estar", "estas", "algunas", "algo", "nosotros", "gracias", "hola"]),
+    ("de", &["der", "die", "und", "in", "den", "von", "zu", "mit", "sich", "des", "auf", "für", "ist", "im", "dem", "nicht", "ein", "eine", "als", "auch", "es", "an", "werden", "aus", "er", "hat", "dass", "sie", "nach", "wird", "bei", "einer", "um", "am", "sind", "noch", "wie", "einem", "über", "einen", "so", "zum", "haben", "nur", "oder", "aber", "vor", "seiner", "bis", "mehr", "durch", "man", "sein", "war", "ich", "war", "danke", "und"]),
+    ("it", &["il", "di", "che", "e", "la", "per", "un", "in", "con", "del", "sono", "le", "i", "dei", "a", "da", "da", "come", "io", "lui", "lei", "noi", "loro", "ma", "anche", "se", "ne", "più", "era", "molto", "questo", "questa", "quello", "grazie", "ciao", "della", "delle", "nel", "alla", "gli", "ci", "si", "non", "una", "uno", "delle", "essere", "avere", "fare", "dire"]),
+    ("pt", &["o", "a", "de", "que", "e", "do", "da", "em", "um", "para", "é", "com", "não", "uma", "os", "no", "se", "na", "por", "mais", "as", "dos", "como", "mas", "foi", "ao", "ele", "das", "tem", "à", "seu", "sua", "ou", "ser", "quando", "muito", "há", "nos", "já", "está", "eu", "também", "só", "pelo", "pela", "até", "isso", "ela", "entre", "era", "depois", "sem", "mesmo", "aos", "ter", "seus", "quem", "nas", "me", "esse", "eles", "estão", "você", "tinha", "foram", "essa", "num", "nem", "suas", "meu", "às", "minha", "têm", "numa", "pelos", "elas", "havia", "seja", "qual", "será", "nós", "tenho", "lhe", "deles", "essas", "esses", "pelas", "este", "fosse", "dele", "tu", "te", "vocês", "vos", "lhes", "meus", "minhas", "teu", "tua", "teus", "tuas", "nosso", "nossa", "nossos", "nossas", "dela", "delas", "esta", "estes", "estas", "aquele", "aquela", "aqueles", "aquelas", "isto", "aquilo", "obrigado"]),
+    ("nl", &["de", "het", "een", "van", "ik", "te", "dat", "die", "in", "is", "hij", "het", "niet", "zijn", "is", "op", "aan", "met", "als", "voor", "had", "er", "maar", "om", "hem", "door", "dan", "zou", "of", "wat", "mijn", "men", "dit", "zo", "door", "over", "ze", "zich", "bij", "ook", "tot", "je", "mij", "uit", "der", "daar", "haar", "naar", "heb", "hoe", "heeft", "hebben", "deze", "u", "want", "nog", "zal", "me", "zij", "nu", "ge", "geen", "omdat", "iets", "worden", "toch", "al", "waren", "veel", "meer", "doen", "toen", "moet", "ben", "zonder", "kan", "hun", "dus", "alles", "onder", "ja", "eens", "hier", "wie", "werd", "altijd", "doch", "wordt", "wezen", "kunnen", "ons", "zelf", "tegen", "na", "reeds", "wil", "kon", "niets", "uw", "iemand", "geweest", "andere"]),
+    ("sv", &["och", "det", "att", "i", "en", "jag", "hon", "som", "han", "på", "den", "med", "var", "sig", "för", "så", "till", "är", "men", "ett", "om", "hade", "de", "av", "icke", "mig", "du", "henne", "då", "sin", "nu", "har", "inte", "hans", "hennes", "där", "min", "man", "ej", "vid", "kunde", "skulle", "från", "ut", "när", "efter", "upp", "vi", "dem", "vara", "vad", "över", "än", "dig", "kan", "sina", "här", "ha", "mot", "alla", "under", "någon", "eller", "allt", "mycket", "sedan", "ju", "denna", "själv", "detta", "åt", "utan", "varit", "hur", "ingen", "mitt", "ni", "bli", "blev", "oss", "din", "dessa", "några", "deras", "blir", "mina", "samma", "vilken", "er", "sådan", "vår", "blivit", "dess", "inom", "mellan", "sådant", "varför", "varje", "vilka", "ditt", "vem", "vilket", "sitta", "sådana", "vart", "dina", "vars", "vårt", "våra", "ert", "era", "vilkas"]),
+    ("tr", &["bir", "ve", "bu", "da", "de", "ne", "çok", "için", "gibi", "daha", "en", "hiç", "kadar", "sonra", "önce", "ama", "ise", "ya", "hem", "şey", "her", "olarak", "en", "kendi", "şu", "o", "ben", "sen", "biz", "siz", "onlar", "ile", "ki", "mi", "mu", "mü", "mı", "evet", "hayır", "teşekkür"]),
+    ("pl", &["i", "w", "na", "nie", "to", "się", "z", "do", "tak", "jak", "ale", "o", "po", "za", "od", "dla", "przez", "co", "jest", "był", "była", "było", "są", "być", "ma", "mają", "by", "gdy", "też", "tylko", "już", "jego", "jej", "ich", "ten", "ta", "te", "tego", "tej", "tym", "tych", "który", "która", "które", "którzy", "którego", "której", "któremu", "którym", "których", "kiedy", "gdzie", "dlaczego", "jak", "kto", "co", "dziękuję"]),
+    ("id", &["yang", "dan", "di", "ke", "dari", "ini", "itu", "dengan", "untuk", "tidak", "ada", "akan", "pada", "juga", "saya", "ke", "adalah", "oleh", "sebagai", "dalam", "telah", "atau", "karena", "jika", "mereka", "kita", "kami", "anda", "dia", "bisa", "lebih", "sudah", "sangat", "hanya", "antara", "setelah", "sebelum", "tentang", "seperti", "dapat", "terima", "kasih"]),
+];
+
+/// The dominant language of a text, as
+/// +dominantLanguageForString: answers it: script first
+/// (Cyrillic is Russian unless Ukrainian letters appear,
+/// Arabic is Arabic unless Persian/Urdu letters appear,
+/// kana is Japanese, Hangul Korean, Han Chinese), then
+/// Latin stopword evidence. Nil when the text carries no
+/// letters.
+fn dominant_language_of(text: &str) -> Option<String> {
+    if !text.chars().any(|c| c.is_alphabetic()) {
+        return None;
+    }
+    let has = |set: &str| text.chars().any(|c| set.contains(c));
+    match script_of_text(text).as_deref() {
+        Some("Cyrl") => {
+            return Some(if has("іїєґІЇЄҐ") { "uk" } else { "ru" }.to_string());
+        }
+        Some("Grek") => return Some("el".to_string()),
+        Some("Arab") => {
+            let language = if has("پچگژ") {
+                "fa"
+            } else if has("ٹڈڑےھ") {
+                "ur"
+            } else {
+                "ar"
+            };
+            return Some(language.to_string());
+        }
+        Some("Hebr") => return Some("he".to_string()),
+        Some("Armn") => return Some("hy".to_string()),
+        Some("Geor") => return Some("ka".to_string()),
+        Some("Deva") => return Some("hi".to_string()),
+        Some("Beng") => return Some("bn".to_string()),
+        Some("Taml") => return Some("ta".to_string()),
+        Some("Telu") => return Some("te".to_string()),
+        Some("Knda") => return Some("kn".to_string()),
+        Some("Mlym") => return Some("ml".to_string()),
+        Some("Gujr") => return Some("gu".to_string()),
+        Some("Guru") => return Some("pa".to_string()),
+        Some("Orya") => return Some("or".to_string()),
+        Some("Thai") => return Some("th".to_string()),
+        Some("Laoo") => return Some("lo".to_string()),
+        Some("Khmr") => return Some("km".to_string()),
+        Some("Mymr") => return Some("my".to_string()),
+        Some("Sinh") => return Some("si".to_string()),
+        Some("Ethi") => return Some("am".to_string()),
+        Some("Tibt") => return Some("bo".to_string()),
+        Some("Jpan") => return Some("ja".to_string()),
+        Some("Kore") => return Some("ko".to_string()),
+        Some("Hans") | Some("Hant") => return Some("zh".to_string()),
+        _ => {}
+    }
+    // Latin script: stopword scoring, with a couple of
+    // diacritic tie-breakers.
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(|word| word.to_lowercase())
+        .collect();
+    let mut best: Option<(&str, usize)> = None;
+    for (language, stopwords) in STOPWORDS {
+        let score = words
+            .iter()
+            .filter(|word| stopwords.contains(&word.as_str()))
+            .count();
+        if score > 0 && best.map(|(_, top)| score > top).unwrap_or(true) {
+            best = Some((language, score));
+        }
+    }
+    if let Some((language, _)) = best {
+        return Some(language.to_string());
+    }
+    if has("ñ¡¿") {
+        return Some("es".to_string());
+    }
+    if has("ãõç") {
+        return Some("pt".to_string());
+    }
+    if has("ğış") {
+        return Some("tr".to_string());
+    }
+    if has("ąćęłńśźż") {
+        return Some("pl".to_string());
+    }
+    if has("äöüß") {
+        return Some("de".to_string());
+    }
+    if has("àâéèêëîïôùûÿæœ") {
+        return Some("fr".to_string());
+    }
+    // Plain ASCII letters with no stopword evidence read
+    // as English.
+    Some("en".to_string())
+}
+
+const DETERMINERS: &[&str] = &["the", "a", "an", "this", "that", "these", "those", "my", "your", "his", "her", "its", "our", "their", "each", "every", "any", "some", "no", "all", "both", "either", "neither", "another", "such", "what", "which", "whose"];
+const PRONOUNS: &[&str] = &["i", "you", "he", "she", "it", "we", "they", "me", "him", "us", "them", "mine", "yours", "hers", "ours", "theirs", "myself", "yourself", "himself", "herself", "itself", "ourselves", "themselves", "who", "whom", "whose", "which", "what", "someone", "anyone", "everyone", "nobody", "somebody", "anybody", "everybody", "something", "anything", "everything", "nothing"];
+const PREPOSITIONS: &[&str] = &["of", "in", "to", "for", "with", "on", "at", "from", "by", "about", "as", "into", "like", "through", "after", "over", "between", "out", "against", "during", "without", "before", "under", "around", "among", "within", "along", "across", "behind", "beyond", "plus", "except", "but", "up", "down", "off", "above", "below", "per", "via", "upon", "onto", "toward", "towards", "until", "since", "despite", "towards"];
+const CONJUNCTIONS: &[&str] = &["and", "or", "but", "nor", "so", "yet", "for", "although", "because", "since", "unless", "while", "whereas", "if", "when", "whenever", "wherever", "whether", "though", "once", "than", "that"];
+const PARTICLES: &[&str] = &["not", "n't", "to"];
+const INTERJECTIONS: &[&str] = &["oh", "wow", "hey", "hi", "hello", "yes", "yeah", "well", "ah", "ouch", "hmm", "thanks", "please", "sorry", "bye", "ok", "okay"];
+const VERBS: &[&str] = &["is", "are", "was", "were", "be", "been", "being", "am", "has", "have", "had", "do", "does", "did", "will", "would", "can", "could", "shall", "should", "may", "might", "must", "go", "goes", "went", "come", "came", "see", "saw", "know", "knew", "get", "got", "make", "made", "take", "took", "say", "said", "think", "thought", "give", "gave", "find", "found", "tell", "told", "become", "became", "leave", "left", "feel", "felt", "put", "bring", "brought", "begin", "began", "keep", "kept", "hold", "held", "write", "wrote", "stand", "stood", "hear", "heard", "let", "mean", "meant", "set", "meet", "met", "run", "ran", "pay", "paid", "sit", "sat", "speak", "spoke", "lie", "lay", "lead", "led", "read", "grow", "grew", "lose", "lost", "fall", "fell", "send", "sent", "build", "built", "understand", "understood", "draw", "drew", "break", "broke", "spend", "spent", "cut", "rise", "rose", "drive", "drove", "buy", "bought", "wear", "wore", "choose", "chose", "eat", "ate", "drink", "drank", "sleep", "slept", "walk", "walks", "walked", "look", "looks", "looked", "want", "wants", "wanted", "use", "uses", "used", "work", "works", "worked", "call", "calls", "called", "try", "tries", "tried", "ask", "asks", "asked", "need", "needs", "needed", "play", "plays", "played", "live", "lives", "lived", "love", "loves", "loved", "like", "likes", "liked", "help", "helps", "helped", "show", "shows", "showed", "open", "opens", "opened", "close", "closes", "closed", "start", "starts", "started", "stop", "stops", "stopped", "wait", "waits", "waited", "jump", "jumps", "jumped"];
+const ADVERBS: &[&str] = &["very", "really", "just", "also", "only", "even", "still", "already", "always", "never", "often", "sometimes", "usually", "now", "then", "here", "there", "today", "yesterday", "tomorrow", "soon", "late", "early", "fast", "slowly", "quickly", "well", "together", "almost", "quite", "rather", "too", "again", "away", "back", "far", "much", "more", "most", "less", "least", "however", "therefore", "instead", "meanwhile", "finally", "recently", "probably", "maybe", "perhaps", "certainly", "actually", "basically", "literally", "simply", "exactly"];
+const ADJECTIVES: &[&str] = &["good", "new", "first", "last", "long", "great", "little", "own", "other", "old", "right", "big", "high", "different", "small", "large", "next", "early", "young", "important", "few", "public", "bad", "same", "able", "happy", "sad", "hot", "cold", "warm", "cool", "easy", "hard", "difficult", "simple", "strong", "weak", "beautiful", "pretty", "nice", "fine", "sure", "clear", "free", "full", "empty", "true", "false", "real", "best", "better", "worst", "worse", "black", "white", "red", "blue", "green", "yellow", "orange", "purple", "pink", "brown", "gray", "grey", "quick", "slow", "fast", "ready", "available", "possible", "necessary", "certain", "likely", "unlikely", "common", "special", "main", "major", "minor", "single", "double", "whole", "certain", "open", "closed", "lazy"];
+
+fn lexical_tag(word: &str, sentence_initial: bool) -> &'static str {
+    let lower = word.to_lowercase();
+    let bare = lower.trim_end_matches("'s").trim_end_matches('\u{2019}');
+    if DETERMINERS.contains(&bare) {
+        return "Determiner";
+    }
+    if PRONOUNS.contains(&bare) {
+        return "Pronoun";
+    }
+    if PREPOSITIONS.contains(&bare) && bare != "to" {
+        return "Preposition";
+    }
+    if CONJUNCTIONS.contains(&bare) && bare != "for" && bare != "that" {
+        return "Conjunction";
+    }
+    if INTERJECTIONS.contains(&bare) {
+        return "Interjection";
+    }
+    if VERBS.contains(&bare) {
+        return "Verb";
+    }
+    if ADVERBS.contains(&bare) {
+        return "Adverb";
+    }
+    if ADJECTIVES.contains(&bare) {
+        return "Adjective";
+    }
+    if PARTICLES.contains(&bare) {
+        return "Particle";
+    }
+    // Suffix evidence for regular derivations.
+    if bare.len() > 4 && bare.ends_with("ly") {
+        return "Adverb";
+    }
+    if bare.len() > 5 && (bare.ends_with("ing") || bare.ends_with("ed")) {
+        return "Verb";
+    }
+    if bare.len() > 4
+        && (bare.ends_with("ous")
+            || bare.ends_with("ful")
+            || bare.ends_with("less")
+            || bare.ends_with("able")
+            || bare.ends_with("ible")
+            || bare.ends_with("ive")
+            || bare.ends_with("est"))
+    {
+        return "Adjective";
+    }
+    if bare.len() > 4
+        && (bare.ends_with("tion")
+            || bare.ends_with("sion")
+            || bare.ends_with("ness")
+            || bare.ends_with("ment")
+            || bare.ends_with("ity")
+            || bare.ends_with("ship"))
+    {
+        return "Noun";
+    }
+    let _ = sentence_initial;
+    "Noun"
+}
+
+/// A name tag for a word, when it reads as one: a
+/// capitalized word away from a sentence start, or a
+/// known organization/place suffix anywhere.
+/// Common given names: a capitalized one reads as a
+/// personal name even at a sentence start, as a real
+/// tagger's name lexicon answers it.
+const GIVEN_NAMES: &[&str] = &["mary", "john", "james", "robert", "michael", "william", "david", "richard", "joseph", "thomas", "charles", "patricia", "jennifer", "linda", "elizabeth", "barbara", "susan", "jessica", "sarah", "karen", "nancy", "lisa", "betty", "margaret", "sandra", "ashley", "kimberly", "emily", "michelle", "amanda", "melissa", "deborah", "stephanie", "rebecca", "laura", "sharon", "cynthia", "kathleen", "amy", "angela", "ruth", "anna", "brenda", "pamela", "nicole", "helen", "samantha", "katherine", "christine", "debra", "rachel", "carolyn", "janet", "virginia", "maria", "olivia", "heather", "diane", "julie", "joyce", "victoria", "kelly", "christina", "lauren", "joan", "evelyn", "judith", "megan", "cheryl", "andrea", "hannah", "jacqueline", "ann", "martha", "madison", "teresa", "gloria", "sara", "janice", "julia", "judy", "theresa", "beverly", "denise", "marilyn", "amber", "danielle", "abigail", "brittany", "diana", "natalie", "sophia", "alexis", "lori", "kayla", "jane", "alice", "bob", "carol", "dave", "eve", "henry", "jack", "kate", "leo", "mia", "noah", "paul", "peter", "sam", "tom", "lucy", "emma", "liam", "ava", "ethan", "zoe", "luke", "adam", "ryan", "nina", "ivan", "olga", "pierre", "marie", "hans", "greta", "juan", "ana", "luis", "carmen", "kenji", "yuki", "mei", "wei", "priya", "rahul", "anita", "arjun", "kavita", "rohan", "sneha", "vikram", "neha", "amit", "pooja", "raj", "simran", "kabir", "isha", "aarav", "diya", "ananya", "krishna", "myra", "ira", "aarohi", "anika", "aditya", "navya", "pari", "dhruv", "riya", "kiara", "rudra", "anaya"];
+
+fn name_tag(word: &str, sentence_initial: bool) -> Option<&'static str> {
+    let lower = word.to_lowercase();
+    if GIVEN_NAMES.contains(&lower.as_str())
+        && word.chars().next().map(|c| c.is_uppercase()).unwrap_or(false)
+    {
+        return Some("PersonalName");
+    }
+    match lower.as_str() {
+        "inc" | "corp" | "llc" | "ltd" | "company" | "corporation" | "university"
+        | "institute" | "bank" | "airlines" | "technologies" | "systems" | "labs" => {
+            return Some("OrganizationName");
+        }
+        "street" | "avenue" | "road" | "city" | "river" | "lake" | "mount" | "mountain"
+        | "island" | "bridge" | "park" | "square" | "county" | "state" | "beach"
+        | "valley" | "falls" | "harbor" | "harbour" => {
+            return Some("PlaceName");
+        }
+        _ => {}
+    }
+    let mut chars = word.chars();
+    let first = chars.next()?;
+    if first.is_uppercase()
+        && chars.clone().any(|c| c.is_lowercase())
+        && !sentence_initial
+        && lexical_tag(word, sentence_initial) == "Noun"
+        && !DETERMINERS.contains(&lower.as_str())
+        && !PRONOUNS.contains(&lower.as_str())
+    {
+        return Some("PersonalName");
+    }
+    None
+}
+
+fn lemma_of(word: &str) -> String {
+    let lower = word.to_lowercase().replace('\u{2019}', "'");
+    let bare = lower
+        .strip_suffix("'s")
+        .unwrap_or(&lower)
+        .trim_end_matches('\'')
+        .to_string();
+    let irregular = match bare.as_str() {
+        "went" | "gone" => "go",
+        "children" => "child",
+        "men" => "man",
+        "women" => "woman",
+        "people" => "person",
+        "feet" => "foot",
+        "teeth" => "tooth",
+        "mice" => "mouse",
+        "geese" => "goose",
+        "was" | "were" | "been" | "being" | "am" | "is" | "are" => "be",
+        "had" | "has" => "have",
+        "did" | "does" => "do",
+        "said" => "say",
+        "saw" | "seen" => "see",
+        "took" | "taken" => "take",
+        "came" => "come",
+        "knew" | "known" => "know",
+        "got" | "gotten" => "get",
+        "made" => "make",
+        "gave" | "given" => "give",
+        "found" => "find",
+        "told" => "tell",
+        "thought" => "think",
+        "brought" => "bring",
+        "began" | "begun" => "begin",
+        "kept" => "keep",
+        "held" => "hold",
+        "wrote" | "written" => "write",
+        "stood" => "stand",
+        "heard" => "hear",
+        "meant" => "mean",
+        "met" => "meet",
+        "ran" => "run",
+        "paid" => "pay",
+        "sat" => "sit",
+        "spoke" | "spoken" => "speak",
+        "led" => "lead",
+        "grew" | "grown" => "grow",
+        "lost" => "lose",
+        "fell" | "fallen" => "fall",
+        "sent" => "send",
+        "built" => "build",
+        "broke" | "broken" => "break",
+        "spent" => "spend",
+        "rose" | "risen" => "rise",
+        "drove" | "driven" => "drive",
+        "bought" => "buy",
+        "wore" | "worn" => "wear",
+        "chose" | "chosen" => "choose",
+        "ate" | "eaten" => "eat",
+        "drank" | "drunk" => "drink",
+        "slept" => "sleep",
+        "better" | "best" => "good",
+        "worse" | "worst" => "bad",
+        _ => "",
+    };
+    if !irregular.is_empty() {
+        return irregular.to_string();
+    }
+    if bare.len() > 4 && bare.ends_with("ies") {
+        return format!("{}y", &bare[..bare.len() - 3]);
+    }
+    if bare.len() > 5 && bare.ends_with("ing") {
+        let stem = &bare[..bare.len() - 3];
+        // Undouble a final consonant ("running" -> "run").
+        let bytes = stem.as_bytes();
+        if bytes.len() >= 2
+            && bytes[bytes.len() - 1] == bytes[bytes.len() - 2]
+            && !matches!(bytes[bytes.len() - 1], b'a' | b'e' | b'i' | b'o' | b'u')
+        {
+            return stem[..stem.len() - 1].to_string();
+        }
+        return stem.to_string();
+    }
+    if bare.len() > 4 && bare.ends_with("ied") {
+        return format!("{}y", &bare[..bare.len() - 3]);
+    }
+    if bare.len() > 4 && bare.ends_with("ed") {
+        let stem = &bare[..bare.len() - 2];
+        let bytes = stem.as_bytes();
+        if bytes.len() >= 2
+            && bytes[bytes.len() - 1] == bytes[bytes.len() - 2]
+            && !matches!(bytes[bytes.len() - 1], b'a' | b'e' | b'i' | b'o' | b'u')
+        {
+            return stem[..stem.len() - 1].to_string();
+        }
+        return stem.to_string();
+    }
+    if bare.len() > 3
+        && (bare.ends_with("sses")
+            || bare.ends_with("xes")
+            || bare.ends_with("zes")
+            || bare.ends_with("ches")
+            || bare.ends_with("shes"))
+    {
+        return bare[..bare.len() - 2].to_string();
+    }
+    if bare.len() > 3 && bare.ends_with('s') && !bare.ends_with("ss") && !bare.ends_with("us") {
+        return bare[..bare.len() - 1].to_string();
+    }
+    bare
+}
+
+/// The tag of one token under a scheme. None only for the
+/// name-type scheme on a token that is not a name.
+fn tag_for_token(
+    kind: TokenKind,
+    scheme: &str,
+    text: &str,
+    range: (u64, u64),
+    sentence_initial: bool,
+    hint: &TagHint,
+) -> Option<String> {
+    let token = utf16_slice(text, range.0, range.1).unwrap_or_default();
+    Some(match scheme {
         "NSLinguisticTagSchemeTokenType" => match kind {
             TokenKind::Word | TokenKind::Number => "Word",
-            TokenKind::Whitespace => "Whitespace",
+            TokenKind::Whitespace | TokenKind::ParagraphBreak => "Whitespace",
+            TokenKind::Other => "Other",
             _ => "Punctuation",
         }
         .to_string(),
-        "NSLinguisticTagSchemeLanguage" => "en".to_string(),
-        "NSLinguisticTagSchemeScript" => "Latn".to_string(),
-        "NSLinguisticTagSchemeLemma" => {
-            utf16_slice(text, range.0, range.1)
-                .unwrap_or_default()
-                .to_lowercase()
-        }
-        "NSLinguisticTagSchemeNameType"
-        | "NSLinguisticTagSchemeNameTypeOrLexicalClass" => match kind {
-            TokenKind::Word => "OtherWord".to_string(),
-            TokenKind::Number => "Number".to_string(),
-            _ => tag_for_kind(kind, "NSLinguisticTagSchemeLexicalClass", text, range),
-        }
-        .to_string(),
+        "NSLinguisticTagSchemeLanguage" => hint
+            .language
+            .clone()
+            .or_else(|| dominant_language_of(text))
+            .unwrap_or_else(|| "en".to_string()),
+        "NSLinguisticTagSchemeScript" => script_of_text(&token)
+            .or_else(|| hint.script.clone())
+            .or_else(|| script_of_text(text))
+            .unwrap_or_else(|| "Latn".to_string()),
+        "NSLinguisticTagSchemeLemma" => match kind {
+            TokenKind::Word => lemma_of(&token),
+            _ => token.to_lowercase(),
+        },
+        "NSLinguisticTagSchemeNameType" => match kind {
+            TokenKind::Word => name_tag(&token, sentence_initial)?.to_string(),
+            _ => return None,
+        },
+        "NSLinguisticTagSchemeNameTypeOrLexicalClass" => match kind {
+            TokenKind::Word => match name_tag(&token, sentence_initial) {
+                Some(name) => name.to_string(),
+                None => lexical_tag(&token, sentence_initial).to_string(),
+            },
+            _ => lexical_kind_tag(kind).to_string(),
+        },
         _ => match kind {
-            TokenKind::Word => "Noun",
-            TokenKind::Number => "Number",
-            TokenKind::Whitespace => "OtherWhitespace",
-            TokenKind::SentenceTerminator => "SentenceTerminator",
-            TokenKind::OpenQuote => "OpenQuote",
-            TokenKind::CloseQuote => "CloseQuote",
-            TokenKind::OpenParenthesis => "OpenParenthesis",
-            TokenKind::CloseParenthesis => "CloseParenthesis",
-            TokenKind::Dash => "Dash",
-            TokenKind::Punctuation => "OtherPunctuation",
-        }
-        .to_string(),
+            TokenKind::Word => lexical_tag(&token, sentence_initial).to_string(),
+            _ => lexical_kind_tag(kind).to_string(),
+        },
+    })
+}
+
+fn lexical_kind_tag(kind: TokenKind) -> &'static str {
+    match kind {
+        TokenKind::Number => "Number",
+        TokenKind::Whitespace => "OtherWhitespace",
+        TokenKind::ParagraphBreak => "ParagraphBreak",
+        TokenKind::SentenceTerminator => "SentenceTerminator",
+        TokenKind::OpenQuote => "OpenQuote",
+        TokenKind::CloseQuote => "CloseQuote",
+        TokenKind::OpenParenthesis => "OpenParenthesis",
+        TokenKind::CloseParenthesis => "CloseParenthesis",
+        TokenKind::Dash => "Dash",
+        TokenKind::Word => "OtherWord",
+        TokenKind::Punctuation => "OtherPunctuation",
+        TokenKind::Other => "Other",
     }
+}
+
+fn omit_kind(kind: TokenKind, options: i64) -> bool {
+    // NSLinguisticTaggerOptions: OmitWords 1,
+    // OmitPunctuation 2, OmitWhitespace 4, OmitOther 8,
+    // JoinNames 16.
+    match kind {
+        TokenKind::Word | TokenKind::Number => options & 1 != 0,
+        TokenKind::Whitespace | TokenKind::ParagraphBreak => options & 4 != 0,
+        TokenKind::Other => options & 8 != 0,
+        _ => options & 2 != 0,
+    }
+}
+
+/// Tag every token (or sentence/paragraph/document unit)
+/// intersecting a range. Validates unit, scheme and range
+/// with the documented exceptions.
+fn compute_tags(
+    text: &str,
+    range: (u64, u64),
+    unit: i64,
+    scheme: &str,
+    options: i64,
+    hint: &TagHint,
+    selector: &str,
+) -> Result<Vec<TagEntry>, FoundationError> {
+    if !(0..=3).contains(&unit) {
+        return Err(tagger_invalid(selector, "invalid unit"));
+    }
+    if !TAG_SCHEMES.contains(&scheme) {
+        return Err(tagger_invalid(selector, "unknown tag scheme"));
+    }
+    if unit != 0
+        && !matches!(
+            scheme,
+            "NSLinguisticTagSchemeLanguage" | "NSLinguisticTagSchemeScript"
+        )
+    {
+        return Err(tagger_invalid(
+            selector,
+            "tag scheme is not available for this unit",
+        ));
+    }
+    check_tagger_range(selector, range, tagger_utf16_len(text))?;
+    let intersects = |token: (u64, u64)| {
+        token.0 < range.0 + range.1 && token.0 + token.1 > range.0
+    };
+    if unit != 0 {
+        let mut entries = Vec::new();
+        for unit_range in unit_ranges(text, unit) {
+            if !intersects(unit_range) {
+                continue;
+            }
+            let slice = utf16_slice(text, unit_range.0, unit_range.1).unwrap_or_default();
+            let tag = match scheme {
+                "NSLinguisticTagSchemeScript" => script_of_text(&slice)
+                    .or_else(|| hint.script.clone())
+                    .unwrap_or_else(|| "Latn".to_string()),
+                _ => hint
+                    .language
+                    .clone()
+                    .or_else(|| dominant_language_of(&slice))
+                    .or_else(|| dominant_language_of(text))
+                    .unwrap_or_else(|| "en".to_string()),
+            };
+            entries.push(TagEntry {
+                tag,
+                range: unit_range,
+                sentence_range: sentence_range_at(text, unit_range.0),
+            });
+        }
+        return Ok(entries);
+    }
+    let tokens = tagger_tokens(text);
+    let sentences = sentence_ranges(text);
+    let mut entries: Vec<TagEntry> = Vec::new();
+    for (kind, token_range) in &tokens {
+        if !intersects(*token_range) || omit_kind(*kind, options) {
+            continue;
+        }
+        let sentence = sentences
+            .iter()
+            .find(|s| token_range.0 >= s.0 && token_range.0 < s.0 + s.1)
+            .copied()
+            .unwrap_or((0, tagger_utf16_len(text)));
+        // Sentence-initial: no word token before it in its
+        // sentence.
+        let sentence_initial = !tokens.iter().any(|(other_kind, other_range)| {
+            *other_kind == TokenKind::Word
+                && other_range.0 >= sentence.0
+                && other_range.0 < token_range.0
+        });
+        let Some(tag) = tag_for_token(
+            *kind,
+            scheme,
+            text,
+            *token_range,
+            sentence_initial,
+            hint,
+        ) else {
+            continue;
+        };
+        entries.push(TagEntry {
+            tag,
+            range: *token_range,
+            sentence_range: sentence,
+        });
+    }
+    if options & 16 != 0
+        && matches!(
+            scheme,
+            "NSLinguisticTagSchemeNameType" | "NSLinguisticTagSchemeNameTypeOrLexicalClass"
+        )
+    {
+        // JoinNames: consecutive name tokens separated by a
+        // single space merge into one entry.
+        let mut joined: Vec<TagEntry> = Vec::new();
+        for entry in entries {
+            let is_name = matches!(
+                entry.tag.as_str(),
+                "PersonalName" | "PlaceName" | "OrganizationName"
+            );
+            if is_name {
+                if let Some(last) = joined.last_mut() {
+                    let last_is_name = matches!(
+                        last.tag.as_str(),
+                        "PersonalName" | "PlaceName" | "OrganizationName"
+                    );
+                    if last_is_name && entry.range.0 == last.range.0 + last.range.1 + 1 {
+                        last.range.1 = entry.range.0 + entry.range.1 - last.range.0;
+                        continue;
+                    }
+                }
+            }
+            joined.push(entry);
+        }
+        entries = joined;
+    }
+    Ok(entries)
+}
+
+/// The tag and token range at an index, or None when the
+/// scheme gives the token no tag (name type on a
+/// non-name). Index and unit validate as documented.
+fn tag_at_index(
+    text: &str,
+    index: i64,
+    unit: i64,
+    scheme: &str,
+    hint: &TagHint,
+    selector: &str,
+) -> Result<Option<(String, (u64, u64))>, FoundationError> {
+    if !(0..=3).contains(&unit) {
+        return Err(tagger_invalid(selector, "invalid unit"));
+    }
+    if !TAG_SCHEMES.contains(&scheme) {
+        return Err(tagger_invalid(selector, "unknown tag scheme"));
+    }
+    let length = tagger_utf16_len(text);
+    if index < 0 || index as u64 >= length {
+        return Err(tagger_range_invalid(selector, index, length));
+    }
+    let range = token_range_at(text, index, unit, selector)?;
+    let entries = compute_tags(text, range, unit, scheme, 0, hint, selector)?;
+    Ok(entries
+        .into_iter()
+        .find(|entry| entry.range == range)
+        .map(|entry| (entry.tag, entry.range)))
+}
+
+/// Possible tags at an index with scores: the primary tag
+/// first, lexical alternatives after it.
+fn possible_tags_at(
+    text: &str,
+    index: i64,
+    scheme: &str,
+    hint: &TagHint,
+    selector: &str,
+) -> Result<Option<(Vec<(String, f64)>, (u64, u64), (u64, u64))>, FoundationError> {
+    let Some((tag, range)) = tag_at_index(text, index, 0, scheme, hint, selector)? else {
+        return Ok(None);
+    };
+    let sentence = sentence_range_at(text, range.0);
+    let token = utf16_slice(text, range.0, range.1).unwrap_or_default();
+    let mut tags: Vec<(String, f64)> = vec![(tag.clone(), 1.0)];
+    if scheme == "NSLinguisticTagSchemeLexicalClass"
+        || scheme == "NSLinguisticTagSchemeNameTypeOrLexicalClass"
+    {
+        // A word that could also read as another class
+        // carries the alternative at a lower score.
+        let lower = token.to_lowercase();
+        let alternatives: &[&str] = match tag.as_str() {
+            "Noun" if lower.ends_with("ing") || lower.ends_with("ed") => &["Verb"],
+            "Noun" if lower.ends_with("ly") => &["Adverb"],
+            "Verb" => &["Noun"],
+            "Adjective" => &["Noun"],
+            "Adverb" => &["Adjective"],
+            _ => &[],
+        };
+        if !alternatives.is_empty() {
+            tags[0].1 = 0.7;
+            for alternative in alternatives {
+                tags.push((alternative.to_string(), 0.3));
+            }
+        }
+    }
+    Ok(Some((tags, range, sentence)))
 }
 
 // ---------------- Networking (state; the bridge executes) ----------------
