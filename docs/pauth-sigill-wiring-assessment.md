@@ -144,3 +144,33 @@ failure) and the on-device SELinux RX->RW->RX toggle proof on
 the Snapdragon 720G target (blockers 3, 4). Trap-time rewrite
 stays unwired until both land; load-time rewrite remains the
 only path.
+
+## Update (2026-12-22, verify/pauth-trap-handler)
+
+The handler extension landed, gated off by default. New
+`native-executor::pauth_trap` holds the pure decision logic
+(gate, PC sanity, SIGSEGV fault-at-PC, RX-table membership
+before any word read, shared `plain_equivalent` decode under
+host options cached at install; `pac*`/`aut*`/`xpac*` rewrite
+to identity `nop`, branch/ret/load forms to their plain
+equivalents, `pacga`/`stlur`/out-of-range `ldraa` chain) and
+the in-place rewrite (granule RX->RW, store, `dc cvau`/`ic
+ivau`, restore RX; any `mprotect` failure chains, PC resumes
+unchanged on success). The existing `counter_emulation`
+SIGILL handler is extended, not duplicated: counter decode
+keeps its exact prior behaviour while the gate is off, and
+the SIGSEGV half is installed only when
+`IOS_RUNTIME_PAUTH_TRAP=1` (or `true`/`yes`) is set at
+install, chaining to the disposition captured then. Host
+proof: decision/decode/table-lookup/gate/granule unit tests
+on x86_64, plus an aarch64-only probe rewriting `autia` over
+a real registered RX page (compiles only on aarch64; not run
+on the x86_64 build host). Still missing, and the reason the
+gate defaults off: the on-device proof on the Snapdragon
+720G target with the gate enabled, post-load guest RX code
+(HLE `mmap`/`mprotect` JIT pattern) trapping on `autia`/
+`ldapr`, the SELinux/W^X RX->RW->RX toggle succeeding, and
+execution resuming at the rewritten word, plus the SIGSEGV
+instruction-side path and restore-failure behaviour. Until
+that lands, load-time rewrite remains the only production
+path.

@@ -37,9 +37,11 @@
 //! protections: whole-mapping exec registers through
 //! `RealMapping`, and exec subranges of a reservation (the
 //! JIT pattern) register their exact span and are forgotten
-//! before any overlapping protect or unmap. What remains
-//! before a trap-time handler: the handler extension itself
-//! and the on-device SELinux protection-toggle proof. See
+//! before any overlapping protect or unmap. The handler
+//! extension (`native-executor::pauth_trap`, extending the
+//! `counter_emulation` SIGILL handler) now consults this
+//! table, gated off by default until the on-device SELinux
+//! protection-toggle proof lands. See
 //! `docs/pauth-sigill-wiring-assessment.md`.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
