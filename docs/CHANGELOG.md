@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.217.0 (2026-12-22)
+
+Gate widening 50-53 fold: NSDateInterval, NSDateIntervalFormatter, NSRelativeDateTimeFormatter, and NSDateComponentsFormatter, each with its gate fixture row in the app-gate probe. SwiftUI launch fix: attributed-string enumeration reporting attribute-free gap segments (v0.216.0) sent Text resolution through attribute-dictionary lookups whose storage pointer carries enum-box tag bits; the emulator has no top-byte-ignore and faulted at SwiftUI+0x821364. All 59 dictionary-storage count/bucket loads with that shape now mask the tag bits in a cave, identity under top-byte-ignore. Coverage 34.4% host / 35.0% guest-adjusted, unchanged.
+
 Gate widening 42-49 fold: NSPredicate and NSSortDescriptor, NSAttributedString and NSParagraphStyle, NSMeasurement and NSUnit, NSIndexPath, NSCache, NSCharacterSet, NSISO8601DateFormatter, and NSByteCountFormatter, each with its gate fixture row in the app-gate probe (gate-predicate, gate-attributed, gate-measurement, gate-indexpath, gate-cache, gate-charset, gate-iso8601, gate-bytecount). Launcher: stale guest-components overlay files removed on update and absent builds. Coverage 34.4% host / 35.0% guest-adjusted, unchanged.
 
 Gate widening 32-41 fold: NSCalendar and NSDateComponents, NSNumberFormatter, NSData and NSUUID, NSRegularExpression matching options and region bounds, NSScanner and NSCharacterSet, NSDecimalNumber, NSOrderedSet and NSCountedSet, NSIndexSet, NSFileManager, and NSKeyedArchiver and NSKeyedUnarchiver, each with its gate fixture row in the app-gate probe (gate-calendar, gate-numberformat, gate-datauuid, gate-regex, gate-scanner, gate-decimal, gate-orderedset, gate-indexset, gate-filemanager, gate-archive). The widen35 regex fixture supersedes the widen31 fixture at the same path; anchored matching keeps the widen31 consecutive-run semantics, and both regex host tests run. SwiftUI tap phase 23 from v0.214.0 is unchanged. Launcher: guest system size shown in MB and status detail bottom spacing. Registry re-audit at v0.214.0: coverage 34.4% host / 35.0% guest-adjusted, unchanged.

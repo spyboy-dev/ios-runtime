@@ -429,6 +429,173 @@ enum {
 - (void)setAllowsNonnumericFormatting:(BOOL)allowsNonnumericFormatting;
 @end
 
+// Host Foundation class. Closed interval [startDate,
+// endDate]; negative durations raise. The Swift-name
+// selectors are aliases of the ObjC ones.
+@interface NSDateInterval : NSObject
+- (instancetype)initWithStartDate:(NSDate *)startDate
+                         duration:(double)duration;
+- (instancetype)initWithStartDate:(NSDate *)startDate
+                          endDate:(NSDate *)endDate;
+- (instancetype)initWithStart:(NSDate *)start
+                     duration:(double)duration;
+- (instancetype)initWithStart:(NSDate *)start
+                          end:(NSDate *)end;
+- (NSDate *)startDate;
+- (NSDate *)endDate;
+- (double)duration;
+- (BOOL)containsDate:(NSDate *)date;
+- (BOOL)contains:(NSDate *)date;
+- (BOOL)intersectsDateInterval:(NSDateInterval *)dateInterval;
+- (BOOL)intersects:(NSDateInterval *)dateInterval;
+- (NSDateInterval *)intersectionWithDateInterval:
+    (NSDateInterval *)dateInterval;
+- (NSDateInterval *)intersectionWith:
+    (NSDateInterval *)dateInterval;
+- (BOOL)isEqualToDateInterval:(NSDateInterval *)dateInterval;
+- (BOOL)isEqualTo:(NSDateInterval *)dateInterval;
+- (NSInteger)compare:(NSDateInterval *)dateInterval;
+@end
+
+// Host Foundation class. Default styles are medium date
+// and medium time. A set dateTemplate wins over the
+// styles until cleared to nil; the set time zone (else
+// the calendar zone, else the default zone) shifts both
+// ends. Nil intervals and dates format to nil.
+@class NSLocale;
+@class NSCalendar;
+typedef NSUInteger NSDateIntervalFormatterStyle;
+enum {
+    NSDateIntervalFormatterNoStyle = 0,
+    NSDateIntervalFormatterShortStyle = 1,
+    NSDateIntervalFormatterMediumStyle = 2,
+    NSDateIntervalFormatterLongStyle = 3,
+    NSDateIntervalFormatterFullStyle = 4,
+};
+@interface NSDateIntervalFormatter : NSObject
+- (NSString *)stringFromDateInterval:
+    (NSDateInterval *)dateInterval;
+- (NSString *)stringFromDate:(NSDate *)fromDate
+                      toDate:(NSDate *)toDate;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSDateIntervalFormatterStyle)dateStyle;
+- (void)setDateStyle:(NSDateIntervalFormatterStyle)dateStyle;
+- (NSDateIntervalFormatterStyle)timeStyle;
+- (void)setTimeStyle:(NSDateIntervalFormatterStyle)timeStyle;
+- (NSString *)dateTemplate;
+- (void)setDateTemplate:(NSString *)dateTemplate;
+- (NSLocale *)locale;
+- (void)setLocale:(NSLocale *)locale;
+- (NSTimeZone *)timeZone;
+- (void)setTimeZone:(NSTimeZone *)timeZone;
+- (NSCalendar *)calendar;
+- (void)setCalendar:(NSCalendar *)calendar;
+@end
+
+// Host Foundation class. Defaults are numeric date-time
+// style and full units style. Positive intervals read
+// future ("in 1 hour"), negative past ("1 hour ago"), zero
+// is "in 0 seconds"; named style gives now/yesterday/
+// tomorrow/last/next week/month/year. Nil dates and
+// components format to nil; stringForObjectValue: takes
+// an NSDate relative to now, other classes answer nil.
+typedef NSInteger NSRelativeDateTimeFormatterStyle;
+enum {
+    NSRelativeDateTimeFormatterStyleNumeric = 0,
+    NSRelativeDateTimeFormatterStyleNamed = 1,
+};
+typedef NSInteger NSRelativeDateTimeFormatterUnitsStyle;
+enum {
+    NSRelativeDateTimeFormatterUnitsStyleFull = 0,
+    NSRelativeDateTimeFormatterUnitsStyleShort = 1,
+    NSRelativeDateTimeFormatterUnitsStyleAbbreviated = 2,
+    NSRelativeDateTimeFormatterUnitsStyleSpellOut = 3,
+};
+@class NSDateComponents;
+@interface NSRelativeDateTimeFormatter : NSObject
+- (NSString *)localizedStringForDate:(NSDate *)date
+                      relativeToDate:(NSDate *)referenceDate;
+- (NSString *)localizedStringFromDateComponents:
+    (NSDateComponents *)dateComponents;
+- (NSString *)localizedStringFromTimeInterval:
+    (double)timeInterval;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSRelativeDateTimeFormatterStyle)dateTimeStyle;
+- (void)setDateTimeStyle:
+    (NSRelativeDateTimeFormatterStyle)dateTimeStyle;
+- (NSRelativeDateTimeFormatterUnitsStyle)unitsStyle;
+- (void)setUnitsStyle:
+    (NSRelativeDateTimeFormatterUnitsStyle)unitsStyle;
+- (NSInteger)formattingContext;
+- (void)setFormattingContext:(NSInteger)formattingContext;
+- (NSLocale *)locale;
+- (void)setLocale:(NSLocale *)locale;
+- (NSCalendar *)calendar;
+- (void)setCalendar:(NSCalendar *)calendar;
+@end
+
+// Host Foundation class. Default units style is
+// positional ("1:02:03"); abbreviated, short, full,
+// spell-out and brief reshape the same duration.
+// Approximation reads "About ...", time-remaining
+// appends " remaining". Nil dates and components format
+// to nil; stringForObjectValue: takes NSDateComponents
+// only, other classes answer nil.
+typedef NSInteger NSDateComponentsFormatterUnitsStyle;
+enum {
+    NSDateComponentsFormatterUnitsStylePositional = 0,
+    NSDateComponentsFormatterUnitsStyleAbbreviated = 1,
+    NSDateComponentsFormatterUnitsStyleShort = 2,
+    NSDateComponentsFormatterUnitsStyleFull = 3,
+    NSDateComponentsFormatterUnitsStyleSpellOut = 4,
+    NSDateComponentsFormatterUnitsStyleBrief = 5,
+};
+typedef NSUInteger NSDateComponentsFormatterZeroFormattingBehavior;
+enum {
+    NSDateComponentsFormatterZeroFormattingBehaviorNone = 0,
+    NSDateComponentsFormatterZeroFormattingBehaviorDropLeading = 1,
+    NSDateComponentsFormatterZeroFormattingBehaviorDropMiddle = 2,
+    NSDateComponentsFormatterZeroFormattingBehaviorDropAll = 4,
+    NSDateComponentsFormatterZeroFormattingBehaviorDropTrailing = 8,
+    NSDateComponentsFormatterZeroFormattingBehaviorPad = 65536,
+};
+@interface NSDateComponentsFormatter : NSObject
++ (NSString *)localizedStringFromDateComponents:
+    (NSDateComponents *)components
+    unitsStyle:(NSDateComponentsFormatterUnitsStyle)unitsStyle;
+- (NSString *)stringFromDateComponents:
+    (NSDateComponents *)components;
+- (NSString *)stringFromTimeInterval:(double)timeInterval;
+- (NSString *)stringFromDate:(NSDate *)fromDate
+                      toDate:(NSDate *)toDate;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSDateComponentsFormatterUnitsStyle)unitsStyle;
+- (void)setUnitsStyle:
+    (NSDateComponentsFormatterUnitsStyle)unitsStyle;
+- (NSUInteger)allowedUnits;
+- (void)setAllowedUnits:(NSUInteger)allowedUnits;
+- (NSDateComponentsFormatterZeroFormattingBehavior)
+    zeroFormattingBehavior;
+- (void)setZeroFormattingBehavior:
+    (NSDateComponentsFormatterZeroFormattingBehavior)behavior;
+- (NSInteger)maximumUnitCount;
+- (void)setMaximumUnitCount:(NSInteger)maximumUnitCount;
+- (BOOL)allowsFractionalUnits;
+- (void)setAllowsFractionalUnits:(BOOL)allowsFractionalUnits;
+- (BOOL)collapsesLargestUnit;
+- (void)setCollapsesLargestUnit:(BOOL)collapsesLargestUnit;
+- (BOOL)includesApproximationPhrase;
+- (void)setIncludesApproximationPhrase:(BOOL)includes;
+- (BOOL)includesTimeRemainingPhrase;
+- (void)setIncludesTimeRemainingPhrase:(BOOL)includes;
+- (NSDate *)referenceDate;
+- (void)setReferenceDate:(NSDate *)referenceDate;
+- (NSCalendar *)calendar;
+- (void)setCalendar:(NSCalendar *)calendar;
+- (NSInteger)formattingContext;
+- (void)setFormattingContext:(NSInteger)formattingContext;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

@@ -358,6 +358,9 @@ pub struct DateComponentsFormatterState {
     pub allows_fractional_units: bool,
     pub calendar: Option<ObjectId>,
     pub formatting_context: i64,
+    pub includes_approximation_phrase: bool,
+    pub includes_time_remaining_phrase: bool,
+    pub reference_date: Option<ObjectId>,
 }
 
 impl Default for DateComponentsFormatterState {
@@ -372,11 +375,14 @@ impl Default for DateComponentsFormatterState {
             allows_fractional_units: false,
             calendar: None,
             formatting_context: 0,
+            includes_approximation_phrase: false,
+            includes_time_remaining_phrase: false,
+            reference_date: None,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DateIntervalFormatterState {
     pub date_style: i64,
     pub time_style: i64,
@@ -384,6 +390,22 @@ pub struct DateIntervalFormatterState {
     pub locale: Option<ObjectId>,
     pub time_zone: Option<ObjectId>,
     pub calendar: Option<ObjectId>,
+}
+
+impl Default for DateIntervalFormatterState {
+    /// Apple default is medium date and medium time;
+    /// a fresh formatter renders both, unlike
+    /// NSDateFormatter whose styles start at none.
+    fn default() -> Self {
+        Self {
+            date_style: 2,
+            time_style: 2,
+            template: None,
+            locale: None,
+            time_zone: None,
+            calendar: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3771,6 +3793,10 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSRelativeDateTimeFormatter", &[
             ("localizedStringForDate:relativeToDate:", "@@:@ @"),
             ("localizedStringFromDateComponents:", "@@:@"),
+            ("localizedStringFromTimeInterval:", "@@:d"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("dateTimeStyle", "q@:"),
             ("setDateTimeStyle:", "v@:q"),
             ("unitsStyle", "q@:"),
@@ -3786,6 +3812,16 @@ fn service_classes() -> Vec<ObjCClass> {
             ("stringFromDateComponents:", "@@:@"),
             ("stringFromTimeInterval:", "@@:d"),
             ("stringFromDate:toDate:", "@@:@ @"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("localizedStringFromDateComponents:unitsStyle:", "@@:@ q"),
+            ("includesApproximationPhrase", "c@:"),
+            ("setIncludesApproximationPhrase:", "v@:c"),
+            ("includesTimeRemainingPhrase", "c@:"),
+            ("setIncludesTimeRemainingPhrase:", "v@:c"),
+            ("referenceDate", "@@:"),
+            ("setReferenceDate:", "v@:@"),
             ("unitsStyle", "q@:"),
             ("setUnitsStyle:", "v@:q"),
             ("allowedUnits", "Q@:"),
@@ -3808,6 +3844,9 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSDateIntervalFormatter", &[
             ("stringFromDateInterval:", "@@:@"),
             ("stringFromDate:toDate:", "@@:@ @"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("dateStyle", "Q@:"),
             ("setDateStyle:", "v@:Q"),
             ("timeStyle", "Q@:"),
@@ -4043,15 +4082,26 @@ fn service_classes() -> Vec<ObjCClass> {
             ("localizedStringForLocaleIdentifier:", "@@:@"),
         ]),
         cls("NSDateInterval", &[
+            ("init", "@@:"),
             ("initWithStartDate:duration:", "@@:@ d"),
             ("initWithStartDate:endDate:", "@@:@ @"),
+            ("initWithStart:duration:", "@@:@ d"),
+            ("initWithStart:end:", "@@:@ @"),
             ("startDate", "@@:"),
             ("endDate", "@@:"),
             ("duration", "d@:"),
             ("containsDate:", "c@:@"),
+            ("contains:", "c@:@"),
             ("intersectsDateInterval:", "c@:@"),
+            ("intersects:", "c@:@"),
             ("intersectionWithDateInterval:", "@@:@"),
+            ("intersectionWith:", "@@:@"),
             ("isEqualToDateInterval:", "c@:@"),
+            ("isEqualTo:", "c@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("description", "@@:"),
             ("compare:", "q@:@"),
         ]),
         cls("NSUnit", &[
@@ -20497,6 +20547,10 @@ pub(crate) fn io_error(e: &std::io::Error) -> FoundationError {
 
 impl FoundationRuntime {
     fn alloc_service_default(&mut self, class: &str) -> Option<FoundationObject> {
+        // NSDateInterval -init starts at the current date
+        // with zero duration; +alloc lands there too since
+        // the bridge -init is a no-op retain.
+        let now_reference = self.now_reference();
         Some(match class {
             "NSNotificationCenter" => {
                 FoundationObject::NotificationCenter(NotificationCenterState::default())
@@ -20776,7 +20830,7 @@ impl FoundationRuntime {
             }
             "NSTimeZone" => FoundationObject::TimeZone { name: "UTC".to_string() },
             "NSLocale" => FoundationObject::Locale { identifier: "en_US".to_string() },
-            "NSDateInterval" => FoundationObject::DateInterval { start: 0.0, duration: 0.0 },
+            "NSDateInterval" => FoundationObject::DateInterval { start: now_reference, duration: 0.0 },
             "NSFormatter" => FoundationObject::Formatter,
             "NSDateFormatter" => {
                 FoundationObject::DateFormatter(DateFormatterState::default())
@@ -21037,6 +21091,29 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSTimer" => self.timer_class(selector, args),
+            "NSDateComponentsFormatter" => match selector {
+                // +localizedStringFromDateComponents:unitsStyle:
+                // is the one-shot form; nil components answer nil.
+                "localizedStringFromDateComponents:unitsStyle:" => {
+                    let Some(components_id) = a_opt_obj(args, 0) else {
+                        return Ok(FoundationValue::Null);
+                    };
+                    if !matches!(
+                        self.objects.get(&components_id),
+                        Some(FoundationObject::DateComponents(_))
+                    ) {
+                        return Ok(FoundationValue::Null);
+                    }
+                    let mut state = DateComponentsFormatterState::default();
+                    state.units_style = a_int(args, 1, selector)?;
+                    let components = self.date_components_state(components_id);
+                    let text = format_components_duration(&state, &components);
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(text)),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
             "NSOrthography" => match selector {
                 "orthographyWithDominantScript:languageMap:" => {
                     let script = self.string_of(a_obj(args, 0, selector)?, selector)?;
@@ -30007,18 +30084,70 @@ impl FoundationRuntime {
             Some(FoundationObject::DateInterval { start, duration }) => (*start, *duration),
             _ => return Err(missing("NSDateInterval")),
         };
+        // Closed interval [start, start + duration]; a
+        // negative (or NaN) duration and nil dates raise
+        // NSInvalidArgumentException, as on Apple platforms.
+        // The Swift-name selectors are aliases of the ObjC
+        // ones, not batch stubs.
+        fn invalid(value: String) -> FoundationError {
+            FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException".to_string(),
+                code: 0,
+                description: value,
+            }
+        }
+        // The other interval argument: None for nil, an
+        // error for a non-interval object.
+        let other = |rt: &Self| -> Result<Option<(f64, f64)>, FoundationError> {
+            match a_opt_obj(args, 0) {
+                None => Ok(None),
+                Some(id) => match rt.objects.get(&id) {
+                    Some(FoundationObject::DateInterval { start, duration }) => {
+                        Ok(Some((*start, *duration)))
+                    }
+                    _ => Err(invalid(format!(
+                        "NSDateInterval {selector}: argument is not an NSDateInterval"
+                    ))),
+                },
+            }
+        };
+        let date_arg = |rt: &Self, i: usize| -> Result<f64, FoundationError> {
+            match a_opt_obj(args, i) {
+                None => Err(invalid(format!(
+                    "NSDateInterval {selector}: nil date argument"
+                ))),
+                Some(id) => rt.date_value(id),
+            }
+        };
         match selector {
-            "initWithStartDate:duration:" => {
-                let start = self.date_value(a_obj(args, 0, selector)?)?;
+            "init" => {
+                let now = self.now_reference();
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DateInterval { start: now, duration: 0.0 };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithStartDate:duration:" | "initWithStart:duration:" => {
+                let start = date_arg(self, 0)?;
                 let duration = a_dbl(args, 1, selector)?;
+                if !(duration >= 0.0) {
+                    return Err(invalid(format!(
+                        "NSDateInterval {selector}: duration {duration} is less than zero"
+                    )));
+                }
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::DateInterval { start, duration };
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "initWithStartDate:endDate:" => {
-                let start = self.date_value(a_obj(args, 0, selector)?)?;
-                let end = self.date_value(a_obj(args, 1, selector)?)?;
+            "initWithStartDate:endDate:" | "initWithStart:end:" => {
+                let start = date_arg(self, 0)?;
+                let end = date_arg(self, 1)?;
+                if !(end >= start) {
+                    return Err(invalid(format!(
+                        "NSDateInterval {selector}: end date is before start date"
+                    )));
+                }
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::DateInterval { start, duration: end - start };
                 }
@@ -30031,59 +30160,68 @@ impl FoundationRuntime {
                 self.alloc(FoundationObject::Date(start + duration)),
             )),
             "duration" => Ok(FoundationValue::Double(duration)),
-            "containsDate:" => {
-                let date = self.date_value(a_obj(args, 0, selector)?)?;
+            "containsDate:" | "contains:" => {
+                let date = date_arg(self, 0)?;
                 Ok(FoundationValue::Bool(date >= start && date <= start + duration))
             }
-            "intersectsDateInterval:" => {
-                let other = a_obj(args, 0, selector)?;
-                let (other_start, other_duration) = match self.objects.get(&other) {
-                    Some(FoundationObject::DateInterval { start, duration }) => {
-                        (*start, *duration)
-                    }
-                    _ => return Err(missing("NSDateInterval")),
-                };
-                Ok(FoundationValue::Bool(
+            "intersectsDateInterval:" | "intersects:" => match other(self)? {
+                // Nil intersects nothing.
+                None => Ok(FoundationValue::Bool(false)),
+                Some((other_start, other_duration)) => Ok(FoundationValue::Bool(
                     start <= other_start + other_duration && other_start <= start + duration,
-                ))
-            }
-            "intersectionWithDateInterval:" => {
-                let other = a_obj(args, 0, selector)?;
-                let (other_start, other_duration) = match self.objects.get(&other) {
-                    Some(FoundationObject::DateInterval { start, duration }) => {
-                        (*start, *duration)
+                )),
+            },
+            "intersectionWithDateInterval:" | "intersectionWith:" => match other(self)? {
+                None => Ok(FoundationValue::Null),
+                Some((other_start, other_duration)) => {
+                    let new_start = start.max(other_start);
+                    let new_end = (start + duration).min(other_start + other_duration);
+                    if new_end < new_start {
+                        Ok(FoundationValue::Null)
+                    } else {
+                        // Touching intervals intersect in a
+                        // zero-duration interval, not nil.
+                        Ok(FoundationValue::Object(self.alloc(
+                            FoundationObject::DateInterval {
+                                start: new_start,
+                                duration: new_end - new_start,
+                            },
+                        )))
                     }
-                    _ => return Err(missing("NSDateInterval")),
-                };
-                let new_start = start.max(other_start);
-                let new_end = (start + duration).min(other_start + other_duration);
-                if new_end < new_start {
-                    Ok(FoundationValue::Null)
-                } else {
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::DateInterval {
-                        start: new_start,
-                        duration: new_end - new_start,
-                    })))
                 }
-            }
-            "isEqualToDateInterval:" => {
-                let other = a_obj(args, 0, selector)?;
-                let (other_start, other_duration) = match self.objects.get(&other) {
-                    Some(FoundationObject::DateInterval { start, duration }) => {
-                        (*start, *duration)
-                    }
-                    _ => return Err(missing("NSDateInterval")),
+            },
+            "isEqualToDateInterval:" | "isEqualTo:" | "isEqual:" => {
+                // Equal start and duration; nil and other
+                // classes are simply not equal.
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::DateInterval {
+                            start: other_start,
+                            duration: other_duration,
+                        }) => start == *other_start && duration == *other_duration,
+                        _ => false,
+                    },
+                    None => false,
                 };
-                Ok(FoundationValue::Bool(start == other_start && duration == other_duration))
+                Ok(FoundationValue::Bool(equal))
             }
+            "hash" => Ok(FoundationValue::Int(self.object_hash(receiver) as i64)),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::DateInterval { start, duration },
+            ))),
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(self.object_description(receiver)),
+            ))),
             "compare:" => {
-                let other = a_obj(args, 0, selector)?;
-                let (other_start, other_duration) = match self.objects.get(&other) {
-                    Some(FoundationObject::DateInterval { start, duration }) => {
-                        (*start, *duration)
+                let (other_start, other_duration) = match other(self)? {
+                    Some(pair) => pair,
+                    None => {
+                        return Err(invalid(
+                            "NSDateInterval compare:: nil argument".to_string(),
+                        ))
                     }
-                    _ => return Err(missing("NSDateInterval")),
                 };
+                // Start date first, then duration.
                 let order = if start != other_start {
                     start.partial_cmp(&other_start).unwrap_or(std::cmp::Ordering::Equal)
                 } else {
@@ -33983,18 +34121,50 @@ impl FoundationRuntime {
         };
         match selector {
             "localizedStringForDate:relativeToDate:" => {
-                let date = self.date_value(a_obj(args, 0, selector)?)?;
-                let reference = self.date_value(a_obj(args, 1, selector)?)?;
+                // Nil dates format to nil, not an error.
+                let (Some(date_id), Some(reference_id)) =
+                    (a_opt_obj(args, 0), a_opt_obj(args, 1))
+                else {
+                    return Ok(FoundationValue::Null);
+                };
+                let date = self.date_value(date_id)?;
+                let reference = self.date_value(reference_id)?;
                 let text = format_relative_time(date - reference, state.date_time_style, state.units_style);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "localizedStringFromDateComponents:" => {
-                let components_id = a_obj(args, 0, selector)?;
+                let Some(components_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
                 let components = self.date_components_state(components_id);
                 let seconds = components_duration_seconds(&components);
                 let text = format_relative_time(seconds, state.date_time_style, state.units_style);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "localizedStringFromTimeInterval:" => {
+                // Positive intervals are future, negative past,
+                // exactly as the date pair form reads.
+                let interval = a_dbl(args, 0, selector)?;
+                let text = format_relative_time(interval, state.date_time_style, state.units_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: only an NSDate formats,
+                // relative to now; nil and other classes are nil.
+                let Some(date_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let date = match self.objects.get(&date_id) {
+                    Some(FoundationObject::Date(seconds)) => *seconds,
+                    _ => return Ok(FoundationValue::Null),
+                };
+                let now = self.now() - REFERENCE_DATE_EPOCH;
+                let text = format_relative_time(date - now, state.date_time_style, state.units_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::RelativeDateTimeFormatter(state.clone()),
+            ))),
             "dateTimeStyle" => Ok(FoundationValue::Int(state.date_time_style)),
             "setDateTimeStyle:" => {
                 let v = a_int(args, 0, selector)?;
@@ -34071,19 +34241,52 @@ impl FoundationRuntime {
         };
         match selector {
             "stringFromDateComponents:" => {
-                let components_id = a_obj(args, 0, selector)?;
+                // Nil components format to nil, not an error;
+                // a non-components object answers nil too.
+                let Some(components_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                if !matches!(
+                    self.objects.get(&components_id),
+                    Some(FoundationObject::DateComponents(_))
+                ) {
+                    return Ok(FoundationValue::Null);
+                }
                 let components = self.date_components_state(components_id);
                 let text = format_components_duration(&state, &components);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: only NSDateComponents
+                // formats; nil and other classes answer nil.
+                let Some(components_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                if !matches!(
+                    self.objects.get(&components_id),
+                    Some(FoundationObject::DateComponents(_))
+                ) {
+                    return Ok(FoundationValue::Null);
+                }
+                let components = self.date_components_state(components_id);
+                let text = format_components_duration(&state, &components);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::DateComponentsFormatter(state.clone()),
+            ))),
             "stringFromTimeInterval:" => {
                 let interval = a_dbl(args, 0, selector)?;
                 let text = format_interval_duration(&state, interval);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "stringFromDate:toDate:" => {
-                let from = self.date_value(a_obj(args, 0, selector)?)?;
-                let to = self.date_value(a_obj(args, 1, selector)?)?;
+                let (Some(from_id), Some(to_id)) = (a_opt_obj(args, 0), a_opt_obj(args, 1))
+                else {
+                    return Ok(FoundationValue::Null);
+                };
+                let from = self.date_value(from_id)?;
+                let to = self.date_value(to_id)?;
                 let text = format_interval_duration(&state, to - from);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
@@ -34182,6 +34385,43 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
+            "includesApproximationPhrase" => {
+                Ok(FoundationValue::Bool(state.includes_approximation_phrase))
+            }
+            "setIncludesApproximationPhrase:" => {
+                let v = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::DateComponentsFormatter(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.includes_approximation_phrase = v;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "includesTimeRemainingPhrase" => {
+                Ok(FoundationValue::Bool(state.includes_time_remaining_phrase))
+            }
+            "setIncludesTimeRemainingPhrase:" => {
+                let v = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::DateComponentsFormatter(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.includes_time_remaining_phrase = v;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "referenceDate" => Ok(match state.reference_date {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "setReferenceDate:" => {
+                let date = a_opt_obj(args, 0);
+                if let Some(FoundationObject::DateComponentsFormatter(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.reference_date = date;
+                }
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method("NSDateComponentsFormatter", selector)),
         }
     }
@@ -34196,24 +34436,60 @@ impl FoundationRuntime {
             Some(FoundationObject::DateIntervalFormatter(state)) => state.clone(),
             _ => return Err(missing("NSDateIntervalFormatter")),
         };
+        // Zone resolution mirrors NSDateFormatter: an
+        // explicit timeZone wins, then the calendar zone,
+        // then the default zone. The old code always
+        // formatted in GMT and ignored all three.
+        let zone_name = match state.time_zone {
+            Some(id) => self.time_zone_name_of(id),
+            None => match state.calendar {
+                Some(calendar) => self.calendar_state(calendar).time_zone_name.clone(),
+                None => self.default_zone_name(),
+            },
+        };
         match selector {
             "stringFromDateInterval:" => {
-                let interval_id = a_obj(args, 0, selector)?;
+                // Nil interval formats to nil, not an error.
+                let Some(interval_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
                 let (start, duration) = match self.objects.get(&interval_id) {
                     Some(FoundationObject::DateInterval { start, duration }) => {
                         (*start, *duration)
                     }
-                    _ => return Err(missing("NSDateInterval")),
+                    _ => return Ok(FoundationValue::Null),
                 };
-                let text = format_date_interval(&state, start, start + duration);
+                let text = format_date_interval(&state, start, start + duration, &zone_name);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "stringFromDate:toDate:" => {
-                let from = self.date_value(a_obj(args, 0, selector)?)?;
-                let to = self.date_value(a_obj(args, 1, selector)?)?;
-                let text = format_date_interval(&state, from, to);
+                let (Some(from_id), Some(to_id)) = (a_opt_obj(args, 0), a_opt_obj(args, 1))
+                else {
+                    return Ok(FoundationValue::Null);
+                };
+                let from = self.date_value(from_id)?;
+                let to = self.date_value(to_id)?;
+                let text = format_date_interval(&state, from, to, &zone_name);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: only an NSDateInterval
+                // formats; nil and other classes are nil.
+                let Some(interval_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let (start, duration) = match self.objects.get(&interval_id) {
+                    Some(FoundationObject::DateInterval { start, duration }) => {
+                        (*start, *duration)
+                    }
+                    _ => return Ok(FoundationValue::Null),
+                };
+                let text = format_date_interval(&state, start, start + duration, &zone_name);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::DateIntervalFormatter(state.clone()),
+            ))),
             "dateStyle" => Ok(FoundationValue::Int(state.date_style)),
             "setDateStyle:" => {
                 let v = a_int(args, 0, selector)?;
@@ -34797,7 +35073,8 @@ pub(crate) fn components_duration_seconds(components: &DateComponentsState) -> f
 }
 
 pub(crate) fn format_relative_time(delta: f64, date_time_style: i64, units_style: i64) -> String {
-    let future = delta > 0.0;
+    // Zero reads future: "in 0 seconds", never "1 second ago".
+    let future = delta >= 0.0;
     let magnitude = delta.abs();
     // Named style special cases.
     if date_time_style == 1 {
@@ -34833,7 +35110,16 @@ pub(crate) fn format_relative_time(delta: f64, date_time_style: i64, units_style
     } else {
         ((magnitude / (365.25 * 86_400.0)).round() as i64, "year")
     };
-    let value = value.max(1);
+    // Rounding promotes at the unit cap: 59.6 seconds is
+    // "1 minute", never "60 seconds"; same for minutes and
+    // hours. Zero seconds stays zero.
+    let (value, unit) = match (value, unit) {
+        (60, "second") => (1, "minute"),
+        (60, "minute") => (1, "hour"),
+        (24, "hour") => (1, "day"),
+        other => other,
+    };
+    let value = if unit == "second" { value } else { value.max(1) };
     let unit_text = match units_style {
         1 => {
             // Short: "2d ago"
@@ -35069,54 +35355,121 @@ pub(crate) fn format_interval_duration(state: &DateComponentsFormatterState, int
             join_list(&parts)
         }
     };
-    if negative {
+    let text = if negative {
         format!("-{text}")
+    } else {
+        text
+    };
+    // Approximation reads "About ...", time-remaining
+    // appends " remaining"; both may combine.
+    let text = if state.includes_approximation_phrase {
+        format!("About {text}")
+    } else {
+        text
+    };
+    if state.includes_time_remaining_phrase {
+        format!("{text} remaining")
     } else {
         text
     }
 }
 
-pub(crate) fn format_date_interval(state: &DateIntervalFormatterState, from: f64, to: f64) -> String {
-    let date_style = if state.date_style == 0 { 2 } else { state.date_style };
+pub(crate) fn format_date_interval(
+    state: &DateIntervalFormatterState,
+    from: f64,
+    to: f64,
+    zone_name: &str,
+) -> String {
+    // Each end takes its own zone offset, so a range
+    // crossing a DST change shifts both wall times.
+    let from_offset = zone_offset_seconds(zone_name, from);
+    let to_offset = zone_offset_seconds(zone_name, to);
+    if let Some(template) = &state.template {
+        // A set template wins over the styles; clearing
+        // it back to nil returns to style formatting.
+        let plain = DateFormatterState::default();
+        let render = |date: f64, offset: i64| {
+            format_date_pattern(
+                template,
+                date,
+                offset,
+                &plain,
+                zone_name,
+                1,
+                1,
+                crate::calendars::CalendarKind::Gregorian,
+            )
+        };
+        let start = render(from, from_offset);
+        let end = render(to, to_offset);
+        if start == end {
+            return start;
+        }
+        return format!("{start} \u{2013} {end}");
+    }
+    let date_style = state.date_style;
     let time_style = state.time_style;
-    let start = format_date_styled(from, date_style, time_style, 0);
-    let end = format_date_styled(to, date_style, time_style, 0);
+    if date_style == 0 && time_style == 0 {
+        return String::new();
+    }
+    let start = format_date_styled(from, date_style, time_style, from_offset);
+    let end = format_date_styled(to, date_style, time_style, to_offset);
     if start == end {
+        // Same instant, same day date-only, or same
+        // minute time-only: one side carries it all.
         return start;
     }
-    let calendar = CalendarState::default();
-    let same_day = start_of_day(&calendar, from) == start_of_day(&calendar, to);
-    if same_day && time_style != 0 {
-        let date_part = format_date_styled(from, date_style, 0, 0);
-        let start_time = format_date_styled(from, 0, time_style, 0);
-        let end_time = format_date_styled(to, 0, time_style, 0);
-        return format!("{date_part}, {start_time} – {end_time}");
+    let local_day = |date: f64, offset: i64| {
+        ((date + REFERENCE_DATE_EPOCH + offset as f64).floor() as i64).div_euclid(86_400)
+    };
+    let same_day = local_day(from, from_offset) == local_day(to, to_offset);
+    if time_style != 0 && (same_day || date_style == 0) {
+        // Time-only ranges never invent a date; a
+        // same-day range states the date once.
+        let start_time = format_date_styled(from, 0, time_style, from_offset);
+        let end_time = format_date_styled(to, 0, time_style, to_offset);
+        if date_style == 0 {
+            return format!("{start_time} \u{2013} {end_time}");
+        }
+        let date_part = format_date_styled(from, date_style, 0, from_offset);
+        return format!("{date_part}, {start_time} \u{2013} {end_time}");
     }
-    if same_day {
-        return format_date_styled(from, date_style, 0, 0);
-    }
-    // Same month and year: "Jan 1 – 3, 2024".
+    let mut calendar = CalendarState::default();
+    calendar.time_zone_name = zone_name.to_string();
     let from_c = components_from_date(&calendar, from, UNIT_YEAR | UNIT_MONTH | UNIT_DAY);
     let to_c = components_from_date(&calendar, to, UNIT_YEAR | UNIT_MONTH | UNIT_DAY);
-    if from_c.year == to_c.year && from_c.month == to_c.month {
-        let month_name = SHORT_MONTH_NAMES[(from_c.month.unwrap_or(1) as usize - 1).min(11)];
+    if time_style == 0
+        && from_c.year == to_c.year
+        && from_c.month == to_c.month
+        && matches!(date_style, 2 | 3)
+    {
+        // Same month and year: "Jan 1 \u{2013} 3, 2001" at
+        // medium, "January 1 \u{2013} 3, 2001" at long.
+        // Short and full keep both full dates.
+        let month_index = (from_c.month.unwrap_or(1) as usize - 1).min(11);
+        let month_name = if date_style == 3 {
+            MONTH_NAMES[month_index]
+        } else {
+            SHORT_MONTH_NAMES[month_index]
+        };
         return format!(
-            "{} {} – {}, {}",
+            "{} {} \u{2013} {}, {}",
             month_name,
             from_c.day.unwrap_or(1),
             to_c.day.unwrap_or(1),
             from_c.year.unwrap_or(2001)
         );
     }
-    if from_c.year == to_c.year {
-        let from_text = format_date_styled(from, date_style, 0, 0);
-        let to_text = format_date_styled(to, date_style, 0, 0);
-        // Strip the shared year from the start.
+    if time_style == 0 && from_c.year == to_c.year && matches!(date_style, 2 | 3) {
+        // Strip the shared year from the start:
+        // "Jan 1 \u{2013} Feb 1, 2001".
+        let from_text = format_date_styled(from, date_style, 0, from_offset);
+        let to_text = format_date_styled(to, date_style, 0, to_offset);
         let year_text = format!(", {}", from_c.year.unwrap_or(2001));
         let from_text = from_text.trim_end_matches(&year_text).to_string();
-        return format!("{from_text} – {to_text}");
+        return format!("{from_text} \u{2013} {to_text}");
     }
-    format!("{start} – {end}")
+    format!("{start} \u{2013} {end}")
 }
 
 /// NSISO8601DateFormatOptions.withInternetDateTime: full

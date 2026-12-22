@@ -2566,6 +2566,10 @@ impl FoundationRuntime {
                     })
             }
             (O::Date(t), O::Date(u)) => t == u,
+            (
+                O::DateInterval { start: s, duration: d },
+                O::DateInterval { start: t, duration: e },
+            ) => s == t && d == e,
             (O::Url(p), O::Url(q)) => p.string == q.string,
             (O::Data(v), O::Data(w))
             | (O::Data(v), O::MutableData(w))
@@ -2789,6 +2793,15 @@ impl FoundationRuntime {
             Some(O::DecimalNumber(d)) => fnv(&d.double_value().to_bits().to_le_bytes()),
             Some(O::Data(v)) | Some(O::MutableData(v)) => fnv(v),
             Some(O::Date(t)) => fnv(&t.to_bits().to_le_bytes()),
+            Some(O::DateInterval { start, duration }) => {
+                // Equal intervals hash equal: start plus
+                // duration, with -0.0 normalized away.
+                let start = if *start == 0.0 { 0.0 } else { *start };
+                let duration = if *duration == 0.0 { 0.0 } else { *duration };
+                let mut bytes = start.to_bits().to_le_bytes().to_vec();
+                bytes.extend_from_slice(&duration.to_bits().to_le_bytes());
+                fnv(&bytes)
+            }
             Some(O::Url(p)) => fnv(p.string.as_bytes()),
             Some(O::Uuid(s)) => fnv(s.as_bytes()),
             Some(O::QueryItem { name, value }) => {
@@ -2998,6 +3011,20 @@ impl FoundationRuntime {
                 format!("{{({})}}", items.join(", "))
             }
             O::Date(t) => crate::wave1::date_description(*t),
+            O::DateInterval { start, duration } => {
+                let duration_text = if *duration == duration.trunc() && duration.abs() < 1e15 {
+                    format!("{}", *duration as i64)
+                } else {
+                    format!("{duration}")
+                };
+                format!(
+                    "<NSDateInterval: 0x{:x}> {{startDate = {}; endDate = {}; duration = {}}}",
+                    id.0,
+                    crate::wave1::date_description(*start),
+                    crate::wave1::date_description(start + duration),
+                    duration_text
+                )
+            }
             O::Url(p) => p.string.clone(),
             O::Data(v) | O::MutableData(v) => {
                 let hex: Vec<String> = v.iter().map(|b| format!("{b:02x}")).collect();
@@ -3187,6 +3214,11 @@ impl FoundationRuntime {
                 self.alloc(O::Iso8601Formatter { options, time_zone })
             }
             O::ByteCountFormatter(state) => self.alloc(O::ByteCountFormatter(state)),
+            // NSCopying: a distinct interval with the same
+            // start and duration.
+            O::DateInterval { start, duration } => {
+                self.alloc(O::DateInterval { start, duration })
+            }
             O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
             O::Number(_) | O::DecimalNumber(_) | O::Date(_) | O::Url(_) | O::Uuid(_)
             | O::Value(_) | O::Null | O::IndexPath(_) | O::Error { .. } => id,
@@ -6273,6 +6305,694 @@ mod tests {
             );
             assert_eq!(v, FoundationValue::Bool(want), "{input}");
         }
+    }
+
+    #[test]
+    fn date_interval_closed_bounds_aliases_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let date = |rt: &mut FoundationRuntime, seconds: f64| {
+            rt.alloc(FoundationObject::Date(seconds))
+        };
+        let make = |rt: &mut FoundationRuntime, start: f64, duration: f64| {
+            let interval = rt.alloc_default("NSDateInterval").unwrap();
+            let s = date(rt, start);
+            obj(send(
+                rt,
+                "NSDateInterval",
+                "initWithStartDate:duration:",
+                interval,
+                &[FoundationValue::Object(s), FoundationValue::Double(duration)],
+            ))
+        };
+        let a = make(&mut rt, 0.0, 3600.0);
+        // Start/end/duration round-trip; end = start+duration.
+        let start_id = obj(send(&mut rt, "NSDateInterval", "startDate", a, &[]));
+        assert_eq!(rt.date_value(start_id).unwrap(), 0.0);
+        let end_id = obj(send(&mut rt, "NSDateInterval", "endDate", a, &[]));
+        assert_eq!(rt.date_value(end_id).unwrap(), 3600.0);
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "duration", a, &[]),
+            FoundationValue::Double(3600.0)
+        );
+        // initWithStartDate:endDate: and the Swift aliases
+        // build the same interval, not batch stubs.
+        let b = rt.alloc_default("NSDateInterval").unwrap();
+        let (s, e) = (date(&mut rt, 0.0), date(&mut rt, 3600.0));
+        send(
+            &mut rt,
+            "NSDateInterval",
+            "initWithStart:end:",
+            b,
+            &[FoundationValue::Object(s), FoundationValue::Object(e)],
+        );
+        assert!(rt.objects_equal(a, b));
+        assert_eq!(rt.object_hash(a), rt.object_hash(b));
+        for selector in ["isEqualToDateInterval:", "isEqualTo:", "isEqual:"] {
+            assert_eq!(
+                send(&mut rt, "NSDateInterval", selector, a, &[FoundationValue::Object(b)]),
+                FoundationValue::Bool(true),
+                "{selector}"
+            );
+        }
+        // Closed bounds: both endpoints contained, outside not.
+        for (seconds, want) in [(-1.0, false), (0.0, true), (1800.0, true), (3600.0, true), (3601.0, false)] {
+            let d = date(&mut rt, seconds);
+            for selector in ["containsDate:", "contains:"] {
+                assert_eq!(
+                    send(&mut rt, "NSDateInterval", selector, a, &[FoundationValue::Object(d)]),
+                    FoundationValue::Bool(want),
+                    "{selector} {seconds}"
+                );
+            }
+        }
+        // Overlap, touching, disjoint; intersection shapes.
+        let overlap = make(&mut rt, 1800.0, 3600.0);
+        let touching = make(&mut rt, 3600.0, 3600.0);
+        let disjoint = make(&mut rt, 7201.0, 60.0);
+        for (other, want) in [(overlap, true), (touching, true), (disjoint, false)] {
+            for selector in ["intersectsDateInterval:", "intersects:"] {
+                assert_eq!(
+                    send(&mut rt, "NSDateInterval", selector, a, &[FoundationValue::Object(other)]),
+                    FoundationValue::Bool(want),
+                    "{selector}"
+                );
+            }
+        }
+        let cut = obj(send(
+            &mut rt,
+            "NSDateInterval",
+            "intersectionWith:",
+            a,
+            &[FoundationValue::Object(overlap)],
+        ));
+        let cut_start = obj(send(&mut rt, "NSDateInterval", "startDate", cut, &[]));
+        assert_eq!(rt.date_value(cut_start).unwrap(), 1800.0);
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "duration", cut, &[]),
+            FoundationValue::Double(1800.0)
+        );
+        // Touching intersects in a zero-duration interval.
+        let point = obj(send(
+            &mut rt,
+            "NSDateInterval",
+            "intersectionWithDateInterval:",
+            a,
+            &[FoundationValue::Object(touching)],
+        ));
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "duration", point, &[]),
+            FoundationValue::Double(0.0)
+        );
+        assert!(matches!(
+            send(&mut rt, "NSDateInterval", "intersectionWith:", a, &[FoundationValue::Object(disjoint)]),
+            FoundationValue::Null
+        ));
+        // Zero duration contains only its instant.
+        let zero = make(&mut rt, 100.0, 0.0);
+        for (seconds, want) in [(99.0, false), (100.0, true), (101.0, false)] {
+            let d = date(&mut rt, seconds);
+            assert_eq!(
+                send(&mut rt, "NSDateInterval", "containsDate:", zero, &[FoundationValue::Object(d)]),
+                FoundationValue::Bool(want)
+            );
+        }
+        // Compare: start first, then duration.
+        let shorter = make(&mut rt, 0.0, 60.0);
+        let later = make(&mut rt, 60.0, 60.0);
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "compare:", shorter, &[FoundationValue::Object(a)]),
+            FoundationValue::Int(-1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "compare:", a, &[FoundationValue::Object(shorter)]),
+            FoundationValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "compare:", a, &[FoundationValue::Object(b)]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "compare:", later, &[FoundationValue::Object(a)]),
+            FoundationValue::Int(1)
+        );
+        // Copy is distinct and equal; description names the
+        // class, bounds and duration.
+        let copy = rt.copy_object(a, false).unwrap();
+        assert_ne!(copy, a);
+        assert!(rt.objects_equal(copy, a));
+        let described = rt.object_description(a);
+        assert!(described.contains("NSDateInterval"), "{described}");
+        assert!(described.contains("duration = 3600"), "{described}");
+        // Default init: zero duration starting near now.
+        let fresh = rt.alloc_default("NSDateInterval").unwrap();
+        send(&mut rt, "NSDateInterval", "init", fresh, &[]);
+        assert_eq!(
+            send(&mut rt, "NSDateInterval", "duration", fresh, &[]),
+            FoundationValue::Double(0.0)
+        );
+        let fresh_start = obj(send(&mut rt, "NSDateInterval", "startDate", fresh, &[]));
+        let drift = (rt.date_value(fresh_start).unwrap() - rt.now_reference()).abs();
+        assert!(drift < 60.0, "init start drift {drift}");
+        // Nil answers: not equal, no intersect, no cut.
+        for selector in ["isEqualToDateInterval:", "isEqual:", "intersects:", "intersectsDateInterval:"] {
+            assert_eq!(
+                send(&mut rt, "NSDateInterval", selector, a, &[FoundationValue::Null]),
+                FoundationValue::Bool(false),
+                "{selector} nil"
+            );
+        }
+        assert!(matches!(
+            send(&mut rt, "NSDateInterval", "intersectionWith:", a, &[FoundationValue::Null]),
+            FoundationValue::Null
+        ));
+        // Negative duration, end before start, nil dates and
+        // nil compare raise NSInvalidArgumentException.
+        let bad = rt.alloc_default("NSDateInterval").unwrap();
+        let s = date(&mut rt, 0.0);
+        let err = rt
+            .send_message(
+                "NSDateInterval",
+                "initWithStartDate:duration:",
+                bad,
+                &[FoundationValue::Object(s), FoundationValue::Double(-1.0)],
+            )
+            .unwrap_err();
+        assert!(format!("{err}").contains("less than zero"), "{err}");
+        let (s, e) = (date(&mut rt, 3600.0), date(&mut rt, 0.0));
+        assert!(rt
+            .send_message(
+                "NSDateInterval",
+                "initWithStartDate:endDate:",
+                bad,
+                &[FoundationValue::Object(s), FoundationValue::Object(e)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                "NSDateInterval",
+                "initWithStartDate:duration:",
+                bad,
+                &[FoundationValue::Null, FoundationValue::Double(1.0)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message("NSDateInterval", "containsDate:", a, &[FoundationValue::Null])
+            .is_err());
+        assert!(rt
+            .send_message("NSDateInterval", "compare:", a, &[FoundationValue::Null])
+            .is_err());
+    }
+
+    #[test]
+    fn date_interval_formatter_styles_zone_template_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSDateIntervalFormatter").unwrap();
+        let class = "NSDateIntervalFormatter";
+        // Apple default is medium date and medium time.
+        assert_eq!(
+            send(&mut rt, class, "dateStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, class, "timeStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+        let utc = rt.alloc(FoundationObject::TimeZone {
+            name: "UTC".to_string(),
+        });
+        let _ = send(
+            &mut rt,
+            class,
+            "setTimeZone:",
+            fmt,
+            &[FoundationValue::Object(utc)],
+        );
+        // Reference-date seconds: 0 is Jan 1, 2001 UTC.
+        let range = |rt: &mut FoundationRuntime, from: f64, to: f64| {
+            let a = rt.alloc(FoundationObject::Date(from));
+            let b = rt.alloc(FoundationObject::Date(to));
+            let v = send(
+                rt,
+                class,
+                "stringFromDate:toDate:",
+                fmt,
+                &[FoundationValue::Object(a), FoundationValue::Object(b)],
+            );
+            text(rt, obj(v))
+        };
+        // Same day medium/medium states the date once.
+        assert_eq!(
+            range(&mut rt, 32_400.0, 36_000.0),
+            "Jan 1, 2001, 9:00:00 AM \u{2013} 10:00:00 AM"
+        );
+        // Date-only elision: same month, same year, cross year.
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(0)]);
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "Jan 1 \u{2013} 3, 2001");
+        assert_eq!(range(&mut rt, 0.0, 2_678_400.0), "Jan 1 \u{2013} Feb 1, 2001");
+        assert_eq!(
+            range(&mut rt, 0.0, 31_536_000.0),
+            "Jan 1, 2001 \u{2013} Jan 1, 2002"
+        );
+        // Short keeps both numeric dates; long spells the month.
+        let _ = send(&mut rt, class, "setDateStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "1/1/01 \u{2013} 1/3/01");
+        let _ = send(&mut rt, class, "setDateStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "January 1 \u{2013} 3, 2001");
+        // Time-only never invents a date; both none is empty.
+        let _ = send(&mut rt, class, "setDateStyle:", fmt, &[FoundationValue::Int(0)]);
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(range(&mut rt, 32_400.0, 36_000.0), "9:00 AM \u{2013} 10:00 AM");
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(0)]);
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "");
+        // The set zone shifts wall time and rolls the date.
+        let kolkata = rt.alloc(FoundationObject::TimeZone {
+            name: "Asia/Kolkata".to_string(),
+        });
+        let _ = send(
+            &mut rt,
+            class,
+            "setTimeZone:",
+            fmt,
+            &[FoundationValue::Object(kolkata)],
+        );
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(range(&mut rt, 0.0, 3_600.0), "5:30 AM \u{2013} 6:30 AM");
+        let _ = send(&mut rt, class, "setDateStyle:", fmt, &[FoundationValue::Int(2)]);
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(0)]);
+        assert_eq!(range(&mut rt, 68_400.0, 72_000.0), "Jan 2, 2001");
+        let _ = send(
+            &mut rt,
+            class,
+            "setTimeZone:",
+            fmt,
+            &[FoundationValue::Object(utc)],
+        );
+        // A template wins over styles; nil restores them.
+        let template = rt.nsstring("yyyy-MM-dd");
+        let _ = send(
+            &mut rt,
+            class,
+            "setDateTemplate:",
+            fmt,
+            &[FoundationValue::Object(template)],
+        );
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "2001-01-01 \u{2013} 2001-01-03");
+        assert_eq!(range(&mut rt, 0.0, 0.0), "2001-01-01");
+        let _ = send(
+            &mut rt,
+            class,
+            "setDateTemplate:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "Jan 1 \u{2013} 3, 2001");
+        // Interval and stringForObjectValue: agree; nil and
+        // other classes answer nil.
+        let interval = rt.alloc(FoundationObject::DateInterval {
+            start: 0.0,
+            duration: 172_800.0,
+        });
+        for selector in ["stringFromDateInterval:", "stringForObjectValue:"] {
+            let v = send(
+                &mut rt,
+                class,
+                selector,
+                fmt,
+                &[FoundationValue::Object(interval)],
+            );
+            assert_eq!(text(&rt, obj(v)), "Jan 1 \u{2013} 3, 2001", "{selector}");
+            let v = send(&mut rt, class, selector, fmt, &[FoundationValue::Null]);
+            assert!(matches!(v, FoundationValue::Null), "{selector}");
+        }
+        let word = rt.nsstring("Jan 1");
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(word)],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        let a = rt.alloc(FoundationObject::Date(0.0));
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDate:toDate:",
+            fmt,
+            &[FoundationValue::Object(a), FoundationValue::Null],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        // Copy is distinct and independent.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        let _ = send(&mut rt, class, "setDateStyle:", copy, &[FoundationValue::Int(1)]);
+        assert_eq!(
+            send(&mut rt, class, "dateStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+    }
+
+    #[test]
+    fn relative_date_formatter_styles_interval_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSRelativeDateTimeFormatter").unwrap();
+        let class = "NSRelativeDateTimeFormatter";
+        // Apple defaults are numeric style and full units.
+        assert_eq!(
+            send(&mut rt, class, "dateTimeStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, class, "unitsStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        let relative = |rt: &mut FoundationRuntime, delta: f64| {
+            let a = rt.alloc(FoundationObject::Date(delta));
+            let b = rt.alloc(FoundationObject::Date(0.0));
+            let v = send(
+                rt,
+                class,
+                "localizedStringForDate:relativeToDate:",
+                fmt,
+                &[FoundationValue::Object(a), FoundationValue::Object(b)],
+            );
+            text(rt, obj(v))
+        };
+        // Past reads "ago", future "in", zero is future.
+        assert_eq!(relative(&mut rt, -3_600.0), "1 hour ago");
+        assert_eq!(relative(&mut rt, 7_200.0), "in 2 hours");
+        assert_eq!(relative(&mut rt, 0.0), "in 0 seconds");
+        assert_eq!(relative(&mut rt, -86_400.0), "1 day ago");
+        assert_eq!(relative(&mut rt, 604_800.0), "in 1 week");
+        assert_eq!(relative(&mut rt, -31_557_600.0), "1 year ago");
+        // Rounding promotes at the cap.
+        assert_eq!(relative(&mut rt, -59.6), "1 minute ago");
+        assert_eq!(relative(&mut rt, 3_599.6), "in 1 hour");
+        assert_eq!(relative(&mut rt, -86_399.0), "1 day ago");
+        // Units styles reshape the same delta.
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(relative(&mut rt, -172_800.0), "2d ago");
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(2)]);
+        assert_eq!(relative(&mut rt, 7_200.0), "in 2 hr");
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(relative(&mut rt, -7_200.0), "two hours ago");
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(0)]);
+        // Named landmarks with numeric fallback.
+        let _ = send(&mut rt, class, "setDateTimeStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(relative(&mut rt, 0.0), "now");
+        assert_eq!(relative(&mut rt, -86_400.0), "yesterday");
+        assert_eq!(relative(&mut rt, 86_400.0), "tomorrow");
+        assert_eq!(relative(&mut rt, -604_800.0), "last week");
+        assert_eq!(relative(&mut rt, 604_800.0), "next week");
+        assert_eq!(relative(&mut rt, -172_800.0), "2 days ago");
+        let _ = send(&mut rt, class, "setDateTimeStyle:", fmt, &[FoundationValue::Int(0)]);
+        // The time-interval form agrees with the date pair.
+        for (interval, want) in [
+            (-3_600.0, "1 hour ago"),
+            (3_600.0, "in 1 hour"),
+            (0.0, "in 0 seconds"),
+        ] {
+            let v = send(
+                &mut rt,
+                class,
+                "localizedStringFromTimeInterval:",
+                fmt,
+                &[FoundationValue::Double(interval)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{interval}");
+        }
+        // stringForObjectValue: date relative to now only;
+        // nil and other classes answer nil. Nil dates too.
+        let epoch = rt.alloc(FoundationObject::Date(0.0));
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(epoch)],
+        );
+        assert!(text(&rt, obj(v)).ends_with("years ago"));
+        let word = rt.nsstring("1 hour ago");
+        for arg in [FoundationValue::Null, FoundationValue::Object(word)] {
+            let v = send(&mut rt, class, "stringForObjectValue:", fmt, &[arg]);
+            assert!(matches!(v, FoundationValue::Null));
+        }
+        let v = send(
+            &mut rt,
+            class,
+            "localizedStringForDate:relativeToDate:",
+            fmt,
+            &[FoundationValue::Null, FoundationValue::Object(epoch)],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        let v = send(
+            &mut rt,
+            class,
+            "localizedStringFromDateComponents:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        // Copy is distinct and independent.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        let _ = send(&mut rt, class, "setUnitsStyle:", copy, &[FoundationValue::Int(1)]);
+        assert_eq!(
+            send(&mut rt, class, "unitsStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+    }
+
+    #[test]
+    fn date_components_formatter_styles_phrases_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSDateComponentsFormatter").unwrap();
+        let class = "NSDateComponentsFormatter";
+        // Apple defaults: positional units, no phrases, no
+        // reference date, unlimited unit count.
+        assert_eq!(
+            send(&mut rt, class, "unitsStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, class, "maximumUnitCount", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, class, "includesApproximationPhrase", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, class, "includesTimeRemainingPhrase", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        assert!(matches!(
+            send(&mut rt, class, "referenceDate", fmt, &[]),
+            FoundationValue::Null
+        ));
+        let interval = |rt: &mut FoundationRuntime, seconds: f64| {
+            let v = send(
+                rt,
+                class,
+                "stringFromTimeInterval:",
+                fmt,
+                &[FoundationValue::Double(seconds)],
+            );
+            text(rt, obj(v))
+        };
+        // Positional is a clock reading; sign is kept.
+        assert_eq!(interval(&mut rt, 3_723.0), "1:02:03");
+        assert_eq!(interval(&mut rt, -3_723.0), "-1:02:03");
+        assert_eq!(interval(&mut rt, 125.0), "2:05");
+        // Units styles reshape the same duration.
+        for (style, want) in [
+            (1, "1h 2m 3s"),
+            (2, "1 hr, 2 min, 3 sec"),
+            (3, "1 hour, 2 minutes, and 3 seconds"),
+            (4, "one hour, two minutes, and three seconds"),
+            (5, "1h 2m 3s"),
+        ] {
+            let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(style)]);
+            assert_eq!(interval(&mut rt, 3_723.0), want, "style {style}");
+        }
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(interval(&mut rt, 3_600.0), "1 hour");
+        assert_eq!(interval(&mut rt, 7_200.0), "2 hours");
+        // Allowed units truncate below the smallest allowed.
+        let _ = send(
+            &mut rt,
+            class,
+            "setAllowedUnits:",
+            fmt,
+            &[FoundationValue::Int(32 | 64)],
+        );
+        assert_eq!(interval(&mut rt, 3_723.0), "1 hour and 2 minutes");
+        let _ = send(&mut rt, class, "setAllowedUnits:", fmt, &[FoundationValue::Int(0)]);
+        // Maximum unit count caps; fractional folds the rest.
+        let _ = send(
+            &mut rt,
+            class,
+            "setMaximumUnitCount:",
+            fmt,
+            &[FoundationValue::Int(1)],
+        );
+        assert_eq!(interval(&mut rt, 5_400.0), "1 hour");
+        let _ = send(
+            &mut rt,
+            class,
+            "setAllowsFractionalUnits:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(interval(&mut rt, 5_400.0), "1.5 hours");
+        let _ = send(
+            &mut rt,
+            class,
+            "setAllowsFractionalUnits:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setMaximumUnitCount:",
+            fmt,
+            &[FoundationValue::Int(0)],
+        );
+        // Approximation and time-remaining phrases combine.
+        let _ = send(
+            &mut rt,
+            class,
+            "setIncludesApproximationPhrase:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(interval(&mut rt, 3_600.0), "About 1 hour");
+        let _ = send(
+            &mut rt,
+            class,
+            "setIncludesTimeRemainingPhrase:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(interval(&mut rt, 3_600.0), "About 1 hour remaining");
+        let _ = send(
+            &mut rt,
+            class,
+            "setIncludesApproximationPhrase:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setIncludesTimeRemainingPhrase:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        // Components and date-pair forms agree; the class
+        // one-shot is real, not a batch stub.
+        let components = rt.alloc_default("NSDateComponents").unwrap();
+        for (selector, value) in [("setHour:", 1), ("setMinute:", 2), ("setSecond:", 3)] {
+            let _ = send(
+                &mut rt,
+                "NSDateComponents",
+                selector,
+                components,
+                &[FoundationValue::Int(value)],
+            );
+        }
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDateComponents:",
+            fmt,
+            &[FoundationValue::Object(components)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1 hour, 2 minutes, and 3 seconds");
+        let v = send_class(
+            &mut rt,
+            class,
+            "localizedStringFromDateComponents:unitsStyle:",
+            &[FoundationValue::Object(components), FoundationValue::Int(1)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1h 2m 3s");
+        let from = rt.alloc(FoundationObject::Date(0.0));
+        let to = rt.alloc(FoundationObject::Date(3_723.0));
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDate:toDate:",
+            fmt,
+            &[FoundationValue::Object(from), FoundationValue::Object(to)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1 hour, 2 minutes, and 3 seconds");
+        // Reference date round-trips and clears to nil.
+        let _ = send(
+            &mut rt,
+            class,
+            "setReferenceDate:",
+            fmt,
+            &[FoundationValue::Object(from)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "referenceDate", fmt, &[]),
+            FoundationValue::Object(from)
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setReferenceDate:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(
+            send(&mut rt, class, "referenceDate", fmt, &[]),
+            FoundationValue::Null
+        ));
+        // stringForObjectValue: components only; nil dates,
+        // nil components and other classes answer nil.
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(components)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1 hour, 2 minutes, and 3 seconds");
+        let word = rt.nsstring("1 hour");
+        for arg in [
+            FoundationValue::Null,
+            FoundationValue::Object(word),
+            FoundationValue::Object(from),
+        ] {
+            let v = send(&mut rt, class, "stringForObjectValue:", fmt, &[arg]);
+            assert!(matches!(v, FoundationValue::Null));
+        }
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDateComponents:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDate:toDate:",
+            fmt,
+            &[FoundationValue::Null, FoundationValue::Object(to)],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        // Copy is distinct and independent.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        let _ = send(&mut rt, class, "setUnitsStyle:", copy, &[FoundationValue::Int(1)]);
+        assert_eq!(
+            send(&mut rt, class, "unitsStyle", fmt, &[]),
+            FoundationValue::Int(3)
+        );
     }
 
     #[test]
