@@ -346,8 +346,8 @@ static NSData *gateData(NSString *text) {
         NSXMLParserResolveExternalEntitiesAlways);
     check([parser parse]);
     check([[_recorder log] isEqualToString:
-        @"S;eent:ext=-/ext.xml;<root|-|root|0>;"
-        @"resolve:ext=ext.xml;<sub|-|sub|0>;[deep];"
+        @"S;eent:ext=-/ext.xml;<root|-|-|0>;"
+        @"resolve:ext=ext.xml;<sub|-|-|0>;[deep];"
         @"</sub>;</root>;E;"]);
     [_recorder setResolveText:nil];
 
@@ -361,7 +361,7 @@ static NSData *gateData(NSString *text) {
     check([parser parse]);
     check([[_recorder log] isEqualToString:
         @"S;elem:root:(a);elem:a:(#PCDATA);"
-        @"<root|-|root|0>;W3;<a|-|a|0>;[x];</a>;W2;"
+        @"<root|-|-|0>;W3;<a|-|-|0>;[x];</a>;W2;"
         @"</root>;E;"]);
 
     // Notation, unparsed and external entity declarations
@@ -382,7 +382,7 @@ static NSData *gateData(NSString *text) {
         @"S;notation:gif=-/viewer;"
         @"uent:logo=-/logo.gif/gif;"
         @"eent:ext=-//X//ENT//EN/ext.xml;"
-        @"<root|-|root|0>;</root>;E;"]);
+        @"<root|-|-|0>;</root>;E;"]);
 
     // Stream initializer.
     [_recorder reset];
@@ -392,7 +392,7 @@ static NSData *gateData(NSString *text) {
     [parser setDelegate:_recorder];
     check([parser parse]);
     check([[_recorder log] isEqualToString:
-        @"S;<root|-|root|0>;[s];</root>;E;"]);
+        @"S;<root|-|-|0>;[s];</root>;E;"]);
 
     // Policy and allowed URL set round-trip.
     parser = [self parserFor:@"<root/>"];
@@ -431,7 +431,7 @@ static NSData *gateData(NSString *text) {
     check([[[parser parserError] domain]
         isEqualToString:NSXMLParserErrorDomain]);
     check([[_recorder log] isEqualToString:
-        @"S;<root|-|root|0>;<a|-|a|0>;err:76;"]);
+        @"S;<root|-|-|0>;<a|-|-|0>;err:76;"]);
 
     // Empty and source-less documents, duplicate
     // attributes and undefined entities.
@@ -462,7 +462,7 @@ static NSData *gateData(NSString *text) {
     check([[parser parserError] code] ==
         NSXMLParserDelegateAbortedParseError);
     check([[_recorder log] isEqualToString:
-        @"S;<root|-|root|0>;<item|-|item|0>;err:512;"]);
+        @"S;<root|-|-|0>;<item|-|-|0>;err:512;"]);
     [_recorder setAbortOnItem:NO];
 
     // UTF-16LE with BOM and ISO-8859-1 declaration.
@@ -481,7 +481,7 @@ static NSData *gateData(NSString *text) {
     [parser setDelegate:_recorder];
     check([parser parse]);
     check([[_recorder log] isEqualToString:
-        @"S;<root|-|root|0>;[cafe];</root>;E;"]);
+        @"S;<root|-|-|0>;[cafe];</root>;E;"]);
     [_recorder reset];
     const char latin1[] =
         "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>"
@@ -509,7 +509,7 @@ static NSData *gateData(NSString *text) {
     [_recorder reset];
     check([parser parse]);
     check([[_recorder log] isEqualToString:
-        @"S;<new|-|new|0>;</new>;E;"]);
+        @"S;<new|-|-|0>;</new>;E;"]);
     [parser setDelegate:nil];
     check([parser delegate] == nil);
     check([parser parse]);
