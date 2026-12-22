@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.218.0 (2026-12-22)
+
+Gate widening 54-55 fold: NSListFormatter and NSPersonNameComponentsFormatter, each with its gate fixture row in the app-gate probe, plus the registry re-audit addendum. SwiftUI launch fix, general shape: the v0.217.0 dictionary patch covered only count/bucket loads through x20, and Text resolution then faulted at SwiftUI+0x8a9c48 reading the same tagged bridged-dictionary storage through x25. Every dictionary-header load in the pinned SwiftUI image (base x19-x28, offsets +16/+40/+56) now masks the enum-box tag bits in a shared cave, identity under top-byte-ignore. Coverage 34.4% host / 35.0% guest-adjusted, unchanged.
+
 ## v0.217.0 (2026-12-22)
 
 Gate widening 50-53 fold: NSDateInterval, NSDateIntervalFormatter, NSRelativeDateTimeFormatter, and NSDateComponentsFormatter, each with its gate fixture row in the app-gate probe. SwiftUI launch fix: attributed-string enumeration reporting attribute-free gap segments (v0.216.0) sent Text resolution through attribute-dictionary lookups whose storage pointer carries enum-box tag bits; the emulator has no top-byte-ignore and faulted at SwiftUI+0x821364. All 59 dictionary-storage count/bucket loads with that shape now mask the tag bits in a cave, identity under top-byte-ignore. Coverage 34.4% host / 35.0% guest-adjusted, unchanged.
