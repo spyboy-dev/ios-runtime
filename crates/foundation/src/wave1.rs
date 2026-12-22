@@ -14767,7 +14767,7 @@ impl FoundationRuntime {
         let mut sorted = pieces;
         sorted.sort_by_key(|r| r.location);
         for run in sorted {
-            if run.location > covered && run.location < end && covered < end {
+            if run.location > covered && covered < end {
                 with_gaps.push(AttrRun {
                     location: covered,
                     length: run.location.min(end) - covered,
@@ -43459,6 +43459,12 @@ impl FoundationRuntime {
 
     pub fn alloc_array(&mut self, items: Vec<ObjectId>) -> ObjectId {
         self.alloc(FoundationObject::Array(items))
+    }
+
+    pub fn make_index_path(&mut self, indexes: &[u64]) -> ObjectId {
+        self.alloc(FoundationObject::IndexPath(
+            indexes.iter().map(|v| *v as i64).collect(),
+        ))
     }
 
     pub fn make_index_set(&mut self, indexes: &[u64]) -> ObjectId {

@@ -1759,6 +1759,9 @@ static void gs_arr_reserve(id self, NSUInteger needed) {
 @interface NSSortDescriptor
 - (NSInteger)compareObject:(id)object1 toObject:(id)object2;
 @end
+@interface NSPredicate
+- (BOOL)evaluateWithObject:(id)object;
+@end
 static NSInteger gs_compare_descriptors(NSArray *descriptors, id a, id b) {
     for (NSUInteger i = 0; i < [descriptors count]; i++) {
         NSSortDescriptor *descriptor =
@@ -2091,6 +2094,18 @@ static void gs_sort_items(id *items, NSUInteger count, NSArray *descriptors) {
 
 - (void)sortUsingDescriptors:(NSArray *)descriptors {
     gs_sort_items(gs_arr_items(self), gs_arr_count(self), descriptors);
+}
+
+// In-place filter runs in guest code so the mutation lands
+// on the guest array; evaluateWithObject: still routes to
+// the host predicate.
+- (void)filterUsingPredicate:(NSPredicate *)predicate {
+    NSUInteger count = gs_arr_count(self);
+    for (NSUInteger i = count; i > 0; i--) {
+        if (![predicate evaluateWithObject:[self objectAtIndex:i - 1]]) {
+            [self removeObjectAtIndex:i - 1];
+        }
+    }
 }
 
 - (void)addObject:(id)object {
