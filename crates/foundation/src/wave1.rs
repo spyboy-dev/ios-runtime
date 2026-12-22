@@ -699,6 +699,20 @@ pub struct BlockOperationState {
     pub blocks: Vec<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InvocationOperationState {
+    pub op: OperationState,
+    pub invocation: Option<ObjectId>,
+    pub result: Option<ObjectId>,
+    /// The invocation ran (host) or its guest return was
+    /// captured by the bridge; before that -result is nil.
+    pub result_ready: bool,
+    /// The invoked method returns void: -result raises
+    /// NSInvocationOperationVoidResultException.
+    pub void_result: bool,
+    pub invoked: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct OperationQueueState {
     pub operations: Vec<ObjectId>,
@@ -811,6 +825,9 @@ pub struct InvocationState {
     pub target_addr: u64,
     pub selector: String,
     pub arguments: Vec<Vec<u8>>,
+    /// Object argument from
+    /// NSInvocationOperation initWithTarget:selector:object:.
+    pub argument: Option<ObjectId>,
     pub return_value: Vec<u8>,
     pub retained: bool,
 }
@@ -1505,6 +1522,9 @@ pub struct PendingPerform {
     pub target: ObjectId,
     pub selector: String,
     pub object: Option<ObjectId>,
+    /// NSInvocationOperation waiting for this perform's
+    /// return value as its -result.
+    pub capture_operation: Option<ObjectId>,
 }
 
 /// A performSelector:withObject:afterDelay: registration.
@@ -3034,6 +3054,12 @@ fn service_classes() -> Vec<ObjCClass> {
             ("blockOperationWithBlock:", "@@:@"),
             ("addExecutionBlock:", "v@:@"),
             ("executionBlocks", "@@:"),
+        ]),
+        cls("NSInvocationOperation", &[
+            ("initWithTarget:selector:object:", "@@:@:@"),
+            ("initWithInvocation:", "@@:@"),
+            ("invocation", "@@:"),
+            ("result", "@@:"),
         ]),
         cls("NSOperationQueue", &[
             ("mainQueue", "@@:"),
@@ -6741,6 +6767,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -6751,6 +6778,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -6761,6 +6789,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -6771,6 +6800,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -6781,6 +6811,7 @@ impl FoundationRuntime {
                     target: receiver,
                     selector: sel,
                     object,
+                    capture_operation: None,
                 });
                 Ok(FoundationValue::Void)
             }
@@ -10034,6 +10065,7 @@ impl FoundationRuntime {
                 target: element,
                 selector: selector.to_string(),
                 object,
+                capture_operation: None,
             });
             Ok(FoundationValue::Void)
         }
@@ -11493,6 +11525,7 @@ impl FoundationRuntime {
                         target: item,
                         selector: sel.clone(),
                         object: None,
+                    capture_operation: None,
                     });
                 }
                 Ok(FoundationValue::Void)
@@ -11506,6 +11539,7 @@ impl FoundationRuntime {
                         target: item,
                         selector: sel.clone(),
                         object,
+                        capture_operation: None,
                     });
                 }
                 Ok(FoundationValue::Void)
@@ -20682,6 +20716,9 @@ impl FoundationRuntime {
             "NSBlockOperation" => {
                 FoundationObject::BlockOperation(BlockOperationState::default())
             }
+            "NSInvocationOperation" => FoundationObject::InvocationOperation(
+                InvocationOperationState::default(),
+            ),
             "NSOperationQueue" => {
                 FoundationObject::OperationQueue(OperationQueueState::default())
             }
@@ -21020,6 +21057,9 @@ impl FoundationRuntime {
             "NSRunLoop" => self.runloop_send(selector, receiver, args),
             "NSOperation" => self.operation_send(selector, receiver, args),
             "NSBlockOperation" => self.block_operation_send(selector, receiver, args),
+            "NSInvocationOperation" => {
+                self.invocation_operation_send(selector, receiver, args)
+            }
             "NSOperationQueue" => self.operation_queue_send(selector, receiver, args),
             "NSUndoManager" => self.undo_manager_send(selector, receiver, args),
             "NSLock" | "NSRecursiveLock" => self.lock_send(selector, receiver, args),
@@ -22315,6 +22355,7 @@ impl FoundationRuntime {
                             target: perform.target,
                             selector: perform.selector.clone(),
                             object: perform.object,
+                    capture_operation: None,
                         });
                     } else {
                         let args = match perform.object {
@@ -22469,6 +22510,7 @@ impl FoundationRuntime {
         match self.objects.get(&id) {
             Some(FoundationObject::Operation(state)) => Some(state.clone()),
             Some(FoundationObject::BlockOperation(state)) => Some(state.op.clone()),
+            Some(FoundationObject::InvocationOperation(state)) => Some(state.op.clone()),
             _ => None,
         }
     }
@@ -22477,6 +22519,7 @@ impl FoundationRuntime {
         match self.objects.get_mut(&id) {
             Some(FoundationObject::Operation(slot)) => *slot = state,
             Some(FoundationObject::BlockOperation(slot)) => slot.op = state,
+            Some(FoundationObject::InvocationOperation(slot)) => slot.op = state,
             _ => {}
         }
     }
@@ -22638,7 +22681,11 @@ impl FoundationRuntime {
             self.current_operation_queue = Some(queue);
         }
         // A cancelled operation finishes without running
-        // its blocks; its completion block still runs.
+        // its blocks or invocation; its completion block
+        // still runs.
+        if !state.cancelled {
+            self.run_invocation_operation(operation);
+        }
         let blocks = if state.cancelled {
             Vec::new()
         } else {
@@ -23534,6 +23581,7 @@ impl FoundationRuntime {
                         target,
                         selector: action.selector.clone(),
                         object: action.object,
+                    capture_operation: None,
                     });
                     queued = true;
                 } else {
@@ -24067,6 +24115,7 @@ impl FoundationRuntime {
                         target,
                         selector: sel,
                         object,
+                        capture_operation: None,
                     });
                 } else {
                     let call_args = match object {
@@ -24177,6 +24226,7 @@ impl FoundationRuntime {
                             target,
                             selector: sel,
                             object,
+                            capture_operation: None,
                         });
                     } else {
                         let perform_args = match object {
@@ -24194,6 +24244,7 @@ impl FoundationRuntime {
                         target,
                         selector: sel,
                         object,
+                        capture_operation: None,
                     });
                 }
                 if let Some(FoundationObject::Thread { executing, finished, .. }) =
@@ -25353,10 +25404,17 @@ impl FoundationRuntime {
         };
         let parsed = parse_signature_types(&types);
         match selector {
-            "numberOfArguments" => Ok(FoundationValue::Int(parsed.len() as i64)),
+            "numberOfArguments" => {
+                // Self and _cmd count; the return type does not.
+                Ok(FoundationValue::Int(
+                    parsed.len().saturating_sub(1) as i64,
+                ))
+            }
             "getArgumentTypeAtIndex:" => {
                 let index = a_int(args, 0, selector)? as usize;
-                match parsed.get(index) {
+                // Index 0 is self, 1 is _cmd; parsed[0]
+                // is the return type.
+                match parsed.get(index + 1) {
                     Some(t) => Ok(FoundationValue::String(t.clone())),
                     None => Err(FoundationError::Cocoa {
                         domain: "NSRangeException".to_string(),
@@ -25445,12 +25503,12 @@ impl FoundationRuntime {
                 _ => Err(missing("NSInvocation")),
             },
             "invoke" => {
-                self.invoke_invocation(receiver, None)?;
+                self.invoke_invocation(receiver, None, None)?;
                 Ok(FoundationValue::Void)
             }
             "invokeWithTarget:" => {
                 let target = a_opt_obj(args, 0);
-                self.invoke_invocation(receiver, target)?;
+                self.invoke_invocation(receiver, target, None)?;
                 Ok(FoundationValue::Void)
             }
             _ => Err(no_method("NSInvocation", selector)),
@@ -25461,7 +25519,8 @@ impl FoundationRuntime {
         &mut self,
         invocation: ObjectId,
         target_override: Option<ObjectId>,
-    ) -> Result<(), FoundationError> {
+        capture_operation: Option<ObjectId>,
+    ) -> Result<FoundationValue, FoundationError> {
         let state = match self.objects.get(&invocation) {
             Some(FoundationObject::Invocation(state)) => state.clone(),
             _ => return Err(missing("NSInvocation")),
@@ -25474,20 +25533,53 @@ impl FoundationRuntime {
             }
         })?;
         if self.is_external(target) {
-            // Guest targets are invoked by the bridge.
+            // Guest targets are invoked by the bridge; an
+            // invocation operation captures the return.
+            let object = state.argument.or_else(|| {
+                // initWithInvocation: argument set through
+                // setArgument:atIndex: as a guest address.
+                let bytes = state.arguments.get(2)?;
+                if bytes.len() < 8 {
+                    return None;
+                }
+                let addr = u64::from_le_bytes(bytes[..8].try_into().ok()?);
+                if addr == 0 {
+                    None
+                } else {
+                    Some(self.external_object(addr, "NSObject"))
+                }
+            });
             self.pending_performs.push(PendingPerform {
                 target,
                 selector: state.selector.clone(),
-                object: None,
+                object,
+                capture_operation,
             });
-            return Ok(());
+            return Ok(FoundationValue::Null);
         }
         let parsed = parse_signature_types(&state.signature_types);
         let mut call_args: Vec<FoundationValue> = Vec::new();
-        for (index, arg_type) in parsed.iter().enumerate().skip(2) {
+        if parsed.len() <= 2 && state.selector.contains(':') {
+            // initWithTarget:selector:object: form: the
+            // single object argument (nil allowed).
+            call_args.push(match state.argument {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            });
+        }
+        // parsed[0] is the return type, [1] self, [2]
+        // _cmd; setArgument:atIndex:2 is parsed[3], stored
+        // at arguments[2].
+        for (index, arg_type) in parsed.iter().enumerate().skip(3) {
+            if index == 3 {
+                if let Some(id) = state.argument {
+                    call_args.push(FoundationValue::Object(id));
+                    continue;
+                }
+            }
             let bytes = state
                 .arguments
-                .get(index)
+                .get(index - 1)
                 .cloned()
                 .unwrap_or_else(|| vec![0u8; type_size(arg_type)]);
             call_args.push(decode_invocation_arg(&bytes, arg_type));
@@ -25518,7 +25610,206 @@ impl FoundationRuntime {
         if let Some(FoundationObject::Invocation(state)) = self.objects.get_mut(&invocation) {
             state.return_value = return_bytes;
         }
-        Ok(())
+        Ok(result)
+    }
+
+    /// Run an NSInvocationOperation's invocation once,
+    /// capturing an object result; guest targets capture
+    /// through the bridge perform drain instead.
+    fn run_invocation_operation(&mut self, operation: ObjectId) {
+        let (invocation, invoked) = match self.objects.get(&operation) {
+            Some(FoundationObject::InvocationOperation(state)) => {
+                (state.invocation, state.invoked)
+            }
+            _ => return,
+        };
+        let Some(invocation) = invocation else { return };
+        if invoked {
+            return;
+        }
+        if let Some(FoundationObject::InvocationOperation(state)) =
+            self.objects.get_mut(&operation)
+        {
+            state.invoked = true;
+        }
+        let guest_target = match self.objects.get(&invocation) {
+            Some(FoundationObject::Invocation(state)) => {
+                state.target.map(|t| self.is_external(t)).unwrap_or(false)
+            }
+            _ => false,
+        };
+        match self.invoke_invocation(invocation, None, Some(operation)) {
+            Ok(result) if !guest_target => {
+                if let Some(FoundationObject::InvocationOperation(state)) =
+                    self.objects.get_mut(&operation)
+                {
+                    state.result_ready = true;
+                    match result {
+                        FoundationValue::Object(id) => state.result = Some(id),
+                        FoundationValue::Void => state.void_result = true,
+                        _ => state.result = None,
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Bridge hook: a guest invocation perform returned;
+    /// store its object (nil allowed) as the operation
+    /// result.
+    pub fn capture_invocation_result(
+        &mut self,
+        operation: ObjectId,
+        result: Option<ObjectId>,
+    ) {
+        if let Some(FoundationObject::InvocationOperation(state)) =
+            self.objects.get_mut(&operation)
+        {
+            state.result = result;
+            state.result_ready = true;
+        }
+    }
+
+    fn invocation_operation_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "initWithTarget:selector:object:" => {
+                let target = a_opt_obj(args, 0);
+                let sel = self.selector_arg(args, 1, selector).unwrap_or_default();
+                let (Some(target), false) = (target, sel.is_empty()) else {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSInvalidArgumentException".to_string(),
+                        code: 0,
+                        description:
+                            "NSInvocationOperation needs a target and selector"
+                                .to_string(),
+                    });
+                };
+                let mut invocation = InvocationState::default();
+                invocation.signature_types = if sel.contains(':') {
+                    "@@:@".to_string()
+                } else {
+                    "@@:".to_string()
+                };
+                invocation.target = Some(target);
+                invocation.target_addr =
+                    self.external_addr(target).unwrap_or(0);
+                invocation.selector = sel;
+                invocation.argument = a_opt_obj(args, 2);
+                invocation.retained = true;
+                let invocation_id =
+                    self.alloc(FoundationObject::Invocation(invocation));
+                if let Some(FoundationObject::InvocationOperation(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *state = InvocationOperationState::default();
+                    state.invocation = Some(invocation_id);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithInvocation:" => {
+                let invocation_id = a_opt_obj(args, 0);
+                let valid = invocation_id.and_then(|id| {
+                    match self.objects.get(&id) {
+                        Some(FoundationObject::Invocation(state))
+                            if state.target.is_some()
+                                && !state.selector.is_empty() =>
+                        {
+                            Some(
+                                parse_signature_types(&state.signature_types)
+                                    .first()
+                                    .map(|t| t == "v")
+                                    .unwrap_or(false),
+                            )
+                        }
+                        _ => None,
+                    }
+                });
+                let (Some(invocation_id), Some(void_result)) =
+                    (invocation_id, valid)
+                else {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSInvalidArgumentException".to_string(),
+                        code: 0,
+                        description:
+                            "NSInvocationOperation needs an invocation with target and selector set"
+                                .to_string(),
+                    });
+                };
+                if let Some(FoundationObject::Invocation(state)) =
+                    self.objects.get_mut(&invocation_id)
+                {
+                    state.retained = true;
+                }
+                if let Some(FoundationObject::InvocationOperation(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *state = InvocationOperationState::default();
+                    state.invocation = Some(invocation_id);
+                    state.void_result = void_result;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "invocation" => {
+                let invocation = match self.objects.get(&receiver) {
+                    Some(FoundationObject::InvocationOperation(state)) => {
+                        state.invocation
+                    }
+                    _ => None,
+                };
+                Ok(match invocation {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "result" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::InvocationOperation(state)) => {
+                        state.clone()
+                    }
+                    _ => return Err(missing("NSInvocationOperation")),
+                };
+                if state.op.cancelled {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSInvocationOperationCancelledException"
+                            .to_string(),
+                        code: 0,
+                        description: "operation was cancelled".to_string(),
+                    });
+                }
+                if state.void_result {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSInvocationOperationVoidResultException"
+                            .to_string(),
+                        code: 0,
+                        description: "invoked method returns void".to_string(),
+                    });
+                }
+                if !state.result_ready {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(match state.result {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "main" => {
+                let cancelled = self
+                    .operation_state(receiver)
+                    .map(|s| s.cancelled)
+                    .unwrap_or(false);
+                if !cancelled {
+                    self.run_invocation_operation(receiver);
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => self.operation_send(selector, receiver, args),
+        }
     }
 
     /// Bridge hook: store an argument's bytes on an invocation.
@@ -44897,8 +45188,10 @@ impl FoundationRuntime {
     ) -> Option<String> {
         match self.objects.get(&invocation) {
             Some(FoundationObject::Invocation(state)) => {
+                // Guest argument indices start at self;
+                // parsed[0] is the return type.
                 parse_signature_types(&state.signature_types)
-                    .get(index)
+                    .get(index + 1)
                     .cloned()
             }
             _ => None,
@@ -44906,7 +45199,14 @@ impl FoundationRuntime {
     }
 
     pub fn invocation_return_type(&self, invocation: ObjectId) -> Option<String> {
-        self.invocation_argument_type(invocation, 0)
+        match self.objects.get(&invocation) {
+            Some(FoundationObject::Invocation(state)) => {
+                parse_signature_types(&state.signature_types)
+                    .first()
+                    .cloned()
+            }
+            _ => None,
+        }
     }
 
     /// (start, end, contentsEnd) of the line containing the

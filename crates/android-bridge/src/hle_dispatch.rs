@@ -1364,6 +1364,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSThread" => "NSObject",
         "NSOperation" => "NSObject",
         "NSBlockOperation" => "NSOperation",
+        "NSInvocationOperation" => "NSOperation",
         "NSOperationQueue" => "NSObject",
         "NSUserActivity" => "NSObject",
         "AVAudioSession" => "NSObject",
@@ -10895,12 +10896,27 @@ fn deliver_perform(
     match target_addr {
         Some(addr) if addr != 0 => {
             let object_addr = item.object.map(|id| addr_of_id(cell, core, id)).unwrap_or(0);
-            let args: Vec<u64> = if item.object.is_some() {
+            let args: Vec<u64> = if item.object.is_some()
+                || item.selector.contains(':')
+            {
                 vec![object_addr]
             } else {
                 Vec::new()
             };
-            let _ = guest_call(cell, core, addr, &item.selector, &args);
+            let result = guest_call(cell, core, addr, &item.selector, &args);
+            if let Some(operation) = item.capture_operation {
+                let result_id = match &result {
+                    Ok(result) => {
+                        let result_addr = result_addr(core, result);
+                        let mut state = cell.borrow_mut();
+                        state.foundation_id_or_external(core, result_addr)
+                    }
+                    Err(_) => None,
+                };
+                cell.borrow_mut()
+                    .foundation
+                    .capture_invocation_result(operation, result_id);
+            }
         }
         _ => {
             let mut state = cell.borrow_mut();
@@ -10910,11 +10926,23 @@ fn deliver_perform(
                 .unwrap_or_else(|_| "NSObject".to_string());
             let args: Vec<FoundationValue> = match item.object {
                 Some(object) => vec![FoundationValue::Object(object)],
+                None if item.selector.contains(':') => {
+                    vec![FoundationValue::Null]
+                }
                 None => Vec::new(),
             };
-            let _ = state
+            let result = state
                 .foundation
                 .send_message(&class, &item.selector, item.target, &args);
+            if let Some(operation) = item.capture_operation {
+                let result_id = match result {
+                    Ok(FoundationValue::Object(id)) => Some(id),
+                    _ => None,
+                };
+                state
+                    .foundation
+                    .capture_invocation_result(operation, result_id);
+            }
         }
     }
 }

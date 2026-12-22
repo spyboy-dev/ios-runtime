@@ -513,6 +513,7 @@ enum FoundationObject {
     RunLoop(crate::wave1::RunLoopState),
     Operation(crate::wave1::OperationState),
     BlockOperation(crate::wave1::BlockOperationState),
+    InvocationOperation(crate::wave1::InvocationOperationState),
     OperationQueue(crate::wave1::OperationQueueState),
     UndoManager(crate::wave1::UndoManagerState),
     Lock {
@@ -927,6 +928,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSCompoundPredicate" => "NSPredicate",
         "NSComparisonPredicate" => "NSPredicate",
         "NSBlockOperation" => "NSOperation",
+        "NSInvocationOperation" => "NSOperation",
         "NSRecursiveLock" => "NSObject",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
@@ -1373,6 +1375,9 @@ impl FoundationRuntime {
             FoundationObject::RunLoop(_) => "NSRunLoop".to_string(),
             FoundationObject::Operation(_) => "NSOperation".to_string(),
             FoundationObject::BlockOperation(_) => "NSBlockOperation".to_string(),
+            FoundationObject::InvocationOperation(_) => {
+                "NSInvocationOperation".to_string()
+            }
             FoundationObject::OperationQueue(_) => "NSOperationQueue".to_string(),
             FoundationObject::UndoManager(_) => "NSUndoManager".to_string(),
             FoundationObject::Lock { recursive, .. } => {
@@ -5797,6 +5802,149 @@ mod tests {
         let blocks = obj(send(&mut rt, "NSBlockOperation", "executionBlocks", solo, &[]));
         assert_eq!(int_of(send(&mut rt, "NSArray", "count", blocks, &[])), 1);
         assert_eq!(rt.take_pending_blocks().len(), 1);
+    }
+
+
+    #[test]
+    fn invocation_operation_target_invocation_result_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let bool_of = |v: FoundationValue| match v {
+            FoundationValue::Bool(b) => b,
+            other => panic!("expected bool, got {other:?}"),
+        };
+        let err_domain = |rt: &mut FoundationRuntime, op: ObjectId| {
+            match rt.send_message("NSInvocationOperation", "result", op, &[]) {
+                Err(FoundationError::Cocoa { domain, .. }) => domain,
+                other => panic!("expected result exception, got {other:?}"),
+            }
+        };
+        let mutable = |rt: &mut FoundationRuntime, s: &str| {
+            let id = rt.alloc_default("NSMutableString").unwrap();
+            let value = rt.nsstring(s);
+            let _ = send(rt, "NSMutableString", "setString:", id,
+                &[FoundationValue::Object(value)]);
+            id
+        };
+
+        // initWithTarget:selector:object: result is nil
+        // before the operation runs, then the return value.
+        let target = mutable(&mut rt, "base");
+        let suffix = rt.nsstring("-x");
+        let op = rt.alloc_default("NSInvocationOperation").unwrap();
+        let _ = send(&mut rt, "NSInvocationOperation",
+            "initWithTarget:selector:object:", op, &[
+                FoundationValue::Object(target),
+                FoundationValue::String(
+                    "stringByAppendingString:".to_string()),
+                FoundationValue::Object(suffix),
+            ]);
+        assert!(matches!(
+            send(&mut rt, "NSInvocationOperation", "result", op, &[]),
+            FoundationValue::Null));
+        let invocation = obj(send(&mut rt, "NSInvocationOperation",
+            "invocation", op, &[]));
+        assert!(bool_of(send(&mut rt, "NSInvocation",
+            "argumentsRetained", invocation, &[])));
+        assert!(bool_of(send(&mut rt, "NSInvocationOperation",
+            "isReady", op, &[])));
+        let queue = rt.alloc_default("NSOperationQueue").unwrap();
+        let _ = send(&mut rt, "NSOperationQueue", "addOperation:", queue,
+            &[FoundationValue::Object(op)]);
+        assert!(bool_of(send(&mut rt, "NSInvocationOperation",
+            "isFinished", op, &[])));
+        let result = obj(send(&mut rt, "NSInvocationOperation",
+            "result", op, &[]));
+        assert_eq!(text(&rt, result), "base-x");
+        rt.finish_current_operation_queue();
+
+        // initWithInvocation: with a void signature runs
+        // the method; -result raises the void exception.
+        let void_target = mutable(&mut rt, "a");
+        let types = rt.nsstring("v@:@");
+        let signature = obj(send_class(&mut rt, "NSMethodSignature",
+            "signatureWithObjCTypes:", &[FoundationValue::Object(types)]));
+        let inv = obj(send_class(&mut rt, "NSInvocation",
+            "invocationWithMethodSignature:",
+            &[FoundationValue::Object(signature)]));
+        let _ = send(&mut rt, "NSInvocation", "setTarget:", inv,
+            &[FoundationValue::Object(void_target)]);
+        let _ = send(&mut rt, "NSInvocation", "setSelector:", inv,
+            &[FoundationValue::String("appendString:".to_string())]);
+        let extra = rt.nsstring("b");
+        rt.invocation_set_argument(inv, 2, extra.0.to_le_bytes().to_vec());
+        let void_op = rt.alloc_default("NSInvocationOperation").unwrap();
+        let _ = send(&mut rt, "NSInvocationOperation",
+            "initWithInvocation:", void_op,
+            &[FoundationValue::Object(inv)]);
+        assert_eq!(obj(send(&mut rt, "NSInvocationOperation",
+            "invocation", void_op, &[])), inv);
+        let _ = send(&mut rt, "NSInvocationOperation", "start", void_op, &[]);
+        assert_eq!(text(&rt, void_target), "ab");
+        assert_eq!(err_domain(&mut rt, void_op),
+            "NSInvocationOperationVoidResultException");
+
+        // Cancelled operations never invoke; -result
+        // raises the cancelled exception.
+        let cancel_target = mutable(&mut rt, "keep");
+        let cancel_op = rt.alloc_default("NSInvocationOperation").unwrap();
+        let bang = rt.nsstring("!");
+        let _ = send(&mut rt, "NSInvocationOperation",
+            "initWithTarget:selector:object:", cancel_op, &[
+                FoundationValue::Object(cancel_target),
+                FoundationValue::String("appendString:".to_string()),
+                FoundationValue::Object(bang),
+            ]);
+        let _ = send(&mut rt, "NSInvocationOperation", "cancel",
+            cancel_op, &[]);
+        let _ = send(&mut rt, "NSInvocationOperation", "start",
+            cancel_op, &[]);
+        assert_eq!(text(&rt, cancel_target), "keep");
+        assert!(bool_of(send(&mut rt, "NSInvocationOperation",
+            "isFinished", cancel_op, &[])));
+        assert_eq!(err_domain(&mut rt, cancel_op),
+            "NSInvocationOperationCancelledException");
+
+        // -main invokes once; a later -start does not
+        // invoke again.
+        let main_target = mutable(&mut rt, "m");
+        let main_op = rt.alloc_default("NSInvocationOperation").unwrap();
+        let tail = rt.nsstring("n");
+        let _ = send(&mut rt, "NSInvocationOperation",
+            "initWithTarget:selector:object:", main_op, &[
+                FoundationValue::Object(main_target),
+                FoundationValue::String("appendString:".to_string()),
+                FoundationValue::Object(tail),
+            ]);
+        let _ = send(&mut rt, "NSInvocationOperation", "main", main_op, &[]);
+        let _ = send(&mut rt, "NSInvocationOperation", "start", main_op, &[]);
+        assert_eq!(text(&rt, main_target), "mn");
+
+        // Nil target and targetless invocations are
+        // rejected at init.
+        let bad = rt.alloc_default("NSInvocationOperation").unwrap();
+        assert!(matches!(
+            rt.send_message("NSInvocationOperation",
+                "initWithTarget:selector:object:", bad, &[
+                    FoundationValue::Null,
+                    FoundationValue::String("appendString:".to_string()),
+                    FoundationValue::Null,
+                ]),
+            Err(FoundationError::Cocoa { ref domain, .. })
+                if domain == "NSInvalidArgumentException"));
+        let empty_types = rt.nsstring("@@:@");
+        let empty_sig = obj(send_class(&mut rt, "NSMethodSignature",
+            "signatureWithObjCTypes:",
+            &[FoundationValue::Object(empty_types)]));
+        let empty_inv = obj(send_class(&mut rt, "NSInvocation",
+            "invocationWithMethodSignature:",
+            &[FoundationValue::Object(empty_sig)]));
+        let bad2 = rt.alloc_default("NSInvocationOperation").unwrap();
+        assert!(matches!(
+            rt.send_message("NSInvocationOperation",
+                "initWithInvocation:", bad2,
+                &[FoundationValue::Object(empty_inv)]),
+            Err(FoundationError::Cocoa { ref domain, .. })
+                if domain == "NSInvalidArgumentException"));
     }
 
     #[test]
