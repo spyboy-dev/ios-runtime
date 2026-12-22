@@ -3623,7 +3623,19 @@ impl FoundationRuntime {
         // Foundation hierarchy. A variant-collapsed
         // receiver (actual is the caller's superclass) is
         // valid when the caller class answers the method.
-        let receiver_ok = is_subclass_of(&actual, class)
+        // A guest subclass instance arrives as an External
+        // stand-in whose class the registry does not know
+        // (GateUpperTransformer under NSValueTransformer):
+        // the bridge chain walk already resolved the
+        // defining superclass, so trust the caller class
+        // instead of reading the unknown name as an
+        // NSObject subclass and rejecting init.
+        let guest_subclass = matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::External { .. })
+        ) && self.objc.class_id(&actual).is_none();
+        let receiver_ok = guest_subclass
+            || is_subclass_of(&actual, class)
             || (is_subclass_of(caller_class, class) && is_subclass_of(caller_class, &actual));
         if !receiver_ok {
             return Err(FoundationError::TypeMismatch {
@@ -9715,6 +9727,33 @@ mod tests {
             ]),
             Err(FoundationError::Cocoa { ref domain, .. })
                 if domain == "NSInvalidArgumentException"));
+
+        // A guest subclass instance is an External stand-in
+        // whose class the registry does not know: the
+        // inherited init must answer the receiver itself
+        // (the bridge returns the guest object), not a
+        // type mismatch the bridge zeroes to nil, and the
+        // instance registers and looks up by identity.
+        let guest_upper = rt.external_object(0xf04002d40, "GateUpperTransformer");
+        assert_eq!(
+            send(&mut rt, class, "init", guest_upper, &[]),
+            FoundationValue::Object(guest_upper)
+        );
+        let guest_description = obj(send(&mut rt, class, "description", guest_upper, &[]));
+        assert!(text(&rt, guest_description).contains("NSValueTransformer"));
+        let guest_name = rt.nsstring("GateUpperTransformer");
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Object(guest_upper),
+            FoundationValue::Object(guest_name),
+        ]);
+        assert_eq!(obj(lookup(&mut rt, "GateUpperTransformer")), guest_upper);
+        assert_eq!(names(&mut rt).len(), 7);
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Null,
+            FoundationValue::Object(guest_name),
+        ]);
+        assert_eq!(lookup(&mut rt, "GateUpperTransformer"), FoundationValue::Null);
+        assert_eq!(names(&mut rt).len(), 6);
 
         // A name matching the class itself instantiates
         // and registers a plain transformer.
