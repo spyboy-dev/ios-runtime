@@ -127,6 +127,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSNetService, _OBJC_METACLASS_$_NSNetService, "
          "_OBJC_CLASS_$_NSNetServiceBrowser, "
          "_OBJC_METACLASS_$_NSNetServiceBrowser, "
+         "_OBJC_CLASS_$_NSUbiquitousKeyValueStore, "
+         "_OBJC_METACLASS_$_NSUbiquitousKeyValueStore, "
          "_OBJC_CLASS_$_NSSortDescriptor, "
          "_OBJC_METACLASS_$_NSSortDescriptor, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
@@ -280,3 +282,4 @@ build_one stream GateStreamApp com.example.gate.stream
 build_one cookie GateCookieApp com.example.gate.cookie
 build_one host GateHostApp com.example.gate.host
 build_one netservice GateNetServiceApp com.example.gate.netservice
+build_one kvstore GateKVStoreApp com.example.gate.kvstore

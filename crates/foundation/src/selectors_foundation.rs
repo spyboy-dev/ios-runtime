@@ -3398,6 +3398,7 @@ impl FoundationRuntime {
             | "NSHost"
             | "NSNetService"
             | "NSNetServiceBrowser"
+            | "NSUbiquitousKeyValueStore"
         ) {
             return None;
         }
@@ -3458,6 +3459,7 @@ impl FoundationRuntime {
             | "NSHost"
             | "NSNetService"
             | "NSNetServiceBrowser"
+            | "NSUbiquitousKeyValueStore"
         ) {
             return None;
         }

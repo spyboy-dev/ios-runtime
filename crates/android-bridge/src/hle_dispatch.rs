@@ -1300,6 +1300,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSHost" => "NSObject",
         "NSNetService" => "NSObject",
         "NSNetServiceBrowser" => "NSObject",
+        "NSUbiquitousKeyValueStore" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",

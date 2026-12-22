@@ -4819,6 +4819,32 @@ fn service_classes() -> Vec<ObjCClass> {
             ("objectIsForcedForKey:", "c@:@"),
             ("objectIsForcedForKey:inDomain:", "c@:@ @"),
         ]),
+        cls("NSUbiquitousKeyValueStore", &[
+            ("defaultStore", "@@:"),
+            ("default", "@@:"),
+            ("didChangeExternallyNotification", "@@:"),
+            ("init", "@@:"),
+            ("objectForKey:", "@@:@"),
+            ("setObject:forKey:", "v@:@ @"),
+            ("set:forKey:", "v@:@ @"),
+            ("removeObjectForKey:", "v@:@"),
+            ("stringForKey:", "@@:@"),
+            ("arrayForKey:", "@@:@"),
+            ("dictionaryForKey:", "@@:@"),
+            ("dataForKey:", "@@:@"),
+            ("boolForKey:", "c@:@"),
+            ("longLongForKey:", "q@:@"),
+            ("doubleForKey:", "d@:@"),
+            ("setString:forKey:", "v@:@ @"),
+            ("setArray:forKey:", "v@:@ @"),
+            ("setDictionary:forKey:", "v@:@ @"),
+            ("setData:forKey:", "v@:@ @"),
+            ("setBool:forKey:", "v@:c@"),
+            ("setLongLong:forKey:", "v@:q@"),
+            ("setDouble:forKey:", "v@:d@"),
+            ("dictionaryRepresentation", "@@:"),
+            ("synchronize", "c@:"),
+        ]),
     ]
 }
 
@@ -21487,6 +21513,9 @@ impl FoundationRuntime {
             "NSXMLParser" => FoundationObject::XmlParser(XmlParserState::default()),
             "NSFileWrapper" => FoundationObject::FileWrapper(FileWrapperState::default()),
             "NSUserDefaults" => FoundationObject::UserDefaults { suite: String::new() },
+            "NSUbiquitousKeyValueStore" => {
+                FoundationObject::UbiquitousKeyValueStore
+            }
             "NSAutoreleasePool" => FoundationObject::AutoreleasePool { depth: 1 },
             "NSAssertionHandler" => FoundationObject::AssertionHandler,
             "NSPointerFunctions" => FoundationObject::PointerFunctions {
@@ -21836,6 +21865,9 @@ impl FoundationRuntime {
             "NSExpression" => self.expression_send(selector, receiver, args),
             "NSSortDescriptor" => self.sort_descriptor_send(selector, receiver, args),
             "NSUserDefaults" => self.user_defaults_send(selector, receiver, args),
+            "NSUbiquitousKeyValueStore" => {
+                self.kv_store_send(selector, receiver, args)
+            }
             "NSMeasurement" => self.measurement_send(selector, receiver, args),
             "NSUnit" | "NSDimension" | "NSUnitLength" | "NSUnitMass" | "NSUnitDuration"
             | "NSUnitTemperature" | "NSUnitVolume" | "NSUnitSpeed" | "NSUnitArea" | "NSUnitAngle"
@@ -22542,6 +22574,21 @@ impl FoundationRuntime {
                     ),
                 )),
                 "resetStandardUserDefaults" => Ok(FoundationValue::Void),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSUbiquitousKeyValueStore" => match selector {
+                "didChangeExternallyNotification" => Ok(FoundationValue::Object(
+                    self.nsstring(
+                        "NSUbiquitousKeyValueStoreDidChangeExternallyNotification",
+                    ),
+                )),
+                "defaultStore" | "default" => {
+                    self.kv_load();
+                    Ok(FoundationValue::Object(self.get_or_make_singleton(
+                        "ubiquitousKeyValueStore.default",
+                        FoundationObject::UbiquitousKeyValueStore,
+                    )))
+                }
                 _ => Err(no_method(class, selector)),
             },
             "NSMeasurement" => match selector {
@@ -53483,5 +53530,522 @@ impl FoundationRuntime {
 
     pub fn take_pending_net_events(&mut self) -> Vec<PendingNetEvent> {
         std::mem::take(&mut self.pending_net_events)
+    }
+}
+
+// NSUbiquitousKeyValueStore (gate widening 77).
+//
+// Apple-server iCloud sync is impossible in this runtime:
+// there is no iCloud account and no Apple server to sync
+// with, and none is faked. The store is local sandbox
+// persistence only: values live in the runtime and in one
+// plist file under the app sandbox, so they survive
+// relaunch on this device and never leave it. The change
+// notification therefore only ever carries the two reasons
+// that can happen locally, InitialSyncChange on the first
+// synchronize and QuotaViolationChange when a write breaks
+// a quota; ServerChange and AccountChange never fire.
+const KV_MAX_KEYS: usize = 1024;
+const KV_MAX_KEY_BYTES: usize = 64;
+const KV_MAX_VALUE_BYTES: usize = 1024 * 1024;
+const KV_MAX_TOTAL_BYTES: usize = 1024 * 1024;
+const KV_REASON_INITIAL_SYNC: i64 = 1;
+const KV_REASON_QUOTA_VIOLATION: i64 = 2;
+
+fn kv_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+impl FoundationRuntime {
+    fn kv_file(&self) -> std::path::PathBuf {
+        self.sandbox_root
+            .join("Library")
+            .join("UbiquitousKeyValueStore")
+            .join("default.plist")
+    }
+
+    /// Load the persisted local store once. A missing or
+    /// malformed file is an empty store, never an error.
+    fn kv_load(&mut self) {
+        if self.kv_loaded {
+            return;
+        }
+        self.kv_loaded = true;
+        let Ok(bytes) = std::fs::read(self.kv_file()) else {
+            return;
+        };
+        let Ok((plist::PlistValue::Dict(members), _)) = plist::parse(&bytes) else {
+            return;
+        };
+        for (key, value) in members.into_iter().take(KV_MAX_KEYS) {
+            if key.len() > KV_MAX_KEY_BYTES {
+                continue;
+            }
+            let id = self.plist_to_object(&value);
+            self.kv_entries.retain(|(k, _)| *k != key);
+            self.kv_entries.push((key, id));
+        }
+    }
+
+    /// Write the local store back to the sandbox. Guest
+    /// (External) values the bridge has not materialized
+    /// cannot be serialized and stay memory-only.
+    fn kv_persist(&mut self) -> bool {
+        let mut members = Vec::new();
+        for (key, id) in self.kv_entries.clone() {
+            if let Ok(value) = self.object_to_plist(id) {
+                members.push((key, value));
+            }
+        }
+        let text = plist::write_xml(&plist::PlistValue::Dict(members));
+        let file = self.kv_file();
+        if let Some(parent) = file.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return false;
+            }
+        }
+        std::fs::write(file, text.as_bytes()).is_ok()
+    }
+
+    fn kv_key(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, i)
+            .ok_or_else(|| kv_invalid(&format!("{selector} key is nil")))?;
+        self.string_of(id, selector)
+            .map_err(|_| kv_invalid(&format!("{selector} key is not an NSString")))
+    }
+
+    fn kv_lookup(&self, key: &str) -> Option<ObjectId> {
+        self.kv_entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, id)| *id)
+    }
+
+    /// Strict plist validation for stored values: NSString,
+    /// NSNumber, NSDate, NSData, NSArray and NSDictionary
+    /// with NSString keys, recursively. NSNull is not a
+    /// key-value store type and raises like any other
+    /// wrong type. Depth is capped so a self-referencing
+    /// mutable collection raises instead of recursing.
+    fn kv_validate(&self, id: ObjectId, depth: usize) -> Result<(), FoundationError> {
+        if depth > 100 {
+            return Err(kv_invalid("value nesting is too deep"));
+        }
+        match self.objects.get(&id) {
+            Some(FoundationObject::String(_))
+            | Some(FoundationObject::MutableString(_))
+            | Some(FoundationObject::Number(_))
+            | Some(FoundationObject::DecimalNumber(_))
+            | Some(FoundationObject::Data(_))
+            | Some(FoundationObject::MutableData(_))
+            | Some(FoundationObject::Date(_)) => Ok(()),
+            Some(FoundationObject::Array(items))
+            | Some(FoundationObject::MutableArray(items)) => {
+                for item in items.clone() {
+                    self.kv_validate(item, depth + 1)?;
+                }
+                Ok(())
+            }
+            Some(FoundationObject::Dictionary { entries, .. }) => {
+                for (k, v) in entries.clone() {
+                    if self.string_of(k, "setObject:forKey:").is_err() {
+                        return Err(kv_invalid(
+                            "dictionary key is not an NSString",
+                        ));
+                    }
+                    self.kv_validate(v, depth + 1)?;
+                }
+                Ok(())
+            }
+            Some(FoundationObject::External { class, .. }) => match class.as_str() {
+                "NSString" | "NSMutableString" | "NSNumber" | "NSData"
+                | "NSMutableData" | "NSDate" | "NSArray" | "NSMutableArray"
+                | "NSDictionary" | "NSMutableDictionary" => Ok(()),
+                _ => Err(kv_invalid("value is not a property list type")),
+            },
+            _ => Err(kv_invalid("value is not a property list type")),
+        }
+    }
+
+    /// Approximate serialized size for quota accounting.
+    fn kv_size(&self, id: ObjectId, depth: usize) -> usize {
+        if depth > 100 {
+            return KV_MAX_VALUE_BYTES + 1;
+        }
+        match self.objects.get(&id) {
+            Some(FoundationObject::String(s))
+            | Some(FoundationObject::MutableString(s)) => s.len(),
+            Some(FoundationObject::Data(b))
+            | Some(FoundationObject::MutableData(b)) => b.len(),
+            Some(FoundationObject::Array(items))
+            | Some(FoundationObject::MutableArray(items)) => {
+                items.iter().map(|item| self.kv_size(*item, depth + 1)).sum()
+            }
+            Some(FoundationObject::Dictionary { entries, .. }) => entries
+                .iter()
+                .map(|(k, v)| {
+                    self.string_of(*k, "size").map(|s| s.len()).unwrap_or(0)
+                        + self.kv_size(*v, depth + 1)
+                })
+                .sum(),
+            Some(FoundationObject::External { .. }) => 64,
+            _ => 8,
+        }
+    }
+
+    /// Immutable deep copy: stored values are copies, and
+    /// every getter hands back a copy, so mutating a
+    /// mutable original or a returned collection never
+    /// rewrites the store.
+    fn kv_copy(&mut self, id: ObjectId) -> ObjectId {
+        match self.objects.get(&id).cloned() {
+            Some(FoundationObject::String(s))
+            | Some(FoundationObject::MutableString(s)) => {
+                self.alloc(FoundationObject::String(s))
+            }
+            Some(FoundationObject::Number(n)) => {
+                self.alloc(FoundationObject::Number(n))
+            }
+            Some(FoundationObject::DecimalNumber(d)) => {
+                self.alloc(FoundationObject::DecimalNumber(d))
+            }
+            Some(FoundationObject::Data(b))
+            | Some(FoundationObject::MutableData(b)) => {
+                self.alloc(FoundationObject::Data(b))
+            }
+            Some(FoundationObject::Date(seconds)) => {
+                self.alloc(FoundationObject::Date(seconds))
+            }
+            Some(FoundationObject::Array(items))
+            | Some(FoundationObject::MutableArray(items)) => {
+                let copied: Vec<ObjectId> =
+                    items.into_iter().map(|item| self.kv_copy(item)).collect();
+                self.alloc(FoundationObject::Array(copied))
+            }
+            Some(FoundationObject::Dictionary { entries, .. }) => {
+                let mut copied = Vec::new();
+                for (k, v) in entries {
+                    let key = self.kv_copy(k);
+                    let value = self.kv_copy(v);
+                    copied.push((key, value));
+                }
+                self.alloc(FoundationObject::Dictionary {
+                    entries: copied,
+                    mutable: false,
+                })
+            }
+            _ => id,
+        }
+    }
+
+    fn kv_post_change(&mut self, store: ObjectId, reason: i64, keys: Vec<String>) {
+        let reason_key = self.nsstring("NSUbiquitousKeyValueStoreChangeReasonKey");
+        let reason_id = self.alloc(FoundationObject::Number(NumberValue::Int(reason)));
+        let keys_key = self.nsstring("NSUbiquitousKeyValueStoreChangedKeysKey");
+        let key_ids: Vec<ObjectId> = keys.iter().map(|k| self.nsstring(k)).collect();
+        let keys_id = self.alloc(FoundationObject::Array(key_ids));
+        let user_info = self.alloc(FoundationObject::Dictionary {
+            entries: vec![(reason_key, reason_id), (keys_key, keys_id)],
+            mutable: false,
+        });
+        let center = self.get_or_make_singleton(
+            "notificationCenter",
+            FoundationObject::NotificationCenter(NotificationCenterState::default()),
+        );
+        let notification = self.alloc(FoundationObject::Notification {
+            name: "NSUbiquitousKeyValueStoreDidChangeExternallyNotification"
+                .to_string(),
+            object: Some(store),
+            user_info: Some(user_info),
+        });
+        self.post_notification(center, notification);
+    }
+
+    /// Store one already-validated value, or remove the key
+    /// for nil. A quota-breaking write stores nothing,
+    /// keeps any old value, and posts the quota-violation
+    /// change notification for that key.
+    fn kv_set(&mut self, store: ObjectId, key: String, value: Option<ObjectId>) {
+        let Some(value) = value else {
+            self.kv_entries.retain(|(k, _)| *k != key);
+            self.kv_persist();
+            return;
+        };
+        let existing = self.kv_lookup(&key);
+        let value_size = self.kv_size(value, 0);
+        let total: usize = self
+            .kv_entries
+            .iter()
+            .filter(|(k, _)| *k != key)
+            .map(|(k, id)| k.len() + self.kv_size(*id, 0))
+            .sum();
+        let over_quota = key.len() > KV_MAX_KEY_BYTES
+            || (existing.is_none() && self.kv_entries.len() >= KV_MAX_KEYS)
+            || value_size > KV_MAX_VALUE_BYTES
+            || total + key.len() + value_size > KV_MAX_TOTAL_BYTES;
+        if over_quota {
+            self.kv_post_change(store, KV_REASON_QUOTA_VIOLATION, vec![key]);
+            return;
+        }
+        let copied = self.kv_copy(value);
+        match self.kv_entries.iter_mut().find(|(k, _)| *k == key) {
+            Some(slot) => slot.1 = copied,
+            None => self.kv_entries.push((key, copied)),
+        }
+        self.kv_persist();
+    }
+
+    fn kv_typed_value(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+        kind: &str,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        let Some(id) = a_opt_obj(args, 0) else {
+            return Ok(None);
+        };
+        let ok = match (kind, self.objects.get(&id)) {
+            ("string", Some(FoundationObject::String(_)))
+            | ("string", Some(FoundationObject::MutableString(_)))
+            | ("array", Some(FoundationObject::Array(_)))
+            | ("array", Some(FoundationObject::MutableArray(_)))
+            | ("dictionary", Some(FoundationObject::Dictionary { .. }))
+            | ("data", Some(FoundationObject::Data(_)))
+            | ("data", Some(FoundationObject::MutableData(_))) => true,
+            (_, Some(FoundationObject::External { class, .. })) => match kind {
+                "string" => matches!(class.as_str(), "NSString" | "NSMutableString"),
+                "array" => matches!(class.as_str(), "NSArray" | "NSMutableArray"),
+                "dictionary" => {
+                    matches!(class.as_str(), "NSDictionary" | "NSMutableDictionary")
+                }
+                "data" => matches!(class.as_str(), "NSData" | "NSMutableData"),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !ok {
+            return Err(kv_invalid(&format!(
+                "{selector} value is not the expected type"
+            )));
+        }
+        self.kv_validate(id, 0)?;
+        Ok(Some(id))
+    }
+
+    fn kv_store_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if !matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::UbiquitousKeyValueStore)
+        ) {
+            return Err(missing("NSUbiquitousKeyValueStore"));
+        }
+        self.kv_load();
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "objectForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(match self.kv_lookup(&key) {
+                    Some(id) => FoundationValue::Object(self.kv_copy(id)),
+                    None => FoundationValue::Null,
+                })
+            }
+            "setObject:forKey:" | "set:forKey:" => {
+                let key = self.kv_key(args, 1, selector)?;
+                let value = a_opt_obj(args, 0);
+                if let Some(id) = value {
+                    self.kv_validate(id, 0)?;
+                }
+                self.kv_set(receiver, key, value);
+                Ok(FoundationValue::Void)
+            }
+            "setString:forKey:" | "setArray:forKey:" | "setDictionary:forKey:"
+            | "setData:forKey:" => {
+                let kind = match selector {
+                    "setString:forKey:" => "string",
+                    "setArray:forKey:" => "array",
+                    "setDictionary:forKey:" => "dictionary",
+                    _ => "data",
+                };
+                let value = self.kv_typed_value(args, selector, kind)?;
+                let key = self.kv_key(args, 1, selector)?;
+                self.kv_set(receiver, key, value);
+                Ok(FoundationValue::Void)
+            }
+            "setBool:forKey:" => {
+                let value = a_bool(args, 0, selector)
+                    .map_err(|_| kv_invalid("setBool:forKey: value is not a BOOL"))?;
+                let key = self.kv_key(args, 1, selector)?;
+                let id =
+                    self.alloc(FoundationObject::Number(NumberValue::Bool(value)));
+                self.kv_set(receiver, key, Some(id));
+                Ok(FoundationValue::Void)
+            }
+            "setLongLong:forKey:" => {
+                let value = a_int(args, 0, selector).map_err(|_| {
+                    kv_invalid("setLongLong:forKey: value is not an integer")
+                })?;
+                let key = self.kv_key(args, 1, selector)?;
+                let id = self
+                    .alloc(FoundationObject::Number(NumberValue::LongLong(value)));
+                self.kv_set(receiver, key, Some(id));
+                Ok(FoundationValue::Void)
+            }
+            "setDouble:forKey:" => {
+                let value = a_dbl(args, 0, selector)
+                    .map_err(|_| kv_invalid("setDouble:forKey: value is not a double"))?;
+                let key = self.kv_key(args, 1, selector)?;
+                let id =
+                    self.alloc(FoundationObject::Number(NumberValue::Double(value)));
+                self.kv_set(receiver, key, Some(id));
+                Ok(FoundationValue::Void)
+            }
+            "removeObjectForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                self.kv_entries.retain(|(k, _)| *k != key);
+                self.kv_persist();
+                Ok(FoundationValue::Void)
+            }
+            // Coercion mirrors NSUserDefaults: a number
+            // answers its string form, numeric and bool
+            // getters parse strings, and the collection and
+            // data getters answer only their exact type.
+            "stringForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(match self.kv_lookup(&key) {
+                    Some(id) => match self.objects.get(&id).cloned() {
+                        Some(FoundationObject::String(_))
+                        | Some(FoundationObject::MutableString(_)) => {
+                            FoundationValue::Object(self.kv_copy(id))
+                        }
+                        Some(FoundationObject::Number(n)) => FoundationValue::Object(
+                            self.alloc(FoundationObject::String(number_string(&n))),
+                        ),
+                        _ => FoundationValue::Null,
+                    },
+                    None => FoundationValue::Null,
+                })
+            }
+            "arrayForKey:" | "dictionaryForKey:" | "dataForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(match self.kv_lookup(&key) {
+                    Some(id) => {
+                        let ok = match (selector, self.objects.get(&id)) {
+                            ("arrayForKey:", Some(FoundationObject::Array(_)))
+                            | ("arrayForKey:", Some(FoundationObject::MutableArray(_)))
+                            | (
+                                "dictionaryForKey:",
+                                Some(FoundationObject::Dictionary { .. }),
+                            )
+                            | ("dataForKey:", Some(FoundationObject::Data(_)))
+                            | ("dataForKey:", Some(FoundationObject::MutableData(_))) => {
+                                true
+                            }
+                            _ => false,
+                        };
+                        if ok {
+                            FoundationValue::Object(self.kv_copy(id))
+                        } else {
+                            FoundationValue::Null
+                        }
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "boolForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(FoundationValue::Bool(match self.kv_lookup(&key) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(n)) => n.as_bool(),
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => {
+                            match s.trim().to_lowercase().as_str() {
+                                "true" | "yes" | "1" => true,
+                                "false" | "no" | "0" | "" => false,
+                                other => other
+                                    .parse::<f64>()
+                                    .map(|v| v != 0.0)
+                                    .unwrap_or(false),
+                            }
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                }))
+            }
+            "longLongForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(FoundationValue::Int(match self.kv_lookup(&key) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(n)) => n.as_i64(),
+                        Some(FoundationObject::DecimalNumber(d)) => {
+                            d.trunc_i128() as i64
+                        }
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => s
+                            .trim()
+                            .parse::<i64>()
+                            .unwrap_or_else(|_| {
+                                s.trim().parse::<f64>().map(|v| v as i64).unwrap_or(0)
+                            }),
+                        _ => 0,
+                    },
+                    None => 0,
+                }))
+            }
+            "doubleForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(FoundationValue::Double(match self.kv_lookup(&key) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(n)) => n.as_f64(),
+                        Some(FoundationObject::DecimalNumber(d)) => d.double_value(),
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => {
+                            s.trim().parse::<f64>().unwrap_or(0.0)
+                        }
+                        _ => 0.0,
+                    },
+                    None => 0.0,
+                }))
+            }
+            "dictionaryRepresentation" => {
+                let mut entries = Vec::new();
+                for (key, id) in self.kv_entries.clone() {
+                    let key_id = self.nsstring(&key);
+                    let value = self.kv_copy(id);
+                    entries.push((key_id, value));
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Dictionary {
+                        entries,
+                        mutable: false,
+                    },
+                )))
+            }
+            "synchronize" => {
+                let written = self.kv_persist();
+                if !self.kv_initial_sync_done {
+                    self.kv_initial_sync_done = true;
+                    let keys: Vec<String> =
+                        self.kv_entries.iter().map(|(k, _)| k.clone()).collect();
+                    self.kv_post_change(receiver, KV_REASON_INITIAL_SYNC, keys);
+                }
+                Ok(FoundationValue::Bool(written))
+            }
+            _ => Err(no_method("NSUbiquitousKeyValueStore", selector)),
+        }
     }
 }

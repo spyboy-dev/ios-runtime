@@ -585,6 +585,10 @@ enum FoundationObject {
     UserDefaults {
         suite: String,
     },
+    /// NSUbiquitousKeyValueStore handle. Every handle
+    /// shares the one local store in the runtime; there
+    /// is no iCloud account or Apple server behind it.
+    UbiquitousKeyValueStore,
     ValueTransformer {
         name: Option<String>,
     },
@@ -982,6 +986,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSHost" => "NSObject",
         "NSNetService" => "NSObject",
         "NSNetServiceBrowser" => "NSObject",
+        "NSUbiquitousKeyValueStore" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1109,6 +1114,13 @@ pub struct FoundationRuntime {
     pub(crate) defaults_stores: HashMap<String, Vec<(String, ObjectId)>>,
     /// NSUserDefaults registration domain.
     pub(crate) defaults_registration: Vec<(String, ObjectId)>,
+    /// NSUbiquitousKeyValueStore local entries. iCloud
+    /// sync is impossible here (no Apple account or
+    /// server), so the store persists only in the app
+    /// sandbox and never leaves the device.
+    pub(crate) kv_entries: Vec<(String, ObjectId)>,
+    pub(crate) kv_loaded: bool,
+    pub(crate) kv_initial_sync_done: bool,
     /// NSURL resource values set by the app, by URL string.
     pub(crate) url_resource_values: HashMap<String, Vec<(String, ObjectId)>>,
     /// Registered NSValueTransformers by name.
@@ -1206,6 +1218,9 @@ impl FoundationRuntime {
             start_time,
             defaults_stores: HashMap::new(),
             defaults_registration: Vec::new(),
+            kv_entries: Vec::new(),
+            kv_loaded: false,
+            kv_initial_sync_done: false,
             url_resource_values: HashMap::new(),
             value_transformers: Vec::new(),
             mutation_counters: HashMap::new(),
@@ -1504,6 +1519,9 @@ impl FoundationRuntime {
             FoundationObject::XmlParser(_) => "NSXMLParser".to_string(),
             FoundationObject::FileWrapper(_) => "NSFileWrapper".to_string(),
             FoundationObject::UserDefaults { .. } => "NSUserDefaults".to_string(),
+            FoundationObject::UbiquitousKeyValueStore => {
+                "NSUbiquitousKeyValueStore".to_string()
+            }
             FoundationObject::ValueTransformer { .. } => "NSValueTransformer".to_string(),
             FoundationObject::AutoreleasePool { .. } => "NSAutoreleasePool".to_string(),
             FoundationObject::Exception { .. } => "NSException".to_string(),
@@ -12941,6 +12959,276 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(domain(&err), "NSInvalidArgumentException");
+    }
+
+    #[test]
+    fn ubiquitous_kv_store_local_persistence_and_edges() {
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-kvstore-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut rt = FoundationRuntime::new();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(
+            foundation_superclass("NSUbiquitousKeyValueStore"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let cls = "NSUbiquitousKeyValueStore";
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let key = |rt: &mut FoundationRuntime, name: &str| rt.nsstring(name);
+
+        // defaultStore identity; a plain alloc/init handle
+        // shares the same local store.
+        let store = obj(send_class(&mut rt, cls, "defaultStore", &[]));
+        assert_eq!(obj(send_class(&mut rt, cls, "defaultStore", &[])), store);
+        assert_eq!(rt.class_name_of(store).unwrap(), cls);
+        let plain = rt.alloc_default(cls).unwrap();
+        let plain = obj(send(&mut rt, cls, "init", plain, &[]));
+        assert_ne!(plain, store);
+
+        // Typed round-trips through every setter/getter.
+        let (v, k) = (rt.nsstring("hello"), key(&mut rt, "greeting"));
+        send(&mut rt, cls, "setString:forKey:", store, &[ov(v), ov(k)]);
+        let got = obj(send(&mut rt, cls, "stringForKey:", plain, &[ov(k)]));
+        assert_eq!(text(&rt, got), "hello");
+        let k = key(&mut rt, "flag");
+        send(&mut rt, cls, "setBool:forKey:", store, &[FoundationValue::Bool(true), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "boolForKey:", store, &[ov(k)]),
+            FoundationValue::Bool(true)
+        );
+        let k = key(&mut rt, "count");
+        send(&mut rt, cls, "setLongLong:forKey:", store, &[FoundationValue::Int(-42), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "longLongForKey:", store, &[ov(k)]),
+            FoundationValue::Int(-42)
+        );
+        let k = key(&mut rt, "ratio");
+        send(&mut rt, cls, "setDouble:forKey:", store, &[FoundationValue::Double(2.5), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "doubleForKey:", store, &[ov(k)]),
+            FoundationValue::Double(2.5)
+        );
+        let (a, b) = (rt.nsstring("a"), rt.nsstring("b"));
+        let array = rt.nsarray(&[a, b]);
+        let k = key(&mut rt, "list");
+        send(&mut rt, cls, "setArray:forKey:", store, &[ov(array), ov(k)]);
+        let got = obj(send(&mut rt, cls, "arrayForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsarray_count(got).unwrap(), 2);
+        let (dk, dv) = (rt.nsstring("inner"), rt.nsstring("x"));
+        let dict = rt.nsdictionary(&[(dk, dv)]).unwrap();
+        let k = key(&mut rt, "map");
+        send(&mut rt, cls, "setDictionary:forKey:", store, &[ov(dict), ov(k)]);
+        let got = obj(send(&mut rt, cls, "dictionaryForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsdictionary_count(got).unwrap(), 1);
+        let data = rt.nsdata(&[1, 2, 3]);
+        let k = key(&mut rt, "blob");
+        send(&mut rt, cls, "setData:forKey:", store, &[ov(data), ov(k)]);
+        let got = obj(send(&mut rt, cls, "dataForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsdata_bytes(got).unwrap(), vec![1, 2, 3]);
+        let number = rt.nsnumber_int(7);
+        let k = key(&mut rt, "num");
+        send(&mut rt, cls, "setObject:forKey:", store, &[ov(number), ov(k)]);
+        assert_eq!(
+            int(send(&mut rt, cls, "longLongForKey:", store, &[ov(k)])),
+            7
+        );
+
+        // Coercion: number answers its string form, strings
+        // parse for numeric/bool, exact-type getters nil.
+        let got = obj(send(&mut rt, cls, "stringForKey:", store, &[ov(k)]));
+        assert_eq!(text(&rt, got), "7");
+        let (v, k) = (rt.nsstring("12.5"), key(&mut rt, "textnum"));
+        send(&mut rt, cls, "setString:forKey:", store, &[ov(v), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "doubleForKey:", store, &[ov(k)]),
+            FoundationValue::Double(12.5)
+        );
+        assert_eq!(
+            send(&mut rt, cls, "longLongForKey:", store, &[ov(k)]),
+            FoundationValue::Int(12)
+        );
+        let (v, k) = (rt.nsstring("yes"), key(&mut rt, "textbool"));
+        send(&mut rt, cls, "setString:forKey:", store, &[ov(v), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "boolForKey:", store, &[ov(k)]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, cls, "arrayForKey:", store, &[ov(k)]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            send(&mut rt, cls, "dataForKey:", store, &[ov(k)]),
+            FoundationValue::Null
+        );
+        let missing = key(&mut rt, "absent");
+        assert_eq!(
+            send(&mut rt, cls, "objectForKey:", store, &[ov(missing)]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            send(&mut rt, cls, "boolForKey:", store, &[ov(missing)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, cls, "longLongForKey:", store, &[ov(missing)]),
+            FoundationValue::Int(0)
+        );
+
+        // Copies: mutating the original after set, or a
+        // returned dictionaryRepresentation, never rewrites
+        // the store.
+        let mutable = rt.alloc(FoundationObject::MutableArray(vec![a]));
+        let k = key(&mut rt, "copied");
+        send(&mut rt, cls, "setArray:forKey:", store, &[ov(mutable), ov(k)]);
+        if let Some(FoundationObject::MutableArray(items)) =
+            rt.objects.get_mut(&mutable)
+        {
+            items.push(b);
+        }
+        let got = obj(send(&mut rt, cls, "arrayForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsarray_count(got).unwrap(), 1);
+        let rep = obj(send(&mut rt, cls, "dictionaryRepresentation", store, &[]));
+        let before = rt.nsdictionary_count(rep).unwrap();
+        assert!(before >= 10);
+        let got = obj(send(&mut rt, cls, "objectForKey:", store, &[ov(k)]));
+        assert_ne!(got, mutable);
+
+        // Nil value removes; removeObjectForKey: removes;
+        // removing an absent key is a no-op.
+        let k = key(&mut rt, "greeting");
+        send(&mut rt, cls, "setString:forKey:", store, &[FoundationValue::Null, ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "objectForKey:", store, &[ov(k)]),
+            FoundationValue::Null
+        );
+        let k = key(&mut rt, "flag");
+        send(&mut rt, cls, "removeObjectForKey:", store, &[ov(k)]);
+        send(&mut rt, cls, "removeObjectForKey:", store, &[ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "objectForKey:", store, &[ov(k)]),
+            FoundationValue::Null
+        );
+
+        // Notifications: first synchronize is InitialSync
+        // (1) with every key, the second is silent.
+        let center = obj(send_class(
+            &mut rt,
+            "NSNotificationCenter",
+            "defaultCenter",
+            &[],
+        ));
+        let note_name =
+            rt.nsstring("NSUbiquitousKeyValueStoreDidChangeExternallyNotification");
+        send(
+            &mut rt,
+            "NSNotificationCenter",
+            "addObserverForName:object:queue:usingBlock:",
+            center,
+            &[
+                ov(note_name),
+                FoundationValue::Null,
+                FoundationValue::Null,
+                FoundationValue::GuestAddr(7777),
+            ],
+        );
+        let reason_of = |rt: &FoundationRuntime, note: ObjectId| -> i64 {
+            let user_info = match rt.objects.get(&note) {
+                Some(FoundationObject::Notification { user_info, .. }) => {
+                    user_info.unwrap()
+                }
+                other => panic!("expected notification, got {other:?}"),
+            };
+            let reason_key =
+                rt.nsdictionary_entries(user_info)
+                    .unwrap()
+                    .into_iter()
+                    .find(|(k, _)| {
+                        rt.string_value(*k).as_deref()
+                            == Some("NSUbiquitousKeyValueStoreChangeReasonKey")
+                    })
+                    .map(|(_, v)| v)
+                    .unwrap();
+            rt.nsnumber_int_value(reason_key).unwrap()
+        };
+        assert_eq!(
+            send(&mut rt, cls, "synchronize", store, &[]),
+            FoundationValue::Bool(true)
+        );
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(reason_of(&rt, pending[0].notification), 1);
+        assert_eq!(
+            send(&mut rt, cls, "synchronize", store, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert!(rt.take_pending_notifications().is_empty());
+
+        // Quota: an over-long key and an over-size value
+        // store nothing, keep the old value, and post
+        // QuotaViolationChange (2).
+        let long_key = rt.nsstring(&"k".repeat(65));
+        let v = rt.nsstring("nope");
+        send(&mut rt, cls, "setString:forKey:", store, &[ov(v), ov(long_key)]);
+        assert_eq!(
+            send(&mut rt, cls, "objectForKey:", store, &[ov(long_key)]),
+            FoundationValue::Null
+        );
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(reason_of(&rt, pending[0].notification), 2);
+        let big = rt.nsdata(&vec![7u8; 1024 * 1024 + 1]);
+        let k = key(&mut rt, "blob");
+        send(&mut rt, cls, "setData:forKey:", store, &[ov(big), ov(k)]);
+        let got = obj(send(&mut rt, cls, "dataForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsdata_bytes(got).unwrap(), vec![1, 2, 3]);
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(reason_of(&rt, pending[0].notification), 2);
+
+        // Local persistence: a fresh runtime on the same
+        // sandbox reloads the store. No iCloud involved.
+        let mut rt2 = FoundationRuntime::new();
+        rt2.set_sandbox_root(root.clone());
+        let store2 = obj(send_class(&mut rt2, cls, "defaultStore", &[]));
+        let k = rt2.nsstring("count");
+        assert_eq!(
+            send(&mut rt2, cls, "longLongForKey:", store2, &[ov(k)]),
+            FoundationValue::Int(-42)
+        );
+        let k = rt2.nsstring("map");
+        let got = obj(send(&mut rt2, cls, "dictionaryForKey:", store2, &[ov(k)]));
+        assert_eq!(rt2.nsdictionary_count(got).unwrap(), 1);
+
+        // Nil and wrong-type arguments raise.
+        let k = key(&mut rt, "x");
+        let number = rt.nsnumber_int(3);
+        for (selector, args) in [
+            ("objectForKey:", vec![FoundationValue::Null]),
+            ("objectForKey:", vec![ov(number)]),
+            ("removeObjectForKey:", vec![FoundationValue::Null]),
+            ("setString:forKey:", vec![ov(number), ov(k)]),
+            ("setArray:forKey:", vec![ov(number), ov(k)]),
+            ("setDictionary:forKey:", vec![ov(number), ov(k)]),
+            ("setData:forKey:", vec![ov(number), ov(k)]),
+            ("setObject:forKey:", vec![ov(store), ov(k)]),
+            ("setBool:forKey:", vec![ov(k), ov(k)]),
+            ("setLongLong:forKey:", vec![ov(k), ov(k)]),
+            ("setDouble:forKey:", vec![ov(k), ov(k)]),
+            ("setString:forKey:", vec![ov(k), FoundationValue::Null]),
+        ] {
+            let err = rt
+                .send_message(cls, selector, store, &args)
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

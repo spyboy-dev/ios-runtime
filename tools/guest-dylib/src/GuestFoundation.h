@@ -1616,6 +1616,60 @@ enum {
 - (void)searchForRegistrationDomains;
 - (void)stop;
 @end
+// NSUbiquitousKeyValueStore is local sandbox persistence
+// only: iCloud sync needs an Apple account and Apple
+// servers, neither exists here, and none is faked. Values
+// persist in the app sandbox on this device and never
+// leave it. Quotas match iCloud: at most 1024 keys, keys
+// at most 64 UTF-8 bytes, each value and the whole store
+// at most 1 MB; a quota-breaking write stores nothing,
+// keeps any old value, and posts the change notification
+// with reason QuotaViolationChange. The first synchronize
+// posts it with reason InitialSyncChange and every key;
+// ServerChange and AccountChange never fire locally.
+// Stored values are immutable deep copies and getters
+// hand back copies. A nil value removes the key; a nil
+// or wrong-type key or value raises
+// NSInvalidArgumentException. Coercion mirrors
+// NSUserDefaults: stringForKey: answers a number's string
+// form, bool/longLong/double parse strings, and the
+// array/dictionary/data getters answer only their exact
+// type, else nil.
+#define NSUbiquitousKeyValueStoreDidChangeExternallyNotification \
+    @"NSUbiquitousKeyValueStoreDidChangeExternallyNotification"
+#define NSUbiquitousKeyValueStoreChangeReasonKey \
+    @"NSUbiquitousKeyValueStoreChangeReasonKey"
+#define NSUbiquitousKeyValueStoreChangedKeysKey \
+    @"NSUbiquitousKeyValueStoreChangedKeysKey"
+enum {
+    NSUbiquitousKeyValueStoreServerChange = 0,
+    NSUbiquitousKeyValueStoreInitialSyncChange = 1,
+    NSUbiquitousKeyValueStoreQuotaViolationChange = 2,
+    NSUbiquitousKeyValueStoreAccountChange = 3
+};
+@interface NSUbiquitousKeyValueStore : NSObject
++ (NSUbiquitousKeyValueStore *)defaultStore;
+- (id)objectForKey:(NSString *)key;
+- (void)setObject:(id)value forKey:(NSString *)key;
+- (void)removeObjectForKey:(NSString *)key;
+- (NSString *)stringForKey:(NSString *)key;
+- (NSArray *)arrayForKey:(NSString *)key;
+- (NSDictionary *)dictionaryForKey:(NSString *)key;
+- (NSData *)dataForKey:(NSString *)key;
+- (BOOL)boolForKey:(NSString *)key;
+- (long long)longLongForKey:(NSString *)key;
+- (double)doubleForKey:(NSString *)key;
+- (void)setString:(NSString *)value forKey:(NSString *)key;
+- (void)setArray:(NSArray *)value forKey:(NSString *)key;
+- (void)setDictionary:(NSDictionary *)value
+    forKey:(NSString *)key;
+- (void)setData:(NSData *)value forKey:(NSString *)key;
+- (void)setBool:(BOOL)value forKey:(NSString *)key;
+- (void)setLongLong:(long long)value forKey:(NSString *)key;
+- (void)setDouble:(double)value forKey:(NSString *)key;
+- (NSDictionary *)dictionaryRepresentation;
+- (BOOL)synchronize;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;
