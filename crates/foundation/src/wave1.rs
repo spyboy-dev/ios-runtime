@@ -27817,6 +27817,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27833,6 +27834,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27849,6 +27851,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27870,6 +27873,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27888,6 +27892,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27902,6 +27907,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
