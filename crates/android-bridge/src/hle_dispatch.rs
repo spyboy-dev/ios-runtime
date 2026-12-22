@@ -10973,6 +10973,30 @@ fn deliver_center_post(
     );
 }
 
+/// Build a guest NSString through the guest
+/// stringWithUTF8String: IMP, for handing host text to
+/// guest code that reads NSString ivars directly.
+fn guest_nsstring(core: &mut BridgeCore, text: &str) -> Option<u64> {
+    let imp = core
+        .guest_imp("NSString", "stringWithUTF8String:", true)
+        .map(|found| found.imp)?;
+    let class_addr = core.class_object("NSString")?;
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    let cstr = core.data_slot(&bytes);
+    let sel = core.intern_selector("stringWithUTF8String:");
+    let mut guest_args = MsgSendArgs {
+        ints: [0; 6],
+        floats: [0; 8],
+        stack: [0; 32],
+    };
+    guest_args.ints[0] = cstr;
+    let ret = core
+        .call_guest_method(imp, class_addr, sel, &guest_args, 0)
+        .ok()?;
+    (ret.x0 != 0).then_some(ret.x0)
+}
+
 fn deliver_perform(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -10984,7 +11008,32 @@ fn deliver_perform(
     };
     match target_addr {
         Some(addr) if addr != 0 => {
-            let object_addr = item.object.map(|id| addr_of_id(cell, core, id)).unwrap_or(0);
+            // A host NSString bridge address reads as length
+            // zero inside guest IMPs (its ivars are host
+            // state), so a string argument materialized from
+            // the guest (initWithTarget:selector:object:
+            // @"queued") must go back as a guest-built
+            // NSString or the invoked method sees "".
+            let host_text = item.object.and_then(|id| {
+                let state = cell.borrow();
+                if state.foundation.external_addr(id).is_some() {
+                    None
+                } else {
+                    state.foundation.string_value(id)
+                }
+            });
+            let object_addr = match host_text {
+                Some(text) => guest_nsstring(core, &text)
+                    .unwrap_or_else(|| {
+                        item.object
+                            .map(|id| addr_of_id(cell, core, id))
+                            .unwrap_or(0)
+                    }),
+                None => item
+                    .object
+                    .map(|id| addr_of_id(cell, core, id))
+                    .unwrap_or(0),
+            };
             let args: Vec<u64> = if item.object.is_some()
                 || item.selector.contains(':')
             {
