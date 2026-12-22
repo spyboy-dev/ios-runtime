@@ -3395,6 +3395,7 @@ impl FoundationRuntime {
             | "NSOutputStream"
             | "NSHTTPCookie"
             | "NSHTTPCookieStorage"
+            | "NSHost"
         ) {
             return None;
         }
@@ -3452,6 +3453,7 @@ impl FoundationRuntime {
             | "NSOutputStream"
             | "NSHTTPCookie"
             | "NSHTTPCookieStorage"
+            | "NSHost"
         ) {
             return None;
         }

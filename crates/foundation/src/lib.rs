@@ -549,6 +549,7 @@ enum FoundationObject {
     Stream(crate::wave1::StreamState),
     HttpCookie(crate::wave1::HttpCookieState),
     HttpCookieStorage(crate::wave1::HttpCookieStorageState),
+    Host(crate::wave1::HostState),
     UrlCache(crate::wave1::UrlCacheState),
     CachedUrlResponse(crate::wave1::CachedUrlResponseState),
     UrlCredential(crate::wave1::UrlCredentialState),
@@ -976,6 +977,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSOutputStream" => "NSStream",
         "NSHTTPCookie" => "NSObject",
         "NSHTTPCookieStorage" => "NSObject",
+        "NSHost" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1150,6 +1152,10 @@ pub struct FoundationRuntime {
     pub(crate) batch_properties: HashMap<(ObjectId, String), FoundationValue>,
     /// Shared instances vended by batch singleton factories.
     pub(crate) batch_singletons: HashMap<String, ObjectId>,
+    /// NSHost cache: enabled by default, keyed by
+    /// "name:<lowercased>" and "addr:<canonical>".
+    pub(crate) host_cache_enabled: bool,
+    pub(crate) host_cache: Vec<(String, ObjectId)>,
 }
 
 impl FoundationRuntime {
@@ -1209,6 +1215,8 @@ impl FoundationRuntime {
             guest_locale: crate::host_locale::GuestLocaleStore::new(),
             batch_properties: HashMap::new(),
             batch_singletons: HashMap::new(),
+            host_cache_enabled: true,
+            host_cache: Vec::new(),
         };
         runtime.register_classes();
         runtime
@@ -1441,6 +1449,7 @@ impl FoundationRuntime {
             FoundationObject::Stream(state) => state.class_name().to_string(),
             FoundationObject::HttpCookie(_) => "NSHTTPCookie".to_string(),
             FoundationObject::HttpCookieStorage(_) => "NSHTTPCookieStorage".to_string(),
+            FoundationObject::Host(_) => "NSHost".to_string(),
             FoundationObject::UrlCache(_) => "NSURLCache".to_string(),
             FoundationObject::CachedUrlResponse(_) => "NSCachedURLResponse".to_string(),
             FoundationObject::UrlCredential(_) => "NSURLCredential".to_string(),
@@ -2791,6 +2800,15 @@ impl FoundationRuntime {
                         })
                     })
             }
+            (O::Host(s), O::Host(t)) => {
+                // isEqual: is exact identity of the resolved
+                // name and address sets; isEqualToHost: is
+                // the broader share-any-name-or-address test.
+                s.names.len() == t.names.len()
+                    && s.names.iter().all(|n| t.names.contains(n))
+                    && s.addresses.len() == t.addresses.len()
+                    && s.addresses.iter().all(|a| t.addresses.contains(a))
+            }
             (O::External { addr: p, .. }, O::External { addr: q, .. }) => p == q,
             (
                 O::Unit {
@@ -2897,6 +2915,25 @@ impl FoundationRuntime {
             }
             Some(O::Url(p)) => fnv(p.string.as_bytes()),
             Some(O::Uuid(s)) => fnv(s.as_bytes()),
+            Some(O::Host(state)) => {
+                // Order-insensitive over names and addresses
+                // so equal hosts hash equal.
+                let mut names = state.names.clone();
+                names.sort();
+                let mut addresses = state.addresses.clone();
+                addresses.sort();
+                let mut bytes = Vec::new();
+                for name in &names {
+                    bytes.extend_from_slice(name.as_bytes());
+                    bytes.push(0);
+                }
+                bytes.push(1);
+                for address in &addresses {
+                    bytes.extend_from_slice(address.as_bytes());
+                    bytes.push(0);
+                }
+                fnv(&bytes)
+            }
             Some(O::QueryItem { name, value }) => {
                 let mut bytes = name.as_bytes().to_vec();
                 bytes.push(0);
@@ -3202,6 +3239,12 @@ impl FoundationRuntime {
                     state.children.len()
                 )
             }
+            O::Host(state) => format!(
+                "<NSHost: 0x{:x}> {{name = {}; addresses = ({})}}",
+                id.0,
+                state.names.first().map(|n| n.as_str()).unwrap_or("(null)"),
+                state.addresses.join(", ")
+            ),
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
                 format!("Error Domain={domain} Code={code}")
@@ -12459,6 +12502,213 @@ mod tests {
         ));
         assert_eq!(count(&rt, sorted), 0);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn host_current_resolution_cache_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(foundation_superclass("NSHost"), Some("NSObject"));
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let strings = |rt: &FoundationRuntime, array: ObjectId| -> Vec<String> {
+            match rt.objects.get(&array) {
+                Some(FoundationObject::Array(items)) => items
+                    .iter()
+                    .map(|id| rt.string_value(*id).unwrap_or_default())
+                    .collect(),
+                other => panic!("expected array, got {other:?}"),
+            }
+        };
+        let by_name = |rt: &mut FoundationRuntime, name: &str| {
+            let arg = rt.nsstring(name);
+            send_class(rt, "NSHost", "hostWithName:", &[ov(arg)])
+        };
+        let by_address = |rt: &mut FoundationRuntime, address: &str| {
+            let arg = rt.nsstring(address);
+            send_class(rt, "NSHost", "hostWithAddress:", &[ov(arg)])
+        };
+
+        // Current host: localhost / iphone on both
+        // loopbacks, cache on by default.
+        assert!(boolean(send_class(
+            &mut rt,
+            "NSHost",
+            "isHostCacheEnabled",
+            &[]
+        )));
+        let current = obj(send_class(&mut rt, "NSHost", "currentHost", &[]));
+        assert_eq!(rt.class_name_of(current).unwrap(), "NSHost");
+        let name = obj(send(&mut rt, "NSHost", "name", current, &[]));
+        assert_eq!(text(&rt, name), "localhost");
+        let names = obj(send(&mut rt, "NSHost", "names", current, &[]));
+        assert_eq!(strings(&rt, names), vec!["localhost", "iphone"]);
+        let address = obj(send(&mut rt, "NSHost", "address", current, &[]));
+        assert_eq!(text(&rt, address), "127.0.0.1");
+        let addresses = obj(send(&mut rt, "NSHost", "addresses", current, &[]));
+        assert_eq!(strings(&rt, addresses), vec!["127.0.0.1", "::1"]);
+        let localized = obj(send(&mut rt, "NSHost", "localizedName", current, &[]));
+        assert_eq!(text(&rt, localized), "localhost");
+        assert!(rt.object_description(current).contains("localhost"));
+
+        // Cached identity by any name or address; case and
+        // a trailing dot do not matter.
+        assert_eq!(obj(by_name(&mut rt, "localhost")), current);
+        assert_eq!(obj(by_name(&mut rt, "LOCALHOST.")), current);
+        assert_eq!(obj(by_name(&mut rt, "iphone")), current);
+        assert_eq!(obj(by_name(&mut rt, "127.1")), current);
+        assert_eq!(obj(by_address(&mut rt, "127.0.0.1")), current);
+        assert_eq!(obj(by_address(&mut rt, "::1")), current);
+        assert_eq!(obj(by_address(&mut rt, "127.0.0.2")), current);
+        assert!(boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            current,
+            &[ov(current)]
+        )));
+
+        // Unknown names and invalid addresses answer nil.
+        for name in ["gate-unknown.invalid", "bad name!", "", "999.1.1.1", "-bad", "a..b"] {
+            assert_eq!(by_name(&mut rt, name), FoundationValue::Null, "{name}");
+        }
+        for address in ["999.1.1.1", "example.com", "", "1.2.3.4.5", "gg::1"] {
+            assert_eq!(
+                by_address(&mut rt, address),
+                FoundationValue::Null,
+                "{address}"
+            );
+        }
+
+        // A valid address with no local name has no names
+        // and a nil localizedName.
+        let remote = obj(by_address(&mut rt, "192.0.2.10"));
+        assert_eq!(
+            send(&mut rt, "NSHost", "name", remote, &[]),
+            FoundationValue::Null
+        );
+        let names = obj(send(&mut rt, "NSHost", "names", remote, &[]));
+        assert!(strings(&rt, names).is_empty());
+        let address = obj(send(&mut rt, "NSHost", "address", remote, &[]));
+        assert_eq!(text(&rt, address), "192.0.2.10");
+        assert_eq!(
+            send(&mut rt, "NSHost", "localizedName", remote, &[]),
+            FoundationValue::Null
+        );
+        assert!(!boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            remote,
+            &[ov(current)]
+        )));
+        assert!(!boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            remote,
+            &[FoundationValue::Null]
+        )));
+
+        // Canonical forms: IPv6 compression, dropped zone,
+        // octal and hex inet_aton parts.
+        let v6 = obj(by_address(&mut rt, "2001:0db8:0:0:0:0:0:1"));
+        let address = obj(send(&mut rt, "NSHost", "address", v6, &[]));
+        assert_eq!(text(&rt, address), "2001:db8::1");
+        let zoned = obj(by_address(&mut rt, "fe80::1%en0"));
+        let address = obj(send(&mut rt, "NSHost", "address", zoned, &[]));
+        assert_eq!(text(&rt, address), "fe80::1");
+        let octal = obj(by_address(&mut rt, "0300.0250.0002.0012"));
+        let address = obj(send(&mut rt, "NSHost", "address", octal, &[]));
+        assert_eq!(text(&rt, address), "192.168.2.10");
+        let hex = obj(by_address(&mut rt, "0xc000020a"));
+        assert!(boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            hex,
+            &[ov(remote)]
+        )));
+
+        // Flush: a fresh instance, still equal with the
+        // same hash.
+        send_class(&mut rt, "NSHost", "flushHostCache", &[]);
+        let after = obj(send_class(&mut rt, "NSHost", "currentHost", &[]));
+        assert_ne!(after, current);
+        assert!(rt.objects_equal(after, current));
+        assert_eq!(rt.object_hash(after), rt.object_hash(current));
+        assert_eq!(obj(by_address(&mut rt, "::1")), after);
+
+        // Cache off: fresh instances every lookup. Back
+        // on: identity holds again.
+        send_class(
+            &mut rt,
+            "NSHost",
+            "setHostCacheEnabled:",
+            &[FoundationValue::Bool(false)],
+        );
+        assert!(!boolean(send_class(
+            &mut rt,
+            "NSHost",
+            "isHostCacheEnabled",
+            &[]
+        )));
+        let one = obj(by_name(&mut rt, "localhost"));
+        let two = obj(by_name(&mut rt, "localhost"));
+        assert_ne!(one, two);
+        assert!(boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            one,
+            &[ov(two)]
+        )));
+        send_class(
+            &mut rt,
+            "NSHost",
+            "setHostCacheEnabled:",
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(
+            obj(by_name(&mut rt, "localhost")),
+            obj(send_class(&mut rt, "NSHost", "currentHost", &[]))
+        );
+
+        // Plain alloc/init is the current host.
+        let plain = rt.alloc_default("NSHost").unwrap();
+        let plain = obj(send(&mut rt, "NSHost", "init", plain, &[]));
+        let name = obj(send(&mut rt, "NSHost", "name", plain, &[]));
+        assert_eq!(text(&rt, name), "localhost");
+
+        // Nil and wrong-type arguments raise
+        // NSInvalidArgumentException.
+        for selector in ["hostWithName:", "hostWithAddress:"] {
+            let err = rt
+                .send_class_message("NSHost", selector, &[FoundationValue::Null])
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+            let number = rt.nsnumber_int(7);
+            let err = rt
+                .send_class_message("NSHost", selector, &[ov(number)])
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        let not_host = rt.nsstring("localhost");
+        let err = rt
+            .send_message("NSHost", "isEqualToHost:", current, &[ov(not_host)])
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let err = rt
+            .send_class_message(
+                "NSHost",
+                "setHostCacheEnabled:",
+                &[ov(not_host)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
     }
 
     #[test]

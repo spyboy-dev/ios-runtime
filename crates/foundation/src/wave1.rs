@@ -1150,6 +1150,18 @@ impl Default for HttpCookieStorageState {
     }
 }
 
+/// NSHost resolved state. Names are lowercased (host names
+/// are case-insensitive), addresses are canonical IP text.
+/// Either list can be empty: an address-only host has no
+/// name, and `name`/`address` answer the first entry or
+/// nil when the list is empty.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HostState {
+    pub names: Vec<String>,
+    pub addresses: Vec<String>,
+    pub localized_name: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct UrlCacheState {
     pub memory_capacity: i64,
@@ -4980,6 +4992,21 @@ fn network_classes() -> Vec<ObjCClass> {
             ("sharedCookieStorageForGroupContainerIdentifier:", "@@:@"),
             ("getCookiesForTask:completionHandler:", "v@:@ @"),
             ("storeCookies:forTask:", "v@:@ @"),
+        ]),
+        cls("NSHost", &[
+            ("currentHost", "@@:"),
+            ("hostWithName:", "@@:@"),
+            ("hostWithAddress:", "@@:@"),
+            ("flushHostCache", "v@:"),
+            ("isHostCacheEnabled", "c@:"),
+            ("setHostCacheEnabled:", "v@:c"),
+            ("init", "@@:"),
+            ("name", "@@:"),
+            ("names", "@@:"),
+            ("address", "@@:"),
+            ("addresses", "@@:"),
+            ("localizedName", "@@:"),
+            ("isEqualToHost:", "c@:@"),
         ]),
         cls("NSURLCredential", &[
             ("credentialWithUser:password:persistence:", "@@:@ @Q"),
@@ -21241,6 +21268,8 @@ impl FoundationRuntime {
             "NSHTTPCookieStorage" => {
                 FoundationObject::HttpCookieStorage(HttpCookieStorageState::default())
             }
+            // A plain alloc/init NSHost is the current host.
+            "NSHost" => FoundationObject::Host(current_host_state()),
             "NSURLCache" => FoundationObject::UrlCache(UrlCacheState::default()),
             "NSCachedURLResponse" => FoundationObject::CachedUrlResponse(CachedUrlResponseState {
                 response: ObjectId::default(),
@@ -22426,7 +22455,7 @@ pub(crate) fn is_network_class(class: &str) -> bool {
             | "NSCachedURLResponse" | "NSHTTPCookie" | "NSHTTPCookieStorage" | "NSURLCredential"
             | "NSURLCredentialStorage" | "NSURLProtectionSpace" | "NSURLAuthenticationChallenge"
             | "NSURLSessionTaskMetrics" | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionWebSocketMessage" | "NSURLProtocol"
+            | "NSURLSessionWebSocketMessage" | "NSURLProtocol" | "NSHost"
     )
 }
 
@@ -46283,6 +46312,46 @@ impl FoundationRuntime {
                     UrlCredentialState::default(),
                 ))))
             }
+            ("NSHost", "currentHost") => Ok(FoundationValue::Object(
+                self.cached_host(current_host_state()),
+            )),
+            ("NSHost", "hostWithName:") => {
+                let name = host_string_arg(self, args, selector)?;
+                match resolve_host_name(&name) {
+                    Some(state) => Ok(FoundationValue::Object(self.cached_host(state))),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            ("NSHost", "hostWithAddress:") => {
+                let address = host_string_arg(self, args, selector)?;
+                match resolve_host_address(&address) {
+                    Some(state) => Ok(FoundationValue::Object(self.cached_host(state))),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            ("NSHost", "flushHostCache") => {
+                self.host_cache.clear();
+                Ok(FoundationValue::Void)
+            }
+            ("NSHost", "isHostCacheEnabled") => {
+                Ok(FoundationValue::Bool(self.host_cache_enabled))
+            }
+            ("NSHost", "setHostCacheEnabled:") => {
+                let enabled = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => {
+                        return Err(host_invalid(
+                            "setHostCacheEnabled: argument is not a BOOL",
+                        ))
+                    }
+                };
+                self.host_cache_enabled = enabled;
+                if !enabled {
+                    self.host_cache.clear();
+                }
+                Ok(FoundationValue::Void)
+            }
             ("NSURLProtocol", "canInitWithRequest:") => Ok(FoundationValue::Bool(false)),
             ("NSURLProtocol", "canonicalRequestForRequest:") => {
                 Ok(FoundationValue::Object(a_obj(args, 0, selector)?))
@@ -46365,6 +46434,7 @@ impl FoundationRuntime {
             "NSCachedURLResponse" => self.cached_response_send(selector, receiver, args),
             "NSHTTPCookie" => self.http_cookie_send(selector, receiver, args),
             "NSHTTPCookieStorage" => self.cookie_storage_send(selector, receiver, args),
+            "NSHost" => self.host_send(selector, receiver, args),
             "NSURLCredential" => self.url_credential_send(selector, receiver, args),
             "NSURLCredentialStorage" => self.credential_storage_send(selector, receiver, args),
             "NSURLProtectionSpace" => self.protection_space_send(selector, receiver, args),
@@ -48970,6 +49040,122 @@ impl FoundationRuntime {
     }
 
     // ---------------- Credentials and protection spaces ----------------
+
+    fn host_state(&self, receiver: ObjectId) -> Result<HostState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::Host(state)) => Ok(state.clone()),
+            _ => Err(missing("NSHost")),
+        }
+    }
+
+    /// The cached instance for a resolved host when the
+    /// host cache is enabled (the default), so repeated
+    /// lookups by any of its names or addresses answer the
+    /// same object. A fresh instance on every call when
+    /// the cache is disabled or was flushed.
+    fn cached_host(&mut self, state: HostState) -> ObjectId {
+        if self.host_cache_enabled {
+            for name in &state.names {
+                let key = format!("name:{name}");
+                if let Some((_, id)) = self.host_cache.iter().find(|(k, _)| *k == key) {
+                    return *id;
+                }
+            }
+            for address in &state.addresses {
+                let key = format!("addr:{address}");
+                if let Some((_, id)) = self.host_cache.iter().find(|(k, _)| *k == key) {
+                    return *id;
+                }
+            }
+        }
+        let names = state.names.clone();
+        let addresses = state.addresses.clone();
+        let id = self.alloc(FoundationObject::Host(state));
+        if self.host_cache_enabled {
+            for name in names {
+                self.host_cache.push((format!("name:{name}"), id));
+            }
+            for address in addresses {
+                self.host_cache.push((format!("addr:{address}"), id));
+            }
+        }
+        id
+    }
+
+    fn host_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Host(current_host_state());
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "name" => {
+                let state = self.host_state(receiver)?;
+                Ok(match state.names.first() {
+                    Some(name) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::String(name.clone())))
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "names" => {
+                let state = self.host_state(receiver)?;
+                let names: Vec<&str> = state.names.iter().map(|n| n.as_str()).collect();
+                Ok(string_array_value(self, &names))
+            }
+            "address" => {
+                let state = self.host_state(receiver)?;
+                Ok(match state.addresses.first() {
+                    Some(address) => FoundationValue::Object(
+                        self.alloc(FoundationObject::String(address.clone())),
+                    ),
+                    None => FoundationValue::Null,
+                })
+            }
+            "addresses" => {
+                let state = self.host_state(receiver)?;
+                let addresses: Vec<&str> =
+                    state.addresses.iter().map(|a| a.as_str()).collect();
+                Ok(string_array_value(self, &addresses))
+            }
+            "localizedName" => {
+                let state = self.host_state(receiver)?;
+                Ok(match state.localized_name.or_else(|| state.names.first().cloned()) {
+                    Some(name) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::String(name)))
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "isEqualToHost:" => {
+                let state = self.host_state(receiver)?;
+                let Some(other) = a_opt_obj(args, 0) else {
+                    // A nil host is never equal, as with the
+                    // other typed equality methods.
+                    return Ok(FoundationValue::Bool(false));
+                };
+                let other_state = match self.objects.get(&other) {
+                    Some(FoundationObject::Host(state)) => state.clone(),
+                    _ => {
+                        return Err(host_invalid(
+                            "isEqualToHost: argument is not an NSHost",
+                        ))
+                    }
+                };
+                Ok(FoundationValue::Bool(host_states_equal(
+                    &state,
+                    &other_state,
+                )))
+            }
+            _ => Err(no_method("NSHost", selector)),
+        }
+    }
 
     fn url_credential_send(
         &mut self,
@@ -52042,4 +52228,235 @@ impl FoundationRuntime {
             _ => Err(no_method("NSFileWrapper", selector)),
         }
     }
+}
+
+/// NSInvalidArgumentException for a bad NSHost argument.
+pub(crate) fn host_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+/// The NSString argument of +hostWithName:/+hostWithAddress:.
+/// Nil and wrong-type arguments raise, as on Apple; an
+/// unresolvable string answers nil at the call site.
+fn host_string_arg(
+    rt: &FoundationRuntime,
+    args: &[FoundationValue],
+    selector: &str,
+) -> Result<String, FoundationError> {
+    match args.first() {
+        Some(FoundationValue::Object(id)) if id.0 != 0 => rt
+            .string_of(*id, selector)
+            .map_err(|_| host_invalid(&format!("{selector} argument is not an NSString"))),
+        Some(FoundationValue::Object(_)) | Some(FoundationValue::Null) | None => {
+            Err(host_invalid(&format!("{selector} nil argument")))
+        }
+        Some(_) => Err(host_invalid(&format!(
+            "{selector} argument is not an NSString"
+        ))),
+    }
+}
+
+/// The current host: the guest device, reachable as
+/// localhost (the name NSProcessInfo hostName answers)
+/// and by the guest hostname iphone, on both loopbacks.
+pub(crate) fn current_host_state() -> HostState {
+    HostState {
+        names: vec!["localhost".to_string(), "iphone".to_string()],
+        addresses: vec!["127.0.0.1".to_string(), "::1".to_string()],
+        localized_name: Some("localhost".to_string()),
+    }
+}
+
+fn host_states_equal(a: &HostState, b: &HostState) -> bool {
+    // Equal when the hosts share a name or an address.
+    a.names.iter().any(|n| b.names.contains(n))
+        || a.addresses.iter().any(|addr| b.addresses.contains(addr))
+}
+
+/// Canonical IP text for an address string, or None when
+/// it is not an address. IPv6 zone identifiers are
+/// dropped. IPv4 follows inet_aton: one to four decimal
+/// parts (0x hex, leading-0 octal), the last part filling
+/// the remaining bytes (127.1 is 127.0.0.1).
+fn parse_host_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.contains(':') {
+        let bare = text.split('%').next().unwrap_or(text);
+        return bare
+            .parse::<std::net::Ipv6Addr>()
+            .ok()
+            .map(|addr| addr.to_string());
+    }
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut values = Vec::new();
+    for part in &parts {
+        // inet_aton part forms: 0x hex, a leading 0 is
+        // octal, anything else decimal.
+        let value = if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+            if hex.is_empty() || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            u64::from_str_radix(hex, 16).ok()?
+        } else if part.len() > 1 && part.starts_with('0') {
+            if !part.chars().all(|c| ('0'..='7').contains(&c)) {
+                return None;
+            }
+            u64::from_str_radix(part, 8).ok()?
+        } else {
+            if part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            part.parse::<u64>().ok()?
+        };
+        values.push(value);
+    }
+    let last_bits = 8 * (4 - values.len() as u32 + 1);
+    if values[..values.len() - 1].iter().any(|v| *v > 255)
+        || *values.last().unwrap() >= (1u64 << last_bits)
+    {
+        return None;
+    }
+    let mut addr: u32 = 0;
+    for (i, value) in values[..values.len() - 1].iter().enumerate() {
+        addr |= (*value as u32) << (24 - 8 * i);
+    }
+    addr |= *values.last().unwrap() as u32;
+    Some(std::net::Ipv4Addr::from(addr).to_string())
+}
+
+fn is_loopback_address(address: &str) -> bool {
+    address == "::1"
+        || address
+            .split('.')
+            .next()
+            .map(|first| first == "127")
+            .unwrap_or(false)
+}
+
+/// The local hosts table (/etc/hosts) as address to names.
+/// Resolution stays sandbox-safe: loopback, the current
+/// host, IP literals and this table only, never a DNS
+/// query that could block the guest on the network.
+fn hosts_table() -> Vec<(String, Vec<String>)> {
+    let Ok(text) = std::fs::read_to_string("/etc/hosts") else {
+        return Vec::new();
+    };
+    let mut table = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let mut fields = line.split_whitespace();
+        let Some(address) = fields.next().and_then(parse_host_address) else {
+            continue;
+        };
+        let names: Vec<String> = fields.map(|n| n.to_ascii_lowercase()).collect();
+        if !names.is_empty() {
+            table.push((address, names));
+        }
+    }
+    table
+}
+
+fn dedup_push(list: &mut Vec<String>, value: &str) {
+    if !list.iter().any(|v| v == value) {
+        list.push(value.to_string());
+    }
+}
+
+/// Resolve a host name, or None when it cannot be
+/// resolved locally (the unknown-host answer is nil).
+fn resolve_host_name(name: &str) -> Option<HostState> {
+    let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    if let Some(address) = parse_host_address(&name) {
+        return resolve_host_address(&address);
+    }
+    // A dotted all-numeric string that is not a valid
+    // address (999.1.1.1) is a bad address, not a name.
+    if name.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let valid_label = |label: &str| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if name.len() > 253 || !name.split('.').all(valid_label) {
+        return None;
+    }
+    if matches!(
+        name.as_str(),
+        "localhost"
+            | "localhost.localdomain"
+            | "ip6-localhost"
+            | "ip6-loopback"
+            | "iphone"
+            | "iphone.local"
+    ) {
+        return Some(current_host_state());
+    }
+    let table = hosts_table();
+    let mut state = HostState {
+        names: vec![name.clone()],
+        addresses: Vec::new(),
+        localized_name: Some(name.clone()),
+    };
+    for (address, names) in &table {
+        if names.contains(&name) {
+            dedup_push(&mut state.addresses, address);
+            for alias in names {
+                dedup_push(&mut state.names, alias);
+            }
+        }
+    }
+    if state.addresses.is_empty() {
+        None
+    } else {
+        Some(state)
+    }
+}
+
+/// Resolve an address string, or None when it is not a
+/// valid address. A valid address with no local name
+/// still answers a host, with no names.
+fn resolve_host_address(address: &str) -> Option<HostState> {
+    let address = parse_host_address(address)?;
+    if is_loopback_address(&address) {
+        return Some(current_host_state());
+    }
+    let table = hosts_table();
+    let mut state = HostState {
+        names: Vec::new(),
+        addresses: vec![address.clone()],
+        localized_name: None,
+    };
+    for (entry_address, names) in &table {
+        if *entry_address == address {
+            for name in names {
+                dedup_push(&mut state.names, name);
+            }
+        }
+    }
+    if !state.names.is_empty() {
+        state.localized_name = state.names.first().cloned();
+        let names = state.names.clone();
+        for (entry_address, entry_names) in &table {
+            if entry_names.iter().any(|n| names.contains(n)) {
+                dedup_push(&mut state.addresses, entry_address);
+            }
+        }
+    }
+    Some(state)
 }

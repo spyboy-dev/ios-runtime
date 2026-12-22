@@ -1482,6 +1482,32 @@ enum {
     completionHandler:(void (^)(NSArray *cookies))handler;
 - (void)storeCookies:(NSArray *)cookies forTask:(id)task;
 @end
+// NSHost resolves sandbox-safe only: the current host
+// (localhost / iphone on 127.0.0.1 and ::1), IP literals
+// (inet_aton forms included, IPv6 zones dropped) and the
+// local hosts table. An unknown name or an invalid
+// address answers nil; a valid address with no local
+// name answers a host with no names. Names are
+// lowercased, addresses canonical. The host cache is on
+// by default, so lookups by any name or address of a
+// host answer the same object until flushHostCache or
+// setHostCacheEnabled:NO. Nil or wrong-type arguments
+// raise NSInvalidArgumentException on the host, except
+// isEqualToHost:nil, which answers NO.
+@interface NSHost : NSObject
++ (NSHost *)currentHost;
++ (NSHost *)hostWithName:(NSString *)name;
++ (NSHost *)hostWithAddress:(NSString *)address;
++ (void)flushHostCache;
++ (BOOL)isHostCacheEnabled;
++ (void)setHostCacheEnabled:(BOOL)enabled;
+- (NSString *)name;
+- (NSArray *)names;
+- (NSString *)address;
+- (NSArray *)addresses;
+- (NSString *)localizedName;
+- (BOOL)isEqualToHost:(NSHost *)host;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

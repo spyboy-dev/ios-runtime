@@ -123,6 +123,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSHTTPCookie, "
          "_OBJC_CLASS_$_NSHTTPCookieStorage, "
          "_OBJC_METACLASS_$_NSHTTPCookieStorage, "
+         "_OBJC_CLASS_$_NSHost, _OBJC_METACLASS_$_NSHost, "
          "_OBJC_CLASS_$_NSSortDescriptor, "
          "_OBJC_METACLASS_$_NSSortDescriptor, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
@@ -274,3 +275,4 @@ build_one xmlparser GateXMLParserApp com.example.gate.xmlparser
 build_one filewrapper GateFileWrapperApp com.example.gate.filewrapper
 build_one stream GateStreamApp com.example.gate.stream
 build_one cookie GateCookieApp com.example.gate.cookie
+build_one host GateHostApp com.example.gate.host
