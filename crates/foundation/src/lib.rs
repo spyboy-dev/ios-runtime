@@ -6478,6 +6478,155 @@ mod tests {
     }
 
     #[test]
+    fn date_interval_formatter_styles_zone_template_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSDateIntervalFormatter").unwrap();
+        let class = "NSDateIntervalFormatter";
+        // Apple default is medium date and medium time.
+        assert_eq!(
+            send(&mut rt, class, "dateStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, class, "timeStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+        let utc = rt.alloc(FoundationObject::TimeZone {
+            name: "UTC".to_string(),
+        });
+        let _ = send(
+            &mut rt,
+            class,
+            "setTimeZone:",
+            fmt,
+            &[FoundationValue::Object(utc)],
+        );
+        // Reference-date seconds: 0 is Jan 1, 2001 UTC.
+        let range = |rt: &mut FoundationRuntime, from: f64, to: f64| {
+            let a = rt.alloc(FoundationObject::Date(from));
+            let b = rt.alloc(FoundationObject::Date(to));
+            let v = send(
+                rt,
+                class,
+                "stringFromDate:toDate:",
+                fmt,
+                &[FoundationValue::Object(a), FoundationValue::Object(b)],
+            );
+            text(rt, obj(v))
+        };
+        // Same day medium/medium states the date once.
+        assert_eq!(
+            range(&mut rt, 32_400.0, 36_000.0),
+            "Jan 1, 2001, 9:00:00 AM \u{2013} 10:00:00 AM"
+        );
+        // Date-only elision: same month, same year, cross year.
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(0)]);
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "Jan 1 \u{2013} 3, 2001");
+        assert_eq!(range(&mut rt, 0.0, 2_678_400.0), "Jan 1 \u{2013} Feb 1, 2001");
+        assert_eq!(
+            range(&mut rt, 0.0, 31_536_000.0),
+            "Jan 1, 2001 \u{2013} Jan 1, 2002"
+        );
+        // Short keeps both numeric dates; long spells the month.
+        let _ = send(&mut rt, class, "setDateStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "1/1/01 \u{2013} 1/3/01");
+        let _ = send(&mut rt, class, "setDateStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "January 1 \u{2013} 3, 2001");
+        // Time-only never invents a date; both none is empty.
+        let _ = send(&mut rt, class, "setDateStyle:", fmt, &[FoundationValue::Int(0)]);
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(range(&mut rt, 32_400.0, 36_000.0), "9:00 AM \u{2013} 10:00 AM");
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(0)]);
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "");
+        // The set zone shifts wall time and rolls the date.
+        let kolkata = rt.alloc(FoundationObject::TimeZone {
+            name: "Asia/Kolkata".to_string(),
+        });
+        let _ = send(
+            &mut rt,
+            class,
+            "setTimeZone:",
+            fmt,
+            &[FoundationValue::Object(kolkata)],
+        );
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(range(&mut rt, 0.0, 3_600.0), "5:30 AM \u{2013} 6:30 AM");
+        let _ = send(&mut rt, class, "setDateStyle:", fmt, &[FoundationValue::Int(2)]);
+        let _ = send(&mut rt, class, "setTimeStyle:", fmt, &[FoundationValue::Int(0)]);
+        assert_eq!(range(&mut rt, 68_400.0, 72_000.0), "Jan 2, 2001");
+        let _ = send(
+            &mut rt,
+            class,
+            "setTimeZone:",
+            fmt,
+            &[FoundationValue::Object(utc)],
+        );
+        // A template wins over styles; nil restores them.
+        let template = rt.nsstring("yyyy-MM-dd");
+        let _ = send(
+            &mut rt,
+            class,
+            "setDateTemplate:",
+            fmt,
+            &[FoundationValue::Object(template)],
+        );
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "2001-01-01 \u{2013} 2001-01-03");
+        assert_eq!(range(&mut rt, 0.0, 0.0), "2001-01-01");
+        let _ = send(
+            &mut rt,
+            class,
+            "setDateTemplate:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert_eq!(range(&mut rt, 0.0, 172_800.0), "Jan 1 \u{2013} 3, 2001");
+        // Interval and stringForObjectValue: agree; nil and
+        // other classes answer nil.
+        let interval = rt.alloc(FoundationObject::DateInterval {
+            start: 0.0,
+            duration: 172_800.0,
+        });
+        for selector in ["stringFromDateInterval:", "stringForObjectValue:"] {
+            let v = send(
+                &mut rt,
+                class,
+                selector,
+                fmt,
+                &[FoundationValue::Object(interval)],
+            );
+            assert_eq!(text(&rt, obj(v)), "Jan 1 \u{2013} 3, 2001", "{selector}");
+            let v = send(&mut rt, class, selector, fmt, &[FoundationValue::Null]);
+            assert!(matches!(v, FoundationValue::Null), "{selector}");
+        }
+        let word = rt.nsstring("Jan 1");
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(word)],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        let a = rt.alloc(FoundationObject::Date(0.0));
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDate:toDate:",
+            fmt,
+            &[FoundationValue::Object(a), FoundationValue::Null],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        // Copy is distinct and independent.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        let _ = send(&mut rt, class, "setDateStyle:", copy, &[FoundationValue::Int(1)]);
+        assert_eq!(
+            send(&mut rt, class, "dateStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+    }
+
+    #[test]
     fn cache_lru_eviction_and_delegate_queue() {
         let mut rt = FoundationRuntime::new();
         let cache = rt.alloc_default("NSCache").unwrap();

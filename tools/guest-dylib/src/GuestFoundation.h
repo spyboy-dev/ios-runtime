@@ -457,6 +457,41 @@ enum {
 - (NSInteger)compare:(NSDateInterval *)dateInterval;
 @end
 
+// Host Foundation class. Default styles are medium date
+// and medium time. A set dateTemplate wins over the
+// styles until cleared to nil; the set time zone (else
+// the calendar zone, else the default zone) shifts both
+// ends. Nil intervals and dates format to nil.
+@class NSLocale;
+@class NSCalendar;
+typedef NSUInteger NSDateIntervalFormatterStyle;
+enum {
+    NSDateIntervalFormatterNoStyle = 0,
+    NSDateIntervalFormatterShortStyle = 1,
+    NSDateIntervalFormatterMediumStyle = 2,
+    NSDateIntervalFormatterLongStyle = 3,
+    NSDateIntervalFormatterFullStyle = 4,
+};
+@interface NSDateIntervalFormatter : NSObject
+- (NSString *)stringFromDateInterval:
+    (NSDateInterval *)dateInterval;
+- (NSString *)stringFromDate:(NSDate *)fromDate
+                      toDate:(NSDate *)toDate;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSDateIntervalFormatterStyle)dateStyle;
+- (void)setDateStyle:(NSDateIntervalFormatterStyle)dateStyle;
+- (NSDateIntervalFormatterStyle)timeStyle;
+- (void)setTimeStyle:(NSDateIntervalFormatterStyle)timeStyle;
+- (NSString *)dateTemplate;
+- (void)setDateTemplate:(NSString *)dateTemplate;
+- (NSLocale *)locale;
+- (void)setLocale:(NSLocale *)locale;
+- (NSTimeZone *)timeZone;
+- (void)setTimeZone:(NSTimeZone *)timeZone;
+- (NSCalendar *)calendar;
+- (void)setCalendar:(NSCalendar *)calendar;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;
