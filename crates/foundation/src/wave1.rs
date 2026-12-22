@@ -1452,6 +1452,12 @@ pub struct HashTableState {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub struct PointerArrayState {
+    pub items: Vec<Option<ObjectId>>,
+    pub options: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct XmlParserState {
     pub data: Vec<u8>,
     pub delegate: Option<ObjectId>,
@@ -3582,10 +3588,10 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setMemoryType:", "v@:Q"),
             ("personality", "Q@:"),
             ("setPersonality:", "v@:Q"),
-            ("usesWeakReadAndWriteBarriers", "c@:"),
-            ("setUsesWeakReadAndWriteBarriers:", "v@:c"),
-            ("usesStrongWriteBarrier", "c@:"),
-            ("setUsesStrongWriteBarrier:", "v@:c"),
+            ("usesWeakReadAndWriteBarriers", "B@:"),
+            ("setUsesWeakReadAndWriteBarriers:", "v@:B"),
+            ("usesStrongWriteBarrier", "B@:"),
+            ("setUsesStrongWriteBarrier:", "v@:B"),
         ]),
         cls("NSPort", &[
             ("port", "@@:"),
@@ -4942,13 +4948,29 @@ fn network_classes() -> Vec<ObjCClass> {
 
 fn misc_classes() -> Vec<ObjCClass> {
     vec![
+        // Pointer-table family: BOOL answers encode B;
+        // the Swift names (add:, contains:, union:,
+        // weakObjects, strongToStrongObjects,
+        // pointerAt:, insertPointer:at:, ...) are real
+        // aliases here, not batch stubs. Pointer
+        // arguments encode ^v.
         cls("NSMapTable", &[
             ("strongToStrongObjectsMapTable", "@@:"),
             ("weakToStrongObjectsMapTable", "@@:"),
             ("strongToWeakObjectsMapTable", "@@:"),
             ("weakToWeakObjectsMapTable", "@@:"),
+            ("mapTableWithStrongToStrongObjects", "@@:"),
+            ("mapTableWithWeakToStrongObjects", "@@:"),
+            ("mapTableWithStrongToWeakObjects", "@@:"),
+            ("mapTableWithWeakToWeakObjects", "@@:"),
+            ("strongToStrongObjects", "@@:"),
+            ("weakToStrongObjects", "@@:"),
+            ("strongToWeakObjects", "@@:"),
+            ("weakToWeakObjects", "@@:"),
             ("mapTableWithKeyOptions:valueOptions:", "@@:QQ"),
+            ("initWithKeyOptions:valueOptions:", "@@:QQ"),
             ("initWithKeyOptions:valueOptions:capacity:", "@@:QQQ"),
+            ("initWithKeyPointerFunctions:valuePointerFunctions:capacity:", "@@:@ @ Q"),
             ("objectForKey:", "@@:@"),
             ("setObject:forKey:", "v@:@ @"),
             ("removeObjectForKey:", "v@:@"),
@@ -4962,39 +4984,68 @@ fn misc_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSHashTable", &[
             ("weakObjectsHashTable", "@@:"),
+            ("strongObjectsHashTable", "@@:"),
+            ("hashTableWithWeakObjects", "@@:"),
+            ("hashTableWithStrongObjects", "@@:"),
+            ("weakObjects", "@@:"),
+            ("strongObjects", "@@:"),
             ("hashTableWithOptions:", "@@:Q"),
+            ("initWithOptions:", "@@:Q"),
             ("initWithOptions:capacity:", "@@:QQ"),
+            ("initWithPointerFunctions:capacity:", "@@:@ Q"),
             ("addObject:", "v@:@"),
+            ("add:", "v@:@"),
             ("removeObject:", "v@:@"),
+            ("remove:", "v@:@"),
             ("removeAllObjects", "v@:"),
             ("count", "Q@:"),
-            ("containsObject:", "c@:@"),
+            ("containsObject:", "B@:@"),
+            ("contains:", "B@:@"),
             ("member:", "@@:@"),
+            ("anyObject", "@@:"),
             ("allObjects", "@@:"),
             ("objectEnumerator", "@@:"),
             ("setRepresentation", "@@:"),
-            ("isSubsetOfHashTable:", "c@:@"),
-            ("isEqualToHashTable:", "c@:@"),
-            ("intersectsHashTable:", "c@:@"),
+            ("pointerFunctions", "@@:"),
+            ("isSubsetOfHashTable:", "B@:@"),
+            ("isSubsetOf:", "B@:@"),
+            ("isEqualToHashTable:", "B@:@"),
+            ("isEqualTo:", "B@:@"),
+            ("intersectsHashTable:", "B@:@"),
+            ("intersects:", "B@:@"),
             ("unionHashTable:", "v@:@"),
+            ("union:", "v@:@"),
             ("minusHashTable:", "v@:@"),
+            ("minus:", "v@:@"),
             ("intersectHashTable:", "v@:@"),
+            ("intersect:", "v@:@"),
         ]),
         cls("NSPointerArray", &[
             ("strongObjectsPointerArray", "@@:"),
             ("weakObjectsPointerArray", "@@:"),
+            ("pointerArrayWithStrongObjects", "@@:"),
+            ("pointerArrayWithWeakObjects", "@@:"),
+            ("strongObjects", "@@:"),
+            ("weakObjects", "@@:"),
             ("pointerArrayWithOptions:", "@@:Q"),
+            ("pointerArrayWithPointerFunctions:", "@@:@"),
             ("initWithOptions:", "@@:Q"),
+            ("initWithPointerFunctions:", "@@:@"),
             ("initWithPointerFunctions:capacity:", "@@:@ Q"),
             ("count", "Q@:"),
             ("setCount:", "v@:Q"),
             ("pointerAtIndex:", "^v@:Q"),
-            ("addPointer:", "v@:v^"),
-            ("insertPointer:atIndex:", "v@:v^Q"),
+            ("pointerAt:", "^v@:Q"),
+            ("addPointer:", "v@:^v"),
+            ("insertPointer:atIndex:", "v@:^vQ"),
+            ("insertPointer:at:", "v@:^vQ"),
             ("removePointerAtIndex:", "v@:Q"),
-            ("replacePointerAtIndex:withPointer:", "v@:Qv^"),
+            ("removePointerAt:", "v@:Q"),
+            ("replacePointerAtIndex:withPointer:", "v@:Q^v"),
+            ("replacePointerAt:withPointer:", "v@:Q^v"),
             ("compact", "v@:"),
             ("allObjects", "@@:"),
+            ("pointerFunctions", "@@:"),
         ]),
         cls("NSXMLParser", &[
             ("initWithData:", "@@:@"),
@@ -20992,7 +21043,7 @@ impl FoundationRuntime {
             },
             "NSMapTable" => FoundationObject::MapTable(MapTableState::default()),
             "NSHashTable" => FoundationObject::HashTable(HashTableState::default()),
-            "NSPointerArray" => FoundationObject::PointerArray(Vec::new()),
+            "NSPointerArray" => FoundationObject::PointerArray(PointerArrayState::default()),
             "NSXMLParser" => FoundationObject::XmlParser(XmlParserState::default()),
             "NSUserDefaults" => FoundationObject::UserDefaults { suite: String::new() },
             "NSAutoreleasePool" => FoundationObject::AutoreleasePool { depth: 1 },
@@ -21530,14 +21581,9 @@ impl FoundationRuntime {
             "NSPointerFunctions" => match selector {
                 "pointerFunctionsWithOptions:" => {
                     let options = a_int(args, 0, selector)?;
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::PointerFunctions {
-                        options,
-                        functions: Vec::new(),
-                        uses_weak_barriers: false,
-                        uses_strong_barrier: false,
-                        personality: (options >> 8) & 0xff,
-                        memory_type: options & 0xff,
-                    })))
+                    Ok(FoundationValue::Object(
+                        self.pointer_functions_object(options),
+                    ))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -21718,42 +21764,84 @@ impl FoundationRuntime {
                 "strongToStrongObjectsMapTable"
                 | "weakToStrongObjectsMapTable"
                 | "strongToWeakObjectsMapTable"
-                | "weakToWeakObjectsMapTable" => {
-                    let mut state = MapTableState::default();
-                    state.key_options = if selector.starts_with("weakTo") { 1 } else { 0 };
-                    state.value_options = if selector.contains("WeakObjects") { 1 } else { 0 };
+                | "weakToWeakObjectsMapTable"
+                | "mapTableWithStrongToStrongObjects"
+                | "mapTableWithWeakToStrongObjects"
+                | "mapTableWithStrongToWeakObjects"
+                | "mapTableWithWeakToWeakObjects"
+                | "strongToStrongObjects"
+                | "weakToStrongObjects"
+                | "strongToWeakObjects"
+                | "weakToWeakObjects" => {
+                    // Weak memory is option 1 (zeroing
+                    // weak), strong is 0, per side.
+                    let weak_key = selector.contains("weakTo")
+                        || selector.contains("WeakTo");
+                    let weak_value = selector.contains("ToWeak")
+                        || selector.contains("toWeak");
+                    let state = MapTableState {
+                        entries: Vec::new(),
+                        key_options: if weak_key { 1 } else { 0 },
+                        value_options: if weak_value { 1 } else { 0 },
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::MapTable(state))))
                 }
                 "mapTableWithKeyOptions:valueOptions:" => {
-                    let mut state = MapTableState::default();
-                    state.key_options = a_int(args, 0, selector)?;
-                    state.value_options = a_int(args, 1, selector)?;
+                    let state = MapTableState {
+                        entries: Vec::new(),
+                        key_options: a_int(args, 0, selector)?,
+                        value_options: a_int(args, 1, selector)?,
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::MapTable(state))))
                 }
                 _ => Err(no_method(class, selector)),
             },
             "NSHashTable" => match selector {
-                "weakObjectsHashTable" | "strongObjectsHashTable" => {
-                    let mut state = HashTableState::default();
-                    state.options = if selector.starts_with("weak") { 1 } else { 0 };
+                "weakObjectsHashTable" | "hashTableWithWeakObjects" | "weakObjects" => {
+                    let state = HashTableState { items: Vec::new(), options: 1 };
+                    Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
+                }
+                "strongObjectsHashTable" | "hashTableWithStrongObjects" | "strongObjects" => {
+                    let state = HashTableState { items: Vec::new(), options: 0 };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
                 }
                 "hashTableWithOptions:" => {
-                    let mut state = HashTableState::default();
-                    state.options = a_int(args, 0, selector)?;
+                    let state = HashTableState {
+                        items: Vec::new(),
+                        options: a_int(args, 0, selector)?,
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
                 }
                 _ => Err(no_method(class, selector)),
             },
             "NSPointerArray" => match selector {
-                "strongObjectsPointerArray" | "weakObjectsPointerArray" => {
+                "strongObjectsPointerArray" | "pointerArrayWithStrongObjects"
+                | "strongObjects" => Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::PointerArray(PointerArrayState::default())),
+                )),
+                "weakObjectsPointerArray" | "pointerArrayWithWeakObjects"
+                | "weakObjects" => {
+                    let state = PointerArrayState { items: Vec::new(), options: 1 };
                     Ok(FoundationValue::Object(
-                        self.alloc(FoundationObject::PointerArray(Vec::new())),
+                        self.alloc(FoundationObject::PointerArray(state)),
                     ))
                 }
-                "pointerArrayWithOptions:" => Ok(FoundationValue::Object(
-                    self.alloc(FoundationObject::PointerArray(Vec::new())),
-                )),
+                "pointerArrayWithOptions:" => {
+                    let state = PointerArrayState {
+                        items: Vec::new(),
+                        options: a_int(args, 0, selector)?,
+                    };
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::PointerArray(state)),
+                    ))
+                }
+                "pointerArrayWithPointerFunctions:" => {
+                    let options = self.pointer_options_arg(args, 0, selector)?;
+                    let state = PointerArrayState { items: Vec::new(), options };
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::PointerArray(state)),
+                    ))
+                }
                 _ => Err(no_method(class, selector)),
             },
             "NSCalendar" => self.calendar_class(selector, args),
@@ -24622,10 +24710,18 @@ impl FoundationRuntime {
                 let options = a_int(args, 0, selector)?;
                 if let Some(FoundationObject::PointerFunctions {
                     options: slot,
+                    uses_weak_barriers,
+                    uses_strong_barrier,
+                    personality,
+                    memory_type,
                     ..
                 }) = self.objects.get_mut(&receiver)
                 {
                     *slot = options;
+                    *memory_type = options & 0xff;
+                    *personality = (options >> 8) & 0xff;
+                    *uses_weak_barriers = *memory_type == 1 || *memory_type == 5;
+                    *uses_strong_barrier = *memory_type == 0;
                 }
                 Ok(FoundationValue::Object(receiver))
             }
@@ -29602,6 +29698,82 @@ impl FoundationRuntime {
 
     // ---------------- Map table, hash table, pointer array ----------------
 
+    fn table_invalid(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} {what}"),
+        }
+    }
+
+    fn table_range(selector: &str, index: i64, count: usize) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSRangeException".to_string(),
+            code: 0,
+            description: format!("{selector} index {index} out of range {count}"),
+        }
+    }
+
+    /// A required object argument: nil raises
+    /// NSInvalidArgumentException instead of becoming
+    /// ObjectId 0.
+    fn table_required(
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        a_opt_obj(args, i)
+            .ok_or_else(|| Self::table_invalid(selector, "requires a non-nil object"))
+    }
+
+    /// Options carried by an NSPointerFunctions
+    /// argument; nil or another class raises.
+    fn pointer_options_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<i64, FoundationError> {
+        let id = Self::table_required(args, i, selector)?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::PointerFunctions { options, .. }) => Ok(*options),
+            _ => Err(Self::table_invalid(
+                selector,
+                "requires NSPointerFunctions",
+            )),
+        }
+    }
+
+    /// A fresh NSPointerFunctions describing `options`:
+    /// memory type is the low byte, personality the
+    /// next, weak barriers follow weak memory (1 or 5),
+    /// the strong barrier follows strong memory (0).
+    fn pointer_functions_object(&mut self, options: i64) -> ObjectId {
+        let memory_type = options & 0xff;
+        self.alloc(FoundationObject::PointerFunctions {
+            options,
+            functions: Vec::new(),
+            uses_weak_barriers: memory_type == 1 || memory_type == 5,
+            uses_strong_barrier: memory_type == 0,
+            personality: (options >> 8) & 0xff,
+            memory_type,
+        })
+    }
+
+    /// Items of another NSHashTable argument; nil or
+    /// another class raises NSInvalidArgumentException.
+    fn hash_items_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Vec<ObjectId>, FoundationError> {
+        let other = Self::table_required(args, 0, selector)?;
+        match self.objects.get(&other) {
+            Some(FoundationObject::HashTable(state)) => Ok(state.items.clone()),
+            _ => Err(Self::table_invalid(selector, "requires an NSHashTable")),
+        }
+    }
+
     fn map_table_send(
         &mut self,
         selector: &str,
@@ -29609,19 +29781,48 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
-            "initWithKeyOptions:valueOptions:capacity:" => {
+            // Swift-name factories sent to an instance
+            // answer a fresh table, as on the class.
+            "strongToStrongObjects" | "weakToStrongObjects" | "strongToWeakObjects"
+            | "weakToWeakObjects" => {
+                let state = MapTableState {
+                    entries: Vec::new(),
+                    key_options: if selector.starts_with("weakTo") { 1 } else { 0 },
+                    value_options: if selector.contains("ToWeak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::MapTable(state)),
+                ))
+            }
+            "initWithKeyOptions:valueOptions:"
+            | "initWithKeyOptions:valueOptions:capacity:" => {
                 let key_options = a_int(args, 0, selector)?;
                 let value_options = a_int(args, 1, selector)?;
-                if let Some(FoundationObject::MapTable(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.key_options = key_options;
-                    state.value_options = value_options;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        state.entries.clear();
+                        state.key_options = key_options;
+                        state.value_options = value_options;
+                    }
+                    _ => return Err(missing("NSMapTable")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithKeyPointerFunctions:valuePointerFunctions:capacity:" => {
+                let key_options = self.pointer_options_arg(args, 0, selector)?;
+                let value_options = self.pointer_options_arg(args, 1, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        state.entries.clear();
+                        state.key_options = key_options;
+                        state.value_options = value_options;
+                    }
+                    _ => return Err(missing("NSMapTable")),
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "objectForKey:" => {
-                let key = a_obj(args, 0, selector)?;
+                let key = Self::table_required(args, 0, selector)?;
                 let entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
@@ -29634,13 +29835,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Null)
             }
             "setObject:forKey:" => {
+                // A nil object removes the entry; a nil
+                // key raises.
                 let object = a_opt_obj(args, 0);
-                let key = a_obj(args, 1, selector)?;
-                let entries = match self.objects.get(&receiver) {
+                let key = Self::table_required(args, 1, selector)?;
+                let mut entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
                 };
-                let mut entries = entries;
                 match object {
                     Some(value) => {
                         match entries.iter_mut().find(|(k, _)| self.objects_equal(*k, key)) {
@@ -29658,7 +29860,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "removeObjectForKey:" => {
-                let key = a_obj(args, 0, selector)?;
+                let key = Self::table_required(args, 0, selector)?;
                 let entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
@@ -29723,14 +29925,19 @@ impl FoundationRuntime {
                 })))
             }
             "keyPointerFunctions" | "valuePointerFunctions" => {
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::PointerFunctions {
-                    options: 0,
-                    functions: Vec::new(),
-                    uses_weak_barriers: false,
-                    uses_strong_barrier: false,
-                    personality: 0,
-                    memory_type: 0,
-                })))
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        if selector == "keyPointerFunctions" {
+                            state.key_options
+                        } else {
+                            state.value_options
+                        }
+                    }
+                    _ => return Err(missing("NSMapTable")),
+                };
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
             }
             _ => Err(no_method("NSMapTable", selector)),
         }
@@ -29743,21 +29950,45 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
-            "initWithOptions:capacity:" => {
+            "weakObjects" | "strongObjects" => {
+                let state = HashTableState {
+                    items: Vec::new(),
+                    options: if selector.starts_with("weak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::HashTable(state)),
+                ))
+            }
+            "initWithOptions:" | "initWithOptions:capacity:" => {
                 let options = a_int(args, 0, selector)?;
-                if let Some(FoundationObject::HashTable(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.options = options;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSHashTable")),
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "addObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            "initWithPointerFunctions:capacity:" => {
+                let options = self.pointer_options_arg(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSHashTable")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "addObject:" | "add:" => {
+                let object = Self::table_required(args, 0, selector)?;
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => return Err(missing("NSHashTable")),
                 };
+                // An equal member already present stays;
+                // the first inserted instance is kept.
                 if !items.iter().any(|i| self.objects_equal(*i, object)) {
                     if let Some(FoundationObject::HashTable(state)) =
                         self.objects.get_mut(&receiver)
@@ -29767,8 +29998,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "removeObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            "removeObject:" | "remove:" => {
+                let object = Self::table_required(args, 0, selector)?;
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => return Err(missing("NSHashTable")),
@@ -29798,8 +30029,11 @@ impl FoundationRuntime {
                 }
                 _ => Err(missing("NSHashTable")),
             },
-            "containsObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            // contains/member of nil answer NO/nil.
+            "containsObject:" | "contains:" => {
+                let Some(object) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Bool(false));
+                };
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29809,7 +30043,9 @@ impl FoundationRuntime {
                 ))
             }
             "member:" => {
-                let object = a_obj(args, 0, selector)?;
+                let Some(object) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29820,6 +30056,16 @@ impl FoundationRuntime {
                     }
                 }
                 Ok(FoundationValue::Null)
+            }
+            "anyObject" => {
+                let items = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
+                    _ => Vec::new(),
+                };
+                match items.first() {
+                    Some(item) => Ok(FoundationValue::Object(*item)),
+                    None => Ok(FoundationValue::Null),
+                }
             }
             "allObjects" => {
                 let items = match self.objects.get(&receiver) {
@@ -29845,13 +30091,18 @@ impl FoundationRuntime {
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Set(items))))
             }
-            "isSubsetOfHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
+            "pointerFunctions" => {
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => state.options,
+                    _ => return Err(missing("NSHashTable")),
                 };
-                let theirs = match self.objects.get(&other) {
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
+            }
+            "isSubsetOfHashTable:" | "isSubsetOf:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
+                let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29859,13 +30110,16 @@ impl FoundationRuntime {
                     theirs.iter().any(|t| self.objects_equal(*t, *item))
                 })))
             }
-            "isEqualToHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
+            // Equality with nil or another class is NO.
+            "isEqualToHashTable:" | "isEqualTo:" => {
+                let Some(other) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Bool(false));
                 };
                 let theirs = match self.objects.get(&other) {
+                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
+                    _ => return Ok(FoundationValue::Bool(false)),
+                };
+                let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29876,13 +30130,9 @@ impl FoundationRuntime {
                         }),
                 ))
             }
-            "intersectsHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
+            "intersectsHashTable:" | "intersects:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
-                let theirs = match self.objects.get(&other) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29890,12 +30140,8 @@ impl FoundationRuntime {
                     theirs.iter().any(|t| self.objects_equal(*t, *item))
                 })))
             }
-            "unionHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "unionHashTable:" | "union:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mut mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29912,12 +30158,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "minusHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "minusHashTable:" | "minus:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29933,12 +30175,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "intersectHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "intersectHashTable:" | "intersect:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29964,126 +30202,181 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // A raw pointer argument: NULL stays None, any
+        // other address wraps as an external object so
+        // allObjects can hand it back.
+        let wrap = |rt: &mut Self, addr: u64| -> Option<ObjectId> {
+            if addr == 0 {
+                None
+            } else {
+                Some(rt.alloc(FoundationObject::External {
+                    addr,
+                    class: "NSObject".to_string(),
+                }))
+            }
+        };
         match selector {
-            "initWithOptions:" => Ok(FoundationValue::Object(receiver)),
-            "initWithPointerFunctions:capacity:" => Ok(FoundationValue::Object(receiver)),
+            "weakObjects" | "strongObjects" => {
+                let state = PointerArrayState {
+                    items: Vec::new(),
+                    options: if selector.starts_with("weak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::PointerArray(state)),
+                ))
+            }
+            "initWithOptions:" => {
+                let options = a_int(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSPointerArray")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPointerFunctions:" | "initWithPointerFunctions:capacity:" => {
+                let options = self.pointer_options_arg(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSPointerArray")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "count" => match self.objects.get(&receiver) {
-                Some(FoundationObject::PointerArray(items)) => {
-                    Ok(FoundationValue::Int(items.len() as i64))
+                Some(FoundationObject::PointerArray(state)) => {
+                    Ok(FoundationValue::Int(state.items.len() as i64))
                 }
                 _ => Err(missing("NSPointerArray")),
             },
             "setCount:" => {
-                let count = a_int(args, 0, selector)?.max(0) as usize;
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.resize(count, None);
+                let count = a_int(args, 0, selector)?;
+                if count < 0 {
+                    return Err(Self::table_invalid(selector, "requires a count"));
+                }
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        // Growing pads with NULL pointers,
+                        // shrinking drops the tail.
+                        state.items.resize(count as usize, None);
+                    }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "pointerAtIndex:" => {
-                let index = a_int(args, 0, selector)? as usize;
+            "pointerAtIndex:" | "pointerAt:" => {
+                let index = a_int(args, 0, selector)?;
                 match self.objects.get(&receiver) {
-                    Some(FoundationObject::PointerArray(items)) => {
-                        match items.get(index) {
-                            Some(Some(id)) => Ok(FoundationValue::GuestAddr(
-                                self.external_addr(*id).unwrap_or(id.0),
+                    Some(FoundationObject::PointerArray(state)) => {
+                        if index < 0 || index as usize >= state.items.len() {
+                            return Err(Self::table_range(
+                                selector,
+                                index,
+                                state.items.len(),
+                            ));
+                        }
+                        match state.items[index as usize] {
+                            Some(id) => Ok(FoundationValue::GuestAddr(
+                                self.external_addr(id).unwrap_or(id.0),
                             )),
-                            Some(None) => Ok(FoundationValue::GuestAddr(0)),
-                            None => Err(FoundationError::Cocoa {
-                                domain: "NSRangeException".to_string(),
-                                code: 0,
-                                description: format!("index {index} out of range"),
-                            }),
+                            None => Ok(FoundationValue::GuestAddr(0)),
                         }
                     }
                     _ => Err(missing("NSPointerArray")),
                 }
             }
             "addPointer:" => {
-                let addr = a_addr(args, 0);
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
-                };
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.push(id);
+                let id = wrap(self, a_addr(args, 0));
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.push(id),
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "insertPointer:atIndex:" => {
-                let addr = a_addr(args, 0);
-                let index = a_int(args, 1, selector)? as usize;
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
+            "insertPointer:atIndex:" | "insertPointer:at:" => {
+                let index = a_int(args, 1, selector)?;
+                let count = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.len(),
+                    _ => return Err(missing("NSPointerArray")),
                 };
-                if let Some(FoundationObject::PointerArray(items)) =
+                // Inserting at count appends; past it
+                // raises NSRangeException.
+                if index < 0 || index as usize > count {
+                    return Err(Self::table_range(selector, index, count));
+                }
+                let id = wrap(self, a_addr(args, 0));
+                if let Some(FoundationObject::PointerArray(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    let at = index.min(items.len());
-                    items.insert(at, id);
+                    state.items.insert(index as usize, id);
                 }
                 Ok(FoundationValue::Void)
             }
-            "removePointerAtIndex:" => {
-                let index = a_int(args, 0, selector)? as usize;
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    if index < items.len() {
-                        items.remove(index);
+            "removePointerAtIndex:" | "removePointerAt:" => {
+                let index = a_int(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        if index < 0 || index as usize >= state.items.len() {
+                            return Err(Self::table_range(
+                                selector,
+                                index,
+                                state.items.len(),
+                            ));
+                        }
+                        state.items.remove(index as usize);
                     }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "replacePointerAtIndex:withPointer:" => {
-                let index = a_int(args, 0, selector)? as usize;
-                let addr = a_addr(args, 1);
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
+            "replacePointerAtIndex:withPointer:"
+            | "replacePointerAt:withPointer:" => {
+                let index = a_int(args, 0, selector)?;
+                let count = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.len(),
+                    _ => return Err(missing("NSPointerArray")),
                 };
-                if let Some(FoundationObject::PointerArray(items)) =
+                if index < 0 || index as usize >= count {
+                    return Err(Self::table_range(selector, index, count));
+                }
+                let id = wrap(self, a_addr(args, 1));
+                if let Some(FoundationObject::PointerArray(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    if index < items.len() {
-                        items[index] = id;
-                    }
+                    state.items[index as usize] = id;
                 }
                 Ok(FoundationValue::Void)
             }
             "compact" => {
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.retain(|item| item.is_some());
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.retain(|item| item.is_some());
+                    }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
             "allObjects" => {
                 let items = match self.objects.get(&receiver) {
-                    Some(FoundationObject::PointerArray(items)) => {
-                        items.iter().flatten().copied().collect::<Vec<_>>()
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.iter().flatten().copied().collect::<Vec<_>>()
                     }
                     _ => Vec::new(),
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(items))))
+            }
+            "pointerFunctions" => {
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.options,
+                    _ => return Err(missing("NSPointerArray")),
+                };
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
             }
             _ => Err(no_method("NSPointerArray", selector)),
         }

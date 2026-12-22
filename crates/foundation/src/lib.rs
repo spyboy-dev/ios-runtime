@@ -574,7 +574,7 @@ enum FoundationObject {
     },
     MapTable(crate::wave1::MapTableState),
     HashTable(crate::wave1::HashTableState),
-    PointerArray(Vec<Option<ObjectId>>),
+    PointerArray(crate::wave1::PointerArrayState),
     XmlParser(crate::wave1::XmlParserState),
     UserDefaults {
         suite: String,
@@ -939,6 +939,10 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSRecursiveLock" => "NSObject",
         "NSCondition" => "NSObject",
         "NSConditionLock" => "NSObject",
+        "NSHashTable" => "NSObject",
+        "NSMapTable" => "NSObject",
+        "NSPointerArray" => "NSObject",
+        "NSPointerFunctions" => "NSObject",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -8454,6 +8458,255 @@ mod tests {
         assert_eq!(matrix(&mut rt, inv), [2.0, 0.0, 0.0, 4.0, 10.0, 20.0]);
         let _ = send(&mut rt, class, "init", inv, &[]);
         assert_eq!(matrix(&mut rt, inv), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn hash_map_pointer_table_edges() {
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let a = rt.nsstring("alpha");
+        let a2 = rt.nsstring("alpha");
+        let b = rt.nsstring("beta");
+        let c = rt.nsstring("gamma");
+        let objv = |id: ObjectId| FoundationValue::Object(id);
+        // NSHashTable: duplicate equal add keeps count
+        // and the first instance, Swift aliases add:/
+        // contains:/remove: are real, member: answers
+        // the stored instance, contains/member of nil
+        // answer NO/nil, add/remove of nil raise
+        // NSInvalidArgumentException, anyObject is nil
+        // when empty, allObjects/setRepresentation/
+        // enumerator snapshot the members.
+        let hash = obj(send_class(&mut rt, "NSHashTable", "weakObjects", &[]));
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(0));
+        assert_eq!(send(&mut rt, "NSHashTable", "anyObject", hash, &[]), FoundationValue::Null);
+        send(&mut rt, "NSHashTable", "addObject:", hash, &[objv(a)]);
+        send(&mut rt, "NSHashTable", "add:", hash, &[objv(a2)]);
+        send(&mut rt, "NSHashTable", "addObject:", hash, &[objv(b)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(2));
+        assert_eq!(send(&mut rt, "NSHashTable", "member:", hash, &[objv(a2)]), objv(a));
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "contains:", hash, &[objv(b)]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "containsObject:", hash, &[objv(c)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "containsObject:", hash, &[FoundationValue::Null]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "member:", hash, &[FoundationValue::Null]),
+            FoundationValue::Null
+        );
+        let e = rt.send_message("NSHashTable", "addObject:", hash, &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt.send_message("NSHashTable", "remove:", hash, &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let all = obj(send(&mut rt, "NSHashTable", "allObjects", hash, &[]));
+        assert_eq!(rt.bridge_array_items(all), vec![a, b]);
+        let set = obj(send(&mut rt, "NSHashTable", "setRepresentation", hash, &[]));
+        assert_eq!(rt.bridge_set_items(set).len(), 2);
+        let pf = obj(send(&mut rt, "NSHashTable", "pointerFunctions", hash, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", pf, &[]),
+            FoundationValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "usesWeakReadAndWriteBarriers", pf, &[]),
+            FoundationValue::Bool(true)
+        );
+        // Set algebra through both spellings; nil and
+        // wrong-class operands raise, except equality
+        // which answers NO.
+        let other = obj(send_class(&mut rt, "NSHashTable", "hashTableWithOptions:", &[FoundationValue::Int(0)]));
+        send(&mut rt, "NSHashTable", "addObject:", other, &[objv(b)]);
+        send(&mut rt, "NSHashTable", "addObject:", other, &[objv(c)]);
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "intersects:", hash, &[objv(other)]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "isSubsetOfHashTable:", hash, &[objv(other)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "isEqualTo:", hash, &[FoundationValue::Null]),
+            FoundationValue::Bool(false)
+        );
+        let e = rt.send_message("NSHashTable", "union:", hash, &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt.send_message("NSHashTable", "minusHashTable:", hash, &[objv(a)]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        send(&mut rt, "NSHashTable", "unionHashTable:", hash, &[objv(other)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(3));
+        send(&mut rt, "NSHashTable", "minus:", hash, &[objv(other)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(1));
+        assert_eq!(send(&mut rt, "NSHashTable", "anyObject", hash, &[]), objv(a));
+        send(&mut rt, "NSHashTable", "intersect:", hash, &[objv(other)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(0));
+        // initWithOptions: resets members and options;
+        // initWithPointerFunctions:capacity: reads the
+        // functions options, nil raises.
+        send(&mut rt, "NSHashTable", "addObject:", hash, &[objv(a)]);
+        send(&mut rt, "NSHashTable", "initWithOptions:", hash, &[FoundationValue::Int(0)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(0));
+        let weak_pf = obj(send_class(
+            &mut rt,
+            "NSPointerFunctions",
+            "pointerFunctionsWithOptions:",
+            &[FoundationValue::Int(1 | (2 << 8))],
+        ));
+        send(&mut rt, "NSHashTable", "initWithPointerFunctions:capacity:", hash, &[objv(weak_pf), FoundationValue::Int(4)]);
+        let pf = obj(send(&mut rt, "NSHashTable", "pointerFunctions", hash, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "personality", pf, &[]),
+            FoundationValue::Int(2)
+        );
+        let e = rt
+            .send_message("NSHashTable", "initWithPointerFunctions:capacity:", hash, &[FoundationValue::Null, FoundationValue::Int(0)])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        // NSMapTable: overwrite keeps count, nil object
+        // removes, nil key raises on every keyed
+        // selector, missing key answers nil, removing
+        // a missing key is a no-op, dictionary
+        // representation and enumerators snapshot,
+        // key/value pointer functions follow the
+        // factory sides.
+        let map = obj(send_class(&mut rt, "NSMapTable", "weakToStrongObjects", &[]));
+        let kpf = obj(send(&mut rt, "NSMapTable", "keyPointerFunctions", map, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", kpf, &[]),
+            FoundationValue::Int(1)
+        );
+        let vpf = obj(send(&mut rt, "NSMapTable", "valuePointerFunctions", map, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", vpf, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "usesStrongWriteBarrier", vpf, &[]),
+            FoundationValue::Bool(true)
+        );
+        send(&mut rt, "NSMapTable", "setObject:forKey:", map, &[objv(a), objv(b)]);
+        send(&mut rt, "NSMapTable", "setObject:forKey:", map, &[objv(c), objv(b)]);
+        assert_eq!(send(&mut rt, "NSMapTable", "count", map, &[]), FoundationValue::Int(1));
+        assert_eq!(send(&mut rt, "NSMapTable", "objectForKey:", map, &[objv(b)]), objv(c));
+        assert_eq!(send(&mut rt, "NSMapTable", "objectForKey:", map, &[objv(a)]), FoundationValue::Null);
+        send(&mut rt, "NSMapTable", "setObject:forKey:", map, &[objv(a), objv(c)]);
+        let dict = obj(send(&mut rt, "NSMapTable", "dictionaryRepresentation", map, &[]));
+        assert_eq!(send(&mut rt, "NSDictionary", "count", dict, &[]), FoundationValue::Int(2));
+        let keys = obj(send(&mut rt, "NSMapTable", "keyEnumerator", map, &[]));
+        assert_eq!(send(&mut rt, "NSEnumerator", "nextObject", keys, &[]), objv(b));
+        send(&mut rt, "NSMapTable", "removeObjectForKey:", map, &[objv(a)]);
+        assert_eq!(send(&mut rt, "NSMapTable", "count", map, &[]), FoundationValue::Int(2));
+        send(&mut rt, "NSMapTable", "setObject:forKey:", map, &[FoundationValue::Null, objv(b)]);
+        assert_eq!(send(&mut rt, "NSMapTable", "count", map, &[]), FoundationValue::Int(1));
+        for selector in ["objectForKey:", "removeObjectForKey:"] {
+            let e = rt.send_message("NSMapTable", selector, map, &[FoundationValue::Null]).unwrap_err();
+            assert_eq!(domain(&e), "NSInvalidArgumentException", "{selector}");
+        }
+        let e = rt
+            .send_message("NSMapTable", "setObject:forKey:", map, &[objv(a), FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        // initWithKeyOptions:valueOptions: resets;
+        // pointer-functions init reads both sides.
+        send(&mut rt, "NSMapTable", "initWithKeyOptions:valueOptions:", map, &[FoundationValue::Int(0), FoundationValue::Int(1)]);
+        assert_eq!(send(&mut rt, "NSMapTable", "count", map, &[]), FoundationValue::Int(0));
+        let vpf = obj(send(&mut rt, "NSMapTable", "valuePointerFunctions", map, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", vpf, &[]),
+            FoundationValue::Int(1)
+        );
+        send(
+            &mut rt,
+            "NSMapTable",
+            "initWithKeyPointerFunctions:valuePointerFunctions:capacity:",
+            map,
+            &[objv(weak_pf), objv(weak_pf), FoundationValue::Int(2)],
+        );
+        let kpf = obj(send(&mut rt, "NSMapTable", "keyPointerFunctions", map, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "personality", kpf, &[]),
+            FoundationValue::Int(2)
+        );
+        // NSPointerArray: NULL slots count, allObjects
+        // skips them, compact drops them, setCount:
+        // pads with NULL and truncates, insert at
+        // count appends, out-of-range pointerAt:/
+        // insert/remove/replace raise NSRangeException,
+        // replace with NULL clears the slot, Swift
+        // aliases are real, pointerFunctions follow
+        // the factory.
+        let pa = obj(send_class(&mut rt, "NSPointerArray", "weakObjects", &[]));
+        let pf = obj(send(&mut rt, "NSPointerArray", "pointerFunctions", pa, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", pf, &[]),
+            FoundationValue::Int(1)
+        );
+        send(&mut rt, "NSPointerArray", "addPointer:", pa, &[FoundationValue::GuestAddr(0x1000)]);
+        send(&mut rt, "NSPointerArray", "addPointer:", pa, &[FoundationValue::GuestAddr(0)]);
+        send(&mut rt, "NSPointerArray", "insertPointer:at:", pa, &[FoundationValue::GuestAddr(0x2000), FoundationValue::Int(2)]);
+        assert_eq!(send(&mut rt, "NSPointerArray", "count", pa, &[]), FoundationValue::Int(3));
+        assert_eq!(
+            send(&mut rt, "NSPointerArray", "pointerAt:", pa, &[FoundationValue::Int(0)]),
+            FoundationValue::GuestAddr(0x1000)
+        );
+        assert_eq!(
+            send(&mut rt, "NSPointerArray", "pointerAtIndex:", pa, &[FoundationValue::Int(1)]),
+            FoundationValue::GuestAddr(0)
+        );
+        let all = obj(send(&mut rt, "NSPointerArray", "allObjects", pa, &[]));
+        assert_eq!(rt.bridge_array_items(all).len(), 2);
+        send(&mut rt, "NSPointerArray", "compact", pa, &[]);
+        assert_eq!(send(&mut rt, "NSPointerArray", "count", pa, &[]), FoundationValue::Int(2));
+        send(&mut rt, "NSPointerArray", "setCount:", pa, &[FoundationValue::Int(4)]);
+        assert_eq!(
+            send(&mut rt, "NSPointerArray", "pointerAtIndex:", pa, &[FoundationValue::Int(3)]),
+            FoundationValue::GuestAddr(0)
+        );
+        send(&mut rt, "NSPointerArray", "replacePointerAt:withPointer:", pa, &[FoundationValue::Int(0), FoundationValue::GuestAddr(0)]);
+        let all = obj(send(&mut rt, "NSPointerArray", "allObjects", pa, &[]));
+        assert_eq!(rt.bridge_array_items(all).len(), 1);
+        send(&mut rt, "NSPointerArray", "setCount:", pa, &[FoundationValue::Int(1)]);
+        assert_eq!(send(&mut rt, "NSPointerArray", "count", pa, &[]), FoundationValue::Int(1));
+        for (selector, args) in [
+            ("pointerAtIndex:", vec![FoundationValue::Int(1)]),
+            ("pointerAt:", vec![FoundationValue::Int(-1)]),
+            ("removePointerAt:", vec![FoundationValue::Int(5)]),
+            (
+                "insertPointer:atIndex:",
+                vec![FoundationValue::GuestAddr(0x3000), FoundationValue::Int(3)],
+            ),
+            (
+                "replacePointerAtIndex:withPointer:",
+                vec![FoundationValue::Int(2), FoundationValue::GuestAddr(0x3000)],
+            ),
+        ] {
+            let e = rt.send_message("NSPointerArray", selector, pa, &args).unwrap_err();
+            assert_eq!(domain(&e), "NSRangeException", "{selector}");
+        }
+        send(&mut rt, "NSPointerArray", "removePointerAtIndex:", pa, &[FoundationValue::Int(0)]);
+        assert_eq!(send(&mut rt, "NSPointerArray", "count", pa, &[]), FoundationValue::Int(0));
+        // initWithPointerFunctions: resets and reads
+        // options; the options factory stores them.
+        send(&mut rt, "NSPointerArray", "initWithPointerFunctions:", pa, &[objv(weak_pf)]);
+        let pf = obj(send(&mut rt, "NSPointerArray", "pointerFunctions", pa, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "personality", pf, &[]),
+            FoundationValue::Int(2)
+        );
+        let e = rt
+            .send_message("NSPointerArray", "initWithPointerFunctions:", pa, &[FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
     }
 
     #[test]

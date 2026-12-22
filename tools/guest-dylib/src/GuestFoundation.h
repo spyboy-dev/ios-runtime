@@ -832,6 +832,85 @@ typedef struct _NSAffineTransformStruct {
 // condition. name defaults nil on all four and
 // setName:nil clears it. A nil or non-date deadline
 // raises NSInvalidArgumentException on the host.
+// Host Foundation classes. NSHashTable duplicate
+// equal adds keep count and first instance, nil
+// contains/member answer NO/nil, nil add/remove
+// raise NSInvalidArgumentException on host, set
+// algebra through ObjC and Swift spellings.
+// NSMapTable overwrite keeps count, nil object
+// removes, nil key raises. NSPointerArray NULL
+// slots count, allObjects skips them, compact
+// drops them, setCount: pads/truncates, range
+// errors raise NSRangeException on host.
+@interface NSPointerFunctions : NSObject
++ (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
+- (NSUInteger)memoryType;
+- (NSUInteger)personality;
+- (BOOL)usesWeakReadAndWriteBarriers;
+- (void)setUsesWeakReadAndWriteBarriers:(BOOL)flag;
+- (BOOL)usesStrongWriteBarrier;
+- (void)setUsesStrongWriteBarrier:(BOOL)flag;
+@end
+@interface NSHashTable : NSObject
++ (instancetype)weakObjects;
++ (instancetype)strongObjects;
++ (instancetype)hashTableWithOptions:(NSUInteger)options;
+- (instancetype)initWithOptions:(NSUInteger)options;
+- (instancetype)initWithPointerFunctions:(NSPointerFunctions *)functions
+                                capacity:(NSUInteger)capacity;
+- (NSUInteger)count;
+- (id)anyObject;
+- (id)member:(id)object;
+- (BOOL)containsObject:(id)object;
+- (BOOL)contains:(id)object;
+- (void)addObject:(id)object;
+- (void)add:(id)object;
+- (void)removeObject:(id)object;
+- (void)remove:(id)object;
+- (NSArray *)allObjects;
+- (id)setRepresentation;
+- (NSPointerFunctions *)pointerFunctions;
+- (BOOL)isSubsetOfHashTable:(NSHashTable *)other;
+- (BOOL)isEqualTo:(id)other;
+- (BOOL)intersects:(NSHashTable *)other;
+- (void)unionHashTable:(NSHashTable *)other;
+- (void)minus:(NSHashTable *)other;
+- (void)intersect:(NSHashTable *)other;
+@end
+@interface NSMapTable : NSObject
++ (instancetype)weakToStrongObjects;
+- (instancetype)initWithKeyOptions:(NSUInteger)keyOptions
+                      valueOptions:(NSUInteger)valueOptions;
+- (instancetype)initWithKeyPointerFunctions:(NSPointerFunctions *)keyFunctions
+                    valuePointerFunctions:(NSPointerFunctions *)valueFunctions
+                                 capacity:(NSUInteger)capacity;
+- (NSUInteger)count;
+- (id)objectForKey:(id)key;
+- (void)setObject:(id)object forKey:(id)key;
+- (void)removeObjectForKey:(id)key;
+- (NSDictionary *)dictionaryRepresentation;
+- (id)keyEnumerator;
+- (NSPointerFunctions *)keyPointerFunctions;
+- (NSPointerFunctions *)valuePointerFunctions;
+@end
+@interface NSPointerArray : NSObject
++ (instancetype)weakObjects;
++ (instancetype)strongObjects;
+- (instancetype)initWithPointerFunctions:(NSPointerFunctions *)functions;
+- (NSUInteger)count;
+- (void)setCount:(NSUInteger)count;
+- (void *)pointerAtIndex:(NSUInteger)index;
+- (void *)pointerAt:(NSUInteger)index;
+- (void)addPointer:(void *)pointer;
+- (void)insertPointer:(void *)pointer at:(NSUInteger)index;
+- (void)removePointerAtIndex:(NSUInteger)index;
+- (void)replacePointerAt:(NSUInteger)index
+             withPointer:(void *)pointer;
+- (NSArray *)allObjects;
+- (void)compact;
+- (NSPointerFunctions *)pointerFunctions;
+@end
+
 @interface NSLock : NSObject
 - (void)lock;
 - (void)unlock;

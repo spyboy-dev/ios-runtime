@@ -3380,6 +3380,9 @@ impl FoundationRuntime {
             | "NSRecursiveLock"
             | "NSCondition"
             | "NSConditionLock"
+            | "NSHashTable"
+            | "NSMapTable"
+            | "NSPointerArray"
         ) {
             return None;
         }
@@ -3422,6 +3425,9 @@ impl FoundationRuntime {
             | "NSRecursiveLock"
             | "NSCondition"
             | "NSConditionLock"
+            | "NSHashTable"
+            | "NSMapTable"
+            | "NSPointerArray"
         ) {
             return None;
         }
