@@ -1670,6 +1670,97 @@ enum {
 - (NSDictionary *)dictionaryRepresentation;
 - (BOOL)synchronize;
 @end
+// NSFileCoordinator is single guest process only: no
+// second process holds files and no file-provider daemon
+// arbitrates, and none is faked. Access is granted at
+// once and the accessor runs with the item URL: the
+// resolved target for ResolvesSymbolicLink, a snapshot
+// copy under tmp for ForUploading, the URL itself
+// otherwise. The guest does the actual read, write, move,
+// or delete inside the accessor. Registered presenters in
+// this process hear presentedItemDidChange after a
+// coordinated write (never the coordinator's own
+// presenter) and presentedItemDidMoveToURL: after
+// itemAtURL:didMoveToURL:; every registered presenter
+// hears it, with no per-URL matching. Cross-process
+// relinquish/accommodate arbitration does not exist here.
+// cancel fails the next coordination with
+// NSUserCancelledError (3072) and no accessor call; the
+// coordinator then works again. Nil or wrong-type URLs,
+// intents, queues, presenters, and accessor blocks raise
+// NSInvalidArgumentException.
+// prepareForReadingItemsAtURLs:... is not implemented.
+enum {
+    NSFileCoordinatorReadingWithoutChanges = 1,
+    NSFileCoordinatorReadingResolvesSymbolicLink = 2,
+    NSFileCoordinatorReadingImmediatelyAvailableMetadataOnly = 4,
+    NSFileCoordinatorReadingForUploading = 8
+};
+enum {
+    NSFileCoordinatorWritingForDeleting = 1,
+    NSFileCoordinatorWritingForMoving = 2,
+    NSFileCoordinatorWritingForMerging = 4,
+    NSFileCoordinatorWritingForReplacing = 8,
+    NSFileCoordinatorWritingContentIndependentMetadataOnly = 16
+};
+@class NSURL;
+@class NSOperationQueue;
+@class NSSet;
+@protocol NSFilePresenter
+- (NSURL *)presentedItemURL;
+- (NSOperationQueue *)presentedItemOperationQueue;
+@optional
+- (void)presentedItemDidChange;
+- (void)presentedItemDidMoveToURL:(NSURL *)newURL;
+- (void)presentedItemDidChangeUbiquityAttributes:
+    (NSSet *)attributes;
+@end
+@interface NSFileAccessIntent : NSObject
++ (NSFileAccessIntent *)readingIntentWithURL:(NSURL *)url
+                                     options:(NSUInteger)options;
++ (NSFileAccessIntent *)writingIntentWithURL:(NSURL *)url
+                                     options:(NSUInteger)options;
+- (NSURL *)URL;
+- (NSUInteger)options;
+@end
+@interface NSFileCoordinator : NSObject
++ (void)addFilePresenter:(id)presenter;
++ (void)removeFilePresenter:(id)presenter;
++ (NSArray *)filePresenters;
+- (instancetype)initWithFilePresenter:(id)presenter;
+- (NSString *)purposeIdentifier;
+- (void)setPurposeIdentifier:(NSString *)identifier;
+- (void)cancel;
+- (void)coordinateReadingItemAtURL:(NSURL *)url
+                           options:(NSUInteger)options
+                             error:(id *)error
+                        byAccessor:(void (^)(NSURL *newURL))reader;
+- (void)coordinateWritingItemAtURL:(NSURL *)url
+                           options:(NSUInteger)options
+                             error:(id *)error
+                        byAccessor:(void (^)(NSURL *newURL))writer;
+- (void)coordinateReadingItemAtURL:(NSURL *)readingURL
+                           options:(NSUInteger)readingOptions
+                  writingItemAtURL:(NSURL *)writingURL
+                           options:(NSUInteger)writingOptions
+                             error:(id *)error
+                        byAccessor:(void (^)(NSURL *newReadingURL,
+                                             NSURL *newWritingURL))readerWriter;
+- (void)coordinateWritingItemAtURL:(NSURL *)url1
+                           options:(NSUInteger)options1
+                  writingItemAtURL:(NSURL *)url2
+                           options:(NSUInteger)options2
+                             error:(id *)error
+                        byAccessor:(void (^)(NSURL *newURL1,
+                                             NSURL *newURL2))writer;
+- (void)coordinateAccessWithIntents:(NSArray *)intents
+                              queue:(NSOperationQueue *)queue
+                         byAccessor:(void (^)(id error))accessor;
+- (void)itemAtURL:(NSURL *)url willMoveToURL:(NSURL *)newURL;
+- (void)itemAtURL:(NSURL *)url didMoveToURL:(NSURL *)newURL;
+- (void)itemAtURL:(NSURL *)url
+    didChangeUbiquityAttributes:(NSSet *)attributes;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

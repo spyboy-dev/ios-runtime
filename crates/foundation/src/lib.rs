@@ -700,6 +700,16 @@ enum FoundationObject {
         writing: bool,
         options: i64,
     },
+    /// NSFileCoordinator. Coordination is single guest
+    /// process only: there is no other process to arbitrate
+    /// with and none is faked, so access is granted at once
+    /// and registered presenters in this process are told
+    /// after a coordinated write or move.
+    FileCoordinator {
+        presenter: Option<ObjectId>,
+        purpose: Option<ObjectId>,
+        cancelled: bool,
+    },
     TaskMetrics(crate::wave1::TaskMetricsState),
     TransactionMetrics(crate::wave1::TransactionMetricsState),
     WebSocketMessage {
@@ -987,6 +997,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSNetService" => "NSObject",
         "NSNetServiceBrowser" => "NSObject",
         "NSUbiquitousKeyValueStore" => "NSObject",
+        "NSFileCoordinator" => "NSObject",
+        "NSFileAccessIntent" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1121,6 +1133,17 @@ pub struct FoundationRuntime {
     pub(crate) kv_entries: Vec<(String, ObjectId)>,
     pub(crate) kv_loaded: bool,
     pub(crate) kv_initial_sync_done: bool,
+    /// NSFileCoordinator class registry of presenters in
+    /// this guest process, in registration order.
+    pub(crate) file_presenters: Vec<ObjectId>,
+    /// Presenter callbacks waiting for bridge delivery.
+    /// Kept apart from net events so the bridge drains
+    /// them after accessor blocks: a presenter hears
+    /// presentedItemDidChange only once the coordinated
+    /// write it describes has actually run.
+    pub(crate) pending_presenter_events: Vec<crate::wave1::PendingNetEvent>,
+    /// Counter naming ForUploading snapshot copies.
+    pub(crate) coordinator_upload_seq: u64,
     /// NSURL resource values set by the app, by URL string.
     pub(crate) url_resource_values: HashMap<String, Vec<(String, ObjectId)>>,
     /// Registered NSValueTransformers by name.
@@ -1221,6 +1244,9 @@ impl FoundationRuntime {
             kv_entries: Vec::new(),
             kv_loaded: false,
             kv_initial_sync_done: false,
+            file_presenters: Vec::new(),
+            pending_presenter_events: Vec::new(),
+            coordinator_upload_seq: 0,
             url_resource_values: HashMap::new(),
             value_transformers: Vec::new(),
             mutation_counters: HashMap::new(),
@@ -1548,6 +1574,7 @@ impl FoundationRuntime {
             }
             FoundationObject::FileVersion { .. } => "NSFileVersion".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
+            FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::TaskMetrics(_) => "NSURLSessionTaskMetrics".to_string(),
             FoundationObject::TransactionMetrics(_) => {
                 "NSURLSessionTaskTransactionMetrics".to_string()
@@ -13228,6 +13255,451 @@ mod tests {
                 .unwrap_err();
             assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn file_coordinator_single_process_and_edges() {
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-coordinator-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Documents")).unwrap();
+        std::fs::write(root.join("Documents/note.txt"), b"hello").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            root.join("Documents/note.txt"),
+            root.join("Documents/link.txt"),
+        )
+        .unwrap();
+        let mut rt = FoundationRuntime::new();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(
+            foundation_superclass("NSFileCoordinator"),
+            Some("NSObject")
+        );
+        assert_eq!(
+            foundation_superclass("NSFileAccessIntent"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let code = |e: &FoundationError| match e {
+            FoundationError::Cocoa { code, .. } => *code,
+            other => panic!("expected cocoa error, got {other:?}"),
+        };
+        let file_url = |rt: &mut FoundationRuntime, path: &str| {
+            let arg = rt.nsstring(path);
+            obj(send_class(rt, "NSURL", "fileURLWithPath:", &[ov(arg)]))
+        };
+        let url_path = |rt: &mut FoundationRuntime, url: ObjectId| {
+            let value = send(rt, "NSURL", "path", url, &[]);
+            strval(rt, value)
+        };
+        let note = file_url(&mut rt, "/Documents/note.txt");
+        let link = file_url(&mut rt, "/Documents/link.txt");
+        let coord = rt.alloc_default("NSFileCoordinator").unwrap();
+        let coord = obj(send(&mut rt, "NSFileCoordinator", "init", coord, &[]));
+        assert_eq!(rt.class_name_of(coord).unwrap(), "NSFileCoordinator");
+
+        // Presenter registry: add is idempotent, order is
+        // registration order, remove drops only that one.
+        let presenter_a = rt.external(0xA000, "GatePresenter");
+        let presenter_b = rt.external(0xB000, "GatePresenter");
+        send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "addFilePresenter:",
+            &[ov(presenter_a)],
+        );
+        send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "addFilePresenter:",
+            &[ov(presenter_a)],
+        );
+        send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "addFilePresenter:",
+            &[ov(presenter_b)],
+        );
+        let presenters = obj(send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "filePresenters",
+            &[],
+        ));
+        match rt.objects.get(&presenters) {
+            Some(FoundationObject::Array(items)) => {
+                assert_eq!(*items, vec![presenter_a, presenter_b])
+            }
+            other => panic!("expected presenter array, got {other:?}"),
+        }
+
+        // purposeIdentifier round-trips and clears with nil.
+        assert_eq!(
+            send(&mut rt, "NSFileCoordinator", "purposeIdentifier", coord, &[]),
+            FoundationValue::Null
+        );
+        let purpose = rt.nsstring("gate-purpose");
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "setPurposeIdentifier:",
+            coord,
+            &[ov(purpose)],
+        );
+        let got = obj(send(
+            &mut rt,
+            "NSFileCoordinator",
+            "purposeIdentifier",
+            coord,
+            &[],
+        ));
+        assert_eq!(text(&rt, got), "gate-purpose");
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "setPurposeIdentifier:",
+            coord,
+            &[FoundationValue::Null],
+        );
+        assert_eq!(
+            send(&mut rt, "NSFileCoordinator", "purposeIdentifier", coord, &[]),
+            FoundationValue::Null
+        );
+
+        // Coordinated read queues the accessor with the URL
+        // itself and notifies nobody.
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(note),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1000),
+            ],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 0x1000);
+        assert_eq!(blocks[0].objects, vec![note]);
+        assert!(rt.take_pending_presenter_events().is_empty());
+
+        // ResolvesSymbolicLink hands the accessor the target.
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(link),
+                FoundationValue::Int(2),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1001),
+            ],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(url_path(&mut rt, blocks[0].objects[0]), "/Documents/note.txt");
+
+        // ForUploading hands over a snapshot copy whose
+        // bytes match, under tmp, never the original.
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(note),
+                FoundationValue::Int(8),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1002),
+            ],
+        );
+        let blocks = rt.take_pending_blocks();
+        let snapshot = url_path(&mut rt, blocks[0].objects[0]);
+        assert!(snapshot.starts_with("/tmp/coordinated-upload-"), "{snapshot}");
+        assert!(snapshot.ends_with("/note.txt"), "{snapshot}");
+        let host_snapshot = root.join(snapshot.trim_start_matches('/'));
+        assert_eq!(std::fs::read(host_snapshot).unwrap(), b"hello");
+
+        // Coordinated write queues the accessor, then a
+        // didChange for every presenter except the
+        // coordinator's own.
+        let own_coord = rt.alloc_default("NSFileCoordinator").unwrap();
+        let own_coord = obj(send(
+            &mut rt,
+            "NSFileCoordinator",
+            "initWithFilePresenter:",
+            own_coord,
+            &[ov(presenter_a)],
+        ));
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateWritingItemAtURL:options:error:byAccessor:",
+            own_coord,
+            &[
+                ov(note),
+                FoundationValue::Int(1),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1003),
+            ],
+        );
+        assert_eq!(rt.take_pending_blocks().len(), 1);
+        let events = rt.take_pending_presenter_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].delegate, presenter_b);
+        assert_eq!(events[0].selector, "presentedItemDidChange");
+
+        // Two-item read+write queues both URLs in order.
+        let other = file_url(&mut rt, "/Documents/other.txt");
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:writingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(note),
+                FoundationValue::Int(0),
+                ov(other),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1004),
+            ],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks[0].objects, vec![note, other]);
+        assert_eq!(rt.take_pending_presenter_events().len(), 2);
+
+        // Move notices: willMove is silent, didMove tells
+        // presenters the new URL.
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "itemAtURL:willMoveToURL:",
+            coord,
+            &[ov(note), ov(other)],
+        );
+        assert!(rt.take_pending_presenter_events().is_empty());
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "itemAtURL:didMoveToURL:",
+            coord,
+            &[ov(note), ov(other)],
+        );
+        let events = rt.take_pending_presenter_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].selector, "presentedItemDidMoveToURL:");
+
+        // Intents carry URL and options; coordinateAccess
+        // grants with a nil error and notifies on writing.
+        let read_intent = obj(send_class(
+            &mut rt,
+            "NSFileAccessIntent",
+            "readingIntentWithURL:options:",
+            &[ov(note), FoundationValue::Int(1)],
+        ));
+        assert_eq!(rt.class_name_of(read_intent).unwrap(), "NSFileAccessIntent");
+        let intent_url = obj(send(
+            &mut rt,
+            "NSFileAccessIntent",
+            "URL",
+            read_intent,
+            &[],
+        ));
+        assert_eq!(intent_url, note);
+        assert_eq!(
+            send(&mut rt, "NSFileAccessIntent", "options", read_intent, &[]),
+            FoundationValue::Int(1)
+        );
+        let write_intent = obj(send_class(
+            &mut rt,
+            "NSFileAccessIntent",
+            "writingIntentWithURL:options:",
+            &[ov(other), FoundationValue::Int(2)],
+        ));
+        let intents = rt.nsarray(&[read_intent, write_intent]);
+        let queue = obj(send_class(&mut rt, "NSOperationQueue", "mainQueue", &[]));
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateAccessWithIntents:queue:byAccessor:",
+            coord,
+            &[ov(intents), ov(queue), FoundationValue::GuestAddr(0x1005)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 0x1005);
+        assert_eq!(rt.class_name_of(blocks[0].objects[0]).unwrap(), "NSNull");
+        assert_eq!(rt.take_pending_presenter_events().len(), 2);
+
+        // Cancel fails the next coordination with
+        // NSUserCancelledError and queues no accessor;
+        // the coordinator then works again.
+        send(&mut rt, "NSFileCoordinator", "cancel", coord, &[]);
+        let err = rt
+            .send_message(
+                "NSFileCoordinator",
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                coord,
+                &[
+                    ov(note),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0x1006),
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSCocoaErrorDomain");
+        assert_eq!(code(&err), 3072);
+        assert!(rt.take_pending_blocks().is_empty());
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(note),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1007),
+            ],
+        );
+        assert_eq!(rt.take_pending_blocks().len(), 1);
+
+        // Cancelled intent access answers the accessor an
+        // NSError instead of granting.
+        send(&mut rt, "NSFileCoordinator", "cancel", coord, &[]);
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateAccessWithIntents:queue:byAccessor:",
+            coord,
+            &[ov(intents), ov(queue), FoundationValue::GuestAddr(0x1008)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(rt.class_name_of(blocks[0].objects[0]).unwrap(), "NSError");
+        assert!(rt.take_pending_presenter_events().is_empty());
+
+        // Nil and wrong-type arguments raise
+        // NSInvalidArgumentException.
+        let not_url = rt.nsstring("not a url");
+        let web = {
+            let arg = rt.nsstring("https://example.com/note.txt");
+            obj(send_class(&mut rt, "NSURL", "URLWithString:", &[ov(arg)]))
+        };
+        for (selector, args) in [
+            (
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                vec![
+                    FoundationValue::Null,
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                vec![
+                    ov(not_url),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                vec![
+                    ov(web),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                vec![
+                    ov(note),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0),
+                ],
+            ),
+            (
+                "coordinateAccessWithIntents:queue:byAccessor:",
+                vec![
+                    FoundationValue::Null,
+                    ov(queue),
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "coordinateAccessWithIntents:queue:byAccessor:",
+                vec![
+                    ov(intents),
+                    FoundationValue::Null,
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "setPurposeIdentifier:",
+                vec![ov(note)],
+            ),
+        ] {
+            let err = rt
+                .send_message("NSFileCoordinator", selector, coord, &args)
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        for (selector, args) in [
+            ("addFilePresenter:", vec![FoundationValue::Null]),
+            ("removeFilePresenter:", vec![FoundationValue::Null]),
+            (
+                "readingIntentWithURL:options:",
+                vec![FoundationValue::Null, FoundationValue::Int(0)],
+            ),
+            (
+                "writingIntentWithURL:options:",
+                vec![ov(web), FoundationValue::Int(0)],
+            ),
+        ] {
+            let class = if selector.contains("Intent") {
+                "NSFileAccessIntent"
+            } else {
+                "NSFileCoordinator"
+            };
+            let err = rt.send_class_message(class, selector, &args).unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        assert!(rt.take_pending_blocks().is_empty());
+
+        // Removing a presenter stops its callbacks.
+        send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "removeFilePresenter:",
+            &[ov(presenter_b)],
+        );
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "itemAtURL:didMoveToURL:",
+            coord,
+            &[ov(note), ov(other)],
+        );
+        let events = rt.take_pending_presenter_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].delegate, presenter_a);
         let _ = std::fs::remove_dir_all(&root);
     }
 

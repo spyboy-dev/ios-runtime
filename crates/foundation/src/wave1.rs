@@ -3856,9 +3856,42 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
+            ("readingIntentWithURL:options:", "@@:@ Q"),
+            ("readingIntentWith:options:", "@@:@ Q"),
             ("writingIntentWithURL:options:", "@@:@ Q"),
+            ("writingIntentWith:options:", "@@:@ Q"),
+            ("init", "@@:"),
             ("URL", "@@:"),
+            ("url", "@@:"),
             ("options", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFileCoordinator", &[
+            ("addFilePresenter:", "v@:@"),
+            ("removeFilePresenter:", "v@:@"),
+            ("filePresenters", "@@:"),
+            ("init", "@@:"),
+            ("initWithFilePresenter:", "@@:@"),
+            ("purposeIdentifier", "@@:"),
+            ("setPurposeIdentifier:", "v@:@"),
+            ("cancel", "v@:"),
+            ("coordinateReadingItemAtURL:options:error:byAccessor:", "v@:@ Q^@@?"),
+            ("coordinateWritingItemAtURL:options:error:byAccessor:", "v@:@ Q^@@?"),
+            ("coordinateReadingItemAtURL:options:writingItemAtURL:options:error:byAccessor:", "v@:@ Q@Q^@@?"),
+            ("coordinateWritingItemAtURL:options:writingItemAtURL:options:error:byAccessor:", "v@:@ Q@Q^@@?"),
+            ("coordinateReadingItemAt:options:error:byAccessor:", "v@:@ Q^@@?"),
+            ("coordinateWritingItemAt:options:error:byAccessor:", "v@:@ Q^@@?"),
+            ("coordinateReadingItemAt:options:writingItemAt:options:error:byAccessor:", "v@:@ Q@Q^@@?"),
+            ("coordinateWritingItemAt:options:writingItemAt:options:error:byAccessor:", "v@:@ Q@Q^@@?"),
+            ("coordinateAccessWithIntents:queue:byAccessor:", "v@:@@@?"),
+            ("coordinateWith:queue:byAccessor:", "v@:@@@?"),
+            ("itemAtURL:willMoveToURL:", "v@:@@"),
+            ("itemAtURL:didMoveToURL:", "v@:@@"),
+            ("itemAt:willMoveTo:", "v@:@@"),
+            ("itemAt:didMoveTo:", "v@:@@"),
+            ("itemAtURL:didChangeUbiquityAttributes:", "v@:@@"),
+            ("itemAt:didChangeUbiquityAttributes:", "v@:@@"),
+            ("description", "@@:"),
         ]),
         cls("NSOrthography", &[
             ("orthographyWithDominantScript:languageMap:", "@@:@ @"),
@@ -21636,6 +21669,11 @@ impl FoundationRuntime {
                 writing: false,
                 options: 0,
             },
+            "NSFileCoordinator" => FoundationObject::FileCoordinator {
+                presenter: None,
+                purpose: None,
+                cancelled: false,
+            },
             "NSCalendar" => FoundationObject::Calendar(CalendarState::default()),
             "NSDateComponents" => {
                 FoundationObject::DateComponents(DateComponentsState::default())
@@ -21889,6 +21927,7 @@ impl FoundationRuntime {
             }
             "NSFileVersion" => self.file_version_send(selector, receiver, args),
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
+            "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             _ => {
                 if is_network_class(class) {
                     self.network_send(class, selector, receiver, args)
@@ -22071,21 +22110,55 @@ impl FoundationRuntime {
             },
             "NSFileAccessIntent" => match selector {
                 "readingIntentWithURL:" => {
-                    let url = a_obj(args, 0, selector)?;
+                    let url = self.coordinator_file_url(args, 0, selector)?;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::FileAccessIntent {
                         url,
                         writing: false,
                         options: 0,
                     })))
                 }
-                "writingIntentWithURL:options:" => {
-                    let url = a_obj(args, 0, selector)?;
-                    let options = a_int(args, 1, selector)?;
+                "readingIntentWithURL:options:" | "readingIntentWith:options:" => {
+                    let url = self.coordinator_file_url(args, 0, selector)?;
+                    let options = a_int(args, 1, selector)
+                        .map_err(|_| coordinator_invalid("intent options is not an integer"))?;
+                    Ok(FoundationValue::Object(self.alloc(FoundationObject::FileAccessIntent {
+                        url,
+                        writing: false,
+                        options,
+                    })))
+                }
+                "writingIntentWithURL:options:" | "writingIntentWith:options:" => {
+                    let url = self.coordinator_file_url(args, 0, selector)?;
+                    let options = a_int(args, 1, selector)
+                        .map_err(|_| coordinator_invalid("intent options is not an integer"))?;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::FileAccessIntent {
                         url,
                         writing: true,
                         options,
                     })))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSFileCoordinator" => match selector {
+                "addFilePresenter:" => {
+                    let presenter = a_opt_obj(args, 0).ok_or_else(|| {
+                        coordinator_invalid("addFilePresenter: requires a non-nil presenter")
+                    })?;
+                    if !self.file_presenters.contains(&presenter) {
+                        self.file_presenters.push(presenter);
+                    }
+                    Ok(FoundationValue::Void)
+                }
+                "removeFilePresenter:" => {
+                    let presenter = a_opt_obj(args, 0).ok_or_else(|| {
+                        coordinator_invalid("removeFilePresenter: requires a non-nil presenter")
+                    })?;
+                    self.file_presenters.retain(|p| *p != presenter);
+                    Ok(FoundationValue::Void)
+                }
+                "filePresenters" => {
+                    let presenters = self.file_presenters.clone();
+                    Ok(FoundationValue::Object(self.nsarray(&presenters)))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -45208,15 +45281,506 @@ impl FoundationRuntime {
         receiver: ObjectId,
         _args: &[FoundationValue],
     ) -> FResult {
-        let (url, options) = match self.objects.get(&receiver) {
-            Some(FoundationObject::FileAccessIntent { url, options, .. }) => (*url, *options),
+        let (url, writing, options) = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileAccessIntent {
+                url,
+                writing,
+                options,
+            }) => (*url, *writing, *options),
             _ => return Err(missing("NSFileAccessIntent")),
         };
         match selector {
-            "URL" => Ok(FoundationValue::Object(url)),
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "URL" | "url" => {
+                if url.0 == 0 {
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::Object(url))
+                }
+            }
             "options" => Ok(FoundationValue::Int(options)),
+            "description" => {
+                let path = if url.0 == 0 {
+                    String::new()
+                } else {
+                    self.file_path_of_url(url).unwrap_or_default()
+                };
+                let kind = if writing { "writing" } else { "reading" };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSFileAccessIntent: {kind} {path} options {options}>"
+                ))))
+            }
             _ => Err(no_method("NSFileAccessIntent", selector)),
         }
+    }
+
+    /// A non-nil file URL argument, or the invalid-argument
+    /// exception Apple raises for nil, a non-URL, or a
+    /// non-file URL. A scheme-less URL counts as a file
+    /// path, matching file_path_of_url.
+    fn coordinator_file_url(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            coordinator_invalid(&format!("{selector} requires a non-nil file URL"))
+        })?;
+        match self.file_path_of_url(id) {
+            Some(path) if !path.is_empty() => Ok(id),
+            _ => Err(coordinator_invalid(&format!(
+                "{selector} requires a file URL"
+            ))),
+        }
+    }
+
+    fn coordinator_block(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<u64, FoundationError> {
+        let block = a_addr(args, i);
+        if block == 0 {
+            return Err(coordinator_invalid(&format!(
+                "{selector} requires a non-nil accessor block"
+            )));
+        }
+        Ok(block)
+    }
+
+    /// Queue a presenter callback for bridge delivery after
+    /// accessor blocks. Every registered presenter except
+    /// the coordinator's own hears it: presentedItemURL is
+    /// guest code the host cannot call synchronously, so
+    /// there is no per-URL matching in this single-process
+    /// registry. The bridge skips presenters that do not
+    /// implement the selector.
+    fn coordinator_notify_presenters(
+        &mut self,
+        own: Option<ObjectId>,
+        selector: &str,
+        args: Vec<NetArg>,
+    ) {
+        for presenter in self.file_presenters.clone() {
+            if Some(presenter) == own {
+                continue;
+            }
+            self.pending_presenter_events.push(PendingNetEvent {
+                delegate: presenter,
+                selector: selector.to_string(),
+                args: args.clone(),
+            });
+        }
+    }
+
+    /// The URL an accessor receives for one coordinated
+    /// item. Reading with ResolvesSymbolicLink (2) hands
+    /// over the resolved target; reading ForUploading (8)
+    /// hands over a snapshot copy under tmp so the
+    /// original is never the upload source. Everything
+    /// else is the URL itself: the guest does the actual
+    /// read, write, move, or delete inside the accessor,
+    /// exactly as on Apple platforms.
+    fn coordinator_accessor_url(
+        &mut self,
+        url: ObjectId,
+        writing: bool,
+        options: i64,
+    ) -> Result<ObjectId, FoundationError> {
+        if writing {
+            return Ok(url);
+        }
+        let Some(path) = self.file_path_of_url(url) else {
+            return Ok(url);
+        };
+        if options & 8 != 0 {
+            // ForUploading snapshot copy.
+            let source = self.resolve_path(&path).map_err(|_| {
+                coordinator_cocoa(260, "coordinated upload source does not exist")
+            })?;
+            self.coordinator_upload_seq += 1;
+            let seq = self.coordinator_upload_seq;
+            let name = source
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "item".to_string());
+            let dir = self
+                .sandbox_root
+                .join("tmp")
+                .join(format!("coordinated-upload-{seq}"));
+            std::fs::create_dir_all(&dir).map_err(|e| io_error(&e))?;
+            let dest = dir.join(&name);
+            coordinator_copy_tree(&source, &dest).map_err(|e| io_error(&e))?;
+            let guest = format!("/tmp/coordinated-upload-{seq}/{name}");
+            return Ok(self.make_url(&file_url_for_path(&guest, None)));
+        }
+        if options & 2 != 0 {
+            // ResolvesSymbolicLink.
+            if let Ok(host) = self.resolve_path(&path) {
+                if let Ok(rel) = host.strip_prefix(&self.sandbox_root) {
+                    let guest = format!("/{}", rel.to_string_lossy());
+                    if guest != path {
+                        return Ok(self.make_url(&file_url_for_path(&guest, None)));
+                    }
+                }
+            }
+        }
+        Ok(url)
+    }
+
+    /// One coordinated access: validate, honor a pending
+    /// cancel, queue the accessor block, then queue
+    /// presenter change callbacks for writing items so
+    /// they drain after the accessor has run.
+    fn coordinator_coordinate(
+        &mut self,
+        receiver: ObjectId,
+        items: &[(ObjectId, bool, i64)],
+        block: u64,
+    ) -> FResult {
+        let (own, cancelled) = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileCoordinator {
+                presenter,
+                cancelled,
+                ..
+            }) => (*presenter, *cancelled),
+            _ => return Err(missing("NSFileCoordinator")),
+        };
+        if cancelled {
+            if let Some(FoundationObject::FileCoordinator { cancelled, .. }) =
+                self.objects.get_mut(&receiver)
+            {
+                *cancelled = false;
+            }
+            return Err(coordinator_cocoa(
+                3072,
+                "file coordination was cancelled",
+            ));
+        }
+        let mut objects = Vec::new();
+        let mut wrote = false;
+        for (url, writing, options) in items {
+            objects.push(self.coordinator_accessor_url(*url, *writing, *options)?);
+            wrote |= *writing;
+        }
+        self.pending_blocks.push(PendingBlock {
+            block,
+            objects,
+            ints: Vec::new(),
+        });
+        if wrote {
+            self.coordinator_notify_presenters(
+                own,
+                "presentedItemDidChange",
+                Vec::new(),
+            );
+        }
+        Ok(FoundationValue::Void)
+    }
+
+    fn file_coordinator_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if !matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::FileCoordinator { .. })
+        ) {
+            return Err(missing("NSFileCoordinator"));
+        }
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "initWithFilePresenter:" => {
+                // nil is Apple's documented no-presenter form.
+                let presenter = a_opt_obj(args, 0);
+                if let Some(FoundationObject::FileCoordinator {
+                    presenter: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = presenter;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "purposeIdentifier" => {
+                let purpose = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator { purpose, .. }) => *purpose,
+                    _ => None,
+                };
+                Ok(match purpose {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "setPurposeIdentifier:" => {
+                let purpose = match a_opt_obj(args, 0) {
+                    Some(id) => {
+                        self.string_of(id, selector).map_err(|_| {
+                            coordinator_invalid(
+                                "purposeIdentifier must be an NSString or nil",
+                            )
+                        })?;
+                        Some(id)
+                    }
+                    None => None,
+                };
+                if let Some(FoundationObject::FileCoordinator {
+                    purpose: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = purpose;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "cancel" => {
+                if let Some(FoundationObject::FileCoordinator { cancelled, .. }) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *cancelled = true;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let purpose = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator { purpose, .. }) => *purpose,
+                    _ => None,
+                };
+                let text = match purpose {
+                    Some(id) => format!(
+                        "<NSFileCoordinator: {}>",
+                        self.string_of(id, selector).unwrap_or_default()
+                    ),
+                    None => "<NSFileCoordinator>".to_string(),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&text)))
+            }
+            "coordinateReadingItemAtURL:options:error:byAccessor:"
+            | "coordinateReadingItemAt:options:error:byAccessor:"
+            | "coordinateWritingItemAtURL:options:error:byAccessor:"
+            | "coordinateWritingItemAt:options:error:byAccessor:" => {
+                let writing = selector.contains("Writing");
+                let url = self.coordinator_file_url(args, 0, selector)?;
+                let options = a_int(args, 1, selector)
+                    .map_err(|_| coordinator_invalid("coordination options is not an integer"))?;
+                let block = self.coordinator_block(args, 3, selector)?;
+                self.coordinator_coordinate(receiver, &[(url, writing, options)], block)
+            }
+            "coordinateReadingItemAtURL:options:writingItemAtURL:options:error:byAccessor:"
+            | "coordinateReadingItemAt:options:writingItemAt:options:error:byAccessor:"
+            | "coordinateWritingItemAtURL:options:writingItemAtURL:options:error:byAccessor:"
+            | "coordinateWritingItemAt:options:writingItemAt:options:error:byAccessor:" => {
+                let first_writing = selector.starts_with("coordinateWriting");
+                let first = self.coordinator_file_url(args, 0, selector)?;
+                let first_options = a_int(args, 1, selector)
+                    .map_err(|_| coordinator_invalid("coordination options is not an integer"))?;
+                let second = self.coordinator_file_url(args, 2, selector)?;
+                let second_options = a_int(args, 3, selector)
+                    .map_err(|_| coordinator_invalid("coordination options is not an integer"))?;
+                let block = self.coordinator_block(args, 5, selector)?;
+                self.coordinator_coordinate(
+                    receiver,
+                    &[
+                        (first, first_writing, first_options),
+                        (second, true, second_options),
+                    ],
+                    block,
+                )
+            }
+            "coordinateAccessWithIntents:queue:byAccessor:"
+            | "coordinateWith:queue:byAccessor:" => {
+                let intents_id = a_opt_obj(args, 0).ok_or_else(|| {
+                    coordinator_invalid(&format!(
+                        "{selector} requires a non-nil intents array"
+                    ))
+                })?;
+                let intent_ids = self.array_items(intents_id).map_err(|_| {
+                    coordinator_invalid(&format!(
+                        "{selector} requires an NSArray of NSFileAccessIntent"
+                    ))
+                })?;
+                if intent_ids.is_empty() {
+                    return Err(coordinator_invalid(&format!(
+                        "{selector} requires at least one intent"
+                    )));
+                }
+                let mut items = Vec::new();
+                for id in intent_ids {
+                    match self.objects.get(&id) {
+                        Some(FoundationObject::FileAccessIntent {
+                            url,
+                            writing,
+                            options,
+                        }) if url.0 != 0 => items.push((*url, *writing, *options)),
+                        _ => {
+                            return Err(coordinator_invalid(&format!(
+                                "{selector} requires NSFileAccessIntent values with file URLs"
+                            )))
+                        }
+                    }
+                }
+                let queue = a_opt_obj(args, 1).ok_or_else(|| {
+                    coordinator_invalid(&format!(
+                        "{selector} requires a non-nil NSOperationQueue"
+                    ))
+                })?;
+                if self.class_name_of(queue).unwrap_or_default() != "NSOperationQueue" {
+                    return Err(coordinator_invalid(&format!(
+                        "{selector} requires an NSOperationQueue"
+                    )));
+                }
+                let block = self.coordinator_block(args, 2, selector)?;
+                // The accessor receives an NSError, nil when
+                // access is granted. Single process: granted
+                // at once, queued like every accessor block.
+                // Writing intents still notify presenters
+                // after the accessor runs.
+                let (own, cancelled) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator {
+                        presenter,
+                        cancelled,
+                        ..
+                    }) => (*presenter, *cancelled),
+                    _ => return Err(missing("NSFileCoordinator")),
+                };
+                if cancelled {
+                    if let Some(FoundationObject::FileCoordinator {
+                        cancelled, ..
+                    }) = self.objects.get_mut(&receiver)
+                    {
+                        *cancelled = false;
+                    }
+                    let error = self.make_error(
+                        "NSCocoaErrorDomain",
+                        3072,
+                        Some("file coordination was cancelled".to_string()),
+                    );
+                    self.pending_blocks.push(PendingBlock {
+                        block,
+                        objects: vec![error],
+                        ints: Vec::new(),
+                    });
+                    return Ok(FoundationValue::Void);
+                }
+                // ForUploading snapshots are taken now so a
+                // bad source fails before the accessor runs.
+                for (url, writing, options) in &items {
+                    let _ = self.coordinator_accessor_url(*url, *writing, *options)?;
+                }
+                let null = self.nsnull();
+                self.pending_blocks.push(PendingBlock {
+                    block,
+                    objects: vec![null],
+                    ints: Vec::new(),
+                });
+                if items.iter().any(|(_, writing, _)| *writing) {
+                    self.coordinator_notify_presenters(
+                        own,
+                        "presentedItemDidChange",
+                        Vec::new(),
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            "itemAtURL:willMoveToURL:" | "itemAt:willMoveTo:" => {
+                let _from = self.coordinator_file_url(args, 0, selector)?;
+                let _to = self.coordinator_file_url(args, 1, selector)?;
+                // No presenter callback exists for will-move;
+                // presenters hear didMove after the move.
+                Ok(FoundationValue::Void)
+            }
+            "itemAtURL:didMoveToURL:" | "itemAt:didMoveTo:" => {
+                let _from = self.coordinator_file_url(args, 0, selector)?;
+                let to = self.coordinator_file_url(args, 1, selector)?;
+                let own = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator { presenter, .. }) => {
+                        *presenter
+                    }
+                    _ => None,
+                };
+                self.coordinator_notify_presenters(
+                    own,
+                    "presentedItemDidMoveToURL:",
+                    vec![NetArg::Object(to)],
+                );
+                Ok(FoundationValue::Void)
+            }
+            "itemAtURL:didChangeUbiquityAttributes:"
+            | "itemAt:didChangeUbiquityAttributes:" => {
+                let _url = self.coordinator_file_url(args, 0, selector)?;
+                let attrs = a_opt_obj(args, 1).ok_or_else(|| {
+                    coordinator_invalid(&format!(
+                        "{selector} requires a non-nil attribute set"
+                    ))
+                })?;
+                let own = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator { presenter, .. }) => {
+                        *presenter
+                    }
+                    _ => None,
+                };
+                self.coordinator_notify_presenters(
+                    own,
+                    "presentedItemDidChangeUbiquityAttributes:",
+                    vec![NetArg::Object(attrs)],
+                );
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSFileCoordinator", selector)),
+        }
+    }
+}
+
+/// NSFileCoordinator / NSFileAccessIntent (gate widening
+/// 78). Coordination is single guest process only: there
+/// is no second process holding files and no file-provider
+/// daemon to arbitrate with, and none is faked. Access is
+/// therefore granted immediately, the accessor block runs
+/// with the item URL (a resolved target for
+/// ResolvesSymbolicLink, a snapshot copy for ForUploading),
+/// and registered presenters in this process are told
+/// after a coordinated write or move. Cross-process
+/// relinquish/accommodate arbitration does not exist
+/// here. prepareForReadingItemsAtURLs:... is not
+/// implemented: its accessor receives a completion block
+/// this bridge cannot mint for the guest.
+fn coordinator_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+fn coordinator_cocoa(code: i64, message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSCocoaErrorDomain".to_string(),
+        code,
+        description: message.to_string(),
+    }
+}
+
+/// Recursive copy for a ForUploading snapshot; symlinks
+/// are followed to their contents, as an upload copy
+/// carries bytes, not links.
+fn coordinator_copy_tree(
+    source: &std::path::Path,
+    dest: &std::path::Path,
+) -> std::io::Result<()> {
+    let meta = std::fs::metadata(source)?;
+    if meta.is_dir() {
+        std::fs::create_dir_all(dest)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            coordinator_copy_tree(&entry.path(), &dest.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(source, dest)?;
+        Ok(())
     }
 }
 
@@ -53530,6 +54094,13 @@ impl FoundationRuntime {
 
     pub fn take_pending_net_events(&mut self) -> Vec<PendingNetEvent> {
         std::mem::take(&mut self.pending_net_events)
+    }
+
+    /// NSFilePresenter callbacks, drained by the bridge
+    /// after accessor blocks so didChange follows the
+    /// coordinated write it describes.
+    pub fn take_pending_presenter_events(&mut self) -> Vec<PendingNetEvent> {
+        std::mem::take(&mut self.pending_presenter_events)
     }
 }
 

@@ -1301,6 +1301,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSNetService" => "NSObject",
         "NSNetServiceBrowser" => "NSObject",
         "NSUbiquitousKeyValueStore" => "NSObject",
+        "NSFileCoordinator" => "NSObject",
+        "NSFileAccessIntent" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -10983,6 +10985,7 @@ struct DrainBatch {
     stream_events: Vec<foundation::wave1::PendingStreamEvent>,
     net_events: Vec<foundation::wave1::PendingNetEvent>,
     blocks: Vec<foundation::wave1::PendingBlock>,
+    presenter_events: Vec<foundation::wave1::PendingNetEvent>,
     cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
 }
 
@@ -10997,6 +11000,7 @@ impl DrainBatch {
             && self.stream_events.is_empty()
             && self.net_events.is_empty()
             && self.blocks.is_empty()
+            && self.presenter_events.is_empty()
             && self.cache_evictions.is_empty()
     }
 }
@@ -11041,6 +11045,7 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
                 stream_events: state.foundation.take_pending_stream_events(),
                 net_events: state.foundation.take_pending_net_events(),
                 blocks: state.foundation.take_pending_blocks(),
+                presenter_events: state.foundation.take_pending_presenter_events(),
                 cache_evictions: state.foundation.take_pending_cache_evictions(),
             }
         };
@@ -11080,6 +11085,13 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
         }
         for item in batch.blocks {
             deliver_block(cell, core, item);
+        }
+        // Presenter callbacks drain after accessor blocks:
+        // presentedItemDidChange follows the coordinated
+        // write it describes. Same delivery shape as net
+        // delegate events, only when implemented.
+        for item in batch.presenter_events {
+            deliver_net_event(cell, core, item);
         }
         for item in batch.cache_evictions {
             deliver_cache_eviction(cell, core, item);

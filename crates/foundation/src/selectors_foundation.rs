@@ -3399,6 +3399,8 @@ impl FoundationRuntime {
             | "NSNetService"
             | "NSNetServiceBrowser"
             | "NSUbiquitousKeyValueStore"
+            | "NSFileCoordinator"
+            | "NSFileAccessIntent"
         ) {
             return None;
         }
@@ -3460,6 +3462,8 @@ impl FoundationRuntime {
             | "NSNetService"
             | "NSNetServiceBrowser"
             | "NSUbiquitousKeyValueStore"
+            | "NSFileCoordinator"
+            | "NSFileAccessIntent"
         ) {
             return None;
         }
