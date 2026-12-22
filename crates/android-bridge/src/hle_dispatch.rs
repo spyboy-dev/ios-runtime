@@ -1329,6 +1329,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSMutableParagraphStyle" => "NSParagraphStyle",
         "NSRegularExpression" => "NSObject",
         "NSDataDetector" => "NSRegularExpression",
+        "NSOrthography" => "NSObject",
+        "NSLinguisticTagger" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -7049,59 +7051,179 @@ fn foundation_interception(
     }
 
     // Linguistic tagger out-parameters.
-    if selector == "tagAtIndex:scheme:tokenRange:" && class == "NSLinguisticTagger" {
+    if class == "NSLinguisticTagger"
+        && matches!(
+            selector,
+            "tagAtIndex:scheme:tokenRange:"
+                | "tagAtIndex:unit:scheme:tokenRange:"
+                | "tagAtIndex:scheme:tokenRange:sentenceRange:"
+        )
+        && !call.is_class_method
+    {
         if let Some(id) = state.foundation_id_of(core, call.object_addr) {
-            let scheme = state
-                .foundation_id_of(core, ints[1])
-                .and_then(|s| state.foundation.string_value(s))
-                .unwrap_or_default();
-            return Some(Ok(
-                match state.foundation.tagger_token_at(id, ints[0], &scheme) {
-                    Some((tag, (location, length))) => {
-                        if ints[2] != 0 {
-                            core.write_u64(ints[2], location);
-                            core.write_u64(ints[2] + 8, length);
-                        }
+            let (unit, scheme_addr, token_ptr, sentence_ptr) =
+                if selector == "tagAtIndex:unit:scheme:tokenRange:" {
+                    (ints[1] as i64, ints[2], ints[3], 0)
+                } else if selector == "tagAtIndex:scheme:tokenRange:sentenceRange:" {
+                    (0, ints[1], ints[2], ints[3])
+                } else {
+                    (0, ints[1], ints[2], 0)
+                };
+            let scheme = state.nsstring_value_of(core, scheme_addr).unwrap_or_default();
+            return Some(
+                match state
+                    .foundation
+                    .tagger_tag_at(id, ints[0] as i64, unit, &scheme)
+                {
+                    Ok(Some((tag, range, sentence))) => {
+                        write_range_out(core, token_ptr, range);
+                        write_range_out(core, sentence_ptr, sentence);
                         let tag_id = state.foundation.nsstring(&tag);
-                        state.object_result(core, tag_id)
+                        Ok(state.object_result(core, tag_id))
                     }
-                    None => MsgSendResult::Value(0),
+                    Ok(None) => Ok(MsgSendResult::Value(0)),
+                    Err(e) => Err(tagger_bridge_error(selector, &e)),
                 },
-            ));
+            );
         }
     }
-    if selector == "tagsInRange:scheme:options:tokenRanges:" && class == "NSLinguisticTagger" {
-        if let Some(id) = state.foundation_id_of(core, call.object_addr) {
-            let scheme = state
-                .foundation_id_of(core, ints[2])
-                .and_then(|s| state.foundation.string_value(s))
-                .unwrap_or_default();
-            let tags = state
-                .foundation
-                .tagger_tags_in_range(id, (ints[0], ints[1]), &scheme);
-            let mut tag_ids = Vec::new();
-            let mut range_ids = Vec::new();
-            for (tag, (location, length)) in &tags {
-                tag_ids.push(state.foundation.nsstring(tag));
-                let value = state.foundation.send_class_message(
-                    "NSValue",
-                    "valueWithRange:",
-                    &[FoundationValue::Range {
-                        location: *location,
-                        length: *length,
-                    }],
-                );
-                if let Ok(FoundationValue::Object(value_id)) = value {
-                    range_ids.push(value_id);
+    if selector == "tagForString:atIndex:unit:scheme:orthography:tokenRange:"
+        && class == "NSLinguisticTagger"
+        && call.is_class_method
+    {
+        let text = state.nsstring_value_of(core, ints[0]).unwrap_or_default();
+        let scheme = state.nsstring_value_of(core, ints[3]).unwrap_or_default();
+        let orthography = if ints[4] != 0 {
+            state.foundation_id_of(core, ints[4])
+        } else {
+            None
+        };
+        return Some(
+            match state.foundation.tagger_class_tag_at(
+                &text,
+                ints[1] as i64,
+                ints[2] as i64,
+                &scheme,
+                orthography,
+            ) {
+                Ok(Some((tag, range))) => {
+                    write_range_out(core, ints[5], range);
+                    let tag_id = state.foundation.nsstring(&tag);
+                    Ok(state.object_result(core, tag_id))
                 }
-            }
-            if ints[3] != 0 {
-                let ranges_id = state.foundation.nsarray(&range_ids);
-                let addr = state.addr_of(core, ranges_id);
-                core.write_u64(ints[3], addr);
-            }
-            let tags_id = state.foundation.nsarray(&tag_ids);
-            return Some(Ok(state.object_result(core, tags_id)));
+                Ok(None) => Ok(MsgSendResult::Value(0)),
+                Err(e) => Err(tagger_bridge_error(selector, &e)),
+            },
+        );
+    }
+    if class == "NSLinguisticTagger"
+        && matches!(
+            selector,
+            "tagsInRange:scheme:options:tokenRanges:"
+                | "tagsInRange:unit:scheme:options:tokenRanges:"
+        )
+        && !call.is_class_method
+    {
+        if let Some(id) = state.foundation_id_of(core, call.object_addr) {
+            let (unit, scheme_addr, options, ranges_ptr) =
+                if selector == "tagsInRange:unit:scheme:options:tokenRanges:" {
+                    (ints[2] as i64, ints[3], ints[4] as i64, ints[5])
+                } else {
+                    (0, ints[2], ints[3] as i64, ints[4])
+                };
+            let scheme = state.nsstring_value_of(core, scheme_addr).unwrap_or_default();
+            return Some(
+                match state
+                    .foundation
+                    .tagger_tags(id, (ints[0], ints[1]), unit, &scheme, options)
+                {
+                    Ok(tags) => Ok(tagger_tags_result(state, core, &tags, ranges_ptr)),
+                    Err(e) => Err(tagger_bridge_error(selector, &e)),
+                },
+            );
+        }
+    }
+    if selector == "tagsForString:range:unit:scheme:options:orthography:tokenRanges:"
+        && class == "NSLinguisticTagger"
+        && call.is_class_method
+    {
+        let text = state.nsstring_value_of(core, ints[0]).unwrap_or_default();
+        let scheme = state.nsstring_value_of(core, ints[4]).unwrap_or_default();
+        // Orthography and the tokenRanges pointer spill to
+        // the stack (arguments 6 and 7).
+        let orthography_addr = call.args.stack(0);
+        let orthography = if orthography_addr != 0 {
+            state.foundation_id_of(core, orthography_addr)
+        } else {
+            None
+        };
+        return Some(
+            match state.foundation.tagger_class_tags(
+                &text,
+                (ints[1], ints[2]),
+                ints[3] as i64,
+                &scheme,
+                ints[5] as i64,
+                orthography,
+            ) {
+                Ok(tags) => Ok(tagger_tags_result(state, core, &tags, call.args.stack(1))),
+                Err(e) => Err(tagger_bridge_error(selector, &e)),
+            },
+        );
+    }
+    if selector == "possibleTagsAtIndex:scheme:tokenRange:sentenceRange:scores:"
+        && class == "NSLinguisticTagger"
+        && !call.is_class_method
+    {
+        if let Some(id) = state.foundation_id_of(core, call.object_addr) {
+            let scheme = state.nsstring_value_of(core, ints[1]).unwrap_or_default();
+            return Some(
+                match state
+                    .foundation
+                    .tagger_possible_tags(id, ints[0] as i64, &scheme)
+                {
+                    Ok(Some((tags, range, sentence))) => {
+                        write_range_out(core, ints[2], range);
+                        write_range_out(core, ints[3], sentence);
+                        if ints[4] != 0 {
+                            let score_ids: Vec<ObjectId> = tags
+                                .iter()
+                                .map(|(_, score)| state.foundation.nsnumber_double(*score))
+                                .collect();
+                            let scores_id = state.foundation.nsarray(&score_ids);
+                            let addr = state.addr_of(core, scores_id);
+                            core.write_u64(ints[4], addr);
+                        }
+                        let tag_ids: Vec<ObjectId> = tags
+                            .iter()
+                            .map(|(tag, _)| state.foundation.nsstring(tag))
+                            .collect();
+                        let tags_id = state.foundation.nsarray(&tag_ids);
+                        Ok(state.object_result(core, tags_id))
+                    }
+                    Ok(None) => Ok(MsgSendResult::Value(0)),
+                    Err(e) => Err(tagger_bridge_error(selector, &e)),
+                },
+            );
+        }
+    }
+    if selector == "orthographyAtIndex:effectiveRange:"
+        && class == "NSLinguisticTagger"
+        && !call.is_class_method
+    {
+        if let Some(id) = state.foundation_id_of(core, call.object_addr) {
+            return Some(
+                match state
+                    .foundation
+                    .tagger_orthography_at(id, ints[0] as i64, selector)
+                {
+                    Ok((orthography, range)) => {
+                        write_range_out(core, ints[1], range);
+                        Ok(state.object_result(core, orthography))
+                    }
+                    Err(e) => Err(tagger_bridge_error(selector, &e)),
+                },
+            );
         }
     }
 
@@ -9366,7 +9488,11 @@ fn block_enumeration(
             );
             Some(Ok(MsgSendResult::Void))
         }
-        "enumerateTagsInRange:scheme:options:usingBlock:" if class == "NSLinguisticTagger" => {
+        "enumerateTagsInRange:scheme:options:usingBlock:"
+        | "enumerateTagsInRange:unit:scheme:options:usingBlock:"
+        | "enumerateTagsForString:range:unit:scheme:options:orthography:usingBlock:"
+            if class == "NSLinguisticTagger" =>
+        {
             Some(enumerate_tags(cell, core, call))
         }
         "enumerateMatchesInString:options:range:usingBlock:"
@@ -9636,64 +9762,147 @@ fn enumerate_attributes(
     Ok(MsgSendResult::Void)
 }
 
+/// Write an NSRange out-parameter when the guest passed one.
+fn write_range_out(core: &mut BridgeCore, ptr: u64, range: (u64, u64)) {
+    if ptr != 0 {
+        core.write_u64(ptr, range.0);
+        core.write_u64(ptr + 8, range.1);
+    }
+}
+
+/// A tagger validation failure as the bridge surfaces
+/// Foundation exceptions: a dispatch error naming the
+/// exception.
+fn tagger_bridge_error(
+    selector: &str,
+    error: &foundation::FoundationError,
+) -> BridgeError {
+    match error {
+        foundation::FoundationError::Cocoa {
+            domain,
+            code,
+            description,
+        } => BridgeError::Dispatch(format!(
+            "foundation NSLinguisticTagger {selector}: {domain} error {code}: {description}"
+        )),
+        other => BridgeError::Dispatch(format!(
+            "foundation NSLinguisticTagger {selector}: {other}"
+        )),
+    }
+}
+
+/// Tags array result plus the tokenRanges out-parameter
+/// (an NSArray of NSValue ranges) when passed.
+fn tagger_tags_result(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    tags: &[foundation::wave1::TagEntry],
+    ranges_ptr: u64,
+) -> MsgSendResult {
+    let mut tag_ids = Vec::new();
+    let mut range_ids = Vec::new();
+    for entry in tags {
+        tag_ids.push(state.foundation.nsstring(&entry.tag));
+        let value = state.foundation.send_class_message(
+            "NSValue",
+            "valueWithRange:",
+            &[FoundationValue::Range {
+                location: entry.range.0,
+                length: entry.range.1,
+            }],
+        );
+        if let Ok(FoundationValue::Object(value_id)) = value {
+            range_ids.push(value_id);
+        }
+    }
+    if ranges_ptr != 0 {
+        let ranges_id = state.foundation.nsarray(&range_ids);
+        let addr = state.addr_of(core, ranges_id);
+        core.write_u64(ranges_ptr, addr);
+    }
+    let tags_id = state.foundation.nsarray(&tag_ids);
+    state.object_result(core, tags_id)
+}
+
 fn enumerate_tags(
     cell: &HleCell,
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
     let ints = &call.args.ints;
-    let (tags, text) = {
+    let selector = call.selector.as_str();
+    // Argument layout per spelling; the class spelling's
+    // orthography and block spill to the stack.
+    let (tags, block) = {
         let mut state = cell.borrow_mut();
-        let id = state
-            .foundation_id_of(core, call.object_addr)
-            .ok_or_else(|| unknown_selector(&call.class, &call.selector))?;
-        let scheme = state
-            .foundation_id_of(core, ints[2])
-            .and_then(|s| state.foundation.string_value(s))
-            .unwrap_or_default();
-        let tags = state
-            .foundation
-            .tagger_tags_in_range(id, (ints[0], ints[1]), &scheme);
-        let text = state
-            .foundation
-            .send_message("NSLinguisticTagger", "string", id, &[])
-            .ok()
-            .and_then(|v| match v {
-                FoundationValue::Object(text_id) => state.foundation.string_value(text_id),
-                _ => None,
-            })
-            .unwrap_or_default();
-        (tags, text)
+        let result = match selector {
+            "enumerateTagsForString:range:unit:scheme:options:orthography:usingBlock:" => {
+                let text = state.nsstring_value_of(core, ints[0]).unwrap_or_default();
+                let scheme = state.nsstring_value_of(core, ints[4]).unwrap_or_default();
+                let orthography_addr = call.args.stack(0);
+                let orthography = if orthography_addr != 0 {
+                    state.foundation_id_of(core, orthography_addr)
+                } else {
+                    None
+                };
+                state.foundation.tagger_class_tags(
+                    &text,
+                    (ints[1], ints[2]),
+                    ints[3] as i64,
+                    &scheme,
+                    ints[5] as i64,
+                    orthography,
+                )
+            }
+            "enumerateTagsInRange:unit:scheme:options:usingBlock:" => {
+                let id = state
+                    .foundation_id_of(core, call.object_addr)
+                    .ok_or_else(|| unknown_selector(&call.class, &call.selector))?;
+                let scheme = state.nsstring_value_of(core, ints[3]).unwrap_or_default();
+                state.foundation.tagger_tags(
+                    id,
+                    (ints[0], ints[1]),
+                    ints[2] as i64,
+                    &scheme,
+                    ints[4] as i64,
+                )
+            }
+            _ => {
+                let id = state
+                    .foundation_id_of(core, call.object_addr)
+                    .ok_or_else(|| unknown_selector(&call.class, &call.selector))?;
+                let scheme = state.nsstring_value_of(core, ints[2]).unwrap_or_default();
+                state
+                    .foundation
+                    .tagger_tags(id, (ints[0], ints[1]), 0, &scheme, ints[3] as i64)
+            }
+        };
+        let tags = result.map_err(|e| tagger_bridge_error(selector, &e))?;
+        let block = match selector {
+            "enumerateTagsForString:range:unit:scheme:options:orthography:usingBlock:" => {
+                call.args.stack(1)
+            }
+            "enumerateTagsInRange:unit:scheme:options:usingBlock:" => ints[5],
+            _ => ints[4],
+        };
+        (tags, block)
     };
-    let units: Vec<u16> = text.encode_utf16().collect();
     let stop = StopFlag::new(core);
-    for (tag, (location, length)) in tags {
-        // Sentence range: expand to sentence terminators.
-        let mut start = location as usize;
-        while start > 0 && !matches!(units[start - 1], 0x2E | 0x21 | 0x3F | 0x0A) {
-            start -= 1;
-        }
-        let mut end = (location + length) as usize;
-        while end < units.len() && !matches!(units[end], 0x2E | 0x21 | 0x3F | 0x0A) {
-            end += 1;
-        }
-        if end < units.len() {
-            end += 1;
-        }
+    for entry in tags {
         let tag_addr = {
             let mut state = cell.borrow_mut();
-            let id = state.foundation.nsstring(&tag);
+            let id = state.foundation.nsstring(&entry.tag);
             state.addr_of(core, id)
         };
         stop.reset(core);
         let _ = core.call_guest_block(
-            ints[3],
+            block,
             &[
                 tag_addr,
-                location,
-                length,
-                start as u64,
-                (end - start) as u64,
+                entry.range.0,
+                entry.range.1,
+                entry.sentence_range.0,
+                entry.sentence_range.1,
                 stop.ptr,
             ],
             &[],
@@ -21054,6 +21263,94 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
     true
 }
 
+/// Tagged native-object entry repair for the pinned guest
+/// libswiftCore. The v0.223.0 tester SwiftUI launch got
+/// past the dictionary-header hang fix and then died
+/// SIGSEGV (fault 0, SI_KERNEL) at pc libswiftCore+0x339188,
+/// the first instruction of
+/// `_swift_isUniquelyReferenced_nonNull_native`
+/// (`ldr x8,[x0,#8]`), called from SwiftUI+0x8a9d8c in the
+/// same Text-resolution function as the patched header
+/// load at +0x8a9c48, with x0=0x4000000f02024000: the
+/// bridged attribute dictionary storage still carrying its
+/// enum-box tag in bits 63:62. Genuine arm64 tolerates the
+/// tag via top-byte-ignore; the emulator's ndk_translation
+/// faults the refcount load. The `_bridgeObject` variants
+/// already mask the tag bits themselves; the native
+/// variants assume an untagged native object, so mask x0
+/// at their entries (identity under top-byte-ignore, and
+/// x0 is caller-saved with the result returned in w0).
+/// The nullable `_native` sibling (+0x3391d8, `cbz x0`
+/// then the same load) takes the same tagged storage
+/// shape, so it is covered too; masking preserves null.
+/// The ObjC-aware variants are untouched: their bit-63 /
+/// small-pointer checks are how tagged ObjC pointers are
+/// refused, and masking first would dereference them.
+/// Plain `b` to per-site caves in the __TEXT tail zero
+/// padding after the small-metadata guard caves, never
+/// `bl`, so x30 keeps the caller's return address.
+/// Guarded on the exact entry words and zero cave words;
+/// any mismatch refuses the whole patch.
+fn patch_guest_swiftcore_uniquely_referenced_tagged(
+    install_name: &str,
+    bytes: &mut [u8],
+) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 2] = [
+        // _swift_isUniquelyReferenced_nonNull_native
+        (0x339188, 0xf940_0408, 0x4a3160),
+        // _swift_isUniquelyReferenced_native
+        (0x3391d8, 0xb400_0260, 0x4a3180),
+    ];
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..4 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (index, (site, site_word, cave)) in SITES.iter().enumerate() {
+        // ubfx x0,x0,#0,#62 first in both caves.
+        let words: [u32; 4] = if index == 0 {
+            [
+                0xd340_f400,
+                *site_word, // ldr x8,[x0,#8]
+                branch(cave + 8, site + 4),
+                0,
+            ]
+        } else {
+            [
+                0xd340_f400,
+                0xb400_0060, // cbz x0, cave+16
+                branch(cave + 8, site + 4),
+                branch(cave + 12, 0x339224), // null path ret
+            ]
+        };
+        let count = if index == 0 { 3 } else { 4 };
+        for (i, w) in words[..count].iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(*site, *cave);
+        bytes[*site..*site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -25545,6 +25842,7 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftui_tagged_dict_storage(&shipped.install_name, &mut patched);
         patch_guest_swiftui_tagged_dict_header(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_small_metadata_guard(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_uniquely_referenced_tagged(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -30957,6 +31255,59 @@ mod tests {
             &mut bytes
         ));
     }
+    #[test]
+    fn guest_swiftcore_uniquely_referenced_tagged_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x4a31a0];
+        let put = |bytes: &mut [u8], off: usize, w: u32| {
+            bytes[off..off + 4].copy_from_slice(&w.to_le_bytes());
+        };
+        put(&mut bytes, 0x339188, 0xf940_0408); // ldr x8,[x0,#8]
+        put(&mut bytes, 0x3391d8, 0xb400_0260); // cbz x0,+0x48
+        // ObjC-aware variant entry must stay untouched: its
+        // small-pointer check refuses tagged ObjC pointers.
+        put(&mut bytes, 0x3393dc, 0xf100_041f); // cmp x0,#1
+        assert!(!patch_guest_swiftcore_uniquely_referenced_tagged(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftcore_uniquely_referenced_tagged(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+        let at = |bytes: &[u8], off: usize| {
+            u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+        };
+        for (site, cave) in [(0x339188usize, 0x4a3160usize), (0x3391d8, 0x4a3180)] {
+            let w = at(&bytes, site);
+            assert_eq!(w & 0xfc00_0000, 0x1400_0000, "site {site:#x} plain b");
+            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
+            assert_eq!((site as i64 + imm as i64 * 4) as usize, cave);
+            assert_eq!(at(&bytes, cave), 0xd340_f400, "ubfx x0,x0,#0,#62");
+        }
+        // nonNull_native cave replays the refcount load and
+        // branches back; native cave replays the null check
+        // against the cave-local null path, which branches
+        // to the original ret at +0x339224.
+        assert_eq!(at(&bytes, 0x4a3164), 0xf940_0408);
+        assert_eq!(at(&bytes, 0x4a3184), 0xb400_0060);
+        for (cave_word, target) in [
+            (0x4a3168usize, 0x33918cusize),
+            (0x4a3188, 0x3391dc),
+            (0x4a318c, 0x339224),
+        ] {
+            let w = at(&bytes, cave_word);
+            assert_eq!(w & 0xfc00_0000, 0x1400_0000, "cave plain b");
+            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
+            assert_eq!((cave_word as i64 + imm as i64 * 4) as usize, target);
+        }
+        assert_eq!(at(&bytes, 0x3393dc), 0xf100_041f);
+        // Second application refuses.
+        assert!(!patch_guest_swiftcore_uniquely_referenced_tagged(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+    }
+
     #[test]
     fn guest_return_converts_by_type_encoding() {
         let (mut bridge, _state) = test_bridge();

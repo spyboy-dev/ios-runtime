@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.224.0 (2026-12-22)
+
+SwiftUI launch SIGSEGV fix: the enum-box tag in bridged dictionary storage is masked at the _swift_isUniquelyReferenced native entries, so the tagged pointer no longer faults under ndk_translation on the tester. Gate widening 69-70 fold: NSOrthography and NSLinguisticTagger, each with its gate fixture row in the app-gate probe. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.223.0 (2026-12-22)
 
 Gate widening 64-67 fold: NSValueTransformer, NSLock/NSRecursiveLock/NSCondition/NSConditionLock, NSHashTable/NSMapTable/NSPointerArray/NSPointerFunctions, and NSPipe with NSFileHandle modern edges, each with its gate fixture row in the app-gate probe. Mach IPC: mach_msg send now honors the remote disposition, so COPY_SEND cannot spend a send-once right. Guest packaging: image assembly fails on missing required files instead of silently shipping an incomplete image, and the delivery probe asserts the components tree itself carries Combine. Metal: compute dispatch with no writable output buffer is named in the execution evidence line instead of reading as failure=none. Known issue: the SwiftUI fixture launch still hangs on the emulator tester (v0.222.0 evidence), so SwiftUI Count 0->1 is not proven on this line. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.

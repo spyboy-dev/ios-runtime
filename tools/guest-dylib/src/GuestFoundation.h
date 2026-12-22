@@ -971,6 +971,142 @@ enum {
 - (id)initWithTypes:(NSTextCheckingTypes)types;
 - (NSTextCheckingTypes)checkingTypes;
 @end
+// Host Foundation class. NSOrthography carries a
+// dominant ISO 15924 script code plus a language map
+// (script -> languages in prevalence order). Script
+// codes canonicalize to title case, the dominant script
+// leads allScripts/allLanguages, an unknown script
+// answers nil from languagesForScript: and
+// dominantLanguageForScript:, and a dominant script
+// outside the map has no dominantLanguage.
+// defaultOrthographyForLanguage: maps a language tag to
+// its usual script (explicit script subtag wins,
+// zh-Hant/zh-TW/zh-HK/zh-MO are Hant, unknown languages
+// fall back to Latn). Nil or wrong-type arguments raise
+// NSInvalidArgumentException on the host. Plain init is
+// the English Latin orthography. Equality and hash
+// follow dominant script plus language map; keyed
+// archiving round-trips both.
+@interface NSOrthography : NSObject
++ (instancetype)orthographyWithDominantScript:(NSString *)dominantScript
+    languageMap:(NSDictionary *)languageMap;
++ (instancetype)defaultOrthographyForLanguage:(NSString *)language;
++ (BOOL)supportsSecureCoding;
+- (id)initWithDominantScript:(NSString *)dominantScript
+    languageMap:(NSDictionary *)languageMap;
+- (NSString *)dominantScript;
+- (NSDictionary *)languageMap;
+- (NSString *)dominantLanguage;
+- (NSArray *)allScripts;
+- (NSArray *)allLanguages;
+- (NSArray *)languagesForScript:(NSString *)script;
+- (NSString *)dominantLanguageForScript:(NSString *)script;
+@end
+// Host Foundation class. NSLinguisticTagger tags text
+// under the seven documented schemes (token type,
+// lexical class, name type, name type or lexical class,
+// lemma, language, script) at word, sentence, paragraph
+// or document unit. The scheme must be one specified at
+// initialization; omit options drop word, punctuation,
+// whitespace or other tokens and JoinNames merges
+// consecutive names. Dominant language reads script first
+// (Cyrillic Russian unless Ukrainian letters, kana
+// Japanese, Hangul Korean, Han Chinese), then Latin
+// stopword evidence; nil when the text has no letters.
+// Nil or wrong-type arguments and unknown schemes raise
+// NSInvalidArgumentException on the host, an index or
+// range past the string end NSRangeException. The
+// orthography answers the set one, else the default
+// orthography of the string's dominant language.
+typedef NSUInteger NSLinguisticTaggerUnit;
+enum {
+    NSLinguisticTaggerUnitWord = 0,
+    NSLinguisticTaggerUnitSentence = 1,
+    NSLinguisticTaggerUnitParagraph = 2,
+    NSLinguisticTaggerUnitDocument = 3,
+};
+typedef NSUInteger NSLinguisticTaggerOptions;
+enum {
+    NSLinguisticTaggerOmitWords = 1 << 0,
+    NSLinguisticTaggerOmitPunctuation = 1 << 1,
+    NSLinguisticTaggerOmitWhitespace = 1 << 2,
+    NSLinguisticTaggerOmitOther = 1 << 3,
+    NSLinguisticTaggerJoinNames = 1 << 4,
+};
+#define NSLinguisticTagSchemeTokenType @"NSLinguisticTagSchemeTokenType"
+#define NSLinguisticTagSchemeLexicalClass @"NSLinguisticTagSchemeLexicalClass"
+#define NSLinguisticTagSchemeNameType @"NSLinguisticTagSchemeNameType"
+#define NSLinguisticTagSchemeNameTypeOrLexicalClass @"NSLinguisticTagSchemeNameTypeOrLexicalClass"
+#define NSLinguisticTagSchemeLemma @"NSLinguisticTagSchemeLemma"
+#define NSLinguisticTagSchemeLanguage @"NSLinguisticTagSchemeLanguage"
+#define NSLinguisticTagSchemeScript @"NSLinguisticTagSchemeScript"
+@interface NSLinguisticTagger : NSObject
++ (NSArray *)availableTagSchemesForLanguage:(NSString *)language;
++ (NSArray *)availableTagSchemesForUnit:(NSLinguisticTaggerUnit)unit
+    language:(NSString *)language;
++ (NSString *)dominantLanguageForString:(NSString *)string;
++ (void)enumerateTagsForString:(NSString *)string
+    range:(NSRange)range unit:(NSLinguisticTaggerUnit)unit
+    scheme:(NSString *)scheme
+    options:(NSLinguisticTaggerOptions)options
+    orthography:(NSOrthography *)orthography
+    usingBlock:(id)block;
++ (NSString *)tagForString:(NSString *)string
+    atIndex:(NSUInteger)index unit:(NSLinguisticTaggerUnit)unit
+    scheme:(NSString *)scheme
+    orthography:(NSOrthography *)orthography
+    tokenRange:(NSRange *)tokenRange;
++ (NSArray *)tagsForString:(NSString *)string
+    range:(NSRange)range unit:(NSLinguisticTaggerUnit)unit
+    scheme:(NSString *)scheme
+    options:(NSLinguisticTaggerOptions)options
+    orthography:(NSOrthography *)orthography
+    tokenRanges:(NSArray **)tokenRanges;
+- (id)initWithTagSchemes:(NSArray *)tagSchemes
+    options:(NSLinguisticTaggerOptions)options;
+- (NSArray *)tagSchemes;
+- (NSString *)string;
+- (void)setString:(NSString *)string;
+- (NSOrthography *)orthography;
+- (void)setOrthography:(NSOrthography *)orthography;
+- (void)setOrthography:(NSOrthography *)orthography
+    range:(NSRange)range;
+- (NSString *)dominantLanguage;
+- (NSString *)tagAtIndex:(NSUInteger)index
+    scheme:(NSString *)scheme tokenRange:(NSRange *)tokenRange;
+- (NSString *)tagAtIndex:(NSUInteger)index
+    unit:(NSLinguisticTaggerUnit)unit scheme:(NSString *)scheme
+    tokenRange:(NSRange *)tokenRange;
+- (NSString *)tagAtIndex:(NSUInteger)index
+    scheme:(NSString *)scheme tokenRange:(NSRange *)tokenRange
+    sentenceRange:(NSRange *)sentenceRange;
+- (NSArray *)tagsInRange:(NSRange)range scheme:(NSString *)scheme
+    options:(NSLinguisticTaggerOptions)options
+    tokenRanges:(NSArray **)tokenRanges;
+- (NSArray *)tagsInRange:(NSRange)range
+    unit:(NSLinguisticTaggerUnit)unit scheme:(NSString *)scheme
+    options:(NSLinguisticTaggerOptions)options
+    tokenRanges:(NSArray **)tokenRanges;
+- (void)enumerateTagsInRange:(NSRange)range
+    scheme:(NSString *)scheme
+    options:(NSLinguisticTaggerOptions)options
+    usingBlock:(id)block;
+- (void)enumerateTagsInRange:(NSRange)range
+    unit:(NSLinguisticTaggerUnit)unit scheme:(NSString *)scheme
+    options:(NSLinguisticTaggerOptions)options
+    usingBlock:(id)block;
+- (NSArray *)possibleTagsAtIndex:(NSUInteger)index
+    scheme:(NSString *)scheme tokenRange:(NSRange *)tokenRange
+    sentenceRange:(NSRange *)sentenceRange
+    scores:(NSArray **)scores;
+- (NSRange)sentenceRangeForRange:(NSRange)range;
+- (NSRange)tokenRangeAtIndex:(NSUInteger)index
+    unit:(NSLinguisticTaggerUnit)unit;
+- (NSOrthography *)orthographyAtIndex:(NSUInteger)index
+    effectiveRange:(NSRange *)effectiveRange;
+- (void)stringEditedInRange:(NSRange)range
+    changeInLength:(NSInteger)delta;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;
