@@ -109,6 +109,10 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSOrthography, "
          "_OBJC_CLASS_$_NSLinguisticTagger, "
          "_OBJC_METACLASS_$_NSLinguisticTagger, "
+         "_OBJC_CLASS_$_NSXMLParser, "
+         "_OBJC_METACLASS_$_NSXMLParser, "
+         "_OBJC_CLASS_$_NSInputStream, "
+         "_OBJC_METACLASS_$_NSInputStream, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -254,3 +258,4 @@ build_one pipe GatePipeApp com.example.gate.pipe
 build_one datadetector GateDataDetectorApp com.example.gate.datadetector
 build_one orthography GateOrthographyApp com.example.gate.orthography
 build_one linguistictagger GateLinguisticTaggerApp com.example.gate.linguistictagger
+build_one xmlparser GateXMLParserApp com.example.gate.xmlparser

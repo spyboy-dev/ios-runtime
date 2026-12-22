@@ -1290,6 +1290,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSDataDetector" => "NSRegularExpression",
         "NSOrthography" => "NSObject",
         "NSLinguisticTagger" => "NSObject",
+        "NSXMLParser" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -6216,6 +6217,20 @@ fn foundation_dispatch(
     }
     let result = result?;
     foundation_post_dispatch(cell, core, class, call);
+    // A delegate abort during event delivery turns a
+    // successful parse into NO with parserError 512.
+    if class == "NSXMLParser" && call.selector == "parse" {
+        let aborted = {
+            let mut state = cell.borrow_mut();
+            match state.foundation_id_of(core, call.object_addr) {
+                Some(id) => state.foundation.xml_parser_is_aborted(id),
+                None => false,
+            }
+        };
+        if aborted {
+            return Ok(MsgSendResult::Value(0));
+        }
+    }
     Ok(result)
 }
 
@@ -10917,8 +10932,15 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
         for item in batch.timers {
             deliver_timer(cell, core, item);
         }
+        let mut aborted_parsers: Vec<ObjectId> = Vec::new();
         for item in batch.xml_events {
-            deliver_xml_event(cell, core, item);
+            if aborted_parsers.contains(&item.parser) {
+                continue;
+            }
+            let parser = item.parser;
+            if deliver_xml_event(cell, core, item) {
+                aborted_parsers.push(parser);
+            }
         }
         for item in batch.blocks {
             deliver_block(cell, core, item);
@@ -11200,11 +11222,62 @@ fn deliver_timer(
     }
 }
 
+/// Deliver one NSXMLParser delegate event. Returns true
+/// when the delegate aborted parsing, so the drain skips
+/// the parser's remaining queued events. Optional delegate
+/// methods are only called when the delegate implements
+/// them; the parser position and DOCTYPE identifiers are
+/// set before every callback.
 fn deliver_xml_event(
     cell: &HleCell,
     core: &mut BridgeCore,
     item: foundation::wave1::PendingXmlEvent,
-) {
+) -> bool {
+    use foundation::wave1::XmlEventKind as Kind;
+    if item.delegate.0 == 0 {
+        return false;
+    }
+    cell.borrow_mut().foundation.xml_parser_set_position(
+        item.parser,
+        item.line,
+        item.column,
+        item.public_id.clone(),
+        item.system_id.clone(),
+    );
+    let aborted = cell
+        .borrow_mut()
+        .foundation
+        .xml_parser_is_aborted(item.parser);
+    if aborted && !matches!(item.kind, Kind::Error { .. }) {
+        let error_id = cell
+            .borrow_mut()
+            .foundation
+            .xml_parser_abort_error(item.parser);
+        if let Some(error_id) = error_id {
+            let error_event = foundation::wave1::PendingXmlEvent {
+                parser: item.parser,
+                delegate: item.delegate,
+                kind: Kind::Error {
+                    code: 512,
+                    description: "delegate aborted parsing".to_string(),
+                },
+                line: item.line,
+                column: item.column,
+                public_id: item.public_id.clone(),
+                system_id: item.system_id.clone(),
+            };
+            deliver_xml_event_now(cell, core, error_event);
+        }
+        return true;
+    }
+    deliver_xml_event_now(cell, core, item)
+}
+
+fn deliver_xml_event_now(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    item: foundation::wave1::PendingXmlEvent,
+) -> bool {
     use foundation::wave1::XmlEventKind as Kind;
     let parser_addr = addr_of_id(cell, core, item.parser);
     let delegate_addr = {
@@ -11216,14 +11289,23 @@ fn deliver_xml_event(
         let id = state.foundation.nsstring(text);
         state.addr_of(core, id)
     };
+    let opt_string_addr =
+        |cell: &HleCell, core: &mut BridgeCore, text: &Option<String>| -> u64 {
+            match text {
+                Some(text) => string_addr(cell, core, text),
+                None => 0,
+            }
+        };
     match delegate_addr {
         Some(addr) if addr != 0 => {
-            match &item.kind {
+            // (selector, args) for every kind except the
+            // external-entity resolution, which returns data.
+            let call: Option<(&str, Vec<u64>)> = match &item.kind {
                 Kind::StartDocument => {
-                    let _ = guest_call(cell, core, addr, "parserDidStartDocument:", &[parser_addr]);
+                    Some(("parserDidStartDocument:", vec![parser_addr]))
                 }
                 Kind::EndDocument => {
-                    let _ = guest_call(cell, core, addr, "parserDidEndDocument:", &[parser_addr]);
+                    Some(("parserDidEndDocument:", vec![parser_addr]))
                 }
                 Kind::StartElement {
                     name,
@@ -11239,90 +11321,407 @@ fn deliver_xml_event(
                             let value_id = state.foundation.nsstring(value);
                             pairs.push((key_id, value_id));
                         }
-                        let dict = state.foundation.nsdictionary(&pairs).unwrap_or(ObjectId(0));
+                        let dict =
+                            state.foundation.nsdictionary(&pairs).unwrap_or(ObjectId(0));
                         state.addr_of(core, dict)
                     };
-                    let name_addr = string_addr(cell, core, name);
-                    let ns_addr = string_addr(cell, core, namespace_uri);
-                    let qualified_addr = string_addr(cell, core, qualified_name);
-                    let _ = guest_call(
-                        cell,
-                        core,
-                        addr,
+                    Some((
                         "parser:didStartElement:namespaceURI:qualifiedName:attributes:",
-                        &[parser_addr, name_addr, ns_addr, qualified_addr, attrs_addr],
-                    );
+                        vec![
+                            parser_addr,
+                            string_addr(cell, core, name),
+                            opt_string_addr(cell, core, namespace_uri),
+                            opt_string_addr(cell, core, qualified_name),
+                            attrs_addr,
+                        ],
+                    ))
                 }
                 Kind::EndElement {
                     name,
                     namespace_uri,
                     qualified_name,
-                } => {
-                    let name_addr = string_addr(cell, core, name);
-                    let ns_addr = string_addr(cell, core, namespace_uri);
-                    let qualified_addr = string_addr(cell, core, qualified_name);
-                    let _ = guest_call(
-                        cell,
-                        core,
-                        addr,
-                        "parser:didEndElement:namespaceURI:qualifiedName:",
-                        &[parser_addr, name_addr, ns_addr, qualified_addr],
-                    );
-                }
-                Kind::Characters(text) => {
-                    let text_addr = string_addr(cell, core, text);
-                    let _ = guest_call(cell, core, addr, "parser:foundCharacters:", &[parser_addr, text_addr]);
-                }
-                Kind::Comment(text) => {
-                    let text_addr = string_addr(cell, core, text);
-                    let _ = guest_call(cell, core, addr, "parser:foundComment:", &[parser_addr, text_addr]);
-                }
+                } => Some((
+                    "parser:didEndElement:namespaceURI:qualifiedName:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, name),
+                        opt_string_addr(cell, core, namespace_uri),
+                        opt_string_addr(cell, core, qualified_name),
+                    ],
+                )),
+                Kind::StartMappingPrefix { prefix, uri } => Some((
+                    "parser:didStartMappingPrefix:toURI:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, prefix),
+                        string_addr(cell, core, uri),
+                    ],
+                )),
+                Kind::EndMappingPrefix { prefix } => Some((
+                    "parser:didEndMappingPrefix:",
+                    vec![parser_addr, string_addr(cell, core, prefix)],
+                )),
+                Kind::Characters(text) => Some((
+                    "parser:foundCharacters:",
+                    vec![parser_addr, string_addr(cell, core, text)],
+                )),
+                Kind::IgnorableWhitespace(text) => Some((
+                    "parser:foundIgnorableWhitespace:",
+                    vec![parser_addr, string_addr(cell, core, text)],
+                )),
+                Kind::Comment(text) => Some((
+                    "parser:foundComment:",
+                    vec![parser_addr, string_addr(cell, core, text)],
+                )),
                 Kind::CData(bytes) => {
                     let data_addr = {
                         let mut state = cell.borrow_mut();
                         let id = state.foundation.make_data(bytes.clone());
                         state.addr_of(core, id)
                     };
-                    let _ = guest_call(cell, core, addr, "parser:foundCDATA:", &[parser_addr, data_addr]);
+                    Some(("parser:foundCDATA:", vec![parser_addr, data_addr]))
                 }
-                Kind::ProcessingInstruction { target, data } => {
-                    let target_addr = string_addr(cell, core, target);
-                    let data_addr = string_addr(cell, core, data);
-                    let _ = guest_call(
-                        cell,
-                        core,
-                        addr,
-                        "parser:foundProcessingInstructionWithTarget:data:",
-                        &[parser_addr, target_addr, data_addr],
-                    );
-                }
+                Kind::ProcessingInstruction { target, data } => Some((
+                    "parser:foundProcessingInstructionWithTarget:data:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, target),
+                        string_addr(cell, core, data),
+                    ],
+                )),
+                Kind::FoundElementDeclaration { name, model } => Some((
+                    "parser:foundElementDeclarationWithName:model:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, name),
+                        string_addr(cell, core, model),
+                    ],
+                )),
+                Kind::FoundAttributeDeclaration {
+                    name,
+                    element,
+                    attribute_type,
+                    default_value,
+                } => Some((
+                    "parser:foundAttributeDeclarationWithName:forElement:type:defaultValue:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, name),
+                        string_addr(cell, core, element),
+                        string_addr(cell, core, attribute_type),
+                        opt_string_addr(cell, core, default_value),
+                    ],
+                )),
+                Kind::FoundInternalEntity { name, value } => Some((
+                    "parser:foundInternalEntityDeclarationWithName:value:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, name),
+                        string_addr(cell, core, value),
+                    ],
+                )),
+                Kind::FoundExternalEntity {
+                    name,
+                    public_id,
+                    system_id,
+                } => Some((
+                    "parser:foundExternalEntityDeclarationWithName:publicID:systemID:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, name),
+                        opt_string_addr(cell, core, public_id),
+                        string_addr(cell, core, system_id),
+                    ],
+                )),
+                Kind::FoundUnparsedEntity {
+                    name,
+                    public_id,
+                    system_id,
+                    notation,
+                } => Some((
+                    "parser:foundUnparsedEntityDeclarationWithName:publicID:systemID:notationName:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, name),
+                        opt_string_addr(cell, core, public_id),
+                        string_addr(cell, core, system_id),
+                        string_addr(cell, core, notation),
+                    ],
+                )),
+                Kind::FoundNotation {
+                    name,
+                    public_id,
+                    system_id,
+                } => Some((
+                    "parser:foundNotationDeclarationWithName:publicID:systemID:",
+                    vec![
+                        parser_addr,
+                        string_addr(cell, core, name),
+                        opt_string_addr(cell, core, public_id),
+                        opt_string_addr(cell, core, system_id),
+                    ],
+                )),
                 Kind::Error { code, description } => {
                     let error_addr = {
                         let mut state = cell.borrow_mut();
-                        let id = state.foundation.make_error(
+                        let id = match state.foundation.xml_parser_error_id(item.parser) {
+                            Some(id) => id,
+                            None => state.foundation.make_error(
+                                "NSXMLParserErrorDomain",
+                                *code,
+                                Some(description.clone()),
+                            ),
+                        };
+                        state.addr_of(core, id)
+                    };
+                    Some((
+                        "parser:parseErrorOccurred:",
+                        vec![parser_addr, error_addr],
+                    ))
+                }
+                Kind::ResolveExternalEntity { .. } => None,
+            };
+            if let Some((selector, args)) = call {
+                if delegate_responds(core, addr, selector) {
+                    let _ = guest_call(cell, core, addr, selector, &args);
+                }
+                return false;
+            }
+            // External entity: the delegate may supply the
+            // replacement data; nil or unimplemented falls
+            // back to loading the system identifier.
+            let Kind::ResolveExternalEntity { name, system_id } = &item.kind else {
+                return false;
+            };
+            let mut data: Option<Vec<u8>> = None;
+            if delegate_responds(core, addr, "parser:resolveExternalEntityName:systemID:") {
+                let name_addr = string_addr(cell, core, name);
+                let system_addr = string_addr(cell, core, system_id);
+                if let Ok(result) = guest_call(
+                    cell,
+                    core,
+                    addr,
+                    "parser:resolveExternalEntityName:systemID:",
+                    &[parser_addr, name_addr, system_addr],
+                ) {
+                    let result_addr = result_addr(core, &result);
+                    if result_addr != 0 {
+                        let mut state = cell.borrow_mut();
+                        if let Some(id) = state.foundation_id_of(core, result_addr) {
+                            data = state.foundation.data_value(id);
+                        }
+                    }
+                }
+            }
+            let events = cell.borrow_mut().foundation.xml_external_entity_events(
+                item.parser,
+                name,
+                system_id,
+                data,
+                item.line,
+                item.column,
+            );
+            for event in events {
+                if deliver_xml_event(cell, core, event) {
+                    return true;
+                }
+            }
+            false
+        }
+        _ => {
+            // Foundation delegate: dispatch the matching
+            // selector with foundation values.
+            let mut state = cell.borrow_mut();
+            let string = |state: &mut HleState, text: &str| {
+                FoundationValue::Object(state.foundation.nsstring(text))
+            };
+            let opt_string = |state: &mut HleState, text: &Option<String>| match text {
+                Some(text) => FoundationValue::Object(state.foundation.nsstring(text)),
+                None => FoundationValue::Null,
+            };
+            let parser = FoundationValue::Object(item.parser);
+            let (selector, args): (&str, Vec<FoundationValue>) = match &item.kind {
+                Kind::StartDocument => ("parserDidStartDocument:", vec![parser]),
+                Kind::EndDocument => ("parserDidEndDocument:", vec![parser]),
+                Kind::StartElement {
+                    name,
+                    namespace_uri,
+                    qualified_name,
+                    attributes,
+                } => {
+                    let mut pairs = Vec::new();
+                    for (key, value) in attributes {
+                        let key_id = state.foundation.nsstring(key);
+                        let value_id = state.foundation.nsstring(value);
+                        pairs.push((key_id, value_id));
+                    }
+                    let dict = state
+                        .foundation
+                        .nsdictionary(&pairs)
+                        .unwrap_or(ObjectId(0));
+                    (
+                        "parser:didStartElement:namespaceURI:qualifiedName:attributes:",
+                        vec![
+                            parser,
+                            string(&mut state, name),
+                            opt_string(&mut state, namespace_uri),
+                            opt_string(&mut state, qualified_name),
+                            FoundationValue::Object(dict),
+                        ],
+                    )
+                }
+                Kind::EndElement {
+                    name,
+                    namespace_uri,
+                    qualified_name,
+                } => (
+                    "parser:didEndElement:namespaceURI:qualifiedName:",
+                    vec![
+                        parser,
+                        string(&mut state, name),
+                        opt_string(&mut state, namespace_uri),
+                        opt_string(&mut state, qualified_name),
+                    ],
+                ),
+                Kind::StartMappingPrefix { prefix, uri } => (
+                    "parser:didStartMappingPrefix:toURI:",
+                    vec![parser, string(&mut state, prefix), string(&mut state, uri)],
+                ),
+                Kind::EndMappingPrefix { prefix } => (
+                    "parser:didEndMappingPrefix:",
+                    vec![parser, string(&mut state, prefix)],
+                ),
+                Kind::Characters(text) => (
+                    "parser:foundCharacters:",
+                    vec![parser, string(&mut state, text)],
+                ),
+                Kind::IgnorableWhitespace(text) => (
+                    "parser:foundIgnorableWhitespace:",
+                    vec![parser, string(&mut state, text)],
+                ),
+                Kind::Comment(text) => (
+                    "parser:foundComment:",
+                    vec![parser, string(&mut state, text)],
+                ),
+                Kind::CData(bytes) => {
+                    let id = state.foundation.make_data(bytes.clone());
+                    (
+                        "parser:foundCDATA:",
+                        vec![parser, FoundationValue::Object(id)],
+                    )
+                }
+                Kind::ProcessingInstruction { target, data } => (
+                    "parser:foundProcessingInstructionWithTarget:data:",
+                    vec![
+                        parser,
+                        string(&mut state, target),
+                        string(&mut state, data),
+                    ],
+                ),
+                Kind::FoundElementDeclaration { name, model } => (
+                    "parser:foundElementDeclarationWithName:model:",
+                    vec![parser, string(&mut state, name), string(&mut state, model)],
+                ),
+                Kind::FoundAttributeDeclaration {
+                    name,
+                    element,
+                    attribute_type,
+                    default_value,
+                } => (
+                    "parser:foundAttributeDeclarationWithName:forElement:type:defaultValue:",
+                    vec![
+                        parser,
+                        string(&mut state, name),
+                        string(&mut state, element),
+                        string(&mut state, attribute_type),
+                        opt_string(&mut state, default_value),
+                    ],
+                ),
+                Kind::FoundInternalEntity { name, value } => (
+                    "parser:foundInternalEntityDeclarationWithName:value:",
+                    vec![parser, string(&mut state, name), string(&mut state, value)],
+                ),
+                Kind::FoundExternalEntity {
+                    name,
+                    public_id,
+                    system_id,
+                } => (
+                    "parser:foundExternalEntityDeclarationWithName:publicID:systemID:",
+                    vec![
+                        parser,
+                        string(&mut state, name),
+                        opt_string(&mut state, public_id),
+                        string(&mut state, system_id),
+                    ],
+                ),
+                Kind::FoundUnparsedEntity {
+                    name,
+                    public_id,
+                    system_id,
+                    notation,
+                } => (
+                    "parser:foundUnparsedEntityDeclarationWithName:publicID:systemID:notationName:",
+                    vec![
+                        parser,
+                        string(&mut state, name),
+                        opt_string(&mut state, public_id),
+                        string(&mut state, system_id),
+                        string(&mut state, notation),
+                    ],
+                ),
+                Kind::FoundNotation {
+                    name,
+                    public_id,
+                    system_id,
+                } => (
+                    "parser:foundNotationDeclarationWithName:publicID:systemID:",
+                    vec![
+                        parser,
+                        string(&mut state, name),
+                        opt_string(&mut state, public_id),
+                        opt_string(&mut state, system_id),
+                    ],
+                ),
+                Kind::Error { code, description } => {
+                    let id = match state.foundation.xml_parser_error_id(item.parser) {
+                        Some(id) => id,
+                        None => state.foundation.make_error(
                             "NSXMLParserErrorDomain",
                             *code,
                             Some(description.clone()),
-                        );
-                        state.addr_of(core, id)
+                        ),
                     };
-                    let _ = guest_call(cell, core, addr, "parser:parseErrorOccurred:", &[parser_addr, error_addr]);
+                    (
+                        "parser:parseErrorOccurred:",
+                        vec![parser, FoundationValue::Object(id)],
+                    )
                 }
-            }
-        }
-        _ => {
-            // Foundation delegate: dispatch the matching selector.
-            let (selector, args): (&str, Vec<FoundationValue>) = match &item.kind {
-                Kind::StartDocument => ("parserDidStartDocument:", vec![FoundationValue::Object(item.parser)]),
-                Kind::EndDocument => ("parserDidEndDocument:", vec![FoundationValue::Object(item.parser)]),
-                _ => return,
+                Kind::ResolveExternalEntity { name, system_id } => {
+                    // No guest delegate to ask: load under
+                    // policy through the foundation helper.
+                    let events = state.foundation.xml_external_entity_events(
+                        item.parser,
+                        name,
+                        system_id,
+                        None,
+                        item.line,
+                        item.column,
+                    );
+                    drop(state);
+                    for event in events {
+                        if deliver_xml_event(cell, core, event) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
             };
-            let mut state = cell.borrow_mut();
             let class = state
                 .foundation
                 .object_class_name(item.delegate)
                 .unwrap_or_else(|_| "NSObject".to_string());
             let _ = state.foundation.send_message(&class, selector, item.delegate, &args);
+            false
         }
     }
 }

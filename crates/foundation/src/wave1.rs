@@ -8,6 +8,7 @@
 //! module.
 
 use crate::plist::PlistValue;
+pub use crate::xml::XmlEventKind;
 use crate::regex::{MatchingOptions, NSRegularExpression as RegexEngine, RegexOptions};
 use crate::values::{NSDecimalNumber, NSDecimalNumberHandler};
 use crate::{
@@ -1495,6 +1496,10 @@ pub struct XmlParserState {
     pub aborted: bool,
     pub public_id: Option<String>,
     pub system_id: Option<String>,
+    pub allowed_external_urls: Option<Vec<String>>,
+    pub external_entity_policy: i64,
+    pub has_source: bool,
+    pub source_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1587,40 +1592,18 @@ pub struct PendingTimer {
     pub block: u64,
 }
 
-/// One NSXMLParser delegate event waiting for the bridge.
+/// One NSXMLParser delegate event waiting for the bridge,
+/// with the parser position and DOCTYPE identifiers the
+/// delegate observes during the callback.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingXmlEvent {
     pub parser: ObjectId,
     pub delegate: ObjectId,
     pub kind: XmlEventKind,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum XmlEventKind {
-    StartDocument,
-    EndDocument,
-    StartElement {
-        name: String,
-        namespace_uri: String,
-        qualified_name: String,
-        attributes: Vec<(String, String)>,
-    },
-    EndElement {
-        name: String,
-        namespace_uri: String,
-        qualified_name: String,
-    },
-    Characters(String),
-    Comment(String),
-    CData(Vec<u8>),
-    ProcessingInstruction {
-        target: String,
-        data: String,
-    },
-    Error {
-        code: i64,
-        description: String,
-    },
+    pub line: i64,
+    pub column: i64,
+    pub public_id: Option<String>,
+    pub system_id: Option<String>,
 }
 
 /// A block invocation waiting for the bridge: the block
@@ -5129,18 +5112,23 @@ fn misc_classes() -> Vec<ObjCClass> {
             ("pointerFunctions", "@@:"),
         ]),
         cls("NSXMLParser", &[
+            ("init", "@@:"),
             ("initWithData:", "@@:@"),
             ("initWithContentsOfURL:", "@@:@"),
             ("initWithStream:", "@@:@"),
             ("delegate", "@@:"),
             ("setDelegate:", "v@:@"),
-            ("shouldProcessNamespaces", "c@:"),
-            ("setShouldProcessNamespaces:", "v@:c"),
-            ("shouldReportNamespacePrefixes", "c@:"),
-            ("setShouldReportNamespacePrefixes:", "v@:c"),
-            ("shouldResolveExternalEntities", "c@:"),
-            ("setShouldResolveExternalEntities:", "v@:c"),
-            ("parse", "c@:"),
+            ("shouldProcessNamespaces", "B@:"),
+            ("setShouldProcessNamespaces:", "v@:B"),
+            ("shouldReportNamespacePrefixes", "B@:"),
+            ("setShouldReportNamespacePrefixes:", "v@:B"),
+            ("shouldResolveExternalEntities", "B@:"),
+            ("setShouldResolveExternalEntities:", "v@:B"),
+            ("allowedExternalEntityURLs", "@@:"),
+            ("setAllowedExternalEntityURLs:", "v@:@"),
+            ("externalEntityResolvingPolicy", "q@:"),
+            ("setExternalEntityResolvingPolicy:", "v@:q"),
+            ("parse", "B@:"),
             ("abortParsing", "v@:"),
             ("parserError", "@@:"),
             ("lineNumber", "q@:"),
@@ -29962,6 +29950,41 @@ impl FoundationRuntime {
 
     // ---------------- XML parser ----------------
 
+    fn xml_invalid(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} {what}"),
+        }
+    }
+
+    fn xml_state(&self, receiver: ObjectId) -> Result<XmlParserState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::XmlParser(state)) => Ok(state.clone()),
+            _ => Err(missing("NSXMLParser")),
+        }
+    }
+
+    fn xml_reset(
+        &mut self,
+        receiver: ObjectId,
+        data: Vec<u8>,
+        source_url: Option<String>,
+    ) {
+        if let Some(FoundationObject::XmlParser(state)) = self.objects.get_mut(&receiver) {
+            let delegate = state.delegate;
+            let delegate_addr = state.delegate_addr;
+            *state = XmlParserState {
+                data,
+                delegate,
+                delegate_addr,
+                has_source: true,
+                source_url,
+                ..XmlParserState::default()
+            };
+        }
+    }
+
     fn xml_parser_send(
         &mut self,
         selector: &str,
@@ -29969,43 +29992,71 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
-            "initWithData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
+            "init" => {
                 if let Some(FoundationObject::XmlParser(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    state.data = bytes;
+                    *state = XmlParserState::default();
                 }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithData:" => {
+                let data = a_opt_obj(args, 0)
+                    .ok_or_else(|| Self::xml_invalid(selector, "requires non-nil data"))?;
+                let bytes = self.data_value(data).ok_or_else(|| {
+                    Self::xml_invalid(selector, "requires NSData")
+                })?;
+                self.xml_reset(receiver, bytes, None);
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithContentsOfURL:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
-                let path = percent_decode(&url.path);
-                let bytes = self.read_file_at(&path).unwrap_or_default();
-                if let Some(FoundationObject::XmlParser(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.data = bytes;
-                }
+                let url_id = a_opt_obj(args, 0)
+                    .ok_or_else(|| Self::xml_invalid(selector, "requires a non-nil URL"))?;
+                let url = match self.objects.get(&url_id) {
+                    Some(FoundationObject::Url(parts)) => parts.string.clone(),
+                    _ => return Err(Self::xml_invalid(selector, "requires NSURL")),
+                };
+                let parsed = self.url_parsed(url_id)?;
+                let bytes = match parsed.scheme.as_deref() {
+                    None | Some("file") => {
+                        let path = percent_decode(&parsed.path);
+                        match self.read_file_at(&path) {
+                            Some(bytes) => bytes,
+                            None => return Ok(FoundationValue::Null),
+                        }
+                    }
+                    // No network load in the parser; an
+                    // unloadable URL fails initialization.
+                    Some(_) => return Ok(FoundationValue::Null),
+                };
+                self.xml_reset(receiver, bytes, Some(url));
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithStream:" => {
-                let stream = a_obj(args, 0, selector)?;
-                let bytes = self.stream_read_all(stream)?;
-                if let Some(FoundationObject::XmlParser(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.data = bytes;
+                let stream = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::xml_invalid(selector, "requires a non-nil stream")
+                })?;
+                match self.objects.get(&stream) {
+                    Some(FoundationObject::Stream(state))
+                        if matches!(
+                            state.kind,
+                            StreamKind::InputData { .. } | StreamKind::InputFile { .. }
+                        ) => {}
+                    _ => {
+                        return Err(Self::xml_invalid(
+                            selector,
+                            "requires NSInputStream",
+                        ));
+                    }
                 }
+                let bytes = self.stream_read_all(stream)?;
+                self.xml_reset(receiver, bytes, None);
                 Ok(FoundationValue::Object(receiver))
             }
-            "delegate" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => {
-                    Ok(FoundationValue::GuestAddr(state.delegate_addr))
-                }
-                _ => Err(missing("NSXMLParser")),
-            },
+            "delegate" => {
+                let state = self.xml_state(receiver)?;
+                Ok(FoundationValue::GuestAddr(state.delegate_addr))
+            }
             "setDelegate:" => {
                 let delegate = a_opt_obj(args, 0);
                 let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
@@ -30016,13 +30067,10 @@ impl FoundationRuntime {
                     state.delegate_addr = addr;
                 }
                 Ok(FoundationValue::Void)
-            },
-            "shouldProcessNamespaces" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => {
-                    Ok(FoundationValue::Bool(state.should_process_namespaces))
-                }
-                _ => Err(missing("NSXMLParser")),
-            },
+            }
+            "shouldProcessNamespaces" => Ok(FoundationValue::Bool(
+                self.xml_state(receiver)?.should_process_namespaces,
+            )),
             "setShouldProcessNamespaces:" => {
                 let value = a_bool(args, 0, selector)?;
                 if let Some(FoundationObject::XmlParser(state)) =
@@ -30031,13 +30079,10 @@ impl FoundationRuntime {
                     state.should_process_namespaces = value;
                 }
                 Ok(FoundationValue::Void)
-            },
-            "shouldReportNamespacePrefixes" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => {
-                    Ok(FoundationValue::Bool(state.should_report_prefixes))
-                }
-                _ => Err(missing("NSXMLParser")),
-            },
+            }
+            "shouldReportNamespacePrefixes" => Ok(FoundationValue::Bool(
+                self.xml_state(receiver)?.should_report_prefixes,
+            )),
             "setShouldReportNamespacePrefixes:" => {
                 let value = a_bool(args, 0, selector)?;
                 if let Some(FoundationObject::XmlParser(state)) =
@@ -30046,22 +30091,94 @@ impl FoundationRuntime {
                     state.should_report_prefixes = value;
                 }
                 Ok(FoundationValue::Void)
-            },
-            "shouldResolveExternalEntities" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => {
-                    Ok(FoundationValue::Bool(state.should_resolve_entities))
-                }
-                _ => Err(missing("NSXMLParser")),
-            },
+            }
+            "shouldResolveExternalEntities" => Ok(FoundationValue::Bool(
+                self.xml_state(receiver)?.should_resolve_entities,
+            )),
             "setShouldResolveExternalEntities:" => {
                 let value = a_bool(args, 0, selector)?;
                 if let Some(FoundationObject::XmlParser(state)) =
                     self.objects.get_mut(&receiver)
                 {
                     state.should_resolve_entities = value;
+                    if value && state.external_entity_policy == 0 {
+                        state.external_entity_policy = 3;
+                    }
+                    if !value {
+                        state.external_entity_policy = 0;
+                    }
                 }
                 Ok(FoundationValue::Void)
-            },
+            }
+            "allowedExternalEntityURLs" => {
+                let state = self.xml_state(receiver)?;
+                match state.allowed_external_urls {
+                    None => Ok(FoundationValue::Null),
+                    Some(urls) => {
+                        let mut ids = Vec::new();
+                        for url in &urls {
+                            ids.push(self.alloc(FoundationObject::Url(
+                                crate::parse_url(url),
+                            )));
+                        }
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::Set(ids)),
+                        ))
+                    }
+                }
+            }
+            "setAllowedExternalEntityURLs:" => {
+                let urls = match a_opt_obj(args, 0) {
+                    None => None,
+                    Some(id) => {
+                        let items = self.array_items(id).map_err(|_| {
+                            Self::xml_invalid(selector, "requires NSSet of NSURL")
+                        })?;
+                        let mut urls: Vec<String> = Vec::new();
+                        for item in items {
+                            match self.objects.get(&item) {
+                                Some(FoundationObject::Url(parts)) => {
+                                    if !urls.contains(&parts.string) {
+                                        urls.push(parts.string.clone());
+                                    }
+                                }
+                                _ => {
+                                    return Err(Self::xml_invalid(
+                                        selector,
+                                        "requires NSSet of NSURL",
+                                    ));
+                                }
+                            }
+                        }
+                        Some(urls)
+                    }
+                };
+                if let Some(FoundationObject::XmlParser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.allowed_external_urls = urls;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "externalEntityResolvingPolicy" => Ok(FoundationValue::Int(
+                self.xml_state(receiver)?.external_entity_policy,
+            )),
+            "setExternalEntityResolvingPolicy:" => {
+                let value = a_int(args, 0, selector)?;
+                if !(0..=3).contains(&value) {
+                    return Err(Self::xml_invalid(
+                        selector,
+                        "policy out of range",
+                    ));
+                }
+                if let Some(FoundationObject::XmlParser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.external_entity_policy = value;
+                    state.should_resolve_entities = value != 0;
+                }
+                Ok(FoundationValue::Void)
+            }
             "parse" => {
                 let ok = self.run_xml_parse(receiver);
                 Ok(FoundationValue::Bool(ok))
@@ -30074,87 +30191,316 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "parserError" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => Ok(match state.error {
+            "parserError" => {
+                let state = self.xml_state(receiver)?;
+                Ok(match state.error {
                     Some(id) => FoundationValue::Object(id),
                     None => FoundationValue::Null,
-                }),
-                _ => Err(missing("NSXMLParser")),
-            },
-            "lineNumber" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => Ok(FoundationValue::Int(state.line)),
-                _ => Err(missing("NSXMLParser")),
-            },
-            "columnNumber" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => {
-                    Ok(FoundationValue::Int(state.column))
-                }
-                _ => Err(missing("NSXMLParser")),
-            },
-            "publicID" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => {
-                    Ok(opt_string_value(self, state.public_id.clone()))
-                }
-                _ => Err(missing("NSXMLParser")),
-            },
-            "systemID" => match self.objects.get(&receiver) {
-                Some(FoundationObject::XmlParser(state)) => {
-                    Ok(opt_string_value(self, state.system_id.clone()))
-                }
-                _ => Err(missing("NSXMLParser")),
-            },
+                })
+            }
+            "lineNumber" => Ok(FoundationValue::Int(self.xml_state(receiver)?.line)),
+            "columnNumber" => {
+                Ok(FoundationValue::Int(self.xml_state(receiver)?.column))
+            }
+            "publicID" => {
+                let state = self.xml_state(receiver)?;
+                Ok(opt_string_value(self, state.public_id))
+            }
+            "systemID" => {
+                let state = self.xml_state(receiver)?;
+                Ok(opt_string_value(self, state.system_id))
+            }
             _ => Err(no_method("NSXMLParser", selector)),
         }
     }
 
-    fn run_xml_parse(&mut self, parser: ObjectId) -> bool {
-        let (data, delegate, process_ns) = match self.objects.get(&parser) {
-            Some(FoundationObject::XmlParser(state)) => {
-                (state.data.clone(), state.delegate, state.should_process_namespaces)
+    fn xml_config(&self, state: &XmlParserState) -> crate::xml::XmlConfig {
+        crate::xml::XmlConfig {
+            process_namespaces: state.should_process_namespaces,
+            report_prefixes: state.should_report_prefixes,
+            resolve_external: state.should_resolve_entities,
+            external_policy: state.external_entity_policy,
+            allowed_external_urls: state.allowed_external_urls.clone(),
+            source_url: state.source_url.clone(),
+            delegate_present: state.delegate.is_some(),
+        }
+    }
+
+    /// Load an external entity/DTD URL from the sandbox.
+    /// Only file URLs and plain paths load; network URLs
+    /// answer None.
+    fn xml_load_url(&self, url: &str) -> Option<Vec<u8>> {
+        let path = if let Some(rest) = url.strip_prefix("file://") {
+            let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+            percent_decode(rest)
+        } else if url.contains("://") {
+            return None;
+        } else {
+            percent_decode(url)
+        };
+        if let Ok(resolved) = self.resolve_path(&path) {
+            if let Ok(bytes) = std::fs::read(&resolved) {
+                return Some(bytes);
             }
+        }
+        let key = path.trim_start_matches('/');
+        self.bundle_files.get(key).cloned()
+    }
+
+    fn run_xml_parse(&mut self, parser: ObjectId) -> bool {
+        let state = match self.objects.get(&parser) {
+            Some(FoundationObject::XmlParser(state)) => state.clone(),
             _ => return false,
         };
-        let text = String::from_utf8_lossy(&data).to_string();
-        let events = parse_xml(&text, process_ns);
-        let mut ok = true;
-        self.pending_xml_events.push(PendingXmlEvent {
-            parser,
-            delegate: delegate.unwrap_or(ObjectId::default()),
-            kind: XmlEventKind::StartDocument,
-        });
-        let line = 1i64;
-        for event in events {
-            match &event {
-                XmlEventKind::Error { .. } => {
-                    ok = false;
-                }
-                _ => {}
+        if let Some(FoundationObject::XmlParser(current)) = self.objects.get_mut(&parser) {
+            current.error = None;
+            current.aborted = false;
+            current.line = 1;
+            current.column = 1;
+            current.public_id = None;
+            current.system_id = None;
+        }
+        let delegate = state.delegate.unwrap_or_default();
+        let config = self.xml_config(&state);
+        let outcome = if state.has_source {
+            let loader = |url: &str| self.xml_load_url(url);
+            crate::xml::parse_document(&state.data, &config, &loader)
+        } else {
+            crate::xml::XmlOutcome {
+                events: Vec::new(),
+                error: Some((4, "empty document".to_string(), 1, 1)),
+                public_id: None,
+                system_id: None,
+                end_line: 1,
+                end_column: 1,
             }
-            self.pending_xml_events.push(PendingXmlEvent {
+        };
+        let ok = outcome.error.is_none();
+        let mut pending: Vec<PendingXmlEvent> = Vec::new();
+        pending.push(PendingXmlEvent {
+            parser,
+            delegate,
+            kind: XmlEventKind::StartDocument,
+            line: 1,
+            column: 1,
+            public_id: None,
+            system_id: None,
+        });
+        for event in outcome.events {
+            pending.push(PendingXmlEvent {
                 parser,
-                delegate: delegate.unwrap_or(ObjectId::default()),
-                kind: event,
+                delegate,
+                kind: event.kind,
+                line: event.line,
+                column: event.column,
+                public_id: outcome.public_id.clone(),
+                system_id: outcome.system_id.clone(),
             });
         }
-        self.pending_xml_events.push(PendingXmlEvent {
-            parser,
-            delegate: delegate.unwrap_or(ObjectId::default()),
-            kind: XmlEventKind::EndDocument,
-        });
-        if let Some(FoundationObject::XmlParser(state)) = self.objects.get_mut(&parser) {
-            state.line = line;
-            if !ok {
-                let error = self.alloc(FoundationObject::Error {
+        if let Some((code, description, line, column)) = &outcome.error {
+            pending.push(PendingXmlEvent {
+                parser,
+                delegate,
+                kind: XmlEventKind::Error {
+                    code: *code,
+                    description: description.clone(),
+                },
+                line: *line,
+                column: *column,
+                public_id: outcome.public_id.clone(),
+                system_id: outcome.system_id.clone(),
+            });
+        } else {
+            pending.push(PendingXmlEvent {
+                parser,
+                delegate,
+                kind: XmlEventKind::EndDocument,
+                line: outcome.end_line,
+                column: outcome.end_column,
+                public_id: outcome.public_id.clone(),
+                system_id: outcome.system_id.clone(),
+            });
+        }
+        self.pending_xml_events.extend(pending);
+        let error_id = match &outcome.error {
+            Some((code, description, _, _)) => {
+                let user_info = self.xml_error_user_info(description);
+                Some(self.alloc(FoundationObject::Error {
                     domain: "NSXMLParserErrorDomain".to_string(),
-                    code: 5,
-                    user_info: None,
-                });
-                if let Some(FoundationObject::XmlParser(state)) = self.objects.get_mut(&parser) {
-                    state.error = Some(error);
-                }
+                    code: *code,
+                    user_info: Some(user_info),
+                }))
             }
+            None => None,
+        };
+        if let Some(FoundationObject::XmlParser(current)) = self.objects.get_mut(&parser) {
+            current.line = outcome
+                .error
+                .as_ref()
+                .map(|(_, _, line, _)| *line)
+                .unwrap_or(outcome.end_line);
+            current.column = outcome
+                .error
+                .as_ref()
+                .map(|(_, _, _, column)| *column)
+                .unwrap_or(outcome.end_column);
+            current.public_id = outcome.public_id;
+            current.system_id = outcome.system_id;
+            current.error = error_id;
         }
         ok
+    }
+
+    fn xml_error_user_info(&mut self, description: &str) -> ObjectId {
+        let key = self.alloc(FoundationObject::String(
+            "NSLocalizedDescription".to_string(),
+        ));
+        let value = self.alloc(FoundationObject::String(description.to_string()));
+        self.alloc(FoundationObject::Dictionary {
+            entries: vec![(key, value)],
+            mutable: false,
+        })
+    }
+
+    /// Bridge helpers: abort state, callback position, the
+    /// parserError identity, and external-entity resolution.
+    pub fn xml_parser_is_aborted(&self, parser: ObjectId) -> bool {
+        matches!(
+            self.objects.get(&parser),
+            Some(FoundationObject::XmlParser(state)) if state.aborted
+        )
+    }
+
+    pub fn xml_parser_set_position(
+        &mut self,
+        parser: ObjectId,
+        line: i64,
+        column: i64,
+        public_id: Option<String>,
+        system_id: Option<String>,
+    ) {
+        if let Some(FoundationObject::XmlParser(state)) = self.objects.get_mut(&parser) {
+            state.line = line;
+            state.column = column;
+            if public_id.is_some() {
+                state.public_id = public_id;
+            }
+            if system_id.is_some() {
+                state.system_id = system_id;
+            }
+        }
+    }
+
+    pub fn xml_parser_error_id(&self, parser: ObjectId) -> Option<ObjectId> {
+        match self.objects.get(&parser) {
+            Some(FoundationObject::XmlParser(state)) => state.error,
+            _ => None,
+        }
+    }
+
+    /// Record a delegate abort: parserError becomes
+    /// NSXMLParserDelegateAbortedParseError (512) at the
+    /// current position. Returns the error object.
+    pub fn xml_parser_abort_error(&mut self, parser: ObjectId) -> Option<ObjectId> {
+        let (line, column) = match self.objects.get(&parser) {
+            Some(FoundationObject::XmlParser(state)) => (state.line, state.column),
+            _ => return None,
+        };
+        let _ = (line, column);
+        let user_info = self.xml_error_user_info("delegate aborted parsing");
+        let error = self.alloc(FoundationObject::Error {
+            domain: "NSXMLParserErrorDomain".to_string(),
+            code: 512,
+            user_info: Some(user_info),
+        });
+        if let Some(FoundationObject::XmlParser(state)) = self.objects.get_mut(&parser) {
+            state.error = Some(error);
+        }
+        Some(error)
+    }
+
+    /// Events for a resolved external entity. `data` is the
+    /// delegate's answer; None falls back to loading the
+    /// system identifier under the parser policy. A load
+    /// failure or malformed fragment answers an Error event
+    /// and sets parserError.
+    pub fn xml_external_entity_events(
+        &mut self,
+        parser: ObjectId,
+        name: &str,
+        system_id: &str,
+        data: Option<Vec<u8>>,
+        line: i64,
+        column: i64,
+    ) -> Vec<PendingXmlEvent> {
+        let state = match self.objects.get(&parser) {
+            Some(FoundationObject::XmlParser(state)) => state.clone(),
+            _ => return Vec::new(),
+        };
+        let delegate = state.delegate.unwrap_or_default();
+        let bytes = match data {
+            Some(bytes) => Some(bytes),
+            None => crate::xml::external_load_url(&self.xml_config(&state), system_id)
+                .and_then(|url| self.xml_load_url(&url)),
+        };
+        let outcome = match bytes {
+            Some(bytes) => {
+                let config = self.xml_config(&state);
+                let loader = |url: &str| self.xml_load_url(url);
+                crate::xml::parse_fragment(&bytes, &config, &loader)
+            }
+            None => crate::xml::XmlOutcome {
+                events: Vec::new(),
+                error: Some((
+                    1,
+                    format!("failed to load external entity '{name}'"),
+                    line,
+                    column,
+                )),
+                public_id: state.public_id.clone(),
+                system_id: state.system_id.clone(),
+                end_line: line,
+                end_column: column,
+            },
+        };
+        let mut pending: Vec<PendingXmlEvent> = outcome
+            .events
+            .into_iter()
+            .map(|event| PendingXmlEvent {
+                parser,
+                delegate,
+                kind: event.kind,
+                line: event.line,
+                column: event.column,
+                public_id: state.public_id.clone(),
+                system_id: state.system_id.clone(),
+            })
+            .collect();
+        if let Some((code, description, error_line, error_column)) = outcome.error {
+            let user_info = self.xml_error_user_info(&description);
+            let error = self.alloc(FoundationObject::Error {
+                domain: "NSXMLParserErrorDomain".to_string(),
+                code,
+                user_info: Some(user_info),
+            });
+            if let Some(FoundationObject::XmlParser(current)) =
+                self.objects.get_mut(&parser)
+            {
+                current.error = Some(error);
+                current.line = error_line;
+                current.column = error_column;
+            }
+            pending.push(PendingXmlEvent {
+                parser,
+                delegate,
+                kind: XmlEventKind::Error { code, description },
+                line: error_line,
+                column: error_column,
+                public_id: state.public_id.clone(),
+                system_id: state.system_id.clone(),
+            });
+        }
+        pending
     }
 
     // ---------------- Map table, hash table, pointer array ----------------
@@ -30842,245 +31188,6 @@ impl FoundationRuntime {
             _ => Err(no_method("NSPointerArray", selector)),
         }
     }
-}
-
-/// A small XML tokenizer producing NSXMLParser delegate events.
-pub(crate) fn parse_xml(text: &str, process_namespaces: bool) -> Vec<XmlEventKind> {
-    let mut events = Vec::new();
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0usize;
-    let mut line = 1i64;
-    let mut stack: Vec<String> = Vec::new();
-    let count_lines = |from: usize, to: usize, chars: &[char]| -> i64 {
-        chars[from..to].iter().filter(|c| **c == '\n').count() as i64
-    };
-    let starts_with_at = |chars: &[char], at: usize, pattern: &str| -> bool {
-        let pattern_chars: Vec<char> = pattern.chars().collect();
-        chars.len() >= at + pattern_chars.len()
-            && chars[at..at + pattern_chars.len()] == pattern_chars[..]
-    };
-    let find_from = |chars: &[char], from: usize, pattern: &str| -> Option<usize> {
-        let pattern_chars: Vec<char> = pattern.chars().collect();
-        if pattern_chars.is_empty() || chars.len() < from + pattern_chars.len() {
-            return None;
-        }
-        (from..=chars.len() - pattern_chars.len())
-            .find(|&at| chars[at..at + pattern_chars.len()] == pattern_chars[..])
-    };
-    let slice = |chars: &[char], from: usize, to: usize| -> String {
-        chars[from..to].iter().collect()
-    };
-    while i < chars.len() {
-        if chars[i] == '<' {
-            if starts_with_at(&chars, i, "<!--") {
-                match find_from(&chars, i + 4, "-->") {
-                    Some(end) => {
-                        let comment = slice(&chars, i + 4, end);
-                        line += count_lines(i, end + 3, &chars);
-                        events.push(XmlEventKind::Comment(comment));
-                        i = end + 3;
-                    }
-                    None => break,
-                }
-                continue;
-            }
-            if starts_with_at(&chars, i, "<![CDATA[") {
-                match find_from(&chars, i + 9, "]]>") {
-                    Some(end) => {
-                        let content = slice(&chars, i + 9, end);
-                        line += count_lines(i, end + 3, &chars);
-                        events.push(XmlEventKind::CData(content.into_bytes()));
-                        i = end + 3;
-                    }
-                    None => break,
-                }
-                continue;
-            }
-            if starts_with_at(&chars, i, "<?") {
-                match find_from(&chars, i + 2, "?>") {
-                    Some(end) => {
-                        let inner = slice(&chars, i + 2, end);
-                        let mut parts = inner.splitn(2, char::is_whitespace);
-                        let target = parts.next().unwrap_or("").to_string();
-                        let data = parts.next().unwrap_or("").trim().to_string();
-                        line += count_lines(i, end + 2, &chars);
-                        events.push(XmlEventKind::ProcessingInstruction { target, data });
-                        i = end + 2;
-                    }
-                    None => break,
-                }
-                continue;
-            }
-            if starts_with_at(&chars, i, "<!") {
-                match find_from(&chars, i + 2, ">") {
-                    Some(end) => {
-                        line += count_lines(i, end + 1, &chars);
-                        i = end + 1;
-                    }
-                    None => break,
-                }
-                continue;
-            }
-            // A tag.
-            match find_from(&chars, i + 1, ">") {
-                Some(end) => {
-                    let inner = slice(&chars, i + 1, end);
-                    line += count_lines(i, end + 1, &chars);
-                    i = end + 1;
-                    let inner = inner.trim();
-                    if let Some(rest) = inner.strip_prefix('/') {
-                        let name = rest.trim().to_string();
-                        let (namespace, qualified) = split_namespace(&name, process_namespaces);
-                        events.push(XmlEventKind::EndElement {
-                            name: name.clone(),
-                            namespace_uri: namespace,
-                            qualified_name: qualified,
-                        });
-                        if stack.last().map(|s| s.as_str()) == Some(name.as_str()) {
-                            stack.pop();
-                        }
-                    } else {
-                        let self_closing = inner.ends_with('/');
-                        let inner = inner.trim_end_matches('/');
-                        let (name, attributes) = parse_xml_tag(inner);
-                        let (namespace, qualified) = split_namespace(&name, process_namespaces);
-                        events.push(XmlEventKind::StartElement {
-                            name: name.clone(),
-                            namespace_uri: namespace.clone(),
-                            qualified_name: qualified.clone(),
-                            attributes,
-                        });
-                        if self_closing {
-                            events.push(XmlEventKind::EndElement {
-                                name,
-                                namespace_uri: namespace,
-                                qualified_name: qualified,
-                            });
-                        } else {
-                            stack.push(name);
-                        }
-                    }
-                }
-                None => {
-                    events.push(XmlEventKind::Error {
-                        code: 5,
-                        description: format!("unterminated tag at line {line}"),
-                    });
-                    break;
-                }
-            }
-        } else {
-            // Character data until the next tag.
-            let start = i;
-            while i < chars.len() && chars[i] != '<' {
-                i += 1;
-            }
-            let raw = slice(&chars, start, i);
-            line += count_lines(start, i, &chars);
-            if !raw.is_empty() {
-                events.push(XmlEventKind::Characters(decode_xml_entities(&raw)));
-            }
-        }
-    }
-    events
-}
-
-fn split_namespace(name: &str, process: bool) -> (String, String) {
-    if process {
-        if let Some((prefix, local)) = name.split_once(':') {
-            return (prefix.to_string(), local.to_string());
-        }
-    }
-    (String::new(), name.to_string())
-}
-
-fn parse_xml_tag(inner: &str) -> (String, Vec<(String, String)>) {
-    let mut parts = inner.splitn(2, char::is_whitespace);
-    let name = parts.next().unwrap_or("").to_string();
-    let rest = parts.next().unwrap_or("");
-    let mut attributes = Vec::new();
-    let chars: Vec<char> = rest.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if i >= chars.len() {
-            break;
-        }
-        let start = i;
-        while i < chars.len() && chars[i] != '=' && !chars[i].is_whitespace() {
-            i += 1;
-        }
-        let attr_name: String = chars[start..i].iter().collect();
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        let mut value = String::new();
-        if i < chars.len() && chars[i] == '=' {
-            i += 1;
-            while i < chars.len() && chars[i].is_whitespace() {
-                i += 1;
-            }
-            if i < chars.len() && (chars[i] == '"' || chars[i] == '\'') {
-                let quote = chars[i];
-                i += 1;
-                let value_start = i;
-                while i < chars.len() && chars[i] != quote {
-                    i += 1;
-                }
-                value = chars[value_start..i].iter().collect();
-                i += 1;
-            }
-        }
-        if !attr_name.is_empty() {
-            attributes.push((attr_name, decode_xml_entities(&value)));
-        }
-    }
-    (name, attributes)
-}
-
-fn decode_xml_entities(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        if let Some(end) = tail.find(';') {
-            let entity = &tail[1..end];
-            let decoded = match entity {
-                "amp" => Some("&".to_string()),
-                "lt" => Some("<".to_string()),
-                "gt" => Some(">".to_string()),
-                "quot" => Some("\"".to_string()),
-                "apos" => Some("'".to_string()),
-                _ => {
-                    if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
-                        u32::from_str_radix(hex, 16).ok().and_then(char::from_u32).map(|c| c.to_string())
-                    } else if let Some(decimal) = entity.strip_prefix('#') {
-                        decimal.parse::<u32>().ok().and_then(char::from_u32).map(|c| c.to_string())
-                    } else {
-                        None
-                    }
-                }
-            };
-            match decoded {
-                Some(d) => {
-                    out.push_str(&d);
-                    rest = &tail[end + 1..];
-                }
-                None => {
-                    out.push('&');
-                    rest = &tail[1..];
-                }
-            }
-        } else {
-            out.push_str(tail);
-            rest = "";
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 impl FoundationRuntime {

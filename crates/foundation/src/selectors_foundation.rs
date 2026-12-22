@@ -3388,6 +3388,7 @@ impl FoundationRuntime {
             | "NSDataDetector"
             | "NSOrthography"
             | "NSLinguisticTagger"
+            | "NSXMLParser"
         ) {
             return None;
         }
@@ -3438,6 +3439,7 @@ impl FoundationRuntime {
             | "NSDataDetector"
             | "NSOrthography"
             | "NSLinguisticTagger"
+            | "NSXMLParser"
         ) {
             return None;
         }
