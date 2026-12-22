@@ -1686,13 +1686,39 @@ impl FoundationRuntime {
     /// Append a Rust string to an NSMutableString.
     pub fn mutable_string_append_str(&mut self, id: ObjectId, s: &str) -> Result<(), FoundationError> {
         self.mutable_string(id)?.push_str(s);
+        self.sync_attr_string_backing(id);
         Ok(())
     }
 
     /// Replace an NSMutableString's contents.
     pub fn mutable_string_set(&mut self, id: ObjectId, s: &str) -> Result<(), FoundationError> {
         *self.mutable_string(id)? = s.to_string();
+        self.sync_attr_string_backing(id);
         Ok(())
+    }
+
+    /// NSMutableAttributedString mutableString backing: edits
+    /// to the backing string rewrite the attributed text;
+    /// runs are clamped to the new length.
+    fn sync_attr_string_backing(&mut self, id: ObjectId) {
+        let Some(attr_id) = self.attr_string_backing.get(&id).copied() else {
+            return;
+        };
+        let Some(value) = self.nsstring_value(id) else {
+            return;
+        };
+        let new_len = value.encode_utf16().count() as u64;
+        if let Some(FoundationObject::AttributedString { text, runs, .. }) =
+            self.objects.get_mut(&attr_id)
+        {
+            *text = value;
+            runs.retain(|run| run.location < new_len);
+            for run in runs.iter_mut() {
+                if run.location + run.length > new_len {
+                    run.length = new_len - run.location;
+                }
+            }
+        }
     }
 
     /// NSString doubleValue: parse the leading number, skipping
@@ -7251,6 +7277,50 @@ mod tests {
         assert_eq!(segments.len(), 3);
         assert_eq!(segments[1], (None, 2, 2));
         assert_eq!((segments[2].1, segments[2].2), (4, 2));
+        // Filling the gap with the same attributes coalesces
+        // into one segment and one longest range.
+        let key = rt.nsstring("NSFont");
+        let bold = rt.nsstring("bold");
+        let attrs = rt.nsdictionary(&[(key, bold)]).unwrap();
+        send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "addAttributes:range:",
+            mutable,
+            &[
+                FoundationValue::Object(attrs),
+                FoundationValue::Range { location: 2, length: 2 },
+            ],
+        );
+        let segments = rt.attributed_segments(mutable, (0, 6));
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].1, segments[0].2), (0, 6));
+        let (_, start, length) = rt.attributed_run_at(mutable, 3, (0, 6)).unwrap();
+        assert_eq!((start, length), (0, 6));
+        // The mutableString backing rewrites the text.
+        let backing = obj(send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "mutableString",
+            mutable,
+            &[],
+        ));
+        let bang = rt.nsstring("!");
+        send(
+            &mut rt,
+            "NSMutableString",
+            "appendString:",
+            backing,
+            &[FoundationValue::Object(bang)],
+        );
+        let string = obj(send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "string",
+            mutable,
+            &[],
+        ));
+        assert_eq!(text(&rt, string), "aa--bb!");
         // Equal attributed strings built separately hash equal.
         let copy = rt.copy_object(mutable, false).unwrap();
         assert!(rt.objects_equal(mutable, copy));

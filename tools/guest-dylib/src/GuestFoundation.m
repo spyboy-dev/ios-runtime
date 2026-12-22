@@ -1751,6 +1751,41 @@ static void gs_arr_reserve(id self, NSUInteger needed) {
     *(NSUInteger *)((char *)self + gs_off_arr_cap) = new_cap;
 }
 
+
+// Descriptor sort runs in guest code so element identity
+// and in-place mutation stay on the guest objects; each
+// descriptor's compareObject:toObject: still routes to
+// the host implementation.
+@interface NSSortDescriptor
+- (NSInteger)compareObject:(id)object1 toObject:(id)object2;
+@end
+@interface NSPredicate
+- (BOOL)evaluateWithObject:(id)object;
+@end
+static NSInteger gs_compare_descriptors(NSArray *descriptors, id a, id b) {
+    for (NSUInteger i = 0; i < [descriptors count]; i++) {
+        NSSortDescriptor *descriptor =
+            (NSSortDescriptor *)[descriptors objectAtIndex:i];
+        NSInteger order = [descriptor compareObject:a toObject:b];
+        if (order != 0) {
+            return order;
+        }
+    }
+    return 0;
+}
+static void gs_sort_items(id *items, NSUInteger count, NSArray *descriptors) {
+    for (NSUInteger i = 1; i < count; i++) {
+        id item = items[i];
+        NSUInteger at = i;
+        while (at > 0 &&
+               gs_compare_descriptors(descriptors, items[at - 1], item) > 0) {
+            items[at] = items[at - 1];
+            at--;
+        }
+        items[at] = item;
+    }
+}
+
 @implementation NSArray {
     id *_items;
     NSUInteger _count;
@@ -1996,6 +2031,12 @@ static void gs_arr_reserve(id self, NSUInteger needed) {
     return gs_arr_count(self);
 }
 
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)descriptors {
+    NSMutableArray *result = [NSMutableArray arrayWithArray:self];
+    [result sortUsingDescriptors:descriptors];
+    return [NSArray arrayWithArray:result];
+}
+
 - (id)copy {
     return [NSArray arrayWithArray:self];
 }
@@ -2049,6 +2090,22 @@ static void gs_arr_reserve(id self, NSUInteger needed) {
         gs_arr_reserve(self, capacity);
     }
     return self;
+}
+
+- (void)sortUsingDescriptors:(NSArray *)descriptors {
+    gs_sort_items(gs_arr_items(self), gs_arr_count(self), descriptors);
+}
+
+// In-place filter runs in guest code so the mutation lands
+// on the guest array; evaluateWithObject: still routes to
+// the host predicate.
+- (void)filterUsingPredicate:(NSPredicate *)predicate {
+    NSUInteger count = gs_arr_count(self);
+    for (NSUInteger i = count; i > 0; i--) {
+        if (![predicate evaluateWithObject:[self objectAtIndex:i - 1]]) {
+            [self removeObjectAtIndex:i - 1];
+        }
+    }
 }
 
 - (void)addObject:(id)object {

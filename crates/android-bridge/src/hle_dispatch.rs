@@ -875,6 +875,7 @@ impl HleState {
                 }
                 "NSUUID" => self.materialize_guest_uuid(core, addr),
                 "NSIndexSet" | "NSMutableIndexSet" => self.materialize_guest_index_set(core, addr),
+                "NSIndexPath" => self.materialize_guest_index_path(core, addr),
                 // Guest NSNull must become the host Null
                 // singleton: as an External it archives as a
                 // class dict instead of UID 0 and never reads
@@ -1051,6 +1052,46 @@ impl HleState {
             return None;
         }
         Some(self.foundation.make_index_set(&indexes))
+    }
+
+    /// Materialize a guest NSIndexPath into a host Foundation
+    /// index path, walking length/indexAtPosition:, so host
+    /// containers (NSSet containsObject:, dictionary keys)
+    /// compare it by value instead of guest identity.
+    fn materialize_guest_index_path(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 32],
+        };
+        let length_imp = core.guest_imp("NSIndexPath", "length", false)?.imp;
+        let length_sel = core.intern_selector("length");
+        let length = core
+            .call_guest_method(length_imp, addr, length_sel, &empty, 0)
+            .ok()?
+            .x0;
+        if length > 1024 {
+            return None;
+        }
+        let at_imp = core
+            .guest_imp("NSIndexPath", "indexAtPosition:", false)?
+            .imp;
+        let at_sel = core.intern_selector("indexAtPosition:");
+        let mut indexes: Vec<u64> = Vec::new();
+        for position in 0..length {
+            let mut args = empty.clone();
+            args.ints[0] = position;
+            let index = core
+                .call_guest_method(at_imp, addr, at_sel, &args, 0)
+                .ok()?
+                .x0;
+            indexes.push(index);
+        }
+        Some(self.foundation.make_index_path(&indexes))
     }
 
     /// Materialize a guest NSNumber into a host Foundation
