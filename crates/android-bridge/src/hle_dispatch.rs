@@ -1321,6 +1321,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSUUID" => "NSObject",
         "NSRunLoop" => "NSObject",
         "NSThread" => "NSObject",
+        "NSOperation" => "NSObject",
+        "NSBlockOperation" => "NSOperation",
         "NSOperationQueue" => "NSObject",
         "NSUserActivity" => "NSObject",
         "AVAudioSession" => "NSObject",
@@ -10649,7 +10651,9 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
         state.drain_depth == 0
     };
     if outermost {
-        cell.borrow_mut().foundation.finish_progress_performs();
+        let mut state = cell.borrow_mut();
+        state.foundation.finish_progress_performs();
+        state.foundation.finish_current_operation_queue();
     }
     if outermost && cell.borrow_mut().foundation.finish_pending_undos() {
         // Finishing posts Did notifications; deliver them.

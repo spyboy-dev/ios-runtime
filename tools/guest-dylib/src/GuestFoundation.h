@@ -838,6 +838,82 @@ enum {
 - (void)unpublish;
 @end
 
+// Host Foundation classes. Ready operations run
+// highest queuePriority first; dependencies and
+// barriers order the rest (a barrier waits for every
+// earlier operation, later operations wait for it).
+// Suspended queues and maxConcurrentOperationCount 0
+// hold operations; finished operations leave
+// -operations. A cancelled operation finishes without
+// running its blocks, completion block still runs, and
+// cancelling a finished operation does nothing.
+// +currentQueue is the queue inside its operation
+// blocks and nil outside; +mainQueue is serial.
+// -progress counts lifetime added/finished operations.
+@interface NSOperation : NSObject
+- (void)start;
+- (void)main;
+- (void)cancel;
+- (BOOL)isCancelled;
+- (BOOL)cancelled;
+- (BOOL)isExecuting;
+- (BOOL)executing;
+- (BOOL)isFinished;
+- (BOOL)finished;
+- (BOOL)isReady;
+- (BOOL)ready;
+- (BOOL)isConcurrent;
+- (BOOL)concurrent;
+- (BOOL)isAsynchronous;
+- (BOOL)asynchronous;
+- (void)addDependency:(NSOperation *)operation;
+- (void)removeDependency:(NSOperation *)operation;
+- (NSArray *)dependencies;
+- (void (^)(void))completionBlock;
+- (void)setCompletionBlock:(void (^)(void))block;
+- (NSInteger)queuePriority;
+- (void)setQueuePriority:(NSInteger)priority;
+- (NSInteger)qualityOfService;
+- (void)setQualityOfService:(NSInteger)qualityOfService;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (double)threadPriority;
+- (void)setThreadPriority:(double)priority;
+- (void)waitUntilFinished;
+@end
+
+@interface NSBlockOperation : NSOperation
++ (NSBlockOperation *)blockOperationWithBlock:(void (^)(void))block;
+- (void)addExecutionBlock:(void (^)(void))block;
+- (NSArray *)executionBlocks;
+@end
+
+@interface NSOperationQueue : NSObject
++ (NSOperationQueue *)mainQueue;
++ (NSOperationQueue *)currentQueue;
+- (void)addOperation:(NSOperation *)operation;
+- (void)addOperations:(NSArray *)operations
+    waitUntilFinished:(BOOL)wait;
+- (void)addOperationWithBlock:(void (^)(void))block;
+- (void)addBarrierBlock:(void (^)(void))block;
+- (NSArray *)operations;
+- (NSUInteger)operationCount;
+- (NSInteger)maxConcurrentOperationCount;
+- (void)setMaxConcurrentOperationCount:(NSInteger)count;
+- (BOOL)isSuspended;
+- (BOOL)suspended;
+- (void)setSuspended:(BOOL)suspended;
+- (void)cancelAllOperations;
+- (void)waitUntilAllOperationsAreFinished;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (NSInteger)qualityOfService;
+- (void)setQualityOfService:(NSInteger)qualityOfService;
+- (id)underlyingQueue;
+- (void)setUnderlyingQueue:(id)queue;
+- (NSProgress *)progress;
+@end
+
 // Host Foundation class. Selector and handler actions
 // run in reverse registration order; registrations made
 // while undoing become the redo group (and vice versa),
