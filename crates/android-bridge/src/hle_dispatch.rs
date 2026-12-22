@@ -1295,6 +1295,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSStream" => "NSObject",
         "NSInputStream" => "NSStream",
         "NSOutputStream" => "NSStream",
+        "NSHTTPCookie" => "NSObject",
+        "NSHTTPCookieStorage" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",

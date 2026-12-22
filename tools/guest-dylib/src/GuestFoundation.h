@@ -1401,6 +1401,87 @@ enum {
     maxLength:(NSUInteger)length;
 - (BOOL)hasSpaceAvailable;
 @end
+// Host Foundation classes. NSHTTPCookie is created from
+// a properties dictionary (name, value and domain or an
+// origin URL required; a leading-dot domain matches
+// subdomains, otherwise the cookie is host-only) or
+// parsed from a Set-Cookie response header, where a
+// Domain attribute must domain-match the origin, Max-Age
+// wins over Expires, and Secure, HttpOnly, SameSite,
+// Comment, Port and Discard are kept. NSHTTPCookieStorage
+// replaces and deletes by name/domain/path identity, an
+// expired cookie deletes and is never stored, the accept
+// policy (always, never, only-from-main-document) gates
+// storing, cookiesForURL: matches domain, slash-boundary
+// path, secure scheme, port and expiry longest-path
+// first, and the shared and group-container storages
+// persist non-session cookies in the sandbox. Nil or
+// wrong-type arguments raise NSInvalidArgumentException
+// on the host.
+typedef NSUInteger NSHTTPCookieAcceptPolicy;
+enum {
+    NSHTTPCookieAcceptPolicyAlways = 0,
+    NSHTTPCookieAcceptPolicyNever = 1,
+    NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain = 2,
+};
+#define NSHTTPCookieName @"NSHTTPCookieName"
+#define NSHTTPCookieValue @"NSHTTPCookieValue"
+#define NSHTTPCookieDomain @"NSHTTPCookieDomain"
+#define NSHTTPCookiePath @"NSHTTPCookiePath"
+#define NSHTTPCookieExpires @"NSHTTPCookieExpires"
+#define NSHTTPCookieSecure @"NSHTTPCookieSecure"
+#define NSHTTPCookieHTTPOnly @"NSHTTPCookieHTTPOnly"
+#define NSHTTPCookieSameSitePolicy @"NSHTTPCookieSameSitePolicy"
+#define NSHTTPCookieComment @"NSHTTPCookieComment"
+#define NSHTTPCookieCommentURL @"NSHTTPCookieCommentURL"
+#define NSHTTPCookiePort @"NSHTTPCookiePort"
+#define NSHTTPCookieVersion @"NSHTTPCookieVersion"
+#define NSHTTPCookieOriginURL @"NSHTTPCookieOriginURL"
+#define NSHTTPCookieManagerCookiesChangedNotification \
+    @"NSHTTPCookieManagerCookiesChangedNotification"
+@class NSDate;
+@class NSURL;
+@interface NSHTTPCookie : NSObject
++ (id)cookieWithProperties:(NSDictionary *)properties;
++ (NSArray *)cookiesWithResponseHeaderFields:(NSDictionary *)fields
+    forURL:(NSURL *)url;
++ (NSDictionary *)requestHeaderFieldsWithCookies:(NSArray *)cookies;
+- (id)initWithProperties:(NSDictionary *)properties;
+- (NSDictionary *)properties;
+- (NSString *)name;
+- (NSString *)value;
+- (NSString *)domain;
+- (NSString *)path;
+- (NSDate *)expiresDate;
+- (BOOL)isSecure;
+- (BOOL)secure;
+- (BOOL)isHTTPOnly;
+- (BOOL)HTTPOnly;
+- (BOOL)isSessionOnly;
+- (BOOL)sessionOnly;
+- (NSString *)sameSitePolicy;
+- (NSUInteger)version;
+- (NSString *)comment;
+- (NSURL *)commentURL;
+- (NSArray *)portList;
+@end
+@interface NSHTTPCookieStorage : NSObject
++ (id)sharedHTTPCookieStorage;
++ (id)sharedCookieStorageForGroupContainerIdentifier:(NSString *)identifier;
+- (NSArray *)cookies;
+- (NSArray *)cookiesForURL:(NSURL *)url;
+- (void)setCookie:(NSHTTPCookie *)cookie;
+- (void)setCookies:(NSArray *)cookies forURL:(NSURL *)url
+    mainDocumentURL:(NSURL *)mainDocumentURL;
+- (void)deleteCookie:(NSHTTPCookie *)cookie;
+- (void)removeCookiesSinceDate:(NSDate *)date;
+- (NSHTTPCookieAcceptPolicy)cookieAcceptPolicy;
+- (void)setCookieAcceptPolicy:(NSHTTPCookieAcceptPolicy)policy;
+- (NSArray *)sortedCookiesUsingDescriptors:(NSArray *)descriptors;
+- (void)getCookiesForTask:(id)task
+    completionHandler:(void (^)(NSArray *cookies))handler;
+- (void)storeCookies:(NSArray *)cookies forTask:(id)task;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

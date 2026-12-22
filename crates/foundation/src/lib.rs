@@ -974,6 +974,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSStream" => "NSObject",
         "NSInputStream" => "NSStream",
         "NSOutputStream" => "NSStream",
+        "NSHTTPCookie" => "NSObject",
+        "NSHTTPCookieStorage" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -11934,6 +11936,530 @@ mod tests {
         assert_eq!(rt.object_description(one), "(\\d+)");
     }
 
+
+    #[test]
+    fn http_cookie_storage_policy_matching_persistence_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-cookie-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(foundation_superclass("NSHTTPCookie"), Some("NSObject"));
+        assert_eq!(
+            foundation_superclass("NSHTTPCookieStorage"),
+            Some("NSObject")
+        );
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+        let dict = |rt: &mut FoundationRuntime, pairs: &[(&str, ObjectId)]| {
+            let entries = pairs
+                .iter()
+                .map(|(k, v)| (rt.nsstring(k), *v))
+                .collect();
+            rt.alloc(FoundationObject::Dictionary {
+                entries,
+                mutable: false,
+            })
+        };
+        let s = |rt: &mut FoundationRuntime, v: &str| rt.nsstring(v);
+        let cookie = |rt: &mut FoundationRuntime,
+                      name: &str,
+                      value: &str,
+                      domain: &str,
+                      path: &str| {
+            let (n, v, d, p) = (
+                s(rt, name),
+                s(rt, value),
+                s(rt, domain),
+                s(rt, path),
+            );
+            let props = dict(
+                rt,
+                &[
+                    ("NSHTTPCookieName", n),
+                    ("NSHTTPCookieValue", v),
+                    ("NSHTTPCookieDomain", d),
+                    ("NSHTTPCookiePath", p),
+                ],
+            );
+            obj(send_class(rt, "NSHTTPCookie", "cookieWithProperties:", &[ov(props)]))
+        };
+        let url = |rt: &mut FoundationRuntime, v: &str| {
+            rt.alloc(FoundationObject::Url(crate::parse_url(v)))
+        };
+        let names = |rt: &mut FoundationRuntime, array: ObjectId| -> Vec<String> {
+            match rt.objects.get(&array) {
+                Some(FoundationObject::Array(items)) => items
+                    .clone()
+                    .into_iter()
+                    .map(|id| {
+                        let value = send(rt, "NSHTTPCookie", "name", id, &[]);
+                        strval(rt, value)
+                    })
+                    .collect(),
+                _ => panic!("not an array"),
+            }
+        };
+        let count = |rt: &FoundationRuntime, array: ObjectId| match rt.objects.get(&array) {
+            Some(FoundationObject::Array(items)) => items.len(),
+            _ => panic!("not an array"),
+        };
+        let future = rt.now() - crate::wave1::REFERENCE_DATE_EPOCH + 3600.0;
+
+        // Properties: secure/HTTPOnly/SameSite/expiry and
+        // the Swift-name aliases; invalid answers nil,
+        // nil/wrong-type arguments raise.
+        let (n, v, d, p, sec, ss) = (
+            s(&mut rt, "sid"),
+            s(&mut rt, "abc=1"),
+            s(&mut rt, ".Example.COM"),
+            s(&mut rt, "/app"),
+            s(&mut rt, "TRUE"),
+            s(&mut rt, "strict"),
+        );
+        let http_only = rt.alloc(FoundationObject::Number(NumberValue::Bool(true)));
+        let expires = rt.alloc(FoundationObject::Date(future));
+        let props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", n),
+                ("NSHTTPCookieValue", v),
+                ("NSHTTPCookieDomain", d),
+                ("NSHTTPCookiePath", p),
+                ("NSHTTPCookieSecure", sec),
+                ("NSHTTPCookieHTTPOnly", http_only),
+                ("NSHTTPCookieSameSitePolicy", ss),
+                ("NSHTTPCookieExpires", expires),
+            ],
+        );
+        let sid = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookieWithProperties:",
+            &[ov(props)],
+        ));
+        let domain_value = send(&mut rt, "NSHTTPCookie", "domain", sid, &[]);
+        assert_eq!(strval(&rt, domain_value), "example.com");
+        assert!(boolean(send(&mut rt, "NSHTTPCookie", "secure", sid, &[])));
+        assert!(boolean(send(&mut rt, "NSHTTPCookie", "HTTPOnly", sid, &[])));
+        assert!(!boolean(send(&mut rt, "NSHTTPCookie", "sessionOnly", sid, &[])));
+        let same_site = send(&mut rt, "NSHTTPCookie", "sameSitePolicy", sid, &[]);
+        assert_eq!(strval(&rt, same_site), "Strict");
+        let (bn, bv, bd, bp) = (
+            s(&mut rt, "bad name"),
+            s(&mut rt, "1"),
+            s(&mut rt, "example.com"),
+            s(&mut rt, "/"),
+        );
+        let bad_props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", bn),
+                ("NSHTTPCookieValue", bv),
+                ("NSHTTPCookieDomain", bd),
+                ("NSHTTPCookiePath", bp),
+            ],
+        );
+        assert!(matches!(
+            send_class(&mut rt, "NSHTTPCookie", "cookieWithProperties:", &[ov(bad_props)]),
+            FoundationValue::Null
+        ));
+        let err = rt
+            .send_class_message(
+                "NSHTTPCookie",
+                "cookieWithProperties:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let not_dict = s(&mut rt, "junk");
+        let err = rt
+            .send_class_message("NSHTTPCookie", "cookieWithProperties:", &[ov(not_dict)])
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+
+        // Set-Cookie: Max-Age beats past Expires, foreign
+        // Domain rejected, host-only without Domain.
+        let header = s(
+            &mut rt,
+            "id=9; Domain=.example.com; Path=/app; \
+             Expires=Wed, 01 Jan 2020 00:00:00 GMT; Max-Age=3600; \
+             Secure; HttpOnly; SameSite=Lax",
+        );
+        let fields = dict(&mut rt, &[("Set-Cookie", header)]);
+        let origin = url(&mut rt, "https://sub.example.com/app/page");
+        let parsed = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookiesWithResponseHeaderFields:forURL:",
+            &[ov(fields), ov(origin)],
+        ));
+        assert_eq!(count(&rt, parsed), 1);
+        let header2 = s(&mut rt, "x=1; Domain=.other.com; Path=/");
+        let fields2 = dict(&mut rt, &[("Set-Cookie", header2)]);
+        let foreign = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookiesWithResponseHeaderFields:forURL:",
+            &[ov(fields2), ov(origin)],
+        ));
+        assert_eq!(count(&rt, foreign), 0);
+        let header3 = s(&mut rt, "h=1; Path=/");
+        let fields3 = dict(&mut rt, &[("set-cookie", header3)]);
+        let host_only = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookiesWithResponseHeaderFields:forURL:",
+            &[ov(fields3), ov(origin)],
+        ));
+        assert_eq!(count(&rt, host_only), 1);
+
+        // Storage matching: subdomain vs host-only, path
+        // boundary, secure scheme, port list.
+        let storage = rt.alloc_default("NSHTTPCookieStorage").unwrap();
+        let wide = cookie(&mut rt, "wide", "1", ".example.com", "/app");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(wide)]);
+        let host = cookie(&mut rt, "host", "2", "example.com", "/");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(host)]);
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(sid)]);
+        let (pn, pv, pd, pp) = (
+            s(&mut rt, "porty"),
+            s(&mut rt, "1"),
+            s(&mut rt, ".example.com"),
+            s(&mut rt, "/"),
+        );
+        let port_num = rt.alloc(FoundationObject::Number(NumberValue::Int(8443)));
+        let ports = rt.alloc(FoundationObject::Array(vec![port_num]));
+        let port_props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", pn),
+                ("NSHTTPCookieValue", pv),
+                ("NSHTTPCookieDomain", pd),
+                ("NSHTTPCookiePath", pp),
+                ("NSHTTPCookiePort", ports),
+            ],
+        );
+        let porty = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookieWithProperties:",
+            &[ov(port_props)],
+        ));
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(porty)]);
+        let sub_url = url(&mut rt, "https://sub.example.com/app/page");
+        let sub = obj(send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "cookiesForURL:",
+            storage,
+            &[ov(sub_url)],
+        ));
+        assert_eq!(names(&mut rt, sub), vec!["wide", "sid"]);
+        let boundary_url = url(&mut rt, "https://example.com/apple");
+        let boundary = obj(send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "cookiesForURL:",
+            storage,
+            &[ov(boundary_url)],
+        ));
+        assert_eq!(names(&mut rt, boundary), vec!["host"]);
+        let port_url = url(&mut rt, "https://example.com:8443/");
+        let ported = obj(send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "cookiesForURL:",
+            storage,
+            &[ov(port_url)],
+        ));
+        assert!(names(&mut rt, ported).contains(&"porty".to_string()));
+        let err = rt
+            .send_message(
+                "NSHTTPCookieStorage",
+                "cookiesForURL:",
+                storage,
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+
+        // Replace by identity; expired set deletes; delete
+        // by identity through another object.
+        let wide2 = cookie(&mut rt, "wide", "new", ".example.com", "/app");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(wide2)]);
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 4);
+        let (en, ev, ed, ep) = (
+            s(&mut rt, "wide"),
+            s(&mut rt, "gone"),
+            s(&mut rt, ".example.com"),
+            s(&mut rt, "/app"),
+        );
+        let past = rt.alloc(FoundationObject::Date(future - 7200.0));
+        let expired_props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", en),
+                ("NSHTTPCookieValue", ev),
+                ("NSHTTPCookieDomain", ed),
+                ("NSHTTPCookiePath", ep),
+                ("NSHTTPCookieExpires", past),
+            ],
+        );
+        let expired = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookieWithProperties:",
+            &[ov(expired_props)],
+        ));
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(expired)]);
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 3);
+        let host_alias = cookie(&mut rt, "host", "other", "example.com", "/");
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "deleteCookie:",
+            storage,
+            &[ov(host_alias)],
+        );
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 2);
+
+        // Accept policies and foreign-domain rejection.
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookieAcceptPolicy:",
+            storage,
+            &[FoundationValue::Int(1)],
+        );
+        let never = cookie(&mut rt, "never", "1", "example.com", "/");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(never)]);
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 2);
+        let err = rt
+            .send_message(
+                "NSHTTPCookieStorage",
+                "setCookieAcceptPolicy:",
+                storage,
+                &[FoundationValue::Int(9)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookieAcceptPolicy:",
+            storage,
+            &[FoundationValue::Int(2)],
+        );
+        let tp = cookie(&mut rt, "tp", "1", ".tracker.com", "/");
+        let tp_list = rt.alloc(FoundationObject::Array(vec![tp]));
+        let tp_url = url(&mut rt, "https://ads.tracker.com/");
+        let main_url = url(&mut rt, "https://example.com/");
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookies:forURL:mainDocumentURL:",
+            storage,
+            &[ov(tp_list), ov(tp_url), ov(main_url)],
+        );
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 2);
+        let fp = cookie(&mut rt, "fp", "1", ".example.com", "/");
+        let fp_list = rt.alloc(FoundationObject::Array(vec![fp]));
+        let fp_url = url(&mut rt, "https://sub.example.com/");
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookies:forURL:mainDocumentURL:",
+            storage,
+            &[ov(fp_list), ov(fp_url), ov(main_url)],
+        );
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 3);
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookieAcceptPolicy:",
+            storage,
+            &[FoundationValue::Int(0)],
+        );
+
+        // Task cookies: store and get through a session
+        // task's request URL; completion block queued.
+        let task_url = url(&mut rt, "https://example.com/app");
+        let request = rt.alloc(FoundationObject::UrlRequest(
+            crate::wave1::UrlRequestState {
+                url: Some(task_url),
+                ..Default::default()
+            },
+        ));
+        let task = rt.alloc(FoundationObject::UrlSessionTask(
+            crate::wave1::UrlSessionTaskState {
+                request: Some(request),
+                ..Default::default()
+            },
+        ));
+        let tc = cookie(&mut rt, "tasky", "1", ".example.com", "/app");
+        let tc_list = rt.alloc(FoundationObject::Array(vec![tc]));
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "storeCookies:forTask:",
+            storage,
+            &[ov(tc_list), ov(task)],
+        );
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "getCookiesForTask:completionHandler:",
+            storage,
+            &[ov(task), FoundationValue::GuestAddr(0x1234)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 0x1234);
+        assert!(names(&mut rt, blocks[0].objects[0]).contains(&"tasky".to_string()));
+
+        // Request header fields: join and empty.
+        let pair = rt.alloc(FoundationObject::Array(vec![sid, wide2]));
+        let header_fields = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "requestHeaderFieldsWithCookies:",
+            &[ov(pair)],
+        ));
+        let cookie_key = s(&mut rt, "Cookie");
+        let joined = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            header_fields,
+            &[ov(cookie_key)],
+        ));
+        assert_eq!(text(&rt, joined), "sid=abc=1; wide=new");
+        let empty = rt.alloc(FoundationObject::Array(Vec::new()));
+        let empty_fields = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "requestHeaderFieldsWithCookies:",
+            &[ov(empty)],
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSDictionary", "count", empty_fields, &[])),
+            0
+        );
+
+        // Persistence: shared storage keeps non-session
+        // cookies across runtimes on the same sandbox,
+        // session cookies do not reload, group storages
+        // are distinct and stable.
+        let shared = obj(send_class(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "sharedHTTPCookieStorage",
+            &[],
+        ));
+        let shared_again = obj(send_class(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "sharedHTTPCookieStorage",
+            &[],
+        ));
+        assert_eq!(shared, shared_again);
+        let (kn, kv, kd, kp) = (
+            s(&mut rt, "kept"),
+            s(&mut rt, "1"),
+            s(&mut rt, "gate.example.com"),
+            s(&mut rt, "/"),
+        );
+        let kept_expires = rt.alloc(FoundationObject::Date(future + 86400.0));
+        let kept_props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", kn),
+                ("NSHTTPCookieValue", kv),
+                ("NSHTTPCookieDomain", kd),
+                ("NSHTTPCookiePath", kp),
+                ("NSHTTPCookieExpires", kept_expires),
+            ],
+        );
+        let kept = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookieWithProperties:",
+            &[ov(kept_props)],
+        ));
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", shared, &[ov(kept)]);
+        let session = cookie(&mut rt, "sess", "1", "gate.example.com", "/");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", shared, &[ov(session)]);
+        let group_id = s(&mut rt, "group.gate.a");
+        let group = obj(send_class(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "sharedCookieStorageForGroupContainerIdentifier:",
+            &[ov(group_id)],
+        ));
+        assert_ne!(group, shared);
+        let err = rt
+            .send_class_message(
+                "NSHTTPCookieStorage",
+                "sharedCookieStorageForGroupContainerIdentifier:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+
+        let mut rt2 = FoundationRuntime::new();
+        rt2.set_sandbox_root(root.clone());
+        let shared2 = obj(send_class(
+            &mut rt2,
+            "NSHTTPCookieStorage",
+            "sharedHTTPCookieStorage",
+            &[],
+        ));
+        let reloaded = obj(send(
+            &mut rt2,
+            "NSHTTPCookieStorage",
+            "cookies",
+            shared2,
+            &[],
+        ));
+        let reloaded_names = names(&mut rt2, reloaded);
+        assert!(reloaded_names.contains(&"kept".to_string()));
+        assert!(!reloaded_names.contains(&"sess".to_string()));
+
+        // removeCookiesSinceDate and nil descriptors.
+        let since = rt.alloc(FoundationObject::Date(future - 7200.0));
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "removeCookiesSinceDate:",
+            storage,
+            &[ov(since)],
+        );
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 0);
+        let sorted = obj(send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "sortedCookiesUsingDescriptors:",
+            storage,
+            &[FoundationValue::Null],
+        ));
+        assert_eq!(count(&rt, sorted), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn stream_data_file_memory_buffer_bound_and_edges() {

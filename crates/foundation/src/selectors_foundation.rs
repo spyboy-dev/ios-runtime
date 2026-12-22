@@ -3393,6 +3393,8 @@ impl FoundationRuntime {
             | "NSStream"
             | "NSInputStream"
             | "NSOutputStream"
+            | "NSHTTPCookie"
+            | "NSHTTPCookieStorage"
         ) {
             return None;
         }
@@ -3448,6 +3450,8 @@ impl FoundationRuntime {
             | "NSStream"
             | "NSInputStream"
             | "NSOutputStream"
+            | "NSHTTPCookie"
+            | "NSHTTPCookieStorage"
         ) {
             return None;
         }

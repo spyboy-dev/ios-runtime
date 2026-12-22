@@ -1121,6 +1121,10 @@ impl StreamState {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HttpCookieState {
     pub properties: Vec<(String, ObjectId)>,
+    /// True when no Domain attribute was given (or the
+    /// properties domain had no leading dot): the cookie
+    /// goes only to the exact host, never subdomains.
+    pub host_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1128,6 +1132,11 @@ pub struct HttpCookieStorageState {
     pub cookies: Vec<ObjectId>,
     pub accept_policy: i64,
     pub created: Vec<(ObjectId, f64)>,
+    /// Some(id) for the shared and group-container
+    /// storages: non-session cookies persist under
+    /// Library/Cookies in the sandbox and reload on
+    /// creation. A plain alloc/init storage is ephemeral.
+    pub persistent_id: Option<String>,
 }
 
 impl Default for HttpCookieStorageState {
@@ -1136,6 +1145,7 @@ impl Default for HttpCookieStorageState {
             cookies: Vec::new(),
             accept_policy: 0,
             created: Vec::new(),
+            persistent_id: None,
         }
     }
 }
@@ -4951,6 +4961,10 @@ fn network_classes() -> Vec<ObjCClass> {
             ("comment", "@@:"),
             ("commentURL", "@@:"),
             ("portList", "@@:"),
+            ("secure", "c@:"),
+            ("HTTPOnly", "c@:"),
+            ("sessionOnly", "c@:"),
+            ("sameSitePolicy", "@@:"),
         ]),
         cls("NSHTTPCookieStorage", &[
             ("sharedHTTPCookieStorage", "@@:"),
@@ -4963,6 +4977,9 @@ fn network_classes() -> Vec<ObjCClass> {
             ("cookieAcceptPolicy", "Q@:"),
             ("setCookieAcceptPolicy:", "v@:Q"),
             ("sortedCookiesUsingDescriptors:", "@@:@"),
+            ("sharedCookieStorageForGroupContainerIdentifier:", "@@:@"),
+            ("getCookiesForTask:completionHandler:", "v@:@ @"),
+            ("storeCookies:forTask:", "v@:@ @"),
         ]),
         cls("NSURLCredential", &[
             ("credentialWithUser:password:persistence:", "@@:@ @Q"),
@@ -46133,10 +46150,28 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             ("NSHTTPCookieStorage", "sharedHTTPCookieStorage") => {
-                let storage = self.get_or_make_singleton(
-                    "cookieStorage.shared",
-                    FoundationObject::HttpCookieStorage(HttpCookieStorageState::default()),
-                );
+                Ok(FoundationValue::Object(self.shared_cookie_storage()))
+            }
+            ("NSHTTPCookieStorage", "sharedCookieStorageForGroupContainerIdentifier:") => {
+                let identifier = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector).map_err(|_| {
+                        cookie_invalid("sharedCookieStorageForGroupContainerIdentifier: identifier is not an NSString")
+                    })?,
+                    None => return Err(cookie_invalid(
+                        "sharedCookieStorageForGroupContainerIdentifier: nil identifier",
+                    )),
+                };
+                if identifier.is_empty() {
+                    return Err(cookie_invalid(
+                        "sharedCookieStorageForGroupContainerIdentifier: empty identifier",
+                    ));
+                }
+                let key = format!("cookieStorage.group.{identifier}");
+                if let Some(id) = self.batch_singletons.get(&key) {
+                    return Ok(FoundationValue::Object(*id));
+                }
+                let storage = self.make_persistent_cookie_storage(&format!("group-{identifier}"));
+                self.batch_singletons.insert(key, storage);
                 Ok(FoundationValue::Object(storage))
             }
             ("NSURLCredentialStorage", "sharedCredentialStorage") => {
@@ -46147,27 +46182,64 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(storage))
             }
             ("NSHTTPCookie", "cookieWithProperties:") => {
-                let dict = a_obj(args, 0, selector)?;
+                let dict = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("cookieWithProperties: nil properties")),
+                };
                 match self.make_cookie(dict)? {
                     Some(id) => Ok(FoundationValue::Object(id)),
                     None => Ok(FoundationValue::Null),
                 }
             }
             ("NSHTTPCookie", "cookiesWithResponseHeaderFields:forURL:") => {
-                let fields = a_obj(args, 0, selector)?;
-                let url = a_obj(args, 1, selector)?;
+                let fields = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid(
+                        "cookiesWithResponseHeaderFields:forURL: nil header fields",
+                    )),
+                };
+                let url = match a_opt_obj(args, 1) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid(
+                        "cookiesWithResponseHeaderFields:forURL: nil URL",
+                    )),
+                };
                 let cookies = self.cookies_from_header_fields(fields, url)?;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(cookies))))
             }
             ("NSHTTPCookie", "requestHeaderFieldsWithCookies:") => {
-                let cookies = self.array_items(a_obj(args, 0, selector)?)?;
+                let list = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid(
+                        "requestHeaderFieldsWithCookies: nil cookies",
+                    )),
+                };
+                let cookies = self.array_items(list).map_err(|_| {
+                    cookie_invalid("requestHeaderFieldsWithCookies: argument is not an NSArray")
+                })?;
                 let mut pairs = Vec::new();
                 for cookie in cookies {
+                    if !matches!(
+                        self.objects.get(&cookie),
+                        Some(FoundationObject::HttpCookie(_))
+                    ) {
+                        return Err(cookie_invalid(
+                            "requestHeaderFieldsWithCookies: element is not an NSHTTPCookie",
+                        ));
+                    }
                     if let (Some(name), Some(value)) =
                         (self.cookie_property(cookie, "NSHTTPCookieName"), self.cookie_property(cookie, "NSHTTPCookieValue"))
                     {
                         pairs.push(format!("{name}={value}"));
                     }
+                }
+                if pairs.is_empty() {
+                    return Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::Dictionary {
+                            entries: Vec::new(),
+                            mutable: false,
+                        },
+                    )));
                 }
                 let key = self.alloc(FoundationObject::String("Cookie".to_string()));
                 let value = self.alloc(FoundationObject::String(pairs.join("; ")));
@@ -46789,10 +46861,7 @@ impl FoundationRuntime {
             }
             "HTTPCookieStorage" => Ok(match state.http_cookie_storage {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.get_or_make_singleton(
-                    "cookieStorage.shared",
-                    FoundationObject::HttpCookieStorage(HttpCookieStorageState::default()),
-                )),
+                None => FoundationValue::Object(self.shared_cookie_storage()),
             }),
             "setHTTPCookieStorage:" => {
                 let value = a_opt_obj(args, 0);
@@ -47840,47 +47909,380 @@ impl FoundationRuntime {
         }
     }
 
+    fn cookie_bool_property(&self, cookie: ObjectId, key: &str) -> bool {
+        match self.cookie_property_id(cookie, key) {
+            Some(id) => match self.objects.get(&id) {
+                Some(FoundationObject::Number(n)) => n.as_bool(),
+                _ => self
+                    .string_of(id, "NSHTTPCookie")
+                    .map(|s| {
+                        s.eq_ignore_ascii_case("TRUE")
+                            || s.eq_ignore_ascii_case("YES")
+                            || s == "1"
+                    })
+                    .unwrap_or(false),
+            },
+            None => false,
+        }
+    }
+
+    fn cookie_expired(&self, cookie: ObjectId) -> bool {
+        match self.cookie_property_id(cookie, "NSHTTPCookieExpires") {
+            Some(id) => self
+                .date_value(id)
+                .map(|expires| expires <= self.now() - REFERENCE_DATE_EPOCH)
+                .unwrap_or(false),
+            None => false,
+        }
+    }
+
+    /// (name, domain without leading dot lowercased, path):
+    /// the identity a storage replaces and deletes by.
+    fn cookie_identity(&self, cookie: ObjectId) -> (String, String, String) {
+        (
+            self.cookie_property(cookie, "NSHTTPCookieName")
+                .unwrap_or_default(),
+            self.cookie_property(cookie, "NSHTTPCookieDomain")
+                .unwrap_or_default()
+                .trim_start_matches('.')
+                .to_lowercase(),
+            self.cookie_property(cookie, "NSHTTPCookiePath")
+                .unwrap_or_else(|| "/".to_string()),
+        )
+    }
+
+    fn cookie_is_cookie(&self, id: ObjectId) -> bool {
+        matches!(self.objects.get(&id), Some(FoundationObject::HttpCookie(_)))
+    }
+
+    fn post_cookie_changed(&mut self, storage: ObjectId) {
+        let center = self.get_or_make_singleton(
+            "notificationCenter",
+            FoundationObject::NotificationCenter(NotificationCenterState::default()),
+        );
+        let notification = self.alloc(FoundationObject::Notification {
+            name: "NSHTTPCookieManagerCookiesChangedNotification".to_string(),
+            object: Some(storage),
+            user_info: None,
+        });
+        self.post_notification(center, notification);
+    }
+
+    fn cookie_storage_file(&self, persistent_id: &str) -> std::path::PathBuf {
+        let safe: String = persistent_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.sandbox_root
+            .join("Library")
+            .join("Cookies")
+            .join(format!("{safe}.cookies"))
+    }
+
+    /// The one shared storage, created persistent on
+    /// first use however it is reached.
+    fn shared_cookie_storage(&mut self) -> ObjectId {
+        if let Some(id) = self.singletons.get("cookieStorage.shared") {
+            return *id;
+        }
+        let storage = self.make_persistent_cookie_storage("shared");
+        self.singletons.insert("cookieStorage.shared", storage);
+        storage
+    }
+
+    /// A shared/group storage: reloads its persisted
+    /// non-session, unexpired cookies from the sandbox.
+    fn make_persistent_cookie_storage(&mut self, persistent_id: &str) -> ObjectId {
+        let storage = self.alloc(FoundationObject::HttpCookieStorage(
+            HttpCookieStorageState {
+                persistent_id: Some(persistent_id.to_string()),
+                ..HttpCookieStorageState::default()
+            },
+        ));
+        let Ok(text) = std::fs::read_to_string(self.cookie_storage_file(persistent_id)) else {
+            return storage;
+        };
+        let mut current: Option<(bool, f64, Vec<(String, ObjectId)>)> = None;
+        let mut loaded: Vec<(ObjectId, f64)> = Vec::new();
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            match fields.next() {
+                Some("cookie") => {
+                    if let Some((host_only, created, properties)) = current.take() {
+                        let cookie =
+                            self.alloc(FoundationObject::HttpCookie(HttpCookieState {
+                                properties,
+                                host_only,
+                            }));
+                        if !self.cookie_expired(cookie) {
+                            loaded.push((cookie, created));
+                        }
+                    }
+                    let host_only = fields.next() == Some("1");
+                    let created = fields
+                        .next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .unwrap_or(0.0);
+                    current = Some((host_only, created, Vec::new()));
+                }
+                Some("prop") => {
+                    let (Some(key), Some(kind), Some(raw)) =
+                        (fields.next(), fields.next(), fields.next())
+                    else {
+                        continue;
+                    };
+                    let value = cookie_unescape(raw);
+                    let id = match kind {
+                        "s" => self.alloc(FoundationObject::String(value)),
+                        "b" => self.alloc(FoundationObject::Number(NumberValue::Bool(
+                            value == "1",
+                        ))),
+                        "i" => self.alloc(FoundationObject::Number(NumberValue::Int(
+                            value.parse().unwrap_or(0),
+                        ))),
+                        "d" => {
+                            self.alloc(FoundationObject::Date(value.parse().unwrap_or(0.0)))
+                        }
+                        "u" => {
+                            let parsed = parse_url_full(&value).unwrap_or_default();
+                            self.make_url(&parsed)
+                        }
+                        "a" => {
+                            let items = value
+                                .split(',')
+                                .filter(|v| !v.is_empty())
+                                .filter_map(|v| v.parse::<i64>().ok())
+                                .map(|n| {
+                                    self.alloc(FoundationObject::Number(
+                                        NumberValue::Int(n),
+                                    ))
+                                })
+                                .collect();
+                            self.alloc(FoundationObject::Array(items))
+                        }
+                        _ => continue,
+                    };
+                    if let Some((_, _, properties)) = &mut current {
+                        properties.push((key.to_string(), id));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some((host_only, created, properties)) = current.take() {
+            let cookie = self.alloc(FoundationObject::HttpCookie(HttpCookieState {
+                properties,
+                host_only,
+            }));
+            if !self.cookie_expired(cookie) {
+                loaded.push((cookie, created));
+            }
+        }
+        if let Some(FoundationObject::HttpCookieStorage(state)) =
+            self.objects.get_mut(&storage)
+        {
+            state.cookies = loaded.iter().map(|(id, _)| *id).collect();
+            state.created = loaded;
+        }
+        storage
+    }
+
+    /// Write a persistent storage's non-session, unexpired
+    /// cookies back to the sandbox; ephemeral storages and
+    /// session cookies never reach disk.
+    fn persist_cookie_storage(&mut self, storage: ObjectId) {
+        let (persistent_id, cookies, created) = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => (
+                state.persistent_id.clone(),
+                state.cookies.clone(),
+                state.created.clone(),
+            ),
+            _ => return,
+        };
+        let Some(persistent_id) = persistent_id else {
+            return;
+        };
+        let mut text = String::new();
+        for cookie in cookies {
+            if self.cookie_property_id(cookie, "NSHTTPCookieExpires").is_none()
+                || self.cookie_expired(cookie)
+            {
+                continue;
+            }
+            let (host_only, properties) = match self.objects.get(&cookie) {
+                Some(FoundationObject::HttpCookie(state)) => {
+                    (state.host_only, state.properties.clone())
+                }
+                _ => continue,
+            };
+            let born = created
+                .iter()
+                .find(|(id, _)| *id == cookie)
+                .map(|(_, at)| *at)
+                .unwrap_or(0.0);
+            text.push_str(&format!(
+                "cookie\t{}\t{born}\n",
+                if host_only { 1 } else { 0 }
+            ));
+            for (key, value) in properties {
+                let (kind, raw) = match self.objects.get(&value) {
+                    Some(FoundationObject::String(s)) => ("s", s.clone()),
+                    Some(FoundationObject::MutableString(s)) => ("s", s.clone()),
+                    Some(FoundationObject::Number(NumberValue::Bool(b))) => {
+                        ("b", if *b { "1".into() } else { "0".into() })
+                    }
+                    Some(FoundationObject::Number(n)) => ("i", n.as_i64().to_string()),
+                    Some(FoundationObject::Date(d)) => ("d", d.to_string()),
+                    Some(FoundationObject::Url(parts)) => ("u", parts.string.clone()),
+                    Some(FoundationObject::Array(items)) => {
+                        let nums: Vec<String> = items
+                            .iter()
+                            .filter_map(|id| self.number_value(*id).ok())
+                            .map(|n| n.as_i64().to_string())
+                            .collect();
+                        ("a", nums.join(","))
+                    }
+                    _ => continue,
+                };
+                text.push_str(&format!("prop\t{key}\t{kind}\t{}\n", cookie_escape(&raw)));
+            }
+        }
+        let file = self.cookie_storage_file(&persistent_id);
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(file, text);
+    }
+
+    /// Drop expired cookies; true when anything changed.
+    fn prune_expired_cookies(&mut self, storage: ObjectId) -> bool {
+        let cookies = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
+            _ => return false,
+        };
+        let expired: Vec<ObjectId> = cookies
+            .into_iter()
+            .filter(|c| self.cookie_expired(*c))
+            .collect();
+        if expired.is_empty() {
+            return false;
+        }
+        if let Some(FoundationObject::HttpCookieStorage(state)) =
+            self.objects.get_mut(&storage)
+        {
+            state.cookies.retain(|c| !expired.contains(c));
+            state.created.retain(|(c, _)| !expired.contains(c));
+        }
+        self.persist_cookie_storage(storage);
+        true
+    }
+
     fn make_cookie(&mut self, dict: ObjectId) -> Result<Option<ObjectId>, FoundationError> {
+        let entries = self.dict_entries(dict).map_err(|_| {
+            cookie_invalid("cookieWithProperties: argument is not an NSDictionary")
+        })?;
         let mut properties: Vec<(String, ObjectId)> = Vec::new();
-        for (k, v) in self.dict_entries(dict)? {
-            properties.push((self.string_of(k, "cookieWithProperties:")?, v));
+        for (k, v) in entries {
+            let key = self.string_of(k, "cookieWithProperties:").map_err(|_| {
+                cookie_invalid("cookieWithProperties: property key is not an NSString")
+            })?;
+            properties.push((key, v));
         }
         let get = |props: &[(String, ObjectId)], key: &str| {
             props.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
         };
-        let name = get(&properties, "NSHTTPCookieName")
-            .and_then(|id| self.string_of(id, "cookieWithProperties:").ok());
-        let value = get(&properties, "NSHTTPCookieValue")
-            .and_then(|id| self.string_of(id, "cookieWithProperties:").ok());
-        if name.is_none() || value.is_none() {
+        let text = |rt: &Self, props: &[(String, ObjectId)], key: &str| {
+            get(props, key).and_then(|id| rt.string_of(id, "cookieWithProperties:").ok())
+        };
+        let Some(name) = text(self, &properties, "NSHTTPCookieName") else {
+            return Ok(None);
+        };
+        let Some(value) = text(self, &properties, "NSHTTPCookieValue") else {
+            return Ok(None);
+        };
+        if !cookie_valid_name(&name) || value.chars().any(|c| c == ';' || c.is_control()) {
             return Ok(None);
         }
-        let mut domain = get(&properties, "NSHTTPCookieDomain")
-            .and_then(|id| self.string_of(id, "cookieWithProperties:").ok());
-        let mut path = get(&properties, "NSHTTPCookiePath")
-            .and_then(|id| self.string_of(id, "cookieWithProperties:").ok());
+        let mut domain = text(self, &properties, "NSHTTPCookieDomain");
+        let mut path = text(self, &properties, "NSHTTPCookiePath");
+        if get(&properties, "NSHTTPCookieDomain").is_some() && domain.is_none() {
+            return Ok(None);
+        }
+        if get(&properties, "NSHTTPCookiePath").is_some() && path.is_none() {
+            return Ok(None);
+        }
         if domain.is_none() || path.is_none() {
             if let Some(origin) = get(&properties, "NSHTTPCookieOriginURL") {
-                if let Ok(parsed) = self.url_parsed(origin) {
-                    if domain.is_none() {
-                        domain = parsed.host.clone();
-                    }
-                    if path.is_none() {
-                        path = Some(cookie_default_path(&parsed.path));
-                    }
+                let Ok(parsed) = self.url_parsed(origin) else {
+                    return Ok(None);
+                };
+                if domain.is_none() {
+                    domain = parsed.host.clone();
+                }
+                if path.is_none() {
+                    path = Some(cookie_default_path(&parsed.path));
                 }
             }
         }
-        if domain.is_none() {
+        let Some(domain) = domain else {
+            return Ok(None);
+        };
+        let host_only = !domain.starts_with('.');
+        let domain = domain.trim_start_matches('.').to_lowercase();
+        if !cookie_valid_domain(&domain) {
             return Ok(None);
         }
         let path = path.unwrap_or_else(|| "/".to_string());
-        let domain_id = self.alloc(FoundationObject::String(domain.unwrap_or_default()));
+        if !path.starts_with('/') {
+            return Ok(None);
+        }
+        if let Some(expires) = get(&properties, "NSHTTPCookieExpires") {
+            if self.date_value(expires).is_err() {
+                return Ok(None);
+            }
+        }
+        if let Some(comment_url) = get(&properties, "NSHTTPCookieCommentURL") {
+            if self.url_parsed(comment_url).is_err() {
+                return Ok(None);
+            }
+        }
+        if let Some(ports) = get(&properties, "NSHTTPCookiePort") {
+            match self.array_items(ports) {
+                Ok(items) if items.iter().all(|id| self.number_value(*id).is_ok()) => {}
+                _ => return Ok(None),
+            }
+        }
+        if let Some(same_site) = text(self, &properties, "NSHTTPCookieSameSitePolicy") {
+            let normalized = match same_site.to_lowercase().as_str() {
+                "lax" => Some("Lax"),
+                "strict" => Some("Strict"),
+                "none" => Some("None"),
+                _ => None,
+            };
+            match normalized {
+                Some(policy) => {
+                    let id = self.alloc(FoundationObject::String(policy.to_string()));
+                    properties.retain(|(k, _)| k != "NSHTTPCookieSameSitePolicy");
+                    properties.push(("NSHTTPCookieSameSitePolicy".to_string(), id));
+                }
+                None => properties.retain(|(k, _)| k != "NSHTTPCookieSameSitePolicy"),
+            }
+        }
+        let domain_id = self.alloc(FoundationObject::String(domain));
         let path_id = self.alloc(FoundationObject::String(path));
         properties.retain(|(k, _)| k != "NSHTTPCookieDomain" && k != "NSHTTPCookiePath");
         properties.push(("NSHTTPCookieDomain".to_string(), domain_id));
         properties.push(("NSHTTPCookiePath".to_string(), path_id));
-        Ok(Some(self.alloc(FoundationObject::HttpCookie(HttpCookieState { properties }))))
+        Ok(Some(self.alloc(FoundationObject::HttpCookie(HttpCookieState {
+            properties,
+            host_only,
+        }))))
     }
 
     fn cookies_from_header_fields(
@@ -47888,11 +48290,36 @@ impl FoundationRuntime {
         fields: ObjectId,
         url: ObjectId,
     ) -> Result<Vec<ObjectId>, FoundationError> {
-        let parsed_url = self.url_parsed(url)?;
+        let parsed_url = self.url_parsed(url).map_err(|_| {
+            cookie_invalid("cookiesWithResponseHeaderFields:forURL: URL is not an NSURL")
+        })?;
+        if parsed_url.host.is_none() {
+            return Err(cookie_invalid(
+                "cookiesWithResponseHeaderFields:forURL: URL has no host",
+            ));
+        }
+        let entries = self.dict_entries(fields).map_err(|_| {
+            cookie_invalid(
+                "cookiesWithResponseHeaderFields:forURL: fields is not an NSDictionary",
+            )
+        })?;
         let mut header = String::new();
-        for (k, v) in self.dict_entries(fields)? {
-            if self.string_of(k, "cookiesWithResponseHeaderFields:")?.eq_ignore_ascii_case("Set-Cookie") {
-                header = self.string_of(v, "cookiesWithResponseHeaderFields:")?;
+        for (k, v) in entries {
+            let key = self
+                .string_of(k, "cookiesWithResponseHeaderFields:")
+                .map_err(|_| {
+                    cookie_invalid(
+                        "cookiesWithResponseHeaderFields:forURL: key is not an NSString",
+                    )
+                })?;
+            if key.eq_ignore_ascii_case("Set-Cookie") {
+                header = self
+                    .string_of(v, "cookiesWithResponseHeaderFields:")
+                    .map_err(|_| {
+                        cookie_invalid(
+                            "cookiesWithResponseHeaderFields:forURL: value is not an NSString",
+                        )
+                    })?;
             }
         }
         let mut cookies = Vec::new();
@@ -47909,10 +48336,18 @@ impl FoundationRuntime {
         let first = parts.next()?.trim();
         let (name, value) = first.split_once('=')?;
         let name = name.trim().to_string();
-        if name.is_empty() {
+        if !cookie_valid_name(&name) {
             return None;
         }
-        let value = value.trim().trim_matches('"').to_string();
+        let raw_value = value.trim();
+        let value = raw_value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(raw_value)
+            .to_string();
+        if value.chars().any(|c| c.is_control()) {
+            return None;
+        }
         let mut properties: Vec<(String, ObjectId)> = Vec::new();
         let name_id = self.alloc(FoundationObject::String(name));
         properties.push(("NSHTTPCookieName".to_string(), name_id));
@@ -47928,7 +48363,9 @@ impl FoundationRuntime {
         for part in parts {
             let part = part.trim();
             let (key, val) = match part.split_once('=') {
-                Some((k, v)) => (k.trim().to_lowercase(), v.trim().trim_matches('"').to_string()),
+                Some((k, v)) => {
+                    (k.trim().to_lowercase(), v.trim().trim_matches('"').to_string())
+                }
                 None => (part.to_lowercase(), String::new()),
             };
             match key.as_str() {
@@ -47938,6 +48375,19 @@ impl FoundationRuntime {
                 "max-age" => max_age = val.parse::<i64>().ok(),
                 "secure" => secure = true,
                 "httponly" => http_only = true,
+                "samesite" => {
+                    let policy = match val.to_lowercase().as_str() {
+                        "lax" => Some("Lax"),
+                        "strict" => Some("Strict"),
+                        "none" => Some("None"),
+                        _ => None,
+                    };
+                    if let Some(policy) = policy {
+                        properties.retain(|(k, _)| k != "NSHTTPCookieSameSitePolicy");
+                        let id = self.alloc(FoundationObject::String(policy.to_string()));
+                        properties.push(("NSHTTPCookieSameSitePolicy".to_string(), id));
+                    }
+                }
                 "version" => version = val.parse::<i64>().unwrap_or(0),
                 "comment" => {
                     let id = self.alloc(FoundationObject::String(val));
@@ -47967,17 +48417,34 @@ impl FoundationRuntime {
                 _ => {}
             }
         }
-        let domain = domain
-            .or_else(|| url.host.clone())
-            .unwrap_or_default();
-        let path = path.unwrap_or_else(|| cookie_default_path(&url.path));
+        // A Domain attribute must domain-match the origin
+        // host, or the cookie is rejected outright; without
+        // one the cookie is host-only.
+        let host = url.host.clone().unwrap_or_default().to_lowercase();
+        let (domain, host_only) = match domain {
+            Some(attr) => {
+                let attr = attr.trim_start_matches('.').to_lowercase();
+                if !cookie_valid_domain(&attr)
+                    || (host != attr && !host.ends_with(&format!(".{attr}")))
+                {
+                    return None;
+                }
+                (attr, false)
+            }
+            None => (host, true),
+        };
+        let path = match path {
+            Some(p) if p.starts_with('/') => p,
+            _ => cookie_default_path(&url.path),
+        };
         let domain_id = self.alloc(FoundationObject::String(domain));
         properties.push(("NSHTTPCookieDomain".to_string(), domain_id));
         let path_id = self.alloc(FoundationObject::String(path));
         properties.push(("NSHTTPCookiePath".to_string(), path_id));
-        let expires = match (expires, max_age) {
-            (Some(e), _) => Some(e),
-            (None, Some(age)) => Some(self.now() - REFERENCE_DATE_EPOCH + age as f64),
+        // Max-Age wins over Expires when both are present.
+        let expires = match (max_age, expires) {
+            (Some(age), _) => Some(self.now() - REFERENCE_DATE_EPOCH + age as f64),
+            (None, Some(e)) => Some(e),
             (None, None) => None,
         };
         if let Some(expires) = expires {
@@ -47994,7 +48461,10 @@ impl FoundationRuntime {
         }
         let version_id = self.alloc(FoundationObject::Number(NumberValue::Int(version)));
         properties.push(("NSHTTPCookieVersion".to_string(), version_id));
-        Some(self.alloc(FoundationObject::HttpCookie(HttpCookieState { properties })))
+        Some(self.alloc(FoundationObject::HttpCookie(HttpCookieState {
+            properties,
+            host_only,
+        })))
     }
 
     fn http_cookie_send(
@@ -48005,17 +48475,18 @@ impl FoundationRuntime {
     ) -> FResult {
         match selector {
             "initWithProperties:" => {
-                let dict = a_obj(args, 0, selector)?;
+                let dict = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("initWithProperties: nil properties")),
+                };
                 match self.make_cookie(dict)? {
                     Some(cookie) => {
-                        let properties = match self.objects.get(&cookie) {
-                            Some(FoundationObject::HttpCookie(state)) => {
-                                state.properties.clone()
-                            }
-                            _ => Vec::new(),
+                        let state = match self.objects.get(&cookie) {
+                            Some(FoundationObject::HttpCookie(state)) => state.clone(),
+                            _ => HttpCookieState::default(),
                         };
                         if let Some(slot) = self.objects.get_mut(&receiver) {
-                            *slot = FoundationObject::HttpCookie(HttpCookieState { properties });
+                            *slot = FoundationObject::HttpCookie(state);
                         }
                         Ok(FoundationValue::Object(receiver))
                     }
@@ -48037,55 +48508,241 @@ impl FoundationRuntime {
                     mutable: false,
                 })))
             }
-            "name" => Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookieName"))),
-            "value" => {
-                Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookieValue")))
+            "name" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieName"),
+            )),
+            "value" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieValue"),
+            )),
+            "domain" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieDomain"),
+            )),
+            "path" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookiePath"),
+            )),
+            "expiresDate" => {
+                Ok(match self.cookie_property_id(receiver, "NSHTTPCookieExpires") {
+                    Some(id) if self.date_value(id).is_ok() => FoundationValue::Object(id),
+                    _ => FoundationValue::Null,
+                })
             }
-            "domain" => {
-                Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookieDomain")))
-            }
-            "path" => Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookiePath"))),
-            "expiresDate" => Ok(match self.cookie_property_id(receiver, "NSHTTPCookieExpires") {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
-            }),
-            "isSecure" => {
-                let secure = self.cookie_property(receiver, "NSHTTPCookieSecure");
-                Ok(FoundationValue::Bool(
-                    secure.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("TRUE")),
-                ))
-            }
-            "isHTTPOnly" => {
-                let value = self.cookie_property_id(receiver, "NSHTTPCookieHTTPOnly");
-                Ok(FoundationValue::Bool(match value {
-                    Some(id) => self.number_value(id).map(|n| n.as_bool()).unwrap_or(false),
-                    None => false,
-                }))
-            }
-            "isSessionOnly" => Ok(FoundationValue::Bool(
+            "isSecure" | "secure" => Ok(FoundationValue::Bool(
+                self.cookie_bool_property(receiver, "NSHTTPCookieSecure"),
+            )),
+            "isHTTPOnly" | "HTTPOnly" => Ok(FoundationValue::Bool(
+                self.cookie_bool_property(receiver, "NSHTTPCookieHTTPOnly"),
+            )),
+            "isSessionOnly" | "sessionOnly" => Ok(FoundationValue::Bool(
                 self.cookie_property_id(receiver, "NSHTTPCookieExpires").is_none(),
             )),
+            "sameSitePolicy" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieSameSitePolicy"),
+            )),
             "version" => {
-                let version = self
-                    .cookie_property_id(receiver, "NSHTTPCookieVersion")
-                    .and_then(|id| self.number_value(id).ok())
-                    .map(|n| n.as_i64())
-                    .unwrap_or(0);
+                let version = match self.cookie_property_id(receiver, "NSHTTPCookieVersion") {
+                    Some(id) => self.number_value(id).map(|n| n.as_i64()).unwrap_or_else(|_| {
+                        self.string_of(id, "NSHTTPCookie")
+                            .ok()
+                            .and_then(|s| s.parse::<i64>().ok())
+                            .unwrap_or(0)
+                    }),
+                    None => 0,
+                };
                 Ok(FoundationValue::Int(version))
             }
-            "comment" => {
-                Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookieComment")))
+            "comment" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieComment"),
+            )),
+            "commentURL" => {
+                Ok(match self.cookie_property_id(receiver, "NSHTTPCookieCommentURL") {
+                    Some(id) if self.url_parsed(id).is_ok() => FoundationValue::Object(id),
+                    _ => FoundationValue::Null,
+                })
             }
-            "commentURL" => Ok(match self.cookie_property_id(receiver, "NSHTTPCookieCommentURL") {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
-            }),
             "portList" => Ok(match self.cookie_property_id(receiver, "NSHTTPCookiePort") {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
+                Some(id) if self.array_items(id).is_ok() => FoundationValue::Object(id),
+                _ => FoundationValue::Null,
             }),
             _ => Err(no_method("NSHTTPCookie", selector)),
         }
+    }
+
+    /// Store one cookie under the accept policy. `url` is
+    /// the origin the cookie arrived from (foreign-domain
+    /// cookies are rejected), `main` the main document for
+    /// the only-from-main-document policy. An expired
+    /// cookie deletes its identity and is not stored.
+    /// True when the storage changed.
+    fn store_cookie(
+        &mut self,
+        storage: ObjectId,
+        cookie: ObjectId,
+        url: Option<&ParsedUrl>,
+        main: Option<&ParsedUrl>,
+    ) -> bool {
+        let policy = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => state.accept_policy,
+            _ => return false,
+        };
+        if policy == 1 {
+            return false;
+        }
+        if policy == 2 {
+            if let Some(url) = url {
+                let same = match (url.host.as_deref(), main.and_then(|m| m.host.as_deref())) {
+                    (Some(host), Some(main_host)) => cookie_same_site(host, main_host),
+                    _ => false,
+                };
+                if !same {
+                    return false;
+                }
+            }
+        }
+        if let Some(url) = url {
+            let host = url.host.clone().unwrap_or_default().to_lowercase();
+            let (_, domain, _) = self.cookie_identity(cookie);
+            if host != domain && !host.ends_with(&format!(".{domain}")) {
+                return false;
+            }
+        }
+        let identity = self.cookie_identity(cookie);
+        let existing = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
+            _ => return false,
+        };
+        let replaced: Vec<ObjectId> = existing
+            .into_iter()
+            .filter(|other| self.cookie_identity(*other) == identity)
+            .collect();
+        let expired = self.cookie_expired(cookie);
+        if expired && replaced.is_empty() {
+            return false;
+        }
+        let now = self.now() - REFERENCE_DATE_EPOCH;
+        if let Some(FoundationObject::HttpCookieStorage(state)) =
+            self.objects.get_mut(&storage)
+        {
+            state.cookies.retain(|c| !replaced.contains(c));
+            state.created.retain(|(c, _)| !replaced.contains(c));
+            if !expired {
+                state.cookies.push(cookie);
+                state.created.push((cookie, now));
+            }
+        }
+        self.persist_cookie_storage(storage);
+        self.post_cookie_changed(storage);
+        true
+    }
+
+    fn cookie_matches(&mut self, cookie: ObjectId, url: &ParsedUrl) -> bool {
+        if self.cookie_expired(cookie) {
+            return false;
+        }
+        let host = url.host.clone().unwrap_or_default().to_lowercase();
+        let (_, domain, path) = self.cookie_identity(cookie);
+        let host_only = match self.objects.get(&cookie) {
+            Some(FoundationObject::HttpCookie(state)) => state.host_only,
+            _ => false,
+        };
+        if host != domain && (host_only || !host.ends_with(&format!(".{domain}"))) {
+            return false;
+        }
+        let request_path = if url.path.is_empty() {
+            "/".to_string()
+        } else {
+            url.path.clone()
+        };
+        // Path-match: equal, or a prefix ending at a slash
+        // boundary (/app matches /app/x, never /apple).
+        let path_matches = request_path == path
+            || (request_path.starts_with(&path)
+                && (path.ends_with('/') || request_path[path.len()..].starts_with('/')));
+        if !path_matches {
+            return false;
+        }
+        if self.cookie_bool_property(cookie, "NSHTTPCookieSecure")
+            && url.scheme.as_deref() != Some("https")
+        {
+            return false;
+        }
+        if let Some(ports_id) = self.cookie_property_id(cookie, "NSHTTPCookiePort") {
+            if let Ok(ports) = self.array_items(ports_id) {
+                if !ports.is_empty() {
+                    let url_port = url.port.unwrap_or(match url.scheme.as_deref() {
+                        Some("https") => 443,
+                        _ => 80,
+                    });
+                    let allowed = ports.iter().any(|id| {
+                        self.number_value(*id).map(|n| n.as_i64()).unwrap_or(-1) == url_port
+                    });
+                    if !allowed {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Cookies matching a URL, longest path first then
+    /// oldest first, as request ordering requires.
+    fn cookies_matching(&mut self, storage: ObjectId, url: &ParsedUrl) -> Vec<ObjectId> {
+        self.prune_expired_cookies(storage);
+        let (cookies, created) = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => {
+                (state.cookies.clone(), state.created.clone())
+            }
+            _ => return Vec::new(),
+        };
+        let mut matching: Vec<(usize, f64, ObjectId)> = Vec::new();
+        for cookie in cookies {
+            if self.cookie_matches(cookie, url) {
+                let path_len = self.cookie_identity(cookie).2.len();
+                let born = created
+                    .iter()
+                    .find(|(id, _)| *id == cookie)
+                    .map(|(_, at)| *at)
+                    .unwrap_or(0.0);
+                matching.push((path_len, born, cookie));
+            }
+        }
+        matching.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        matching.into_iter().map(|(_, _, id)| id).collect()
+    }
+
+    /// (request URL, main document URL) of a session task.
+    fn task_cookie_urls(
+        &self,
+        task: ObjectId,
+    ) -> Result<(Option<ParsedUrl>, Option<ParsedUrl>), FoundationError> {
+        let request = match self.objects.get(&task) {
+            Some(FoundationObject::UrlSessionTask(state)) => state.request,
+            _ => {
+                return Err(cookie_invalid(
+                    "NSHTTPCookieStorage task argument is not an NSURLSessionTask",
+                ))
+            }
+        };
+        let Some(request) = request else {
+            return Ok((None, None));
+        };
+        let (url, main) = match self.objects.get(&request) {
+            Some(FoundationObject::UrlRequest(state)) => (state.url, state.main_document_url),
+            _ => (None, None),
+        };
+        Ok((
+            url.and_then(|id| self.url_parsed(id).ok()),
+            main.and_then(|id| self.url_parsed(id).ok()),
+        ))
     }
 
     fn cookie_storage_send(
@@ -48096,6 +48753,7 @@ impl FoundationRuntime {
     ) -> FResult {
         match selector {
             "cookies" => {
+                self.prune_expired_cookies(receiver);
                 let cookies = match self.objects.get(&receiver) {
                     Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
                     _ => return Err(missing("NSHTTPCookieStorage")),
@@ -48103,55 +48761,124 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(cookies))))
             }
             "cookiesForURL:" => {
-                let url = a_obj(args, 0, selector)?;
-                let parsed = self.url_parsed(url)?;
-                let cookies = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
-                    _ => return Err(missing("NSHTTPCookieStorage")),
+                let url = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("cookiesForURL: nil URL")),
                 };
-                let mut matching = Vec::new();
-                for cookie in cookies {
-                    if self.cookie_matches(cookie, &parsed) {
-                        matching.push(cookie);
-                    }
-                }
+                let parsed = self
+                    .url_parsed(url)
+                    .map_err(|_| cookie_invalid("cookiesForURL: argument is not an NSURL"))?;
+                let matching = self.cookies_matching(receiver, &parsed);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(matching))))
             }
             "setCookie:" => {
-                let cookie = a_obj(args, 0, selector)?;
-                self.store_cookie(receiver, cookie);
+                let cookie = match a_opt_obj(args, 0) {
+                    Some(id) if self.cookie_is_cookie(id) => id,
+                    _ => {
+                        return Err(cookie_invalid(
+                            "setCookie: argument is not an NSHTTPCookie",
+                        ))
+                    }
+                };
+                self.store_cookie(receiver, cookie, None, None);
                 Ok(FoundationValue::Void)
             }
             "setCookies:forURL:mainDocumentURL:" => {
-                let cookies = self.array_items(a_obj(args, 0, selector)?)?;
+                let list = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => {
+                        return Err(cookie_invalid(
+                            "setCookies:forURL:mainDocumentURL: nil cookies",
+                        ))
+                    }
+                };
+                let cookies = self.array_items(list).map_err(|_| {
+                    cookie_invalid(
+                        "setCookies:forURL:mainDocumentURL: cookies is not an NSArray",
+                    )
+                })?;
+                let url = match a_opt_obj(args, 1) {
+                    Some(id) => Some(self.url_parsed(id).map_err(|_| {
+                        cookie_invalid(
+                            "setCookies:forURL:mainDocumentURL: URL is not an NSURL",
+                        )
+                    })?),
+                    None => None,
+                };
+                let main = match a_opt_obj(args, 2) {
+                    Some(id) => Some(self.url_parsed(id).map_err(|_| {
+                        cookie_invalid(
+                            "setCookies:forURL:mainDocumentURL: main document URL is not an NSURL",
+                        )
+                    })?),
+                    None => None,
+                };
                 for cookie in cookies {
-                    self.store_cookie(receiver, cookie);
+                    if !self.cookie_is_cookie(cookie) {
+                        return Err(cookie_invalid(
+                            "setCookies:forURL:mainDocumentURL: element is not an NSHTTPCookie",
+                        ));
+                    }
+                    self.store_cookie(receiver, cookie, url.as_ref(), main.as_ref());
                 }
                 Ok(FoundationValue::Void)
             }
             "deleteCookie:" => {
-                let cookie = a_obj(args, 0, selector)?;
-                if let Some(FoundationObject::HttpCookieStorage(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.cookies.retain(|c| *c != cookie);
-                    state.created.retain(|(c, _)| *c != cookie);
+                let cookie = match a_opt_obj(args, 0) {
+                    Some(id) if self.cookie_is_cookie(id) => id,
+                    _ => {
+                        return Err(cookie_invalid(
+                            "deleteCookie: argument is not an NSHTTPCookie",
+                        ))
+                    }
+                };
+                let identity = self.cookie_identity(cookie);
+                let existing = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
+                    _ => return Err(missing("NSHTTPCookieStorage")),
+                };
+                let removed: Vec<ObjectId> = existing
+                    .into_iter()
+                    .filter(|other| self.cookie_identity(*other) == identity)
+                    .collect();
+                if !removed.is_empty() {
+                    if let Some(FoundationObject::HttpCookieStorage(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.cookies.retain(|c| !removed.contains(c));
+                        state.created.retain(|(c, _)| !removed.contains(c));
+                    }
+                    self.persist_cookie_storage(receiver);
+                    self.post_cookie_changed(receiver);
                 }
                 Ok(FoundationValue::Void)
             }
             "removeCookiesSinceDate:" => {
-                let date = self.date_value(a_obj(args, 0, selector)?)?;
-                if let Some(FoundationObject::HttpCookieStorage(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    let removed: Vec<ObjectId> = state
+                let date_id = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("removeCookiesSinceDate: nil date")),
+                };
+                let date = self.date_value(date_id).map_err(|_| {
+                    cookie_invalid("removeCookiesSinceDate: argument is not an NSDate")
+                })?;
+                let removed: Vec<ObjectId> = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HttpCookieStorage(state)) => state
                         .created
                         .iter()
                         .filter(|(_, created)| *created >= date)
                         .map(|(id, _)| *id)
-                        .collect();
-                    state.cookies.retain(|c| !removed.contains(c));
-                    state.created.retain(|(c, _)| !removed.contains(c));
+                        .collect(),
+                    _ => return Err(missing("NSHTTPCookieStorage")),
+                };
+                if !removed.is_empty() {
+                    if let Some(FoundationObject::HttpCookieStorage(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.cookies.retain(|c| !removed.contains(c));
+                        state.created.retain(|(c, _)| !removed.contains(c));
+                    }
+                    self.persist_cookie_storage(receiver);
+                    self.post_cookie_changed(receiver);
                 }
                 Ok(FoundationValue::Void)
             }
@@ -48164,6 +48891,11 @@ impl FoundationRuntime {
             }
             "setCookieAcceptPolicy:" => {
                 let policy = a_int(args, 0, selector)?;
+                if !(0..=2).contains(&policy) {
+                    return Err(cookie_invalid(
+                        "setCookieAcceptPolicy: not an NSHTTPCookieAcceptPolicy",
+                    ));
+                }
                 if let Some(FoundationObject::HttpCookieStorage(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -48172,73 +48904,69 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "sortedCookiesUsingDescriptors:" => {
-                let descriptors = self.array_items(a_obj(args, 0, selector)?)?;
+                self.prune_expired_cookies(receiver);
                 let cookies = match self.objects.get(&receiver) {
                     Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
                     _ => return Err(missing("NSHTTPCookieStorage")),
                 };
+                let descriptors = match a_opt_obj(args, 0) {
+                    Some(id) => self.array_items(id).map_err(|_| {
+                        cookie_invalid(
+                            "sortedCookiesUsingDescriptors: argument is not an NSArray",
+                        )
+                    })?,
+                    None => Vec::new(),
+                };
                 let sorted = self.sort_by_descriptors(cookies, &descriptors)?;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(sorted))))
             }
+            "getCookiesForTask:completionHandler:" => {
+                let task = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => {
+                        return Err(cookie_invalid(
+                            "getCookiesForTask:completionHandler: nil task",
+                        ))
+                    }
+                };
+                let (url, _) = self.task_cookie_urls(task)?;
+                let matching = match &url {
+                    Some(url) => self.cookies_matching(receiver, url),
+                    None => Vec::new(),
+                };
+                let array = self.alloc(FoundationObject::Array(matching));
+                self.pending_blocks.push(PendingBlock {
+                    block: a_addr(args, 1),
+                    objects: vec![array],
+                    ints: Vec::new(),
+                });
+                Ok(FoundationValue::Void)
+            }
+            "storeCookies:forTask:" => {
+                let list = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("storeCookies:forTask: nil cookies")),
+                };
+                let cookies = self.array_items(list).map_err(|_| {
+                    cookie_invalid("storeCookies:forTask: cookies is not an NSArray")
+                })?;
+                let task = match a_opt_obj(args, 1) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("storeCookies:forTask: nil task")),
+                };
+                let (url, main) = self.task_cookie_urls(task)?;
+                for cookie in cookies {
+                    if !self.cookie_is_cookie(cookie) {
+                        return Err(cookie_invalid(
+                            "storeCookies:forTask: element is not an NSHTTPCookie",
+                        ));
+                    }
+                    self.store_cookie(receiver, cookie, url.as_ref(), main.as_ref());
+                }
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method("NSHTTPCookieStorage", selector)),
         }
-    }
-
-    fn store_cookie(&mut self, storage: ObjectId, cookie: ObjectId) {
-        let name = self.cookie_property(cookie, "NSHTTPCookieName");
-        let domain = self.cookie_property(cookie, "NSHTTPCookieDomain");
-        let path = self.cookie_property(cookie, "NSHTTPCookiePath");
-        let existing = match self.objects.get(&storage) {
-            Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
-            _ => return,
-        };
-        let mut replaced: Vec<ObjectId> = Vec::new();
-        for other in &existing {
-            if self.cookie_property(*other, "NSHTTPCookieName") == name
-                && self.cookie_property(*other, "NSHTTPCookieDomain") == domain
-                && self.cookie_property(*other, "NSHTTPCookiePath") == path
-            {
-                replaced.push(*other);
-            }
-        }
-        let now = self.now() - REFERENCE_DATE_EPOCH;
-        if let Some(FoundationObject::HttpCookieStorage(state)) = self.objects.get_mut(&storage) {
-            state.cookies.retain(|c| !replaced.contains(c));
-            state.created.retain(|(c, _)| !replaced.contains(c));
-            state.cookies.push(cookie);
-            state.created.push((cookie, now));
-        }
-    }
-
-    fn cookie_matches(&mut self, cookie: ObjectId, url: &ParsedUrl) -> bool {
-        let host = url.host.clone().unwrap_or_default().to_lowercase();
-        let domain = self
-            .cookie_property(cookie, "NSHTTPCookieDomain")
-            .unwrap_or_default()
-            .to_lowercase();
-        let domain = domain.trim_start_matches('.').to_string();
-        if host != domain && !host.ends_with(&format!(".{domain}")) {
-            return false;
-        }
-        let path = self.cookie_property(cookie, "NSHTTPCookiePath").unwrap_or_else(|| "/".to_string());
-        let request_path = if url.path.is_empty() { "/".to_string() } else { url.path.clone() };
-        if !request_path.starts_with(&path) {
-            return false;
-        }
-        let secure = self
-            .cookie_property(cookie, "NSHTTPCookieSecure")
-            .is_some_and(|s| s.eq_ignore_ascii_case("TRUE"));
-        if secure && url.scheme.as_deref() != Some("https") {
-            return false;
-        }
-        if let Some(expires_id) = self.cookie_property_id(cookie, "NSHTTPCookieExpires") {
-            if let Ok(expires) = self.date_value(expires_id) {
-                if expires < self.now() - REFERENCE_DATE_EPOCH {
-                    return false;
-                }
-            }
-        }
-        true
     }
 
     // ---------------- Credentials and protection spaces ----------------
@@ -48841,6 +49569,87 @@ impl FoundationRuntime {
             _ => Err(no_method("NSURLProtocol", selector)),
         }
     }
+}
+
+
+/// NSInvalidArgumentException for a bad cookie argument.
+pub(crate) fn cookie_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+/// RFC 6265 cookie-name token: no separators or controls.
+pub(crate) fn cookie_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
+}
+
+pub(crate) fn cookie_valid_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= 253
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+/// Same-site approximation: the registrable domain (last
+/// two labels) matches; IP hosts must be identical.
+pub(crate) fn cookie_same_site(a: &str, b: &str) -> bool {
+    let a = a.to_lowercase();
+    let b = b.to_lowercase();
+    if a == b {
+        return true;
+    }
+    let registrable = |host: &str| {
+        let labels: Vec<&str> = host.split('.').collect();
+        if labels.len() <= 2
+            || labels
+                .iter()
+                .all(|l| l.chars().all(|c| c.is_ascii_digit()))
+        {
+            host.to_string()
+        } else {
+            labels[labels.len() - 2..].join(".")
+        }
+    };
+    registrable(&a) == registrable(&b)
+}
+
+pub(crate) fn cookie_escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+pub(crate) fn cookie_unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('t') => out.push('\t'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some(other) => out.push(other),
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub(crate) fn cookie_default_path(path: &str) -> String {
