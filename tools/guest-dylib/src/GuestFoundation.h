@@ -888,6 +888,41 @@ enum {
 - (NSArray *)executionBlocks;
 @end
 
+// Host Foundation classes. An invocation operation
+// invokes its NSInvocation when it runs (directly or on
+// a queue); -result is nil before it runs and the
+// invoked method's return value after. A cancelled
+// operation never invokes. initWithInvocation: keeps
+// the exact invocation and retains its arguments.
+@interface NSMethodSignature : NSObject
++ (NSMethodSignature *)signatureWithObjCTypes:(const char *)types;
+- (NSUInteger)numberOfArguments;
+@end
+
+@interface NSInvocation : NSObject
++ (NSInvocation *)invocationWithMethodSignature:
+    (NSMethodSignature *)signature;
+- (NSMethodSignature *)methodSignature;
+- (id)target;
+- (void)setTarget:(id)target;
+- (SEL)selector;
+- (void)setSelector:(SEL)selector;
+- (void)setArgument:(void *)argument atIndex:(NSInteger)index;
+- (void)getArgument:(void *)argument atIndex:(NSInteger)index;
+- (void)retainArguments;
+- (BOOL)argumentsRetained;
+- (void)invoke;
+- (void)invokeWithTarget:(id)target;
+@end
+
+@interface NSInvocationOperation : NSOperation
+- (id)initWithTarget:(id)target selector:(SEL)selector
+    object:(id)object;
+- (id)initWithInvocation:(NSInvocation *)invocation;
+- (NSInvocation *)invocation;
+- (id)result;
+@end
+
 @interface NSOperationQueue : NSObject
 + (NSOperationQueue *)mainQueue;
 + (NSOperationQueue *)currentQueue;

@@ -3372,6 +3372,7 @@ impl FoundationRuntime {
             | "NSProgress"
             | "NSOperation"
             | "NSBlockOperation"
+            | "NSInvocationOperation"
             | "NSOperationQueue"
         ) {
             return None;
@@ -3407,6 +3408,7 @@ impl FoundationRuntime {
             | "NSProgress"
             | "NSOperation"
             | "NSBlockOperation"
+            | "NSInvocationOperation"
             | "NSOperationQueue"
         ) {
             return None;
