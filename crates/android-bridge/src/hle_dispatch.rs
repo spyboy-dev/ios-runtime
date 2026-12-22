@@ -20743,8 +20743,14 @@ fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8])
 /// fault in the Equatable witness thunk
 /// (libswiftCore+0x2ac234, witness table
 /// 0xb49f230000000000 for SwiftUI.BloomFilter metadata
-/// in IAG LayoutDescriptor compare). Sites already
-/// rewritten by the
+/// in IAG LayoutDescriptor compare). The save slots sit
+/// below the 128-byte red zone Apple platforms guarantee
+/// under sp: the earlier cave stored at [sp,#-32], inside
+/// that zone, clobbering leaf-function locals at any
+/// patched site in a leaf (the v0.221.0 tester guest then
+/// blocked inside launch, trail stopping after a
+/// DynamicPropertyCache.fields cache-miss store, with no
+/// crash). Sites already rewritten by the
 /// sweep or the x20 dictionary patch no longer carry the
 /// load word and are skipped by the scan. Guarded on the
 /// pinned image identity (the fault site and lookup
@@ -20757,7 +20763,7 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     const TEXT_START: usize = 0x4000;
     const TEXT_END: usize = 0x91d234;
     const CAVE_BASE: usize = 0xaf8500;
-    const CAVE_WORDS: usize = 8;
+    const CAVE_WORDS: usize = 10;
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < 0xafc000 {
         return false;
     }
@@ -20798,18 +20804,25 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     };
     for (index, (base, offset, dest)) in combos.iter().enumerate() {
         let cave = CAVE_BASE + index * CAVE_WORDS * 4;
+        // Save slots below the 128-byte red zone under
+        // the caller's sp: drop sp by 160 first, so the
+        // slots at [sp] and [sp,#16] land at
+        // [caller_sp,#-160] and [caller_sp,#-144], past
+        // the zone, never inside it.
         let cave_words = [
-            0xf81e_0fe8,                               // str x8,[sp,#-32]!
+            0xd102_83ff,                               // sub sp,sp,#160
+            0xf900_03e8,                               // str x8,[sp]
             0xf900_0bfe,                               // str x30,[sp,#16]
             0xd340_f400 | (base << 5) | 8,             // ubfx x8,xN,#0,#62
             load_word(8, *offset, 8),                  // ldr x8,[x8,#offset]
             0xaa08_03e0 | dest,                        // mov xD,x8
             0xf940_0bfe,                               // ldr x30,[sp,#16]
             if *dest == 8 {
-                0x9100_83ff // add sp,sp,#32 (result stays in x8)
+                0xd503_201f // nop (result stays in x8)
             } else {
-                0xf842_07e8 // ldr x8,[sp],#32
+                0xf940_03e8 // ldr x8,[sp]
             },
+            0x9102_83ff, // add sp,sp,#160
             0xd65f_03c0, // ret
         ];
         for (i, w) in cave_words.iter().enumerate() {
@@ -29809,15 +29822,20 @@ mod tests {
             let target = (site as i64 + imm as i64 * 4) as usize;
             assert!((0xaf8500..0xaf9000).contains(&target), "site {site:#x}");
             // Cave preserves x8 (unless it is the
-            // destination) and x30 around the replay.
-            assert_eq!(at(&bytes, target), 0xf81e_0fe8);
-            assert_eq!(at(&bytes, target + 4), 0xf900_0bfe);
-            assert_eq!(at(&bytes, target + 20), 0xf940_0bfe);
+            // destination) and x30 around the replay, with
+            // save slots below the 128-byte red zone under
+            // the caller's sp (drop 160, slots at the new
+            // sp), never inside the zone.
+            assert_eq!(at(&bytes, target), 0xd102_83ff);
+            assert_eq!(at(&bytes, target + 4), 0xf900_03e8);
+            assert_eq!(at(&bytes, target + 8), 0xf900_0bfe);
+            assert_eq!(at(&bytes, target + 24), 0xf940_0bfe);
             assert!(matches!(
-                at(&bytes, target + 24),
-                0xf842_07e8 | 0x9100_83ff
+                at(&bytes, target + 28),
+                0xf940_03e8 | 0xd503_201f
             ));
-            assert_eq!(at(&bytes, target + 28), 0xd65f_03c0);
+            assert_eq!(at(&bytes, target + 32), 0x9102_83ff);
+            assert_eq!(at(&bytes, target + 36), 0xd65f_03c0);
         }
         assert_eq!(at(&bytes, 0x1000c), 0xf940_0a69);
         // Second run refuses: caves are no longer zero.
