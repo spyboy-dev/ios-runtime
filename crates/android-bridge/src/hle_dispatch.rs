@@ -4525,7 +4525,9 @@ fn convert_uikit_arg(
         }
         Some(':') => {
             let addr = cursor.next_int(call);
-            DispatchArg::Text(core.selector_name(addr).unwrap_or_default())
+            let name = core.selector_name(addr).unwrap_or_default();
+            core.note_selector(&name, addr);
+            DispatchArg::Text(name)
         }
         Some('c' | 'C' | 'B') => DispatchArg::Bool(cursor.next_int(call) != 0),
         Some('s') => DispatchArg::Int(cursor.next_int(call) as i16 as i64),
@@ -5992,7 +5994,9 @@ fn convert_arg(
         }
         Some(':') => {
             let addr = cursor.next_int(call);
-            FoundationValue::String(core.selector_name(addr).unwrap_or_default())
+            let name = core.selector_name(addr).unwrap_or_default();
+            core.note_selector(&name, addr);
+            FoundationValue::String(name)
         }
         Some('c' | 'B') => FoundationValue::Bool(cursor.next_int(call) != 0),
         Some('C') => FoundationValue::Int(cursor.next_int(call) as u8 as i64),
