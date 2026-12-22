@@ -465,6 +465,8 @@ pub struct HleState {
     /// stale snapshots for reused guest slots.
     materialize_cache: HashMap<u64, ObjectId>,
     materialize_depth: usize,
+    /// Reentrancy depth of drain_foundation_pending.
+    drain_depth: usize,
     /// Guest address of the [NSNull null] singleton, learned
     /// when a guest NSNull materializes. The guest singleton
     /// is a static that never deallocs, so the slot is never
@@ -695,6 +697,7 @@ impl HleState {
             cf_ids: HashMap::new(),
             materialize_cache: HashMap::new(),
             materialize_depth: 0,
+            drain_depth: 0,
             guest_null_addr: 0,
             cstr_cache: HashMap::new(),
             string_constants: HashMap::new(),
@@ -1353,6 +1356,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSEnergyFormatter" => "NSFormatter",
         "NSMassFormatter" => "NSFormatter",
         "NSLengthFormatter" => "NSFormatter",
+        "NSUndoManager" => "NSObject",
         "NSDateInterval" => "NSObject",
         "NSUUID" => "NSObject",
         "NSRunLoop" => "NSObject",
@@ -10675,6 +10679,24 @@ impl DrainBatch {
 /// objects, KVO, performs, notifications, timers, XML parser
 /// events, and completion blocks.
 fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
+    // Nested drains (a guest handler registering undo
+    // re-enters dispatch) must not close an undo/redo
+    // inverse group early: only the outermost drain,
+    // once its queue empties, finishes pending undos.
+    cell.borrow_mut().drain_depth += 1;
+    drain_foundation_pending_inner(cell, core);
+    let outermost = {
+        let mut state = cell.borrow_mut();
+        state.drain_depth -= 1;
+        state.drain_depth == 0
+    };
+    if outermost && cell.borrow_mut().foundation.finish_pending_undos() {
+        // Finishing posts Did notifications; deliver them.
+        drain_foundation_pending(cell, core);
+    }
+}
+
+fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
     for _ in 0..100_000 {
         let batch = {
             let mut state = cell.borrow_mut();
