@@ -18,47 +18,8 @@
 @class UIApplication;
 NSString *NSStringFromClass(Class aClass);
 
-@interface NSTextCheckingResult : NSObject
-- (NSRange)range;
-- (NSUInteger)resultType;
-- (NSUInteger)numberOfRanges;
-- (NSRange)rangeAtIndex:(NSUInteger)index;
-- (NSRange)rangeWithName:(NSString *)name;
-- (id)regularExpression;
-@end
-
-@interface NSRegularExpression : NSObject
-+ (NSRegularExpression *)regularExpressionWithPattern:(NSString *)pattern
-    options:(NSUInteger)options error:(id *)error;
-+ (NSString *)escapedPatternForString:(NSString *)string;
-+ (NSString *)escapedTemplateForString:(NSString *)string;
-- (id)initWithPattern:(NSString *)pattern
-    options:(NSUInteger)options error:(id *)error;
-- (NSString *)pattern;
-- (NSUInteger)options;
-- (NSUInteger)numberOfCaptureGroups;
-- (NSArray *)matchesInString:(NSString *)string
-    options:(NSUInteger)options range:(NSRange)range;
-- (NSTextCheckingResult *)firstMatchInString:(NSString *)string
-    options:(NSUInteger)options range:(NSRange)range;
-- (NSUInteger)numberOfMatchesInString:(NSString *)string
-    options:(NSUInteger)options range:(NSRange)range;
-- (NSRange)rangeOfFirstMatchInString:(NSString *)string
-    options:(NSUInteger)options range:(NSRange)range;
-- (NSString *)stringByReplacingMatchesInString:(NSString *)string
-    options:(NSUInteger)options range:(NSRange)range
-    withTemplate:(NSString *)templateString;
-- (NSUInteger)replaceMatchesInString:(NSMutableString *)string
-    options:(NSUInteger)options range:(NSRange)range
-    withTemplate:(NSString *)templateString;
-- (void)enumerateMatchesInString:(NSString *)string
-    options:(NSUInteger)options range:(NSRange)range
-    usingBlock:(void (^)(NSTextCheckingResult *result,
-                         NSUInteger flags, BOOL *stop))block;
-- (NSString *)replacementStringForResult:(NSTextCheckingResult *)result
-    inString:(NSString *)string offset:(NSInteger)offset
-    template:(NSString *)templateString;
-@end
+// NSTextCheckingResult/NSRegularExpression are declared
+// in GuestFoundation.h (host Foundation classes).
 
 enum {
     GateRxCaseInsensitive = 1,

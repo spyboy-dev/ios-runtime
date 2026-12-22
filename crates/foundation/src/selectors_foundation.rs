@@ -3385,6 +3385,7 @@ impl FoundationRuntime {
             | "NSPointerArray"
             | "NSPipe"
             | "NSFileHandle"
+            | "NSDataDetector"
         ) {
             return None;
         }
@@ -3432,6 +3433,7 @@ impl FoundationRuntime {
             | "NSPointerArray"
             | "NSPipe"
             | "NSFileHandle"
+            | "NSDataDetector"
         ) {
             return None;
         }
