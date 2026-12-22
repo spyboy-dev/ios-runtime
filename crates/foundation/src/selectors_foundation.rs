@@ -3364,6 +3364,7 @@ impl FoundationRuntime {
             | "NSRelativeDateTimeFormatter"
             | "NSDateComponentsFormatter"
             | "NSListFormatter"
+            | "NSPersonNameComponentsFormatter"
         ) {
             return None;
         }
@@ -3390,6 +3391,7 @@ impl FoundationRuntime {
             | "NSRelativeDateTimeFormatter"
             | "NSDateComponentsFormatter"
             | "NSListFormatter"
+            | "NSPersonNameComponentsFormatter"
         ) {
             return None;
         }
