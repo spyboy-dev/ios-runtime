@@ -1058,6 +1058,11 @@ pub struct FoundationRuntime {
     /// NSCache limit evictions waiting for bridge delivery
     /// of cache:willEvictObject: to the delegate.
     pub(crate) pending_cache_evictions: Vec<crate::wave1::PendingCacheEviction>,
+    /// Host-originated notifications (name, object) waiting
+    /// for the bridge to post through the guest
+    /// NSNotificationCenter defaultCenter, where guest
+    /// observers actually registered.
+    pub(crate) pending_center_posts: Vec<(String, Option<ObjectId>)>,
     pub(crate) current_progress: Option<ObjectId>,
     pub(crate) start_time: f64,
     /// NSUserDefaults persistent domains by suite name.
@@ -1141,6 +1146,7 @@ impl FoundationRuntime {
             pending_xml_events: Vec::new(),
             pending_blocks: Vec::new(),
             pending_cache_evictions: Vec::new(),
+            pending_center_posts: Vec::new(),
             current_progress: None,
             start_time,
             defaults_stores: HashMap::new(),

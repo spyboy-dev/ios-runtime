@@ -23447,6 +23447,12 @@ impl FoundationRuntime {
             user_info: None,
         });
         self.post_notification(center, notification);
+        // Guest observers registered on the guest
+        // NSNotificationCenter defaultCenter, not the host
+        // center above: queue the same post for the bridge
+        // to deliver through the guest center.
+        self.pending_center_posts
+            .push((name.to_string(), Some(manager)));
     }
 }
 
@@ -43837,6 +43843,10 @@ impl FoundationRuntime {
 
     pub fn take_pending_cache_evictions(&mut self) -> Vec<PendingCacheEviction> {
         std::mem::take(&mut self.pending_cache_evictions)
+    }
+
+    pub fn take_pending_center_posts(&mut self) -> Vec<(String, Option<ObjectId>)> {
+        std::mem::take(&mut self.pending_center_posts)
     }
 
     /// Fires due timers and scheduled performs up to `limit`
