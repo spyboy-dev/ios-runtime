@@ -660,7 +660,22 @@ pub mod libsys_fn {
     pub const WRITEV: u32 = 1220;
     pub const PREADV: u32 = 1221;
     pub const PWRITEV: u32 = 1222;
-    pub const LAST: u32 = 1222;
+    // Extended attributes (syscalls.master 234-241) past
+    // vector IO so no existing index moves: getxattr,
+    // fgetxattr, setxattr, fsetxattr, and listxattr were
+    // aliased to ENOSYS_FAIL and removexattr,
+    // fremovexattr, and flistxattr had no alias at all,
+    // despite the round4 per-path xattr store existing
+    // host-side in darwin-kernel.
+    pub const GETXATTR: u32 = 1223;
+    pub const FGETXATTR: u32 = 1224;
+    pub const SETXATTR: u32 = 1225;
+    pub const FSETXATTR: u32 = 1226;
+    pub const REMOVEXATTR: u32 = 1227;
+    pub const FREMOVEXATTR: u32 = 1228;
+    pub const LISTXATTR: u32 = 1229;
+    pub const FLISTXATTR: u32 = 1230;
+    pub const LAST: u32 = 1230;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -724,6 +739,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_writev" => f::WRITEV,
         "_preadv" => f::PREADV,
         "_pwritev" => f::PWRITEV,
+        "_getxattr" => f::GETXATTR,
+        "_fgetxattr" => f::FGETXATTR,
+        "_setxattr" => f::SETXATTR,
+        "_fsetxattr" => f::FSETXATTR,
+        "_removexattr" => f::REMOVEXATTR,
+        "_fremovexattr" => f::FREMOVEXATTR,
+        "_listxattr" => f::LISTXATTR,
+        "_flistxattr" => f::FLISTXATTR,
         "_close" => f::CLOSE,
         "_lseek" => f::LSEEK,
         "_fstat" => f::FSTAT,
@@ -1270,8 +1293,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sysdir_start_search_path_enumeration" | "_sysdir_get_next_search_path_enumeration" => {
             f::SYSDIR_ENUM
         }
-        "_getattrlist" | "_fgetxattr" | "_getxattr" | "_fsetxattr" | "_setxattr"
-        | "_listxattr" | "_copyfile" | "_fcopyfile" | "_removefile" | "_removefile_state_alloc"
+        "_getattrlist" | "_copyfile" | "_fcopyfile" | "_removefile" | "_removefile_state_alloc"
         | "_removefile_state_free" | "_removefile_state_get" | "_removefile_state_set"
         | "_fsctl" | "_quotactl" | "_mktemp" => f::ENOSYS_FAIL,
         "_fts_open" => f::FTS_OPEN,
@@ -3063,6 +3085,8 @@ const ENOSYS: i32 = 78;
 const ENOTEMPTY: i32 = 66;
 const ELOOP: i32 = 62;
 const ESPIPE: i32 = 29;
+const ERANGE: i32 = 34;
+const ENOATTR: i32 = 93;
 
 fn read_cstr_lossy(core: &BridgeCore, addr: u64) -> String {
     if addr == 0 {
@@ -4355,6 +4379,381 @@ fn at_family_guest(
     }
 }
 
+/// Darwin xattr option bits (`sys/xattr.h`).
+const XATTR_NOFOLLOW: i32 = 0x0001;
+const XATTR_CREATE: i32 = 0x0002;
+const XATTR_REPLACE: i32 = 0x0004;
+const XATTR_NOSECURITY: i32 = 0x0008;
+const XATTR_NODEFAULT: i32 = 0x0010;
+const XATTR_SHOWCOMPRESSION: i32 = 0x0020;
+/// Darwin `XATTR_MAXNAMELEN` (`sys/xattr.h`).
+const XATTR_MAXNAMELEN: usize = 127;
+
+/// Map a host (Linux/Android) xattr errno to Darwin's
+/// numbering (`sys/errno.h`): the missing-attribute case
+/// is ENOATTR (93), not the host ENODATA (61), and
+/// ENOTSUP/ENAMETOOLONG/ELOOP/EDQUOT all differ. Values
+/// the two systems share pass through.
+fn xattr_errno(raw: i32) -> i32 {
+    match raw {
+        61 => ENOATTR,      // host ENODATA
+        95 => ENOTSUP,      // host EOPNOTSUPP
+        36 => ENAMETOOLONG, // host ENAMETOOLONG
+        40 => ELOOP,        // host ELOOP
+        122 => 69,          // host EDQUOT -> Darwin EDQUOT
+        other => other,
+    }
+}
+
+fn host_xattr_errno() -> i32 {
+    xattr_errno(
+        std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(EIO),
+    )
+}
+
+/// Where an xattr call lands on the host: a resolved path
+/// (followed or not, per XATTR_NOFOLLOW) or an open host
+/// descriptor from the fd table.
+enum XattrTarget {
+    Path(std::ffi::CString, bool),
+    Fd(i32),
+}
+
+impl XattrTarget {
+    fn get(&self, name: &std::ffi::CStr) -> Result<Vec<u8>, i32> {
+        // Probe the length first, then read the whole
+        // value: the guest buffer rules (size 0 reports
+        // the length, a short buffer is ERANGE) are
+        // applied by the caller against the real value.
+        let len = unsafe {
+            match self {
+                XattrTarget::Path(path, true) => {
+                    libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0)
+                }
+                XattrTarget::Path(path, false) => {
+                    libc::lgetxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0)
+                }
+                XattrTarget::Fd(fd) => libc::fgetxattr(*fd, name.as_ptr(), std::ptr::null_mut(), 0),
+            }
+        };
+        if len < 0 {
+            return Err(host_xattr_errno());
+        }
+        let mut buf = vec![0u8; len as usize];
+        if len == 0 {
+            return Ok(buf);
+        }
+        let read = unsafe {
+            match self {
+                XattrTarget::Path(path, true) => libc::getxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.len(),
+                ),
+                XattrTarget::Path(path, false) => libc::lgetxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.len(),
+                ),
+                XattrTarget::Fd(fd) => libc::fgetxattr(
+                    *fd,
+                    name.as_ptr(),
+                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.len(),
+                ),
+            }
+        };
+        if read < 0 {
+            return Err(host_xattr_errno());
+        }
+        buf.truncate(read as usize);
+        Ok(buf)
+    }
+
+    fn set(&self, name: &std::ffi::CStr, value: &[u8], flags: i32) -> Result<(), i32> {
+        let ptr = if value.is_empty() {
+            std::ptr::null()
+        } else {
+            value.as_ptr() as *const libc::c_void
+        };
+        let rc = unsafe {
+            match self {
+                XattrTarget::Path(path, true) => {
+                    libc::setxattr(path.as_ptr(), name.as_ptr(), ptr, value.len(), flags)
+                }
+                XattrTarget::Path(path, false) => {
+                    libc::lsetxattr(path.as_ptr(), name.as_ptr(), ptr, value.len(), flags)
+                }
+                XattrTarget::Fd(fd) => libc::fsetxattr(*fd, name.as_ptr(), ptr, value.len(), flags),
+            }
+        };
+        if rc < 0 {
+            Err(host_xattr_errno())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn remove(&self, name: &std::ffi::CStr) -> Result<(), i32> {
+        let rc = unsafe {
+            match self {
+                XattrTarget::Path(path, true) => libc::removexattr(path.as_ptr(), name.as_ptr()),
+                XattrTarget::Path(path, false) => libc::lremovexattr(path.as_ptr(), name.as_ptr()),
+                XattrTarget::Fd(fd) => libc::fremovexattr(*fd, name.as_ptr()),
+            }
+        };
+        if rc < 0 {
+            Err(host_xattr_errno())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn list(&self) -> Result<Vec<String>, i32> {
+        let len = unsafe {
+            match self {
+                XattrTarget::Path(path, true) => {
+                    libc::listxattr(path.as_ptr(), std::ptr::null_mut(), 0)
+                }
+                XattrTarget::Path(path, false) => {
+                    libc::llistxattr(path.as_ptr(), std::ptr::null_mut(), 0)
+                }
+                XattrTarget::Fd(fd) => libc::flistxattr(*fd, std::ptr::null_mut(), 0),
+            }
+        };
+        if len < 0 {
+            return Err(host_xattr_errno());
+        }
+        let mut buf = vec![0u8; len as usize];
+        if len > 0 {
+            let read = unsafe {
+                match self {
+                    XattrTarget::Path(path, true) => libc::listxattr(
+                        path.as_ptr(),
+                        buf.as_mut_ptr() as *mut libc::c_char,
+                        buf.len(),
+                    ),
+                    XattrTarget::Path(path, false) => libc::llistxattr(
+                        path.as_ptr(),
+                        buf.as_mut_ptr() as *mut libc::c_char,
+                        buf.len(),
+                    ),
+                    XattrTarget::Fd(fd) => {
+                        libc::flistxattr(*fd, buf.as_mut_ptr() as *mut libc::c_char, buf.len())
+                    }
+                }
+            };
+            if read < 0 {
+                return Err(host_xattr_errno());
+            }
+            buf.truncate(read as usize);
+        }
+        // Only the guest namespace is visible: host names
+        // outside `user.` (security labels and the like)
+        // are not Darwin attributes and never listed.
+        let mut names: Vec<String> = buf
+            .split(|b| *b == 0)
+            .filter(|n| !n.is_empty())
+            .filter_map(|n| std::str::from_utf8(n).ok())
+            .filter_map(|n| n.strip_prefix("user.").map(str::to_string))
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+}
+
+/// The extended-attribute family (234-241) over real host
+/// xattrs. Darwin names live in the host `user.` namespace
+/// (`com.apple.FinderInfo` is stored as
+/// `user.com.apple.FinderInfo`), so values persist with
+/// the sandbox file and path/fd forms see the same store,
+/// the round4 per-path store's semantics on real files.
+/// Signatures are `sys/xattr.h`'s: get/set take
+/// (target, name, value, size, position, options),
+/// remove (target, name, options), list (target, buffer,
+/// size, options).
+///
+/// Darwin edges kept: a missing attribute is ENOATTR
+/// (93); size 0 on get/list reports the length needed
+/// and writes nothing; a nonzero buffer shorter than the
+/// value or name list is ERANGE (34); XATTR_CREATE on an
+/// existing attribute is EEXIST, XATTR_REPLACE on a
+/// missing one ENOATTR, both bits together or an unknown
+/// option bit EINVAL; an empty name is EINVAL and a name
+/// past XATTR_MAXNAMELEN ENAMETOOLONG; writes under the
+/// system image are EROFS. Honest limits: a nonzero
+/// `position` is EINVAL (it addresses only the resource
+/// fork, which is not modelled), XATTR_NOSECURITY /
+/// NODEFAULT / SHOWCOMPRESSION are accepted and ignored
+/// (no security, default, or compression attributes are
+/// modelled), a NOFOLLOW write on a symlink itself
+/// answers the host's EPERM (Linux forbids `user.`
+/// attributes on symlinks), and a known non-file fd
+/// (pipe, socket, stdio, kqueue) is ENOTSUP while an
+/// unknown or closed fd is EBADF. A host filesystem
+/// without xattr support answers ENOTSUP, never a fake
+/// success.
+fn xattr_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let by_fd = matches!(
+        index,
+        f::FGETXATTR | f::FSETXATTR | f::FREMOVEXATTR | f::FLISTXATTR
+    );
+    let writing = matches!(
+        index,
+        f::SETXATTR | f::FSETXATTR | f::REMOVEXATTR | f::FREMOVEXATTR
+    );
+    let listing = matches!(index, f::LISTXATTR | f::FLISTXATTR);
+    // Argument slots differ per shape (see the doc above).
+    let (name_at, options_at) = if listing {
+        (None, 3)
+    } else if matches!(index, f::REMOVEXATTR | f::FREMOVEXATTR) {
+        (Some(1), 2)
+    } else {
+        (Some(1), 5)
+    };
+    let options = x[options_at] as i32;
+    let known = XATTR_NOFOLLOW
+        | XATTR_CREATE
+        | XATTR_REPLACE
+        | XATTR_NOSECURITY
+        | XATTR_NODEFAULT
+        | XATTR_SHOWCOMPRESSION;
+    if options & !known != 0
+        || (options & XATTR_CREATE != 0 && options & XATTR_REPLACE != 0)
+        || (!writing && options & (XATTR_CREATE | XATTR_REPLACE) != 0)
+    {
+        return Err(EINVAL);
+    }
+    if !listing && !matches!(index, f::REMOVEXATTR | f::FREMOVEXATTR) && x[4] as u32 != 0 {
+        return Err(EINVAL);
+    }
+    let name = match name_at {
+        Some(at) => {
+            if x[at] == 0 {
+                return Err(EFAULT);
+            }
+            let name = read_cstr_lossy(core, x[at]);
+            if name.is_empty() {
+                return Err(EINVAL);
+            }
+            if name.len() > XATTR_MAXNAMELEN {
+                return Err(ENAMETOOLONG);
+            }
+            Some(std::ffi::CString::new(format!("user.{name}")).map_err(|_| EINVAL)?)
+        }
+        None => None,
+    };
+    let follow = options & XATTR_NOFOLLOW == 0;
+    let target = if by_fd {
+        let fd = x[0] as i32;
+        state.libsys.ensure_files(core);
+        if state.libsys.closed_fds.contains(&fd) {
+            return Err(EBADF);
+        }
+        match state.libsys.fds.get(&fd) {
+            Some(Fd::File(file)) => XattrTarget::Fd(file.as_raw_fd()),
+            Some(Fd::Dir(path)) => XattrTarget::Path(
+                std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| EINVAL)?,
+                true,
+            ),
+            Some(_) => return Err(ENOTSUP),
+            None => return Err(EBADF),
+        }
+    } else {
+        let path = read_cstr_lossy(core, x[0]);
+        if path.is_empty() {
+            return Err(ENOENT);
+        }
+        let (host, under_system) = state.libsys.resolve_path_checked(&path, follow)?;
+        if writing && under_system {
+            return Err(EROFS);
+        }
+        XattrTarget::Path(
+            std::ffi::CString::new(host.as_os_str().as_bytes()).map_err(|_| EINVAL)?,
+            follow,
+        )
+    };
+    if listing {
+        let names = target.list()?;
+        let mut blob = Vec::new();
+        for name in &names {
+            blob.extend_from_slice(name.as_bytes());
+            blob.push(0);
+        }
+        let size = x[2] as usize;
+        if size == 0 {
+            return Ok(blob.len() as i64);
+        }
+        if x[1] == 0 {
+            return Err(EFAULT);
+        }
+        if size < blob.len() {
+            return Err(ERANGE);
+        }
+        put_bytes(core, x[1], &blob);
+        return Ok(blob.len() as i64);
+    }
+    let name = name.as_deref().unwrap();
+    match index {
+        f::GETXATTR | f::FGETXATTR => {
+            let value = target.get(name)?;
+            let size = x[3] as usize;
+            if size == 0 {
+                return Ok(value.len() as i64);
+            }
+            if x[2] == 0 {
+                return Err(EFAULT);
+            }
+            if size < value.len() {
+                return Err(ERANGE);
+            }
+            put_bytes(core, x[2], &value);
+            Ok(value.len() as i64)
+        }
+        f::SETXATTR | f::FSETXATTR => {
+            let size = x[3] as usize;
+            let value = if size == 0 {
+                Vec::new()
+            } else {
+                if x[2] == 0 {
+                    return Err(EFAULT);
+                }
+                let bytes = guest_bytes(core, x[2], size);
+                if bytes.len() != size {
+                    return Err(EFAULT);
+                }
+                bytes
+            };
+            // Host flags share Darwin's intent, not its
+            // values: Linux XATTR_CREATE is 1, REPLACE 2.
+            let flags = if options & XATTR_CREATE != 0 {
+                libc::XATTR_CREATE
+            } else if options & XATTR_REPLACE != 0 {
+                libc::XATTR_REPLACE
+            } else {
+                0
+            };
+            target.set(name, &value, flags)?;
+            Ok(0)
+        }
+        _ => {
+            target.remove(name)?;
+            Ok(0)
+        }
+    }
+}
 /// Darwin `IOV_MAX` (`sys/syslimits.h`): more iovecs than
 /// this, or a non-positive count, is EINVAL.
 const IOV_MAX: i32 = 1024;
@@ -5541,6 +5940,14 @@ pub fn call_libsys_fn(
         f::READV | f::WRITEV | f::PREADV | f::PWRITEV => {
             let mut state = cell.borrow_mut();
             match vector_io_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::GETXATTR | f::FGETXATTR | f::SETXATTR | f::FSETXATTR | f::REMOVEXATTR
+        | f::FREMOVEXATTR | f::LISTXATTR | f::FLISTXATTR => {
+            let mut state = cell.borrow_mut();
+            match xattr_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -14940,5 +15347,275 @@ mod tests {
         drop(probe);
         cell.borrow_mut().libsys.fds.remove(&42);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn xattr_family_symbols_and_guest_round_trip() {
+        // The xattr family (234-241) answered ENOSYS:
+        // five aliased to ENOSYS_FAIL, three unmapped.
+        // All eight now resolve inside the libSystem range.
+        for (symbol, index) in [
+            ("_getxattr", libsys_fn::GETXATTR),
+            ("_fgetxattr", libsys_fn::FGETXATTR),
+            ("_setxattr", libsys_fn::SETXATTR),
+            ("_fsetxattr", libsys_fn::FSETXATTR),
+            ("_removexattr", libsys_fn::REMOVEXATTR),
+            ("_fremovexattr", libsys_fn::FREMOVEXATTR),
+            ("_listxattr", libsys_fn::LISTXATTR),
+            ("_flistxattr", libsys_fn::FLISTXATTR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Darwin constants pinned (sys/xattr.h, sys/errno.h).
+        assert_eq!(XATTR_NOFOLLOW, 0x0001);
+        assert_eq!(XATTR_CREATE, 0x0002);
+        assert_eq!(XATTR_REPLACE, 0x0004);
+        assert_eq!(ENOATTR, 93);
+        assert_eq!(ERANGE, 34);
+        // Deliberately still ENOSYS, never guessed.
+        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let cstr = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 8);
+            core.write_bytes(addr, text.as_bytes()).unwrap();
+            core.write_bytes(addr + text.len() as u64, &[0]).unwrap();
+            addr
+        };
+
+        let dir =
+            std::env::temp_dir().join(format!("ios-runtime-xattr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = dir.join("probe.txt");
+        std::fs::write(&host, b"probe").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir = Some(dir.clone());
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&host)
+            .unwrap();
+        cell.borrow_mut().libsys.fds.insert(42, Fd::File(file));
+
+        let path = cstr(&mut core, "/probe.txt");
+        let name = cstr(&mut core, "com.apple.test");
+        let value = core.data_alloc(64, 8);
+        core.write_bytes(value, b"blue").unwrap();
+        let buf = core.data_alloc(256, 8);
+
+        // Missing attribute: ENOATTR, not host ENODATA.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETXATTR,
+                [path, name, buf, 256, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOATTR);
+        // XATTR_REPLACE on a missing attribute: ENOATTR.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETXATTR,
+                [path, name, value, 4, 0, XATTR_REPLACE as u64, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOATTR);
+
+        // Set by path, read back by fd: one store.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETXATTR,
+                [path, name, value, 4, 0, XATTR_CREATE as u64, 0, 0, 0]
+            ),
+            0
+        );
+        // XATTR_CREATE again: EEXIST.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FSETXATTR,
+                [42, name, value, 4, 0, XATTR_CREATE as u64, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EEXIST);
+        // Size 0 reports the length and writes nothing.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FGETXATTR,
+                [42, name, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            4
+        );
+        // A short buffer is ERANGE.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETXATTR,
+                [path, name, buf, 3, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ERANGE);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FGETXATTR,
+                [42, name, buf, 256, 0, 0, 0, 0, 0]
+            ),
+            4
+        );
+        assert_eq!(core.read_bytes(buf, 4).unwrap(), b"blue");
+
+        // A second attribute, then list by fd and path:
+        // NUL-joined Darwin names, no host `user.` prefix.
+        let name2 = cstr(&mut core, "user.tag");
+        core.write_bytes(value, b"red").unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FSETXATTR,
+                [42, name2, value, 3, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let want = b"com.apple.test\0user.tag\0";
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FLISTXATTR,
+                [42, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            want.len() as i64
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::LISTXATTR,
+                [path, buf, 4, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ERANGE);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::LISTXATTR,
+                [path, buf, 256, 0, 0, 0, 0, 0, 0]
+            ),
+            want.len() as i64
+        );
+        assert_eq!(core.read_bytes(buf, want.len()).unwrap(), want);
+
+        // Remove by fd, then removing again is ENOATTR.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FREMOVEXATTR,
+                [42, name, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEXATTR,
+                [path, name, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOATTR);
+
+        // Edges: unknown option bit, CREATE|REPLACE, a
+        // nonzero position, and an empty name are EINVAL;
+        // an unknown fd EBADF; stdin ENOTSUP; a missing
+        // path ENOENT.
+        let empty = cstr(&mut core, "");
+        let missing = cstr(&mut core, "/nope.txt");
+        for (index, x, want_errno) in [
+            (
+                libsys_fn::GETXATTR,
+                [path, name2, buf, 256, 0, 0x8000, 0, 0, 0],
+                EINVAL,
+            ),
+            (
+                libsys_fn::SETXATTR,
+                [
+                    path,
+                    name2,
+                    value,
+                    3,
+                    0,
+                    (XATTR_CREATE | XATTR_REPLACE) as u64,
+                    0,
+                    0,
+                    0,
+                ],
+                EINVAL,
+            ),
+            (
+                libsys_fn::GETXATTR,
+                [path, name2, buf, 256, 1, 0, 0, 0, 0],
+                EINVAL,
+            ),
+            (
+                libsys_fn::GETXATTR,
+                [path, empty, buf, 256, 0, 0, 0, 0, 0],
+                EINVAL,
+            ),
+            (
+                libsys_fn::FGETXATTR,
+                [999, name2, buf, 256, 0, 0, 0, 0, 0],
+                EBADF,
+            ),
+            (
+                libsys_fn::FGETXATTR,
+                [0, name2, buf, 256, 0, 0, 0, 0, 0],
+                ENOTSUP,
+            ),
+            (
+                libsys_fn::GETXATTR,
+                [missing, name2, buf, 256, 0, 0, 0, 0, 0],
+                ENOENT,
+            ),
+        ] {
+            assert_eq!(call(&mut core, index, x), -1, "index {index}");
+            assert_eq!(errno(&cell, &mut core), want_errno, "index {index}");
+        }
+
+        cell.borrow_mut().libsys.fds.remove(&42);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
