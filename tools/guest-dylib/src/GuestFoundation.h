@@ -755,6 +755,89 @@ enum {
 - (void)setUnitStyle:(NSInteger)unitStyle;
 @end
 
+// NSProgress tree: progressWithTotalUnitCount: made
+// while a progress is current becomes its implicit
+// child contributing the pending count;
+// discreteProgressWithTotalUnitCount: never attaches.
+// fractionCompleted rolls children up clamped 0..1,
+// finished children add their pending count to the
+// parent completedUnitCount. Defaults cancellable,
+// not pausable, total -1 indeterminate. Cancel, pause
+// and resume propagate to children, handlers once per
+// transition. File/throughput properties are views
+// onto the NSProgress*Key userInfo entries.
+@interface NSProgress : NSObject
++ (NSProgress *)progressWithTotalUnitCount:(long long)total;
++ (NSProgress *)discreteProgressWithTotalUnitCount:(long long)total;
++ (NSProgress *)progressWithTotalUnitCount:(long long)total
+    parent:(NSProgress *)parent
+    pendingUnitCount:(long long)pending;
++ (NSProgress *)currentProgress;
++ (id)addSubscriberForFileURL:(id)url
+    withPublishingHandler:(void (^)(NSProgress *progress))handler;
++ (void)removeSubscriber:(id)subscriber;
+- (id)initWithParent:(NSProgress *)parent
+    userInfo:(NSDictionary *)userInfo;
+- (void)becomeCurrentWithPendingUnitCount:(long long)pending;
+- (void)resignCurrent;
+- (void)performAsCurrentWithPendingUnitCount:(long long)pending
+    usingBlock:(void (^)(void))block;
+- (void)addChild:(NSProgress *)child
+    withPendingUnitCount:(long long)pending;
+- (long long)totalUnitCount;
+- (void)setTotalUnitCount:(long long)total;
+- (long long)completedUnitCount;
+- (void)setCompletedUnitCount:(long long)completed;
+- (double)fractionCompleted;
+- (BOOL)isIndeterminate;
+- (BOOL)indeterminate;
+- (BOOL)isFinished;
+- (BOOL)finished;
+- (BOOL)isCancellable;
+- (BOOL)cancellable;
+- (void)setCancellable:(BOOL)cancellable;
+- (BOOL)isCancelled;
+- (BOOL)cancelled;
+- (void)cancel;
+- (BOOL)isPausable;
+- (BOOL)pausable;
+- (void)setPausable:(BOOL)pausable;
+- (BOOL)isPaused;
+- (BOOL)paused;
+- (void)pause;
+- (void)resume;
+- (BOOL)isOld;
+- (BOOL)old;
+- (BOOL)isVoid;
+- (BOOL)void;
+- (void)setVoid:(BOOL)isVoid;
+- (void)setCancellationHandler:(void (^)(void))handler;
+- (void)setPausingHandler:(void (^)(void))handler;
+- (void)setResumingHandler:(void (^)(void))handler;
+- (NSString *)kind;
+- (void)setKind:(NSString *)kind;
+- (NSDictionary *)userInfo;
+- (void)setUserInfoObject:(id)object forKey:(NSString *)key;
+- (NSString *)localizedDescription;
+- (void)setLocalizedDescription:(NSString *)description;
+- (NSString *)localizedAdditionalDescription;
+- (void)setLocalizedAdditionalDescription:(NSString *)description;
+- (long long)fileTotalCount;
+- (void)setFileTotalCount:(long long)count;
+- (long long)fileCompletedCount;
+- (void)setFileCompletedCount:(long long)count;
+- (NSString *)fileOperationKind;
+- (void)setFileOperationKind:(NSString *)kind;
+- (id)fileURL;
+- (void)setFileURL:(id)url;
+- (NSNumber *)throughput;
+- (void)setThroughput:(NSNumber *)throughput;
+- (NSNumber *)estimatedTimeRemaining;
+- (void)setEstimatedTimeRemaining:(NSNumber *)remaining;
+- (void)publish;
+- (void)unpublish;
+@end
+
 // Host Foundation class. Selector and handler actions
 // run in reverse registration order; registrations made
 // while undoing become the redo group (and vice versa),

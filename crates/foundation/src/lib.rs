@@ -1086,6 +1086,9 @@ pub struct FoundationRuntime {
     pub(crate) pending_unarchives: Vec<(ObjectId, Vec<(String, crate::wave1::ArchivedField)>)>,
     /// NSProgress becomeCurrent stack.
     pub(crate) progress_stack: Vec<ObjectId>,
+    /// NSProgress performAsCurrent receivers to resign
+    /// after their blocks are delivered.
+    pub(crate) progress_perform_resign: Vec<ObjectId>,
     /// Next NSURLSessionTask identifier.
     pub(crate) next_task_id: u64,
     pub(crate) default_archiver_class_names: Vec<(String, String)>,
@@ -1155,6 +1158,7 @@ impl FoundationRuntime {
             archived_fields: Vec::new(),
             pending_unarchives: Vec::new(),
             progress_stack: Vec::new(),
+            progress_perform_resign: Vec::new(),
             next_task_id: 1,
             default_archiver_class_names: Vec::new(),
             default_unarchiver_class_map: Vec::new(),
@@ -5641,6 +5645,114 @@ mod tests {
         // behavior for selector-registered actions).
         assert!(matches!(send(&mut rt, "NSUndoManager", "canRedo", undo, &[]), FoundationValue::Bool(false)));
         assert!(matches!(send(&mut rt, "NSUndoManager", "canUndo", undo, &[]), FoundationValue::Bool(false)));
+    }
+
+    #[test]
+    fn progress_tree_implicit_discrete_cancel_and_user_info() {
+        let mut rt = FoundationRuntime::new();
+        let bool_of = |v: FoundationValue| match v {
+            FoundationValue::Bool(b) => b,
+            other => panic!("expected bool, got {other:?}"),
+        };
+        let frac = |rt: &mut FoundationRuntime, id: ObjectId| match send(
+            rt, "NSProgress", "fractionCompleted", id, &[],
+        ) {
+            FoundationValue::Double(v) => v,
+            other => panic!("expected double, got {other:?}"),
+        };
+        // Defaults: indeterminate, cancellable, not pausable.
+        let fresh = rt.alloc_default("NSProgress").unwrap();
+        assert!(bool_of(send(&mut rt, "NSProgress", "indeterminate", fresh, &[])));
+        assert!(bool_of(send(&mut rt, "NSProgress", "cancellable", fresh, &[])));
+        assert!(!bool_of(send(&mut rt, "NSProgress", "pausable", fresh, &[])));
+        assert!(!bool_of(send(&mut rt, "NSProgress", "finished", fresh, &[])));
+
+        // Implicit child rolls up; discrete does not attach.
+        let parent = obj(send_class(&mut rt, "NSProgress",
+            "discreteProgressWithTotalUnitCount:", &[FoundationValue::Int(100)]));
+        let _ = send(&mut rt, "NSProgress", "becomeCurrentWithPendingUnitCount:",
+            parent, &[FoundationValue::Int(40)]);
+        let implicit = obj(send_class(&mut rt, "NSProgress",
+            "progressWithTotalUnitCount:", &[FoundationValue::Int(10)]));
+        let discrete = obj(send_class(&mut rt, "NSProgress",
+            "discreteProgressWithTotalUnitCount:", &[FoundationValue::Int(10)]));
+        let _ = send(&mut rt, "NSProgress", "resignCurrent", parent, &[]);
+        let _ = send(&mut rt, "NSProgress", "setCompletedUnitCount:",
+            implicit, &[FoundationValue::Int(5)]);
+        let _ = send(&mut rt, "NSProgress", "setCompletedUnitCount:",
+            discrete, &[FoundationValue::Int(10)]);
+        assert!((frac(&mut rt, parent) - 0.2).abs() < 1e-9);
+
+        // Explicit child; re-adding updates pending only.
+        let explicit = obj(send_class(&mut rt, "NSProgress",
+            "progressWithTotalUnitCount:parent:pendingUnitCount:",
+            &[FoundationValue::Int(60), FoundationValue::Object(parent),
+              FoundationValue::Int(60)]));
+        let _ = send(&mut rt, "NSProgress", "setCompletedUnitCount:",
+            explicit, &[FoundationValue::Int(30)]);
+        let _ = send(&mut rt, "NSProgress", "addChild:withPendingUnitCount:",
+            parent, &[FoundationValue::Object(explicit), FoundationValue::Int(60)]);
+        assert!((frac(&mut rt, parent) - 0.5).abs() < 1e-9);
+        let _ = send(&mut rt, "NSProgress", "setCompletedUnitCount:",
+            implicit, &[FoundationValue::Int(10)]);
+        let _ = send(&mut rt, "NSProgress", "setCompletedUnitCount:",
+            explicit, &[FoundationValue::Int(60)]);
+        assert!(bool_of(send(&mut rt, "NSProgress", "finished", parent, &[])));
+        assert!(matches!(
+            send(&mut rt, "NSProgress", "completedUnitCount", parent, &[]),
+            FoundationValue::Int(100)));
+
+        // Cancel/pause/resume propagate, handlers once.
+        let root = obj(send_class(&mut rt, "NSProgress",
+            "discreteProgressWithTotalUnitCount:", &[FoundationValue::Int(10)]));
+        let child = obj(send_class(&mut rt, "NSProgress",
+            "progressWithTotalUnitCount:parent:pendingUnitCount:",
+            &[FoundationValue::Int(5), FoundationValue::Object(root),
+              FoundationValue::Int(10)]));
+        let _ = send(&mut rt, "NSProgress", "setCancellationHandler:",
+            child, &[FoundationValue::GuestAddr(0x1234)]);
+        let _ = send(&mut rt, "NSProgress", "cancel", root, &[]);
+        assert!(bool_of(send(&mut rt, "NSProgress", "cancelled", child, &[])));
+        assert_eq!(rt.take_pending_blocks().len(), 1);
+        let _ = send(&mut rt, "NSProgress", "cancel", root, &[]);
+        assert_eq!(rt.take_pending_blocks().len(), 0);
+        let _ = send(&mut rt, "NSProgress", "pause", root, &[]);
+        assert!(bool_of(send(&mut rt, "NSProgress", "paused", child, &[])));
+        let _ = send(&mut rt, "NSProgress", "resume", root, &[]);
+        assert!(!bool_of(send(&mut rt, "NSProgress", "paused", child, &[])));
+
+        // Typed properties sync with userInfo keys both ways.
+        let file = obj(send_class(&mut rt, "NSProgress",
+            "discreteProgressWithTotalUnitCount:", &[FoundationValue::Int(100)]));
+        let _ = send(&mut rt, "NSProgress", "setFileTotalCount:",
+            file, &[FoundationValue::Int(8)]);
+        let info = obj(send(&mut rt, "NSProgress", "userInfo", file, &[]));
+        let key = rt.nsstring("NSProgressFileTotalCountKey");
+        let value = obj(send(&mut rt, "NSDictionary", "objectForKey:",
+            info, &[FoundationValue::Object(key)]));
+        assert_eq!(rt.nsnumber_int_value(value).unwrap(), 8);
+        let nine = rt.nsnumber_int(9);
+        let key = rt.nsstring("NSProgressFileTotalCountKey");
+        let _ = send(&mut rt, "NSProgress", "setUserInfoObject:forKey:",
+            file, &[FoundationValue::Object(nine), FoundationValue::Object(key)]);
+        assert!(matches!(
+            send(&mut rt, "NSProgress", "fileTotalCount", file, &[]),
+            FoundationValue::Int(9)));
+
+        // performAsCurrent: current during block delivery,
+        // resigned by finish_progress_performs.
+        let performer = obj(send_class(&mut rt, "NSProgress",
+            "discreteProgressWithTotalUnitCount:", &[FoundationValue::Int(10)]));
+        let _ = send(&mut rt, "NSProgress",
+            "performAsCurrentWithPendingUnitCount:usingBlock:",
+            performer, &[FoundationValue::Int(10), FoundationValue::GuestAddr(0x5678)]);
+        let current = obj(send_class(&mut rt, "NSProgress", "currentProgress", &[]));
+        assert_eq!(current, performer);
+        assert_eq!(rt.take_pending_blocks().len(), 1);
+        rt.finish_progress_performs();
+        assert!(matches!(
+            send_class(&mut rt, "NSProgress", "currentProgress", &[]),
+            FoundationValue::Null));
     }
 
     #[test]

@@ -926,6 +926,7 @@ pub struct ProgressState {
     pub throughput: Option<i64>,
     pub estimated_time_remaining: Option<f64>,
     pub published: bool,
+    pub void: bool,
 }
 
 impl Default for ProgressState {
@@ -938,7 +939,7 @@ impl Default for ProgressState {
             cancellable: true,
             cancelled: false,
             cancellation_handler: 0,
-            pausable: true,
+            pausable: false,
             paused: false,
             pausing_handler: 0,
             resuming_handler: 0,
@@ -954,6 +955,7 @@ impl Default for ProgressState {
             throughput: None,
             estimated_time_remaining: None,
             published: false,
+            void: false,
         }
     }
 }
@@ -3375,6 +3377,32 @@ fn service_classes() -> Vec<ObjCClass> {
             ("publish", "v@:"),
             ("unpublish", "v@:"),
             ("isOld", "c@:"),
+            ("discreteProgressWithTotalUnitCount:", "@@:q"),
+            ("progressWithTotalUnitCount:parent:pendingUnitCount:", "@@:q@ q"),
+            ("addSubscriberForFileURL:withPublishingHandler:", "@@:@ @"),
+            ("removeSubscriber:", "v@:@"),
+            ("cancellable", "c@:"),
+            ("cancelled", "c@:"),
+            ("pausable", "c@:"),
+            ("paused", "c@:"),
+            ("finished", "c@:"),
+            ("indeterminate", "c@:"),
+            ("isIndeterminate", "c@:"),
+            ("old", "c@:"),
+            ("void", "c@:"),
+            ("isVoid", "c@:"),
+            ("setVoid:", "v@:c"),
+            ("fileOperationKind", "@@:"),
+            ("setFileOperationKind:", "v@:@"),
+            ("fileURL", "@@:"),
+            ("setFileURL:", "v@:@"),
+            ("setFileTotalCount:", "v@:q"),
+            ("setFileCompletedCount:", "v@:q"),
+            ("setLocalizedDescription:", "v@:@"),
+            ("setLocalizedAdditionalDescription:", "v@:@"),
+            ("setThroughput:", "v@:@"),
+            ("setEstimatedTimeRemaining:", "v@:@"),
+            ("performAsCurrentWithPendingUnitCount:usingBlock:", "v@:q@"),
         ]),
         cls("NSLock", &[
             ("lock", "v@:"),
@@ -21408,11 +21436,58 @@ impl FoundationRuntime {
             "NSFileHandle" => self.file_handle_class(selector, args),
             "NSProgress" => match selector {
                 "progressWithTotalUnitCount:" => {
+                    // Implicit child of the current progress,
+                    // contributing its pending unit count.
+                    // discreteProgressWithTotalUnitCount: is
+                    // the opt-out and never attaches.
+                    let total = a_int(args, 0, selector)?;
+                    let mut state = ProgressState::default();
+                    state.total = total;
+                    let id = self.alloc(FoundationObject::Progress(state));
+                    if let Some(parent) = self
+                        .current_progress
+                        .or_else(|| self.progress_stack.last().copied())
+                    {
+                        let pending = match self.objects.get(&parent) {
+                            Some(FoundationObject::Progress(parent_state)) => {
+                                parent_state.pending_from_parent
+                            }
+                            _ => 0,
+                        };
+                        self.progress_attach(parent, id, pending);
+                    }
+                    Ok(FoundationValue::Object(id))
+                }
+                "discreteProgressWithTotalUnitCount:" => {
                     let total = a_int(args, 0, selector)?;
                     let mut state = ProgressState::default();
                     state.total = total;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Progress(state))))
                 }
+                "progressWithTotalUnitCount:parent:pendingUnitCount:" => {
+                    let total = a_int(args, 0, selector)?;
+                    let parent = a_opt_obj(args, 1);
+                    let pending = a_int(args, 2, selector)?;
+                    let mut state = ProgressState::default();
+                    state.total = total;
+                    let id = self.alloc(FoundationObject::Progress(state));
+                    if let Some(parent) = parent {
+                        self.progress_attach(parent, id, pending);
+                    }
+                    Ok(FoundationValue::Object(id))
+                }
+                "addSubscriberForFileURL:withPublishingHandler:" => {
+                    // Publishing to other processes has no
+                    // peer here; answer a token the caller
+                    // can hand back to removeSubscriber:.
+                    let _ = a_opt_obj(args, 0);
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(
+                            "NSProgressSubscriber".to_string(),
+                        )),
+                    ))
+                }
+                "removeSubscriber:" => Ok(FoundationValue::Void),
                 "currentProgress" => {
                     let current = self.current_progress.or_else(|| self.progress_stack.last().copied());
                     Ok(match current {
@@ -27227,12 +27302,96 @@ impl FoundationRuntime {
                 }
                 let mut completed = state.completed as f64;
                 for (child, pending) in &state.children {
-                    completed += *pending as f64 * self.progress_fraction(*child);
+                    completed +=
+                        (*pending).max(0) as f64 * self.progress_fraction(*child);
                 }
-                (completed / state.total as f64).min(1.0)
+                (completed / state.total as f64).clamp(0.0, 1.0)
             }
             _ => 0.0,
         }
+    }
+
+    /// Attach child to parent with a pending unit count.
+    /// Re-attaching the same child updates its pending
+    /// count instead of double-counting it, and moving a
+    /// child drops it from its previous parent.
+    fn progress_attach(&mut self, parent: ObjectId, child: ObjectId, pending: i64) {
+        if parent == child {
+            return;
+        }
+        let old_parent = match self.objects.get(&child) {
+            Some(FoundationObject::Progress(state)) => state.parent,
+            _ => return,
+        };
+        if let Some(old) = old_parent {
+            if old != parent {
+                if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&old) {
+                    state.children.retain(|(id, _)| *id != child);
+                }
+            }
+        }
+        if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&child) {
+            state.parent = Some(parent);
+            state.pending_from_parent = pending;
+        }
+        if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&parent) {
+            match state.children.iter_mut().find(|(id, _)| *id == child) {
+                Some(slot) => slot.1 = pending,
+                None => state.children.push((child, pending)),
+            }
+        }
+    }
+
+    /// Cancel/pause/resume propagate to children; each
+    /// handler fires once, on the transition.
+    fn progress_propagate(&mut self, id: ObjectId, action: &str, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        let (handler, children) = match self.objects.get_mut(&id) {
+            Some(FoundationObject::Progress(state)) => {
+                let handler = match action {
+                    "cancel" if !state.cancelled => {
+                        state.cancelled = true;
+                        state.cancellation_handler
+                    }
+                    "pause" if !state.paused => {
+                        state.paused = true;
+                        state.pausing_handler
+                    }
+                    "resume" if state.paused => {
+                        state.paused = false;
+                        state.resuming_handler
+                    }
+                    _ => 0,
+                };
+                (handler, state.children.clone())
+            }
+            _ => return,
+        };
+        if handler != 0 {
+            self.pending_blocks.push(PendingBlock {
+                block: handler,
+                objects: Vec::new(),
+                ints: Vec::new(),
+            });
+        }
+        for (child, _) in children {
+            self.progress_propagate(child, action, depth + 1);
+        }
+    }
+
+    /// Resign progresses made current by
+    /// performAsCurrentWithPendingUnitCount:usingBlock:
+    /// once the bridge has delivered their blocks.
+    pub fn finish_progress_performs(&mut self) {
+        let resign: Vec<ObjectId> = std::mem::take(&mut self.progress_perform_resign);
+        for id in resign {
+            if let Some(pos) = self.progress_stack.iter().rposition(|x| *x == id) {
+                self.progress_stack.remove(pos);
+            }
+        }
+        self.current_progress = self.progress_stack.last().copied();
     }
 
     fn progress_send(
@@ -27257,16 +27416,7 @@ impl FoundationRuntime {
                         }
                         _ => 0,
                     };
-                    if let Some(FoundationObject::Progress(state)) =
-                        self.objects.get_mut(&receiver)
-                    {
-                        state.parent = Some(parent);
-                    }
-                    if let Some(FoundationObject::Progress(parent_state)) =
-                        self.objects.get_mut(&parent)
-                    {
-                        parent_state.children.push((receiver, pending));
-                    }
+                    self.progress_attach(parent, receiver, pending);
                 }
                 if let Some(info) = user_info {
                     let entries = self.dict_entries(info)?;
@@ -27296,7 +27446,15 @@ impl FoundationRuntime {
             }
             "completedUnitCount" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => {
-                    Ok(FoundationValue::Int(state.completed))
+                    // A finished child contributes its whole
+                    // pending count to the parent.
+                    let mut completed = state.completed;
+                    for (child, pending) in &state.children {
+                        if self.progress_fraction(*child) >= 1.0 {
+                            completed += (*pending).max(0);
+                        }
+                    }
+                    Ok(FoundationValue::Int(completed))
                 }
                 _ => Err(missing("NSProgress")),
             },
@@ -27309,72 +27467,115 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "fractionCompleted" => Ok(FoundationValue::Double(self.progress_fraction(receiver))),
-            "isCancelled" => match self.objects.get(&receiver) {
+            "isCancelled" | "cancelled" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => {
                     Ok(FoundationValue::Bool(state.cancelled))
                 }
                 _ => Err(missing("NSProgress")),
             },
-            "isPaused" => match self.objects.get(&receiver) {
+            "isPaused" | "paused" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => Ok(FoundationValue::Bool(state.paused)),
                 _ => Err(missing("NSProgress")),
             },
-            "isFinished" => {
-                let fraction = self.progress_fraction(receiver);
-                Ok(FoundationValue::Bool(fraction >= 1.0))
-            }
-            "cancel" => {
-                let handler = match self.objects.get_mut(&receiver) {
-                    Some(FoundationObject::Progress(state)) => {
-                        state.cancelled = true;
-                        state.cancellation_handler
-                    }
-                    _ => 0,
+            "isFinished" | "finished" => {
+                let total = match self.objects.get(&receiver) {
+                    Some(FoundationObject::Progress(state)) => state.total,
+                    _ => -1,
                 };
-                if handler != 0 {
+                Ok(FoundationValue::Bool(
+                    total > 0 && self.progress_fraction(receiver) >= 1.0,
+                ))
+            }
+            "isIndeterminate" | "indeterminate" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Progress(state)) => {
+                    Ok(FoundationValue::Bool(state.total < 0))
+                }
+                _ => Err(missing("NSProgress")),
+            },
+            "isVoid" | "void" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Progress(state)) => {
+                    Ok(FoundationValue::Bool(state.void))
+                }
+                _ => Err(missing("NSProgress")),
+            },
+            "setVoid:" => {
+                let value = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::Progress(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.void = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "fileOperationKind" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Progress(state)) => {
+                    Ok(opt_string_value(self, state.file_kind.clone()))
+                }
+                _ => Err(missing("NSProgress")),
+            },
+            "setFileOperationKind:" => {
+                let kind = a_opt_obj(args, 0)
+                    .map(|id| self.string_of(id, selector))
+                    .transpose()?;
+                if let Some(FoundationObject::Progress(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.file_kind = kind;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "fileURL" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Progress(state)) => Ok(match state.file_url {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                }),
+                _ => Err(missing("NSProgress")),
+            },
+            "setFileURL:" => {
+                let url = a_opt_obj(args, 0);
+                if let Some(FoundationObject::Progress(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.file_url = url;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "performAsCurrentWithPendingUnitCount:usingBlock:" => {
+                let pending = a_int(args, 0, selector)?;
+                let block = a_addr(args, 1);
+                self.progress_stack.push(receiver);
+                self.current_progress = Some(receiver);
+                if let Some(FoundationObject::Progress(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.pending_from_parent = pending;
+                }
+                if block != 0 {
                     self.pending_blocks.push(PendingBlock {
-                        block: handler,
+                        block,
                         objects: Vec::new(),
                         ints: Vec::new(),
                     });
                 }
+                // Resign after the bridge delivers the
+                // block, so currentProgress inside it is
+                // the receiver.
+                self.progress_perform_resign.push(receiver);
+                Ok(FoundationValue::Void)
+            }
+            "cancel" => {
+                self.progress_propagate(receiver, "cancel", 0);
                 Ok(FoundationValue::Void)
             }
             "pause" => {
-                let handler = match self.objects.get_mut(&receiver) {
-                    Some(FoundationObject::Progress(state)) => {
-                        state.paused = true;
-                        state.pausing_handler
-                    }
-                    _ => 0,
-                };
-                if handler != 0 {
-                    self.pending_blocks.push(PendingBlock {
-                        block: handler,
-                        objects: Vec::new(),
-                        ints: Vec::new(),
-                    });
-                }
+                self.progress_propagate(receiver, "pause", 0);
                 Ok(FoundationValue::Void)
             }
             "resume" => {
-                let handler = match self.objects.get_mut(&receiver) {
-                    Some(FoundationObject::Progress(state)) => {
-                        state.paused = false;
-                        state.resuming_handler
-                    }
-                    _ => 0,
-                };
-                if handler != 0 {
-                    self.pending_blocks.push(PendingBlock {
-                        block: handler,
-                        objects: Vec::new(),
-                        ints: Vec::new(),
-                    });
-                }
+                self.progress_propagate(receiver, "resume", 0);
                 Ok(FoundationValue::Void)
             }
-            "isCancellable" => match self.objects.get(&receiver) {
+            "isCancellable" | "cancellable" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => {
                     Ok(FoundationValue::Bool(state.cancellable))
                 }
@@ -27388,7 +27589,7 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             },
-            "isPausable" => match self.objects.get(&receiver) {
+            "isPausable" | "pausable" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Progress(state)) => {
                     Ok(FoundationValue::Bool(state.pausable))
                 }
@@ -27461,10 +27662,44 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             },
             "userInfo" => {
-                let pairs = match self.objects.get(&receiver) {
+                let mut pairs = match self.objects.get(&receiver) {
                     Some(FoundationObject::Progress(state)) => state.user_info.clone(),
                     _ => Vec::new(),
                 };
+                // Typed setters surface under their keys.
+                if let Some(FoundationObject::Progress(state)) = self.objects.get(&receiver) {
+                    let state = state.clone();
+                    let mut typed: Vec<(&str, ObjectId)> = Vec::new();
+                    if state.file_total >= 0 {
+                        typed.push(("NSProgressFileTotalCountKey",
+                            self.alloc(FoundationObject::Number(NumberValue::Int(state.file_total)))));
+                    }
+                    if state.file_completed != 0 {
+                        typed.push(("NSProgressFileCompletedCountKey",
+                            self.alloc(FoundationObject::Number(NumberValue::Int(state.file_completed)))));
+                    }
+                    if let Some(v) = state.throughput {
+                        typed.push(("NSProgressThroughputKey",
+                            self.alloc(FoundationObject::Number(NumberValue::Int(v)))));
+                    }
+                    if let Some(v) = state.estimated_time_remaining {
+                        typed.push(("NSProgressEstimatedTimeRemainingKey",
+                            self.alloc(FoundationObject::Number(NumberValue::Double(v)))));
+                    }
+                    if let Some(kind) = &state.file_kind {
+                        typed.push(("NSProgressFileOperationKindKey",
+                            self.alloc(FoundationObject::String(kind.clone()))));
+                    }
+                    if let Some(url) = state.file_url {
+                        typed.push(("NSProgressFileURLKey", url));
+                    }
+                    for (key, value) in typed {
+                        match pairs.iter_mut().find(|(k, _)| k == key) {
+                            Some(slot) => slot.1 = value,
+                            None => pairs.push((key.to_string(), value)),
+                        }
+                    }
+                }
                 let mut entries = Vec::new();
                 for (key, value) in pairs {
                     let key_id = self.alloc(FoundationObject::String(key));
@@ -27478,8 +27713,32 @@ impl FoundationRuntime {
             "setUserInfoObject:forKey:" => {
                 let value = a_opt_obj(args, 0);
                 let key = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                // The typed file/throughput properties are
+                // views onto these userInfo keys.
+                let number = value
+                    .map(|id| self.number_value(id).map(|n| (n.as_i64(), n.as_f64())))
+                    .transpose()
+                    .unwrap_or(None);
+                let text = value.and_then(|id| self.string_of(id, selector).ok());
                 if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&receiver)
                 {
+                    match key.as_str() {
+                        "NSProgressFileTotalCountKey" => {
+                            state.file_total = number.map(|n| n.0).unwrap_or(-1)
+                        }
+                        "NSProgressFileCompletedCountKey" => {
+                            state.file_completed = number.map(|n| n.0).unwrap_or(0)
+                        }
+                        "NSProgressThroughputKey" => {
+                            state.throughput = number.map(|n| n.0)
+                        }
+                        "NSProgressEstimatedTimeRemainingKey" => {
+                            state.estimated_time_remaining = number.map(|n| n.1)
+                        }
+                        "NSProgressFileOperationKindKey" => state.file_kind = text,
+                        "NSProgressFileURLKey" => state.file_url = value,
+                        _ => {}
+                    }
                     match value {
                         Some(id) => match state.user_info.iter_mut().find(|(k, _)| *k == key) {
                             Some(slot) => slot.1 = id,
@@ -27501,23 +27760,16 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "resignCurrent" => {
-                self.progress_stack.retain(|id| *id != receiver);
+                if let Some(pos) = self.progress_stack.iter().rposition(|id| *id == receiver) {
+                    self.progress_stack.remove(pos);
+                }
                 self.current_progress = self.progress_stack.last().copied();
                 Ok(FoundationValue::Void)
             }
             "addChild:withPendingUnitCount:" => {
                 let child = a_obj(args, 0, selector)?;
                 let pending = a_int(args, 1, selector)?;
-                if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&receiver)
-                {
-                    state.children.push((child, pending));
-                }
-                if let Some(FoundationObject::Progress(child_state)) =
-                    self.objects.get_mut(&child)
-                {
-                    child_state.parent = Some(receiver);
-                    child_state.pending_from_parent = pending;
-                }
+                self.progress_attach(receiver, child, pending);
                 Ok(FoundationValue::Void)
             }
             "localizedDescription" => {
@@ -27644,7 +27896,7 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "isOld" => Ok(FoundationValue::Bool(false)),
+            "isOld" | "old" => Ok(FoundationValue::Bool(false)),
             _ => Err(no_method("NSProgress", selector)),
         }
     }
