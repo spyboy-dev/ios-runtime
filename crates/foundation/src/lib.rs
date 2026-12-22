@@ -5932,6 +5932,20 @@ mod tests {
         let _ = send(&mut rt, "NSInvocationOperation", "start", main_op, &[]);
         assert_eq!(text(&rt, main_target), "mn");
 
+        // Guest dispatch resolves -main to the declaring
+        // NSOperation; that route invokes too.
+        let routed_target = mutable(&mut rt, "r");
+        let routed_op = rt.alloc_default("NSInvocationOperation").unwrap();
+        let routed_tail = rt.nsstring("o");
+        let _ = send(&mut rt, "NSInvocationOperation",
+            "initWithTarget:selector:object:", routed_op, &[
+                FoundationValue::Object(routed_target),
+                FoundationValue::String("appendString:".to_string()),
+                FoundationValue::Object(routed_tail),
+            ]);
+        let _ = send(&mut rt, "NSOperation", "main", routed_op, &[]);
+        assert_eq!(text(&rt, routed_target), "ro");
+
         // Nil target and targetless invocations are
         // rejected at init.
         let bad = rt.alloc_default("NSInvocationOperation").unwrap();

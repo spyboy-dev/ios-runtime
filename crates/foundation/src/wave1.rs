@@ -22582,7 +22582,21 @@ impl FoundationRuntime {
                 self.start_operation(receiver);
                 Ok(FoundationValue::Void)
             }
-            "main" => Ok(FoundationValue::Void),
+            "main" => {
+                // Guest dispatch resolves -main to the
+                // declaring NSOperation, so an invocation
+                // operation must invoke here too; the
+                // invoked flag keeps a later -start from
+                // invoking again.
+                let cancelled = self
+                    .operation_state(receiver)
+                    .map(|s| s.cancelled)
+                    .unwrap_or(false);
+                if !cancelled {
+                    self.run_invocation_operation(receiver);
+                }
+                Ok(FoundationValue::Void)
+            }
             "cancel" => {
                 // Cancelling a finished operation does
                 // nothing; isCancelled stays NO.
