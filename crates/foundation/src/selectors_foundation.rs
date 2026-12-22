@@ -3390,6 +3390,9 @@ impl FoundationRuntime {
             | "NSLinguisticTagger"
             | "NSXMLParser"
             | "NSFileWrapper"
+            | "NSStream"
+            | "NSInputStream"
+            | "NSOutputStream"
         ) {
             return None;
         }
@@ -3442,6 +3445,9 @@ impl FoundationRuntime {
             | "NSLinguisticTagger"
             | "NSXMLParser"
             | "NSFileWrapper"
+            | "NSStream"
+            | "NSInputStream"
+            | "NSOutputStream"
         ) {
             return None;
         }

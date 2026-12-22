@@ -1085,6 +1085,8 @@ pub enum StreamKind {
     OutputFile { path: PathBuf, append: bool },
     OutputBuffer { addr: u64, capacity: usize, written: usize },
     Host { host: String, port: i64, input: bool },
+    BoundInput { data: Vec<u8>, offset: usize, closed: bool },
+    BoundOutput { peer: ObjectId, capacity: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1101,7 +1103,9 @@ pub struct StreamState {
 impl StreamState {
     pub fn class_name(&self) -> &'static str {
         match &self.kind {
-            StreamKind::InputData { .. } | StreamKind::InputFile { .. } => "NSInputStream",
+            StreamKind::InputData { .. }
+            | StreamKind::InputFile { .. }
+            | StreamKind::BoundInput { .. } => "NSInputStream",
             StreamKind::Host { input, .. } => {
                 if *input {
                     "NSInputStream"
@@ -1648,6 +1652,19 @@ pub struct PendingXmlEvent {
     pub column: i64,
     pub public_id: Option<String>,
     pub system_id: Option<String>,
+}
+
+/// One NSStream delegate event waiting for the bridge:
+/// stream:handleEvent: with an NSStreamEvent mask value
+/// (1 open completed, 2 bytes available, 4 space
+/// available, 8 error occurred, 16 end encountered).
+/// Queued only for streams scheduled in a run loop with a
+/// delegate, matching Apple delivery.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingStreamEvent {
+    pub stream: ObjectId,
+    pub delegate: ObjectId,
+    pub event: i64,
 }
 
 /// A block invocation waiting for the bridge: the block
@@ -5224,7 +5241,10 @@ cls("NSFileWrapper", &[
             ("systemID", "@@:"),
         ]),
         cls("NSStream", &[
+            ("init", "@@:"),
             ("getStreamsToHostWithName:port:inputStream:outputStream:", "v@:@ q^^@@^^@"),
+            ("getStreamsToHost:port:inputStream:outputStream:", "v@:@ q^^@@^^@"),
+            ("getBoundStreamsWithBufferSize:inputStream:outputStream:", "v@:Q^^@@^^@"),
             ("open", "v@:"),
             ("close", "v@:"),
             ("streamStatus", "Q@:"),
@@ -5251,9 +5271,13 @@ cls("NSFileWrapper", &[
             ("outputStreamToMemory", "@@:"),
             ("outputStreamToFileAtPath:append:", "@@:@ c"),
             ("outputStreamToURL:append:", "@@:@ c"),
+            ("outputStreamToBuffer:capacity:", "@@:v^Q"),
+            ("outputStreamWithURL:append:", "@@:@ c"),
             ("initToMemory", "@@:"),
             ("initToFileAtPath:append:", "@@:@ c"),
             ("initToURL:append:", "@@:@ c"),
+            ("initToBuffer:capacity:", "@@:v^Q"),
+            ("initWithURL:append:", "@@:@ c"),
             ("hasSpaceAvailable", "c@:"),
             ("write:maxLength:", "q@:v^Q"),
         ]),
@@ -20936,8 +20960,8 @@ impl FoundationRuntime {
         stream: ObjectId,
         bytes: &[u8],
     ) -> Result<i64, FoundationError> {
-        let kind = match self.objects.get(&stream) {
-            Some(FoundationObject::Stream(state)) => state.kind.clone(),
+        let (kind, status) = match self.objects.get(&stream) {
+            Some(FoundationObject::Stream(state)) => (state.kind.clone(), state.status),
             _ => return Err(missing("NSOutputStream")),
         };
         match kind {
@@ -20951,15 +20975,43 @@ impl FoundationRuntime {
             }
             StreamKind::OutputFile { path, append } => {
                 use std::io::Write;
+                // Truncation happens once, at open (or on an
+                // unopened internal write, the JSON/plist
+                // to-stream path). An opened stream appends
+                // each write after the previous one.
+                let truncate = !append && status == 0;
                 let mut file = std::fs::OpenOptions::new()
                     .write(true)
                     .create(true)
-                    .append(append)
-                    .truncate(!append)
+                    .append(!truncate)
+                    .truncate(truncate)
                     .open(&path)
                     .map_err(|e| io_error(&e))?;
                 file.write_all(bytes).map_err(|e| io_error(&e))?;
                 Ok(bytes.len() as i64)
+            }
+            StreamKind::BoundOutput { peer, capacity } => {
+                let unread = match self.objects.get(&peer) {
+                    Some(FoundationObject::Stream(state)) => match &state.kind {
+                        StreamKind::BoundInput { data, offset, .. } => {
+                            data.len().saturating_sub(*offset)
+                        }
+                        _ => 0,
+                    },
+                    _ => 0,
+                };
+                let count = bytes.len().min(capacity.saturating_sub(unread));
+                if count > 0 {
+                    if let Some(FoundationObject::Stream(state)) =
+                        self.objects.get_mut(&peer)
+                    {
+                        if let StreamKind::BoundInput { data, .. } = &mut state.kind {
+                            data.extend_from_slice(&bytes[..count]);
+                        }
+                    }
+                    self.queue_stream_event(peer, 2);
+                }
+                Ok(count as i64)
             }
             StreamKind::OutputBuffer { capacity, written, .. } => {
                 let room = capacity.saturating_sub(written);
@@ -20989,12 +21041,15 @@ impl FoundationRuntime {
             _ => return Err(missing("NSInputStream")),
         };
         match kind {
-            StreamKind::InputData { data, offset } => {
-                let end = (offset + max_length).min(data.len());
+            StreamKind::InputData { data, offset }
+            | StreamKind::BoundInput { data, offset, .. } => {
+                let end = offset.saturating_add(max_length).min(data.len());
                 let chunk = data[offset..end].to_vec();
                 if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&stream) {
-                    if let StreamKind::InputData { offset: o, .. } = &mut state.kind {
-                        *o = end;
+                    match &mut state.kind {
+                        StreamKind::InputData { offset: o, .. }
+                        | StreamKind::BoundInput { offset: o, .. } => *o = end,
+                        _ => {}
                     }
                 }
                 Ok(chunk)
@@ -29726,97 +29781,235 @@ pub(crate) fn type_identifier_for_class(class: &str) -> String {
 impl FoundationRuntime {
     // ---------------- Streams ----------------
 
+    fn stream_invalid(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("-[NSStream {selector}]: {what}"),
+        }
+    }
+
+    fn stream_state(&self, receiver: ObjectId) -> Result<StreamState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::Stream(state)) => Ok(state.clone()),
+            _ => Err(missing("NSStream")),
+        }
+    }
+
+    fn stream_alloc(&mut self, kind: StreamKind) -> ObjectId {
+        self.alloc(FoundationObject::Stream(StreamState {
+            kind,
+            status: 0,
+            error: None,
+            delegate: None,
+            delegate_addr: 0,
+            properties: Vec::new(),
+            scheduled_modes: Vec::new(),
+        }))
+    }
+
+    fn stream_replace(&mut self, receiver: ObjectId, kind: StreamKind) {
+        if let Some(slot) = self.objects.get_mut(&receiver) {
+            *slot = FoundationObject::Stream(StreamState {
+                kind,
+                status: 0,
+                error: None,
+                delegate: None,
+                delegate_addr: 0,
+                properties: Vec::new(),
+                scheduled_modes: Vec::new(),
+            });
+        }
+    }
+
+    /// Queue stream:handleEvent: for a scheduled stream
+    /// with a delegate; unscheduled streams never call it.
+    pub(crate) fn queue_stream_event(&mut self, stream: ObjectId, event: i64) {
+        let delegate = match self.objects.get(&stream) {
+            Some(FoundationObject::Stream(state))
+                if !state.scheduled_modes.is_empty() =>
+            {
+                state.delegate
+            }
+            _ => None,
+        };
+        if let Some(delegate) = delegate {
+            self.pending_stream_events.push(PendingStreamEvent {
+                stream,
+                delegate,
+                event,
+            });
+        }
+    }
+
+    /// Record a stream error; `fatal` also moves the
+    /// status to NSStreamStatusError and reports
+    /// NSStreamEventErrorOccurred to a scheduled delegate.
+    pub(crate) fn stream_fail(
+        &mut self,
+        stream: ObjectId,
+        code: i64,
+        description: &str,
+        fatal: bool,
+    ) {
+        let error = self.make_error(
+            "NSCocoaErrorDomain",
+            code,
+            Some(description.to_string()),
+        );
+        if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&stream) {
+            state.error = Some(error);
+            if fatal {
+                state.status = 7;
+            }
+        }
+        if fatal {
+            self.queue_stream_event(stream, 8);
+        }
+    }
+
+    fn stream_data_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Vec<u8>, FoundationError> {
+        let id = a_opt_obj(args, 0).ok_or_else(|| {
+            Self::stream_invalid(selector, "requires a non-nil NSData")
+        })?;
+        self.data_value(id).ok_or_else(|| {
+            Self::stream_invalid(selector, "requires an NSData argument")
+        })
+    }
+
+    fn stream_path_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, 0).ok_or_else(|| {
+            Self::stream_invalid(selector, "requires a non-nil path")
+        })?;
+        self.string_of(id, selector).map_err(|_| {
+            Self::stream_invalid(selector, "requires an NSString path")
+        })
+    }
+
+    /// The sandbox path of a file URL argument; a non-file
+    /// URL answers None (the initializer answers nil), a
+    /// nil or wrong-type argument raises.
+    fn stream_url_path(
+        &mut self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Option<String>, FoundationError> {
+        let id = a_opt_obj(args, 0).ok_or_else(|| {
+            Self::stream_invalid(selector, "requires a non-nil NSURL")
+        })?;
+        let url = self.url_parsed(id).map_err(|_| {
+            Self::stream_invalid(selector, "requires an NSURL argument")
+        })?;
+        if matches!(&url.scheme, Some(scheme) if !scheme.is_empty() && scheme != "file") {
+            return Ok(None);
+        }
+        Ok(Some(percent_decode(&url.path)))
+    }
+
     fn stream_class(&mut self, class: &str, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "inputStreamWithData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::InputData { data: bytes, offset: 0 },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let bytes = self.stream_data_arg(args, selector)?;
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::InputData { data: bytes, offset: 0 },
+                )))
             }
             "inputStreamWithFileAtPath:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let resolved = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::InputFile { path: resolved, offset: 0 },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let path = self.stream_path_arg(args, selector)?;
+                let resolved = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::InputFile { path: resolved, offset: 0 },
+                )))
             }
             "inputStreamWithURL:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
-                let path = percent_decode(&url.path);
-                let resolved = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::InputFile { path: resolved, offset: 0 },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let Some(path) = self.stream_url_path(args, selector)? else {
+                    return Ok(FoundationValue::Null);
+                };
+                let resolved = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::InputFile { path: resolved, offset: 0 },
+                )))
             }
-            "outputStreamToMemory" => {
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::OutputMemory { data: Vec::new() },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
-            }
+            "outputStreamToMemory" => Ok(FoundationValue::Object(
+                self.stream_alloc(StreamKind::OutputMemory { data: Vec::new() }),
+            )),
             "outputStreamToFileAtPath:append:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let path = self.stream_path_arg(args, selector)?;
                 let append = a_bool(args, 1, selector)?;
-                let resolved = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::OutputFile { path: resolved, append },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let resolved = match self.resolve_path_intermediates(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::OutputFile { path: resolved, append },
+                )))
             }
-            "outputStreamToURL:append:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
+            "outputStreamToURL:append:" | "outputStreamWithURL:append:" => {
+                let Some(path) = self.stream_url_path(args, selector)? else {
+                    return Ok(FoundationValue::Null);
+                };
                 let append = a_bool(args, 1, selector)?;
-                let path = percent_decode(&url.path);
-                let resolved = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::OutputFile { path: resolved, append },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let resolved = match self.resolve_path_intermediates(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::OutputFile { path: resolved, append },
+                )))
             }
-            "getStreamsToHostWithName:port:inputStream:outputStream:" => {
+            "outputStreamToBuffer:capacity:" => {
+                let (addr, capacity) = Self::stream_buffer_args(args, selector)?;
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::OutputBuffer { addr, capacity, written: 0 },
+                )))
+            }
+            "getStreamsToHostWithName:port:inputStream:outputStream:"
+            | "getStreamsToHost:port:inputStream:outputStream:"
+            | "getBoundStreamsWithBufferSize:inputStream:outputStream:" => {
+                // Out-parameters need the bridge; it
+                // intercepts these before dispatch.
                 Err(FoundationError::Cocoa {
                     domain: "NSCocoaErrorDomain".to_string(),
                     code: 0,
-                    description: "host streams need the bridge".to_string(),
+                    description: "stream pair out-parameters need the bridge"
+                        .to_string(),
                 })
             }
             _ => Err(no_method(class, selector)),
         }
+    }
+
+    fn stream_buffer_args(
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<(u64, usize), FoundationError> {
+        let addr = match args.first() {
+            Some(FoundationValue::GuestAddr(addr)) => *addr,
+            Some(FoundationValue::Int(addr)) => *addr as u64,
+            _ => 0,
+        };
+        let capacity = a_int(args, 1, selector)?;
+        if addr == 0 || capacity < 0 {
+            return Err(Self::stream_invalid(
+                selector,
+                "requires a non-nil buffer and a non-negative capacity",
+            ));
+        }
+        Ok((addr, capacity as usize))
     }
 
     fn stream_send(
@@ -29826,86 +30019,292 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
+            "init" => {
+                // Plain init keeps the allocated direction:
+                // an empty data input or a memory output.
+                let state = self.stream_state(receiver)?;
+                let kind = match state.kind {
+                    StreamKind::OutputMemory { .. }
+                    | StreamKind::OutputFile { .. }
+                    | StreamKind::OutputBuffer { .. }
+                    | StreamKind::BoundOutput { .. } => {
+                        StreamKind::OutputMemory { data: Vec::new() }
+                    }
+                    StreamKind::Host { input: false, .. } => {
+                        StreamKind::OutputMemory { data: Vec::new() }
+                    }
+                    _ => StreamKind::InputData { data: Vec::new(), offset: 0 },
+                };
+                self.stream_replace(receiver, kind);
+                Ok(FoundationValue::Object(receiver))
+            }
             "open" => {
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                let state = self.stream_state(receiver)?;
+                if state.status != 0 {
+                    // Already open, at end, closed or in
+                    // error: open is a no-op and a closed
+                    // stream cannot reopen.
+                    return Ok(FoundationValue::Void);
+                }
+                let failure: Option<(i64, String)> = match &state.kind {
+                    StreamKind::InputFile { path, .. } => {
+                        match std::fs::metadata(path) {
+                            Ok(meta) if meta.is_file() => None,
+                            Ok(_) => Some((
+                                256,
+                                "The file could not be opened because it is not a regular file."
+                                    .to_string(),
+                            )),
+                            Err(e) => {
+                                let code = match io_error(&e) {
+                                    FoundationError::Cocoa { code, .. } => code,
+                                    _ => 260,
+                                };
+                                Some((code, e.to_string()))
+                            }
+                        }
+                    }
+                    StreamKind::OutputFile { path, append } => {
+                        // Create (and truncate unless
+                        // appending) once, here at open.
+                        match std::fs::OpenOptions::new()
+                            .write(true)
+                            .create(true)
+                            .append(*append)
+                            .truncate(!append)
+                            .open(path)
+                        {
+                            Ok(_) => None,
+                            Err(e) => {
+                                let code = match io_error(&e) {
+                                    FoundationError::Cocoa { code, .. } => code,
+                                    _ => 512,
+                                };
+                                Some((code, e.to_string()))
+                            }
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some((code, description)) = failure {
+                    self.stream_fail(receiver, code, &description, true);
+                    return Ok(FoundationValue::Void);
+                }
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     state.status = 2; // NSStreamStatusOpen
+                    state.error = None;
+                }
+                self.queue_stream_event(receiver, 1);
+                let ready = self
+                    .stream_send(
+                        if matches!(
+                            state.kind,
+                            StreamKind::InputData { .. }
+                                | StreamKind::InputFile { .. }
+                                | StreamKind::BoundInput { .. }
+                        ) {
+                            "hasBytesAvailable"
+                        } else {
+                            "hasSpaceAvailable"
+                        },
+                        receiver,
+                        &[],
+                    )
+                    .map(|v| v == FoundationValue::Bool(true))
+                    .unwrap_or(false);
+                if ready {
+                    let event = if matches!(
+                        state.kind,
+                        StreamKind::InputData { .. }
+                            | StreamKind::InputFile { .. }
+                            | StreamKind::BoundInput { .. }
+                    ) {
+                        2
+                    } else {
+                        4
+                    };
+                    self.queue_stream_event(receiver, event);
                 }
                 Ok(FoundationValue::Void)
             }
             "close" => {
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                let state = self.stream_state(receiver)?;
+                if state.status == 6 {
+                    return Ok(FoundationValue::Void);
+                }
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     state.status = 6; // NSStreamStatusClosed
+                }
+                if let StreamKind::BoundOutput { peer, .. } = state.kind {
+                    if let Some(FoundationObject::Stream(peer_state)) =
+                        self.objects.get_mut(&peer)
+                    {
+                        if let StreamKind::BoundInput { closed, .. } =
+                            &mut peer_state.kind
+                        {
+                            *closed = true;
+                        }
+                    }
+                    self.queue_stream_event(peer, 16);
                 }
                 Ok(FoundationValue::Void)
             }
-            "streamStatus" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => Ok(FoundationValue::Int(state.status)),
-                _ => Err(missing("NSStream")),
-            },
-            "streamError" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => Ok(match state.error {
+            "streamStatus" => {
+                let state = self.stream_state(receiver)?;
+                Ok(FoundationValue::Int(state.status))
+            }
+            "streamError" => {
+                let state = self.stream_state(receiver)?;
+                Ok(match state.error {
                     Some(id) => FoundationValue::Object(id),
                     None => FoundationValue::Null,
-                }),
-                _ => Err(missing("NSStream")),
-            },
-            "delegate" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => {
-                    Ok(FoundationValue::GuestAddr(state.delegate_addr))
-                }
-                _ => Err(missing("NSStream")),
-            },
+                })
+            }
+            "delegate" => {
+                let state = self.stream_state(receiver)?;
+                Ok(FoundationValue::GuestAddr(state.delegate_addr))
+            }
             "setDelegate:" => {
                 let delegate = a_opt_obj(args, 0);
                 let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     state.delegate = delegate;
                     state.delegate_addr = addr;
                 }
                 Ok(FoundationValue::Void)
-            },
+            }
             "scheduleInRunLoop:forMode:" => {
-                let mode = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
-                    state.scheduled_modes.push(mode);
+                if a_opt_obj(args, 0).is_none() {
+                    return Err(Self::stream_invalid(
+                        selector,
+                        "requires a non-nil run loop",
+                    ));
+                }
+                let mode_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::stream_invalid(selector, "requires a non-nil mode")
+                })?;
+                let mode = self.string_of(mode_id, selector).map_err(|_| {
+                    Self::stream_invalid(selector, "requires an NSString mode")
+                })?;
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    if !state.scheduled_modes.contains(&mode) {
+                        state.scheduled_modes.push(mode);
+                    }
                 }
                 Ok(FoundationValue::Void)
             }
             "removeFromRunLoop:forMode:" => {
-                let mode = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                let mode_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::stream_invalid(selector, "requires a non-nil mode")
+                })?;
+                let mode = self.string_of(mode_id, selector).map_err(|_| {
+                    Self::stream_invalid(selector, "requires an NSString mode")
+                })?;
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     state.scheduled_modes.retain(|m| *m != mode);
                 }
                 Ok(FoundationValue::Void)
             }
             "propertyForKey:" => {
-                let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let key_id = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::stream_invalid(selector, "requires a non-nil key")
+                })?;
+                let key = self.string_of(key_id, selector).map_err(|_| {
+                    Self::stream_invalid(selector, "requires an NSString key")
+                })?;
+                let state = self.stream_state(receiver)?;
                 if key == "NSStreamDataWrittenToMemoryStreamKey" {
-                    if let Some(FoundationObject::Stream(state)) = self.objects.get(&receiver) {
-                        if let StreamKind::OutputMemory { data } = &state.kind {
-                            return Ok(FoundationValue::Object(
-                                self.alloc(FoundationObject::Data(data.clone())),
-                            ));
+                    return Ok(match &state.kind {
+                        StreamKind::OutputMemory { data } => {
+                            FoundationValue::Object(self.alloc(
+                                FoundationObject::Data(data.clone()),
+                            ))
                         }
-                    }
-                    return Ok(FoundationValue::Null);
+                        _ => FoundationValue::Null,
+                    });
                 }
-                match self.objects.get(&receiver) {
-                    Some(FoundationObject::Stream(state)) => Ok(match state
-                        .properties
-                        .iter()
-                        .find(|(k, _)| *k == key)
-                    {
-                        Some((_, id)) => FoundationValue::Object(*id),
+                if key == "NSStreamFileCurrentOffsetKey" {
+                    let offset = match &state.kind {
+                        StreamKind::InputFile { offset, .. } => Some(*offset as i64),
+                        StreamKind::OutputFile { path, .. } => std::fs::metadata(path)
+                            .map(|m| m.len() as i64)
+                            .ok(),
+                        _ => None,
+                    };
+                    return Ok(match offset {
+                        Some(offset) => {
+                            FoundationValue::Object(self.nsnumber_int(offset))
+                        }
                         None => FoundationValue::Null,
-                    }),
-                    _ => Err(missing("NSStream")),
+                    });
                 }
+                Ok(match state.properties.iter().find(|(k, _)| *k == key) {
+                    Some((_, id)) => FoundationValue::Object(*id),
+                    None => FoundationValue::Null,
+                })
             }
             "setProperty:forKey:" => {
                 let value = a_opt_obj(args, 0);
-                let key = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                let key_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::stream_invalid(selector, "requires a non-nil key")
+                })?;
+                let key = self.string_of(key_id, selector).map_err(|_| {
+                    Self::stream_invalid(selector, "requires an NSString key")
+                })?;
+                if key == "NSStreamDataWrittenToMemoryStreamKey" {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                if key == "NSStreamFileCurrentOffsetKey" {
+                    // Seeking is supported on file and data
+                    // input streams; the value is an
+                    // NSNumber byte offset.
+                    let Some(value) = value else {
+                        return Ok(FoundationValue::Bool(false));
+                    };
+                    let offset = match self.number_value(value) {
+                        Ok(NumberValue::Int(v)) => v,
+                        Ok(NumberValue::UInt(v)) => v as i64,
+                        Ok(NumberValue::LongLong(v)) => v,
+                        Ok(NumberValue::ULongLong(v)) => v as i64,
+                        _ => return Ok(FoundationValue::Bool(false)),
+                    };
+                    if offset < 0 {
+                        return Ok(FoundationValue::Bool(false));
+                    }
+                    let mut done = false;
+                    if let Some(FoundationObject::Stream(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        match &mut state.kind {
+                            StreamKind::InputFile { offset: o, .. } => {
+                                *o = offset as u64;
+                                done = true;
+                            }
+                            StreamKind::InputData { data, offset: o } => {
+                                *o = (offset as usize).min(data.len());
+                                done = true;
+                            }
+                            _ => {}
+                        }
+                        if done && state.status == 5 {
+                            state.status = 2;
+                        }
+                    }
+                    return Ok(FoundationValue::Bool(done));
+                }
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     match value {
                         Some(id) => match state.properties.iter_mut().find(|(k, _)| *k == key) {
                             Some(slot) => slot.1 = id,
@@ -29916,121 +30315,132 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Bool(true))
             }
-            "hasBytesAvailable" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => Ok(FoundationValue::Bool(match &state.kind {
-                    StreamKind::InputData { data, offset } => *offset < data.len(),
-                    StreamKind::InputFile { path, offset } => {
-                        std::fs::metadata(path).map(|m| *offset < m.len()).unwrap_or(false)
-                    }
-                    _ => false,
-                })),
-                _ => Err(missing("NSInputStream")),
-            },
-            "hasSpaceAvailable" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => Ok(FoundationValue::Bool(matches!(
-                    state.kind,
-                    StreamKind::OutputMemory { .. }
-                        | StreamKind::OutputFile { .. }
-                        | StreamKind::OutputBuffer { .. }
-                ))),
-                _ => Err(missing("NSOutputStream")),
-            },
-            "initWithData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::InputData { data: bytes, offset: 0 },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
+            "hasBytesAvailable" => {
+                let state = self.stream_state(receiver)?;
+                if !matches!(state.status, 2 | 3) {
+                    return Ok(FoundationValue::Bool(false));
                 }
+                Ok(FoundationValue::Bool(match &state.kind {
+                    StreamKind::InputData { data, offset }
+                    | StreamKind::BoundInput { data, offset, .. } => {
+                        *offset < data.len()
+                    }
+                    StreamKind::InputFile { path, offset } => std::fs::metadata(path)
+                        .map(|m| *offset < m.len())
+                        .unwrap_or(false),
+                    _ => false,
+                }))
+            }
+            "hasSpaceAvailable" => {
+                let state = self.stream_state(receiver)?;
+                if !matches!(state.status, 2 | 4) {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                let space = match &state.kind {
+                    StreamKind::OutputMemory { .. }
+                    | StreamKind::OutputFile { .. } => true,
+                    StreamKind::OutputBuffer { capacity, written, .. } => {
+                        written < capacity
+                    }
+                    StreamKind::BoundOutput { peer, capacity } => {
+                        match self.objects.get(peer) {
+                            Some(FoundationObject::Stream(peer_state)) => {
+                                match &peer_state.kind {
+                                    StreamKind::BoundInput {
+                                        data,
+                                        offset,
+                                        closed,
+                                    } => {
+                                        !closed
+                                            && data.len().saturating_sub(*offset)
+                                                < *capacity
+                                    }
+                                    _ => false,
+                                }
+                            }
+                            _ => false,
+                        }
+                    }
+                    StreamKind::Host { input, .. } => !input,
+                    _ => false,
+                };
+                Ok(FoundationValue::Bool(space))
+            }
+            "initWithData:" => {
+                let bytes = self.stream_data_arg(args, selector)?;
+                self.stream_replace(
+                    receiver,
+                    StreamKind::InputData { data: bytes, offset: 0 },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithFileAtPath:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let resolved = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::InputFile { path: resolved, offset: 0 },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                let path = self.stream_path_arg(args, selector)?;
+                let resolved = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                self.stream_replace(
+                    receiver,
+                    StreamKind::InputFile { path: resolved, offset: 0 },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithURL:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
-                let path = percent_decode(&url.path);
-                let resolved = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::InputFile { path: resolved, offset: 0 },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                let Some(path) = self.stream_url_path(args, selector)? else {
+                    return Ok(FoundationValue::Null);
+                };
+                let resolved = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                self.stream_replace(
+                    receiver,
+                    StreamKind::InputFile { path: resolved, offset: 0 },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initToMemory" => {
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::OutputMemory { data: Vec::new() },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                self.stream_replace(
+                    receiver,
+                    StreamKind::OutputMemory { data: Vec::new() },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initToFileAtPath:append:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let path = self.stream_path_arg(args, selector)?;
                 let append = a_bool(args, 1, selector)?;
-                let resolved = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::OutputFile { path: resolved, append },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                let resolved = match self.resolve_path_intermediates(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                self.stream_replace(
+                    receiver,
+                    StreamKind::OutputFile { path: resolved, append },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
-            "initToURL:append:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
+            "initToURL:append:" | "initWithURL:append:" => {
+                let Some(path) = self.stream_url_path(args, selector)? else {
+                    return Ok(FoundationValue::Null);
+                };
                 let append = a_bool(args, 1, selector)?;
-                let path = percent_decode(&url.path);
-                let resolved = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::OutputFile { path: resolved, append },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                let resolved = match self.resolve_path_intermediates(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                self.stream_replace(
+                    receiver,
+                    StreamKind::OutputFile { path: resolved, append },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initToBuffer:capacity:" => {
+                let (addr, capacity) = Self::stream_buffer_args(args, selector)?;
+                self.stream_replace(
+                    receiver,
+                    StreamKind::OutputBuffer { addr, capacity, written: 0 },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             _ => Err(no_method("NSStream", selector)),
@@ -48876,20 +49286,139 @@ impl FoundationRuntime {
         self.resolve_path(path).map(|p| p.is_dir()).unwrap_or(false)
     }
 
+    /// Guest read:maxLength: semantics: an unopened,
+    /// closed or errored stream answers -1 through the
+    /// bridge with streamError set; end of data answers 0
+    /// and moves the status to NSStreamStatusAtEnd with
+    /// NSStreamEventEndEncountered for a scheduled
+    /// delegate. A bound input with no bytes yet and a
+    /// live writer answers 0 without ending.
     pub fn stream_read_bytes(
         &mut self,
         stream: ObjectId,
         max_length: usize,
     ) -> Result<Vec<u8>, FoundationError> {
-        self.stream_read(stream, max_length)
+        let state = self.stream_state(stream)?;
+        if state.status == 5 {
+            return Ok(Vec::new());
+        }
+        if !matches!(state.status, 2 | 3) {
+            self.stream_fail(stream, 0, "The stream is not open for reading.", false);
+            return Err(FoundationError::Cocoa {
+                domain: "NSCocoaErrorDomain".to_string(),
+                code: 0,
+                description: "stream is not open for reading".to_string(),
+            });
+        }
+        if max_length == 0 {
+            return Ok(Vec::new());
+        }
+        match self.stream_read(stream, max_length) {
+            Ok(bytes) => {
+                if bytes.is_empty() {
+                    let ended = match &state.kind {
+                        StreamKind::BoundInput { closed, .. } => *closed,
+                        StreamKind::InputData { .. }
+                        | StreamKind::InputFile { .. } => true,
+                        _ => false,
+                    };
+                    if ended {
+                        if let Some(FoundationObject::Stream(state)) =
+                            self.objects.get_mut(&stream)
+                        {
+                            state.status = 5; // NSStreamStatusAtEnd
+                        }
+                        self.queue_stream_event(stream, 16);
+                    }
+                }
+                Ok(bytes)
+            }
+            Err(e) => {
+                let (code, description) = match &e {
+                    FoundationError::Cocoa { code, description, .. } => {
+                        (*code, description.clone())
+                    }
+                    other => (0, format!("{other:?}")),
+                };
+                self.stream_fail(stream, code, &description, true);
+                Err(e)
+            }
+        }
     }
 
+    /// Guest write:maxLength: semantics: an unopened,
+    /// closed or errored stream answers -1 through the
+    /// bridge with streamError set; a full buffer or
+    /// bound pair answers a short count (0 when full).
     pub fn stream_write_bytes(
         &mut self,
         stream: ObjectId,
         bytes: &[u8],
     ) -> Result<i64, FoundationError> {
-        self.stream_write(stream, bytes)
+        let state = self.stream_state(stream)?;
+        if !matches!(state.status, 2 | 4) {
+            self.stream_fail(stream, 0, "The stream is not open for writing.", false);
+            return Err(FoundationError::Cocoa {
+                domain: "NSCocoaErrorDomain".to_string(),
+                code: 0,
+                description: "stream is not open for writing".to_string(),
+            });
+        }
+        match self.stream_write(stream, bytes) {
+            Ok(count) => Ok(count),
+            Err(e) => {
+                let (code, description) = match &e {
+                    FoundationError::Cocoa { code, description, .. } => {
+                        (*code, description.clone())
+                    }
+                    other => (0, format!("{other:?}")),
+                };
+                self.stream_fail(stream, code, &description, true);
+                Err(e)
+            }
+        }
+    }
+
+    /// The bound input/output pair for
+    /// getBoundStreamsWithBufferSize:inputStream:outputStream:.
+    /// Writes land in the input side up to the buffer size
+    /// of unread bytes; closing the output ends the input
+    /// after the buffered bytes drain.
+    pub fn make_bound_streams(&mut self, capacity: usize) -> (ObjectId, ObjectId) {
+        let input = self.stream_alloc(StreamKind::BoundInput {
+            data: Vec::new(),
+            offset: 0,
+            closed: false,
+        });
+        let output = self.stream_alloc(StreamKind::BoundOutput {
+            peer: input,
+            capacity: capacity.max(1),
+        });
+        (input, output)
+    }
+
+    /// (guest address, bytes written, capacity) of a
+    /// buffer output stream, for the bridge to copy each
+    /// write into guest memory.
+    pub fn stream_buffer_info(&self, id: ObjectId) -> Option<(u64, usize, usize)> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::Stream(state)) => match &state.kind {
+                StreamKind::OutputBuffer { addr, capacity, written } => {
+                    Some((*addr, *written, *capacity))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Bridge hook: a host stream connection failed.
+    pub fn stream_mark_error(&mut self, id: ObjectId, code: i64, description: &str) {
+        self.stream_fail(id, code, description, true);
+    }
+
+    pub fn take_pending_stream_events(&mut self) -> Vec<PendingStreamEvent> {
+        std::mem::take(&mut self.pending_stream_events)
     }
 
     /// Start and length of the calendar unit containing `date`,
@@ -49110,15 +49639,23 @@ impl FoundationRuntime {
         out
     }
 
-    /// Remaining bytes of a data input stream, for getBuffer:.
+    /// Remaining bytes of an open data input stream, for
+    /// getBuffer:length:; None when unopened, at end, or
+    /// not a data stream.
     pub fn stream_buffer_bytes(&self, id: ObjectId) -> Option<Vec<u8>> {
         match self.objects.get(&id) {
-            Some(FoundationObject::Stream(state)) => match &state.kind {
-                StreamKind::InputData { data, offset } => {
-                    Some(data[*offset..].to_vec())
+            Some(FoundationObject::Stream(state))
+                if matches!(state.status, 2 | 3) =>
+            {
+                match &state.kind {
+                    StreamKind::InputData { data, offset }
+                        if *offset < data.len() =>
+                    {
+                        Some(data[*offset..].to_vec())
+                    }
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             _ => None,
         }
     }

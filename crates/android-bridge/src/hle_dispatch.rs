@@ -1292,6 +1292,9 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSLinguisticTagger" => "NSObject",
         "NSXMLParser" => "NSObject",
         "NSFileWrapper" => "NSObject",
+        "NSStream" => "NSObject",
+        "NSInputStream" => "NSStream",
+        "NSOutputStream" => "NSStream",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -8312,11 +8315,27 @@ fn stream_call(
 ) -> Option<Result<MsgSendResult, BridgeError>> {
     let selector = call.selector.as_str();
     let ints = &call.args.ints;
-    if selector == "getStreamsToHostWithName:port:inputStream:outputStream:" && call.is_class_method
+    if call.is_class_method
+        && matches!(
+            selector,
+            "getStreamsToHostWithName:port:inputStream:outputStream:"
+                | "getStreamsToHost:port:inputStream:outputStream:"
+        )
     {
+        // The host argument is an NSString for the WithName
+        // spelling and an NSHost (name) for the other.
         let host = state
             .foundation_id_of(core, ints[0])
-            .and_then(|id| state.foundation.string_value(id))
+            .and_then(|id| {
+                state.foundation.string_value(id).or_else(|| {
+                    match state.foundation.send_message("NSHost", "name", id, &[]) {
+                        Ok(FoundationValue::Object(name)) => {
+                            state.foundation.string_value(name)
+                        }
+                        _ => None,
+                    }
+                })
+            })
             .unwrap_or_default();
         let (input, output) = state.foundation.make_host_streams(&host, ints[1] as i64);
         if ints[2] != 0 {
@@ -8329,15 +8348,71 @@ fn stream_call(
         }
         return Some(Ok(MsgSendResult::Void));
     }
+    if call.is_class_method
+        && selector == "getBoundStreamsWithBufferSize:inputStream:outputStream:"
+    {
+        let (input, output) =
+            state.foundation.make_bound_streams(ints[0] as usize);
+        if ints[1] != 0 {
+            let addr = state.addr_of(core, input);
+            core.write_u64(ints[1], addr);
+        }
+        if ints[2] != 0 {
+            let addr = state.addr_of(core, output);
+            core.write_u64(ints[2], addr);
+        }
+        return Some(Ok(MsgSendResult::Void));
+    }
+    if call.is_class_method && selector == "outputStreamToBuffer:capacity:" {
+        let result = state.foundation.send_class_message(
+            class,
+            selector,
+            &[
+                FoundationValue::GuestAddr(ints[0]),
+                FoundationValue::Int(ints[1] as i64),
+            ],
+        );
+        return Some(Ok(match result {
+            Ok(FoundationValue::Object(id)) => {
+                MsgSendResult::Value(state.addr_of(core, id))
+            }
+            _ => MsgSendResult::Value(0),
+        }));
+    }
     let id = state.foundation_id_of(core, call.object_addr)?;
     match selector {
+        "initToBuffer:capacity:" => {
+            let result = state.foundation.send_message(
+                class,
+                selector,
+                id,
+                &[
+                    FoundationValue::GuestAddr(ints[0]),
+                    FoundationValue::Int(ints[1] as i64),
+                ],
+            );
+            Some(Ok(match result {
+                Ok(FoundationValue::Object(_)) => {
+                    MsgSendResult::Value(call.object_addr)
+                }
+                _ => MsgSendResult::Value(0),
+            }))
+        }
         "open" => {
             let _ = state.foundation.send_message(class, selector, id, &[]);
             if let Some((host, port, _)) = state.foundation.stream_host_info(id) {
                 if !state.tcp_streams.contains_key(&id) {
-                    if let Ok(stream) = std::net::TcpStream::connect((host.as_str(), port as u16))
-                    {
-                        state.tcp_streams.insert(id, stream);
+                    match std::net::TcpStream::connect((host.as_str(), port as u16)) {
+                        Ok(stream) => {
+                            state.tcp_streams.insert(id, stream);
+                        }
+                        Err(e) => {
+                            state.foundation.stream_mark_error(
+                                id,
+                                e.raw_os_error().unwrap_or(0) as i64,
+                                &e.to_string(),
+                            );
+                        }
                     }
                 }
             }
@@ -8349,15 +8424,30 @@ fn stream_call(
             Some(Ok(MsgSendResult::Void))
         }
         "read:maxLength:" => {
+            if ints[0] == 0 {
+                return Some(Ok(MsgSendResult::Value(u64::MAX)));
+            }
+            let max_length = (ints[1] as usize).min(1 << 20);
             if let Some(stream) = state.tcp_streams.get_mut(&id) {
                 use std::io::Read;
-                let mut buffer = vec![0u8; (ints[1] as usize).min(1 << 20)];
-                let read = stream.read(&mut buffer).unwrap_or(0);
-                let _ = core.write_bytes(ints[0], &buffer[..read]);
-                return Some(Ok(MsgSendResult::Value(read as u64)));
+                let mut buffer = vec![0u8; max_length];
+                match stream.read(&mut buffer) {
+                    Ok(read) => {
+                        let _ = core.write_bytes(ints[0], &buffer[..read]);
+                        return Some(Ok(MsgSendResult::Value(read as u64)));
+                    }
+                    Err(e) => {
+                        state.foundation.stream_mark_error(
+                            id,
+                            e.raw_os_error().unwrap_or(0) as i64,
+                            &e.to_string(),
+                        );
+                        return Some(Ok(MsgSendResult::Value(u64::MAX)));
+                    }
+                }
             }
             Some(Ok(
-                match state.foundation.stream_read_bytes(id, ints[1] as usize) {
+                match state.foundation.stream_read_bytes(id, max_length) {
                     Ok(bytes) => {
                         let _ = core.write_bytes(ints[0], &bytes);
                         MsgSendResult::Value(bytes.len() as u64)
@@ -8367,17 +8457,44 @@ fn stream_call(
             ))
         }
         "write:maxLength:" => {
+            if ints[0] == 0 && ints[1] != 0 {
+                return Some(Ok(MsgSendResult::Value(u64::MAX)));
+            }
             let bytes = core
                 .read_bytes(ints[0], (ints[1] as usize).min(1 << 20))
                 .unwrap_or_default();
             if let Some(stream) = state.tcp_streams.get_mut(&id) {
                 use std::io::Write;
-                let written = stream.write(&bytes).unwrap_or(0);
-                return Some(Ok(MsgSendResult::Value(written as u64)));
+                match stream.write(&bytes) {
+                    Ok(written) => {
+                        return Some(Ok(MsgSendResult::Value(written as u64)));
+                    }
+                    Err(e) => {
+                        state.foundation.stream_mark_error(
+                            id,
+                            e.raw_os_error().unwrap_or(0) as i64,
+                            &e.to_string(),
+                        );
+                        return Some(Ok(MsgSendResult::Value(u64::MAX)));
+                    }
+                }
             }
-            Some(Ok(MsgSendResult::Value(
-                state.foundation.stream_write_bytes(id, &bytes).unwrap_or(-1) as u64,
-            )))
+            // A buffer stream's bytes land in guest memory
+            // at the offset written before this call.
+            let buffer = state.foundation.stream_buffer_info(id);
+            let written = state
+                .foundation
+                .stream_write_bytes(id, &bytes)
+                .unwrap_or(-1);
+            if written > 0 {
+                if let Some((addr, offset, _)) = buffer {
+                    let _ = core.write_bytes(
+                        addr + offset as u64,
+                        &bytes[..written as usize],
+                    );
+                }
+            }
+            Some(Ok(MsgSendResult::Value(written as u64)))
         }
         "getBuffer:length:" => Some(Ok(match state.foundation.stream_buffer_bytes(id) {
             Some(bytes) => {
@@ -10857,6 +10974,7 @@ struct DrainBatch {
     notifications: Vec<foundation::wave1::PendingNotification>,
     timers: Vec<foundation::wave1::PendingTimer>,
     xml_events: Vec<foundation::wave1::PendingXmlEvent>,
+    stream_events: Vec<foundation::wave1::PendingStreamEvent>,
     blocks: Vec<foundation::wave1::PendingBlock>,
     cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
 }
@@ -10869,6 +10987,7 @@ impl DrainBatch {
             && self.notifications.is_empty()
             && self.timers.is_empty()
             && self.xml_events.is_empty()
+            && self.stream_events.is_empty()
             && self.blocks.is_empty()
             && self.cache_evictions.is_empty()
     }
@@ -10911,6 +11030,7 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
                 notifications: state.foundation.take_pending_notifications(),
                 timers: state.foundation.take_pending_timers(),
                 xml_events: state.foundation.take_pending_xml_events(),
+                stream_events: state.foundation.take_pending_stream_events(),
                 blocks: state.foundation.take_pending_blocks(),
                 cache_evictions: state.foundation.take_pending_cache_evictions(),
             }
@@ -10943,11 +11063,57 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
                 aborted_parsers.push(parser);
             }
         }
+        for item in batch.stream_events {
+            deliver_stream_event(cell, core, item);
+        }
         for item in batch.blocks {
             deliver_block(cell, core, item);
         }
         for item in batch.cache_evictions {
             deliver_cache_eviction(cell, core, item);
+        }
+    }
+}
+
+/// stream:handleEvent: for a scheduled stream, only when
+/// the delegate implements it.
+fn deliver_stream_event(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    item: foundation::wave1::PendingStreamEvent,
+) {
+    let stream_addr = addr_of_id(cell, core, item.stream);
+    let delegate_addr = {
+        let state = cell.borrow_mut();
+        state.foundation.external_addr(item.delegate)
+    };
+    match delegate_addr {
+        Some(addr) if addr != 0 => {
+            if delegate_responds(core, addr, "stream:handleEvent:") {
+                let _ = guest_call(
+                    cell,
+                    core,
+                    addr,
+                    "stream:handleEvent:",
+                    &[stream_addr, item.event as u64],
+                );
+            }
+        }
+        _ => {
+            let mut state = cell.borrow_mut();
+            let class = state
+                .foundation
+                .object_class_name(item.delegate)
+                .unwrap_or_else(|_| "NSObject".to_string());
+            let _ = state.foundation.send_message(
+                &class,
+                "stream:handleEvent:",
+                item.delegate,
+                &[
+                    FoundationValue::Object(item.stream),
+                    FoundationValue::Int(item.event),
+                ],
+            );
         }
     }
 }

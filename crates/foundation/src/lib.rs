@@ -971,6 +971,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSURLSessionUploadTask" => "NSURLSessionDataTask",
         "NSURLSessionStreamTask" => "NSURLSessionTask",
         "NSURLSessionWebSocketTask" => "NSURLSessionTask",
+        "NSStream" => "NSObject",
         "NSInputStream" => "NSStream",
         "NSOutputStream" => "NSStream",
         "NSUnitConverterLinear" => "NSUnitConverter",
@@ -1078,6 +1079,8 @@ pub struct FoundationRuntime {
     pub(crate) pending_timers: Vec<crate::wave1::PendingTimer>,
     /// XML parser delegate events waiting for bridge delivery.
     pub(crate) pending_xml_events: Vec<crate::wave1::PendingXmlEvent>,
+    /// NSStream delegate events waiting for bridge delivery.
+    pub(crate) pending_stream_events: Vec<crate::wave1::PendingStreamEvent>,
     /// Block invocations waiting for bridge execution:
     /// (block address, integer arguments).
     pub(crate) pending_blocks: Vec<crate::wave1::PendingBlock>,
@@ -1172,6 +1175,7 @@ impl FoundationRuntime {
             pending_notifications: Vec::new(),
             pending_timers: Vec::new(),
             pending_xml_events: Vec::new(),
+            pending_stream_events: Vec::new(),
             pending_blocks: Vec::new(),
             pending_cache_evictions: Vec::new(),
             current_progress: None,
@@ -11930,6 +11934,424 @@ mod tests {
         assert_eq!(rt.object_description(one), "(\\d+)");
     }
 
+
+    #[test]
+    fn stream_data_file_memory_buffer_bound_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-stream-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(foundation_superclass("NSStream"), Some("NSObject"));
+        assert_eq!(foundation_superclass("NSInputStream"), Some("NSStream"));
+        assert_eq!(foundation_superclass("NSOutputStream"), Some("NSStream"));
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, code, .. } => (domain.clone(), *code),
+            other => (format!("{other:?}"), -1),
+        };
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+        let status = |rt: &mut FoundationRuntime, class: &str, id: ObjectId| {
+            int(send(rt, class, "streamStatus", id, &[]))
+        };
+
+        // Data input: not open reads fail, open reads in
+        // chunks, EOF ends, getBuffer sees the remainder.
+        let data = rt.make_data(b"hello stream".to_vec());
+        let input = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithData:",
+            &[ov(data)],
+        ));
+        assert_eq!(rt.class_name_of(input).unwrap(), "NSInputStream");
+        assert_eq!(status(&mut rt, "NSInputStream", input), 0);
+        assert!(!boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "hasBytesAvailable",
+            input,
+            &[]
+        )));
+        assert!(rt.stream_read_bytes(input, 5).is_err());
+        assert!(!matches!(
+            send(&mut rt, "NSInputStream", "streamError", input, &[]),
+            FoundationValue::Null
+        ));
+        send(&mut rt, "NSInputStream", "open", input, &[]);
+        assert_eq!(status(&mut rt, "NSInputStream", input), 2);
+        assert!(boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "hasBytesAvailable",
+            input,
+            &[]
+        )));
+        assert_eq!(rt.stream_buffer_bytes(input).unwrap(), b"hello stream");
+        assert_eq!(rt.stream_read_bytes(input, 5).unwrap(), b"hello");
+        assert_eq!(rt.stream_read_bytes(input, 100).unwrap(), b" stream");
+        assert_eq!(rt.stream_read_bytes(input, 100).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", input), 5);
+        assert_eq!(rt.stream_read_bytes(input, 100).unwrap(), b"");
+        assert!(rt.stream_buffer_bytes(input).is_none());
+        send(&mut rt, "NSInputStream", "close", input, &[]);
+        assert_eq!(status(&mut rt, "NSInputStream", input), 6);
+        assert!(rt.stream_read_bytes(input, 1).is_err());
+        // A closed stream does not reopen.
+        send(&mut rt, "NSInputStream", "open", input, &[]);
+        assert_eq!(status(&mut rt, "NSInputStream", input), 6);
+
+        // Seek through NSStreamFileCurrentOffsetKey on a
+        // data stream reopens the end state.
+        let data = rt.make_data(b"abcdef".to_vec());
+        let seekable = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithData:",
+            &[ov(data)],
+        ));
+        send(&mut rt, "NSInputStream", "open", seekable, &[]);
+        assert_eq!(rt.stream_read_bytes(seekable, 6).unwrap(), b"abcdef");
+        assert_eq!(rt.stream_read_bytes(seekable, 6).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", seekable), 5);
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        let two = rt.nsnumber_int(2);
+        assert!(boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "setProperty:forKey:",
+            seekable,
+            &[ov(two), ov(offset_key)],
+        )));
+        assert_eq!(status(&mut rt, "NSInputStream", seekable), 2);
+        assert_eq!(rt.stream_read_bytes(seekable, 2).unwrap(), b"cd");
+        let negative = rt.nsnumber_int(-1);
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        assert!(!boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "setProperty:forKey:",
+            seekable,
+            &[ov(negative), ov(offset_key)],
+        )));
+
+        // Memory output: writes accumulate, the data key
+        // answers a copy, setting it fails, custom
+        // properties round-trip and clear with nil.
+        let memory = obj(send_class(&mut rt, "NSOutputStream", "outputStreamToMemory", &[]));
+        assert!(rt.stream_write_bytes(memory, b"early").is_err());
+        send(&mut rt, "NSOutputStream", "open", memory, &[]);
+        assert!(boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "hasSpaceAvailable",
+            memory,
+            &[]
+        )));
+        assert_eq!(rt.stream_write_bytes(memory, b"hello ").unwrap(), 6);
+        assert_eq!(rt.stream_write_bytes(memory, b"memory").unwrap(), 6);
+        let written_key = rt.nsstring("NSStreamDataWrittenToMemoryStreamKey");
+        let written = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "propertyForKey:",
+            memory,
+            &[ov(written_key)],
+        ));
+        assert_eq!(rt.data_value(written).unwrap(), b"hello memory");
+        let written_key = rt.nsstring("NSStreamDataWrittenToMemoryStreamKey");
+        let junk = rt.nsstring("junk");
+        assert!(!boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "setProperty:forKey:",
+            memory,
+            &[ov(junk), ov(written_key)],
+        )));
+        let service_key = rt.nsstring("NSStreamNetworkServiceType");
+        let service = rt.nsstring("NSStreamNetworkServiceTypeVoIP");
+        assert!(boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "setProperty:forKey:",
+            memory,
+            &[ov(service), ov(service_key)],
+        )));
+        let service_key = rt.nsstring("NSStreamNetworkServiceType");
+        let got = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "propertyForKey:",
+            memory,
+            &[ov(service_key)],
+        ));
+        assert_eq!(text(&rt, got), "NSStreamNetworkServiceTypeVoIP");
+        let service_key = rt.nsstring("NSStreamNetworkServiceType");
+        assert!(boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "setProperty:forKey:",
+            memory,
+            &[FoundationValue::Null, ov(service_key)],
+        )));
+        let service_key = rt.nsstring("NSStreamNetworkServiceType");
+        assert!(matches!(
+            send(&mut rt, "NSOutputStream", "propertyForKey:", memory, &[ov(service_key)]),
+            FoundationValue::Null
+        ));
+        send(&mut rt, "NSOutputStream", "close", memory, &[]);
+        assert!(rt.stream_write_bytes(memory, b"late").is_err());
+        let written_key = rt.nsstring("NSStreamDataWrittenToMemoryStreamKey");
+        let written = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "propertyForKey:",
+            memory,
+            &[ov(written_key)],
+        ));
+        assert_eq!(rt.data_value(written).unwrap(), b"hello memory");
+
+        // Buffer output: short writes at capacity, then
+        // no space.
+        let buffer = rt.alloc_default("NSOutputStream").unwrap();
+        let buffer = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "initToBuffer:capacity:",
+            buffer,
+            &[FoundationValue::GuestAddr(0x1000), FoundationValue::Int(5)],
+        ));
+        send(&mut rt, "NSOutputStream", "open", buffer, &[]);
+        assert_eq!(rt.stream_write_bytes(buffer, b"hello!").unwrap(), 5);
+        assert_eq!(rt.stream_buffer_info(buffer), Some((0x1000, 5, 5)));
+        assert!(!boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "hasSpaceAvailable",
+            buffer,
+            &[]
+        )));
+        assert_eq!(rt.stream_write_bytes(buffer, b"x").unwrap(), 0);
+        let err = rt
+            .send_class_message(
+                "NSOutputStream",
+                "outputStreamToBuffer:capacity:",
+                &[FoundationValue::GuestAddr(0), FoundationValue::Int(5)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+
+        // File output truncates once at open and appends
+        // each write; append mode keeps existing bytes;
+        // the URL spellings work; file input reads back
+        // with offset property and seek.
+        std::fs::write(root.join("docs/out.txt"), b"old contents here").unwrap();
+        let path = rt.nsstring("/docs/out.txt");
+        let file_out = obj(send_class(
+            &mut rt,
+            "NSOutputStream",
+            "outputStreamToFileAtPath:append:",
+            &[ov(path), FoundationValue::Bool(false)],
+        ));
+        send(&mut rt, "NSOutputStream", "open", file_out, &[]);
+        assert_eq!(rt.stream_write_bytes(file_out, b"first ").unwrap(), 6);
+        assert_eq!(rt.stream_write_bytes(file_out, b"second").unwrap(), 6);
+        send(&mut rt, "NSOutputStream", "close", file_out, &[]);
+        assert_eq!(
+            std::fs::read(root.join("docs/out.txt")).unwrap(),
+            b"first second"
+        );
+        let url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/out.txt",
+        )));
+        let append_out = obj(send_class(
+            &mut rt,
+            "NSOutputStream",
+            "outputStreamWithURL:append:",
+            &[ov(url), FoundationValue::Bool(true)],
+        ));
+        send(&mut rt, "NSOutputStream", "open", append_out, &[]);
+        assert_eq!(rt.stream_write_bytes(append_out, b"!").unwrap(), 1);
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        let offset = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "propertyForKey:",
+            append_out,
+            &[ov(offset_key)],
+        ));
+        assert_eq!(int(send(&mut rt, "NSNumber", "longLongValue", offset, &[])), 13);
+        send(&mut rt, "NSOutputStream", "close", append_out, &[]);
+
+        let path = rt.nsstring("/docs/out.txt");
+        let file_in = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithFileAtPath:",
+            &[ov(path)],
+        ));
+        send(&mut rt, "NSInputStream", "open", file_in, &[]);
+        assert_eq!(rt.stream_read_bytes(file_in, 5).unwrap(), b"first");
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        let offset = obj(send(
+            &mut rt,
+            "NSInputStream",
+            "propertyForKey:",
+            file_in,
+            &[ov(offset_key)],
+        ));
+        assert_eq!(int(send(&mut rt, "NSNumber", "longLongValue", offset, &[])), 5);
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        let zero = rt.nsnumber_int(0);
+        assert!(boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "setProperty:forKey:",
+            file_in,
+            &[ov(zero), ov(offset_key)],
+        )));
+        assert_eq!(rt.stream_read_bytes(file_in, 13).unwrap(), b"first second!");
+        send(&mut rt, "NSInputStream", "close", file_in, &[]);
+
+        // Missing file: creation succeeds, open errors
+        // with NSCocoaErrorDomain 260 and status Error.
+        let path = rt.nsstring("/docs/absent.txt");
+        let missing = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithFileAtPath:",
+            &[ov(path)],
+        ));
+        send(&mut rt, "NSInputStream", "open", missing, &[]);
+        assert_eq!(status(&mut rt, "NSInputStream", missing), 7);
+        let error = obj(send(&mut rt, "NSInputStream", "streamError", missing, &[]));
+        let error_domain = obj(send(&mut rt, "NSError", "domain", error, &[]));
+        assert_eq!(text(&rt, error_domain), "NSCocoaErrorDomain");
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), 260);
+        assert!(rt.stream_read_bytes(missing, 1).is_err());
+
+        // Bound pair: capacity bounds unread bytes, reads
+        // free space, closing the output ends the input
+        // after the drain.
+        let (bound_in, bound_out) = rt.make_bound_streams(4);
+        send(&mut rt, "NSInputStream", "open", bound_in, &[]);
+        send(&mut rt, "NSOutputStream", "open", bound_out, &[]);
+        assert_eq!(rt.stream_read_bytes(bound_in, 4).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", bound_in), 2);
+        assert_eq!(rt.stream_write_bytes(bound_out, b"abcdef").unwrap(), 4);
+        assert!(!boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "hasSpaceAvailable",
+            bound_out,
+            &[]
+        )));
+        assert!(boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "hasBytesAvailable",
+            bound_in,
+            &[]
+        )));
+        assert_eq!(rt.stream_read_bytes(bound_in, 2).unwrap(), b"ab");
+        assert_eq!(rt.stream_write_bytes(bound_out, b"ef").unwrap(), 2);
+        send(&mut rt, "NSOutputStream", "close", bound_out, &[]);
+        assert_eq!(rt.stream_read_bytes(bound_in, 10).unwrap(), b"cdef");
+        assert_eq!(rt.stream_read_bytes(bound_in, 10).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", bound_in), 5);
+
+        // Delegate events queue only for a scheduled
+        // stream: open completed, bytes available, end.
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        let data = rt.make_data(b"xy".to_vec());
+        let watched = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithData:",
+            &[ov(data)],
+        ));
+        send(&mut rt, "NSInputStream", "setDelegate:", watched, &[ov(delegate)]);
+        let run_loop = rt.alloc_default("NSRunLoop").unwrap();
+        let mode = rt.nsstring("kCFRunLoopDefaultMode");
+        send(
+            &mut rt,
+            "NSInputStream",
+            "scheduleInRunLoop:forMode:",
+            watched,
+            &[ov(run_loop), ov(mode)],
+        );
+        let _ = rt.take_pending_stream_events();
+        send(&mut rt, "NSInputStream", "open", watched, &[]);
+        let events: Vec<i64> = rt
+            .take_pending_stream_events()
+            .iter()
+            .map(|e| e.event)
+            .collect();
+        assert_eq!(events, vec![1, 2]);
+        assert_eq!(rt.stream_read_bytes(watched, 2).unwrap(), b"xy");
+        assert_eq!(rt.stream_read_bytes(watched, 2).unwrap(), b"");
+        let events: Vec<i64> = rt
+            .take_pending_stream_events()
+            .iter()
+            .map(|e| e.event)
+            .collect();
+        assert_eq!(events, vec![16]);
+        // Unscheduled: no events.
+        let data = rt.make_data(b"z".to_vec());
+        let quiet = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithData:",
+            &[ov(data)],
+        ));
+        send(&mut rt, "NSInputStream", "setDelegate:", quiet, &[ov(delegate)]);
+        send(&mut rt, "NSInputStream", "open", quiet, &[]);
+        assert!(rt.take_pending_stream_events().is_empty());
+
+        // Nil and wrong-type arguments raise; a non-file
+        // URL answers nil; plain init keeps direction.
+        let err = rt
+            .send_class_message(
+                "NSInputStream",
+                "inputStreamWithData:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        let not_data = rt.nsstring("nope");
+        let err = rt
+            .send_class_message("NSInputStream", "inputStreamWithData:", &[ov(not_data)])
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        let err = rt
+            .send_class_message(
+                "NSOutputStream",
+                "outputStreamToFileAtPath:append:",
+                &[FoundationValue::Null, FoundationValue::Bool(false)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        let http = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "https://example.com/file.txt",
+        )));
+        assert!(matches!(
+            send_class(&mut rt, "NSInputStream", "inputStreamWithURL:", &[ov(http)]),
+            FoundationValue::Null
+        ));
+        let plain_in = rt.alloc_default("NSInputStream").unwrap();
+        let plain_in = obj(send(&mut rt, "NSInputStream", "init", plain_in, &[]));
+        send(&mut rt, "NSInputStream", "open", plain_in, &[]);
+        assert_eq!(rt.stream_read_bytes(plain_in, 1).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", plain_in), 5);
+        let plain_out = rt.alloc_default("NSOutputStream").unwrap();
+        let plain_out = obj(send(&mut rt, "NSOutputStream", "init", plain_out, &[]));
+        send(&mut rt, "NSOutputStream", "open", plain_out, &[]);
+        assert_eq!(rt.stream_write_bytes(plain_out, b"m").unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn file_wrapper_tree_disk_and_serialized_edges() {

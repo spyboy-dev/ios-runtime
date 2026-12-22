@@ -1302,6 +1302,105 @@ enum {
 - (BOOL)updateFromPath:(NSString *)path;
 - (NSData *)serializedRepresentation;
 @end
+// Host Foundation classes. NSStream is the abstract
+// base of NSInputStream and NSOutputStream over data,
+// sandbox files, memory, a caller buffer, a bound pair
+// and a host connection. A stream starts not open; open
+// creates and truncates a non-append file output once
+// and errors (status error, NSCocoaErrorDomain) on a
+// missing input file. Reads and writes on an unopened,
+// closed or errored stream answer -1 with streamError
+// set; end of input answers 0 and moves the status to
+// at-end. Buffer and bound writes answer short counts
+// at capacity. NSStreamDataWrittenToMemoryStreamKey
+// answers the memory copy; NSStreamFileCurrentOffsetKey
+// reads the file offset and seeks file and data input.
+// Delegate stream:handleEvent: events queue only for a
+// stream scheduled in a run loop. Nil or wrong-type
+// initializer arguments raise
+// NSInvalidArgumentException on the host; a non-file URL
+// answers nil.
+typedef NSUInteger NSStreamStatus;
+enum {
+    NSStreamStatusNotOpen = 0,
+    NSStreamStatusOpening = 1,
+    NSStreamStatusOpen = 2,
+    NSStreamStatusReading = 3,
+    NSStreamStatusWriting = 4,
+    NSStreamStatusAtEnd = 5,
+    NSStreamStatusClosed = 6,
+    NSStreamStatusError = 7,
+};
+typedef NSUInteger NSStreamEvent;
+enum {
+    NSStreamEventNone = 0,
+    NSStreamEventOpenCompleted = 1 << 0,
+    NSStreamEventHasBytesAvailable = 1 << 1,
+    NSStreamEventHasSpaceAvailable = 1 << 2,
+    NSStreamEventErrorOccurred = 1 << 3,
+    NSStreamEventEndEncountered = 1 << 4,
+};
+#define NSStreamDataWrittenToMemoryStreamKey \
+    @"NSStreamDataWrittenToMemoryStreamKey"
+#define NSStreamFileCurrentOffsetKey \
+    @"NSStreamFileCurrentOffsetKey"
+#define NSStreamNetworkServiceType @"NSStreamNetworkServiceType"
+@class NSStream;
+@protocol NSStreamDelegate
+- (void)stream:(NSStream *)stream
+    handleEvent:(NSStreamEvent)event;
+@end
+@interface NSStream : NSObject
++ (void)getStreamsToHostWithName:(NSString *)hostName
+    port:(NSInteger)port
+    inputStream:(NSStream **)inputStream
+    outputStream:(NSStream **)outputStream;
++ (void)getBoundStreamsWithBufferSize:(NSUInteger)bufferSize
+    inputStream:(NSStream **)inputStream
+    outputStream:(NSStream **)outputStream;
+- (void)open;
+- (void)close;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)scheduleInRunLoop:(id)runLoop forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(id)runLoop forMode:(NSString *)mode;
+- (id)propertyForKey:(NSString *)key;
+- (BOOL)setProperty:(id)property forKey:(NSString *)key;
+- (NSStreamStatus)streamStatus;
+- (NSError *)streamError;
+@end
+@interface NSInputStream : NSStream
++ (id)inputStreamWithData:(NSData *)data;
++ (id)inputStreamWithFileAtPath:(NSString *)path;
++ (id)inputStreamWithURL:(id)url;
+- (id)initWithData:(NSData *)data;
+- (id)initWithFileAtPath:(NSString *)path;
+- (id)initWithURL:(id)url;
+- (NSInteger)read:(unsigned char *)buffer
+    maxLength:(NSUInteger)length;
+- (BOOL)getBuffer:(unsigned char **)buffer
+    length:(NSUInteger *)length;
+- (BOOL)hasBytesAvailable;
+@end
+@interface NSOutputStream : NSStream
++ (id)outputStreamToMemory;
++ (id)outputStreamToFileAtPath:(NSString *)path
+    append:(BOOL)shouldAppend;
++ (id)outputStreamToURL:(id)url append:(BOOL)shouldAppend;
++ (id)outputStreamWithURL:(id)url append:(BOOL)shouldAppend;
++ (id)outputStreamToBuffer:(unsigned char *)buffer
+    capacity:(NSUInteger)capacity;
+- (id)initToMemory;
+- (id)initToFileAtPath:(NSString *)path
+    append:(BOOL)shouldAppend;
+- (id)initToURL:(id)url append:(BOOL)shouldAppend;
+- (id)initWithURL:(id)url append:(BOOL)shouldAppend;
+- (id)initToBuffer:(unsigned char *)buffer
+    capacity:(NSUInteger)capacity;
+- (NSInteger)write:(const unsigned char *)buffer
+    maxLength:(NSUInteger)length;
+- (BOOL)hasSpaceAvailable;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;
