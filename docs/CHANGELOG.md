@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.219.0 (2026-12-22)
+
+Gate widening 56 fold: NSEnergyFormatter with its gate fixture row. SwiftUI launch fix: the v0.218.0 tester crash moved to _UIHostingView.focusDidChange (SwiftUI+0x1472c0), where field-offset vector entry 1 held the nominal descriptor pointer instead of an offset, so the field load faulted at the descriptor address. The field-offset repair only recomputed vectors over ObjC superclasses; a generic specialization over a Swift superclass with pattern words left in its vector was never repaired. An implausible vector (unbounded, non-monotonic, or inside superclass storage) is now recomputed whatever the superclass kind, and a plausible one is left alone. Coverage 34.4% host / 35.0% guest-adjusted, unchanged.
+
 ## v0.218.0 (2026-12-22)
 
 Gate widening 54-55 fold: NSListFormatter and NSPersonNameComponentsFormatter, each with its gate fixture row in the app-gate probe, plus the registry re-audit addendum. SwiftUI launch fix, general shape: the v0.217.0 dictionary patch covered only count/bucket loads through x20, and Text resolution then faulted at SwiftUI+0x8a9c48 reading the same tagged bridged-dictionary storage through x25. Every dictionary-header load in the pinned SwiftUI image (base x19-x28, offsets +16/+40/+56) now masks the enum-box tag bits in a shared cave, identity under top-byte-ignore. Coverage 34.4% host / 35.0% guest-adjusted, unchanged.
