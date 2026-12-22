@@ -4184,13 +4184,19 @@ impl BridgeCore {
             }
             return true;
         }
-        // Only ObjC superclasses need repair: their guest
+        // ObjC superclasses need repair when their guest
         // instance size differs from the SDK size the
         // runtime used (ro instanceStart, 0 when resilient).
         // Swift superclasses (RO_IS_SWIFT in the ro flags)
-        // lay out correctly by construction, and
+        // normally lay out correctly by construction, and
         // non-resilient subclasses bake those offsets into
-        // compiled code.
+        // compiled code, so a plausible vector is left
+        // alone. A generic specialization can still reach
+        // use with its pattern words in the vector (v0.218.0
+        // tester: _UIHostingView field 1 held its nominal
+        // descriptor pointer, and focusDidChange loaded it
+        // as a field offset), so an implausible vector is
+        // recomputed whatever the superclass kind.
         let Ok(super_data) = self.read_u64(superclass + 32) else {
             return true;
         };
@@ -4198,9 +4204,7 @@ impl BridgeCore {
         let Ok(super_ro_flags) = self.read_u32(super_ro) else {
             return true;
         };
-        if super_ro_flags & 0x80 != 0 {
-            return true;
-        }
+        let swift_superclass = super_ro_flags & 0x80 != 0;
         let Some((super_size, super_align)) = self.superclass_instance_layout(superclass)
         else {
             if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
@@ -4233,7 +4237,14 @@ impl BridgeCore {
         // field types anyway would re-enter metadata
         // resolution during class realization, which can
         // deadlock on a dependency cycle back to this class.
-        if existing.first().copied().unwrap_or(0) >= super_size {
+        // Plausible means every entry is a real offset:
+        // bounded, non-decreasing, and past the superclass
+        // storage. Pattern words left by an unfinished
+        // generic instantiation fail all three.
+        let plausible = existing.first().copied().unwrap_or(0) >= super_size
+            && existing.iter().all(|value| *value < (1 << 20))
+            && existing.windows(2).all(|pair| pair[0] <= pair[1]);
+        if plausible && (swift_superclass || existing[0] >= super_size) {
             return true;
         }
         let Ok(field_rel) = self.read_i32(descriptor + 16) else {
@@ -8189,6 +8200,62 @@ mod tests {
             24,
             "ObjC ro instanceSize must not be rewritten"
         );
+    }
+
+    #[test]
+    fn field_offset_repair_fixes_pattern_words_over_swift_superclass() {
+        // v0.218.0 tester: a generic specialization
+        // (_UIHostingView) reached use with pattern words in
+        // its field-offset vector over a Swift superclass;
+        // field 1 held the nominal descriptor pointer and
+        // focusDidChange loaded it as an offset. The repair
+        // must recompute an implausible vector even when the
+        // superclass is Swift, and leave a plausible one.
+        let mut core = BridgeCore::new().unwrap();
+        core.swift_get_type_by_mangled_name_in_context = 1;
+        // Swift superclass, header instance size 64.
+        let superclass = core.data_alloc(96, 8);
+        let super_ro = core.data_alloc(96, 8);
+        core.write_u32(super_ro, 0x80);
+        core.write_u64(superclass + 32, super_ro);
+        core.write_u32(superclass + 0x30, 64);
+        // Subclass metadata with a two-field descriptor;
+        // field-offset vector at +96 (fovo 12 words).
+        let meta = core.data_alloc(160, 8);
+        let ro = core.data_alloc(96, 8);
+        core.write_u32(ro, 0x80);
+        core.write_u64(meta + 8, superclass);
+        core.write_u64(meta + 32, ro);
+        let descriptor = core.data_alloc(96, 8);
+        core.write_u64(meta + 0x40, descriptor);
+        core.write_u32(descriptor + 36, 2);
+        core.write_u32(descriptor + 40, 12);
+        let field_desc = core.data_alloc(96, 8);
+        core.write_u32(
+            descriptor + 16,
+            (field_desc as i64 - (descriptor as i64 + 16)) as u32,
+        );
+        core.write_u16(field_desc + 10, 12);
+        core.write_u32(field_desc + 12, 2);
+        // Both fields class references (mangled name ends
+        // in C), so layout needs no metadata lookup.
+        let type_name = core.data_alloc(32, 8);
+        core.write_bytes(type_name, b"So8NSObjectC\0").unwrap();
+        for i in 0..2u64 {
+            let record = field_desc + 16 + i * 12;
+            core.write_u32(
+                record + 4,
+                (type_name as i64 - (record as i64 + 4)) as u32,
+            );
+        }
+        // Pattern words: field 0 plausible, field 1 the
+        // descriptor pointer.
+        core.write_u64(meta + 96, 64);
+        core.write_u64(meta + 104, descriptor);
+        core.fix_swift_field_offsets(meta);
+        assert_eq!(core.read_u64(meta + 96).unwrap(), 64);
+        assert_eq!(core.read_u64(meta + 104).unwrap(), 72);
+        assert_eq!(core.read_u32(meta + 0x30).unwrap(), 80);
     }
 
     #[test]
