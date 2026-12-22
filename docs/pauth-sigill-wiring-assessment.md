@@ -174,3 +174,31 @@ execution resuming at the rewritten word, plus the SIGSEGV
 instruction-side path and restore-failure behaviour. Until
 that lands, load-time rewrite remains the only production
 path.
+
+## Update (2026-12-22, verify/pauth-trap-enable-proof)
+
+The enablement proof now runs end to end under
+qemu-aarch64 `-cpu cortex-a53` (no FEAT_PAuth, no
+FEAT_LRCPC, the Snapdragon 720G class):
+`crates/native-executor/tests/pauth_trap_proof.rs` re-execs
+itself per scenario because handler install is
+once-per-process and the chain scenarios must die by
+signal. Gate on (`IOS_RUNTIME_PAUTH_TRAP=1`): a registered
+guest RX page executing `pacia`/`autia`/`xpaci`/`ldraa`/
+`ldapr`/`ldapur`/`blraa`/`braa` traps per word, rewrites
+each in place to its plain equivalent (8 rewrites, 0
+chains), resumes at the same PC with correct results
+(89 via `blraa` helper, 107 via `braa` tail jump), and a
+second run executes the plain words with zero new traps.
+`retaa` executes natively with plain `ret` semantics on
+this CPU model and does not trap, so its rewrite stays
+unit-proven only. The counter `mrs` path still emulates
+with the gate on. Gate off, gate on with an unregistered
+PC, and gate on with `pacga` (no plain equivalent) each
+die with the original SIGILL: chaining neither rewrites
+nor swallows. Run command is in the test header. Still
+missing before flipping the gate default, unchanged: the
+on-device Snapdragon 720G proof (SELinux/W^X RX->RW->RX
+toggle on post-load guest RX code, SIGSEGV
+instruction-side path, restore-failure behaviour), which
+qemu cannot produce.
