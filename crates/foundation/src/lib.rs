@@ -935,7 +935,10 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSComparisonPredicate" => "NSPredicate",
         "NSBlockOperation" => "NSOperation",
         "NSInvocationOperation" => "NSOperation",
+        "NSLock" => "NSObject",
         "NSRecursiveLock" => "NSObject",
+        "NSCondition" => "NSObject",
+        "NSConditionLock" => "NSObject",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -8451,6 +8454,194 @@ mod tests {
         assert_eq!(matrix(&mut rt, inv), [2.0, 0.0, 0.0, 4.0, 10.0, 20.0]);
         let _ = send(&mut rt, class, "init", inv, &[]);
         assert_eq!(matrix(&mut rt, inv), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn lock_condition_family_edges() {
+        let mut rt = FoundationRuntime::new();
+        let date = rt.alloc_default("NSDate").unwrap();
+        let past = FoundationValue::Object(date);
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        // NSLock: tryLock contention, free lockBefore:
+        // alias acquires past the deadline, held lock
+        // times out, nil/non-date deadline raises
+        // NSInvalidArgumentException, double lock and
+        // extra unlock raise NSLockException, name
+        // defaults nil, round-trips, clears on nil.
+        let lock = rt.alloc_default("NSLock").unwrap();
+        assert_eq!(send(&mut rt, "NSLock", "name", lock, &[]), FoundationValue::Null);
+        let name = rt.nsstring("gate-lock");
+        send(&mut rt, "NSLock", "setName:", lock, &[FoundationValue::Object(name)]);
+        let got = send(&mut rt, "NSLock", "name", lock, &[]);
+        assert_eq!(strval(&rt, got), "gate-lock");
+        assert_eq!(send(&mut rt, "NSLock", "try", lock, &[]), FoundationValue::Bool(true));
+        assert_eq!(send(&mut rt, "NSLock", "tryLock", lock, &[]), FoundationValue::Bool(false));
+        assert_eq!(
+            send(&mut rt, "NSLock", "lockBeforeDate:", lock, &[past.clone()]),
+            FoundationValue::Bool(false)
+        );
+        let e = rt.send_message("NSLock", "lock", lock, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        send(&mut rt, "NSLock", "unlock", lock, &[]);
+        assert_eq!(
+            send(&mut rt, "NSLock", "lockBefore:", lock, &[past.clone()]),
+            FoundationValue::Bool(true)
+        );
+        send(&mut rt, "NSLock", "unlock", lock, &[]);
+        let e = rt
+            .send_message("NSLock", "lockBeforeDate:", lock, &[FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let word = rt.nsstring("not-a-date");
+        let e = rt
+            .send_message("NSLock", "lockBefore:", lock, &[FoundationValue::Object(word)])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt.send_message("NSLock", "unlock", lock, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        send(&mut rt, "NSLock", "setName:", lock, &[FoundationValue::Null]);
+        assert_eq!(send(&mut rt, "NSLock", "name", lock, &[]), FoundationValue::Null);
+        // NSRecursiveLock counts nested holds, try and
+        // lockBefore: included; extra unlock raises.
+        let rlock = rt.alloc_default("NSRecursiveLock").unwrap();
+        send(&mut rt, "NSRecursiveLock", "lock", rlock, &[]);
+        send(&mut rt, "NSRecursiveLock", "lock", rlock, &[]);
+        assert_eq!(
+            send(&mut rt, "NSRecursiveLock", "try", rlock, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSRecursiveLock", "lockBefore:", rlock, &[past.clone()]),
+            FoundationValue::Bool(true)
+        );
+        for _ in 0..4 {
+            send(&mut rt, "NSRecursiveLock", "unlock", rlock, &[]);
+        }
+        let e = rt.send_message("NSRecursiveLock", "unlock", rlock, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        // NSCondition: wait and waitUntil: without the
+        // lock raise NSLockException; held, waitUntil:
+        // times out NO keeping the lock (one unlock
+        // then frees it), wait returns holding it,
+        // signal/broadcast need no lock, nil deadline
+        // raises NSInvalidArgumentException.
+        let cond = rt.alloc_default("NSCondition").unwrap();
+        let e = rt.send_message("NSCondition", "wait", cond, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        let e = rt
+            .send_message("NSCondition", "waitUntil:", cond, &[past.clone()])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        send(&mut rt, "NSCondition", "signal", cond, &[]);
+        send(&mut rt, "NSCondition", "broadcast", cond, &[]);
+        send(&mut rt, "NSCondition", "lock", cond, &[]);
+        assert_eq!(
+            send(&mut rt, "NSCondition", "waitUntilDate:", cond, &[past.clone()]),
+            FoundationValue::Bool(false)
+        );
+        send(&mut rt, "NSCondition", "wait", cond, &[]);
+        let e = rt
+            .send_message("NSCondition", "waitUntil:", cond, &[FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        send(&mut rt, "NSCondition", "unlock", cond, &[]);
+        let e = rt.send_message("NSCondition", "wait", cond, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        // NSConditionLock: default condition 0, init
+        // sets it and preserves a name set earlier,
+        // mismatch answers NO without locking on try,
+        // tryLockWhenCondition: and both beforeDate:
+        // spellings, unlockWithCondition: hands over,
+        // lockWhenCondition: mismatch raises
+        // NSConditionLockException, nil deadline
+        // raises NSInvalidArgumentException.
+        let clock = rt.alloc_default("NSConditionLock").unwrap();
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "condition", clock, &[]),
+            FoundationValue::Int(0)
+        );
+        let cname = rt.nsstring("gate-clock");
+        send(
+            &mut rt,
+            "NSConditionLock",
+            "setName:",
+            clock,
+            &[FoundationValue::Object(cname)],
+        );
+        send(
+            &mut rt,
+            "NSConditionLock",
+            "initWithCondition:",
+            clock,
+            &[FoundationValue::Int(7)],
+        );
+        let got = send(&mut rt, "NSConditionLock", "name", clock, &[]);
+        assert_eq!(strval(&rt, got), "gate-clock");
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "condition", clock, &[]),
+            FoundationValue::Int(7)
+        );
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "tryLockWhenCondition:", clock, &[
+                FoundationValue::Int(6)
+            ]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSConditionLock",
+                "lockWhenCondition:before:",
+                clock,
+                &[FoundationValue::Int(6), past.clone()]
+            ),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "try", clock, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "lockBefore:", clock, &[past.clone()]),
+            FoundationValue::Bool(false)
+        );
+        send(
+            &mut rt,
+            "NSConditionLock",
+            "unlockWithCondition:",
+            clock,
+            &[FoundationValue::Int(9)],
+        );
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "condition", clock, &[]),
+            FoundationValue::Int(9)
+        );
+        let e = rt
+            .send_message("NSConditionLock", "lockWhenCondition:", clock, &[
+                FoundationValue::Int(7),
+            ])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSConditionLockException");
+        send(
+            &mut rt,
+            "NSConditionLock",
+            "lockWhenCondition:",
+            clock,
+            &[FoundationValue::Int(9)],
+        );
+        send(&mut rt, "NSConditionLock", "unlock", clock, &[]);
+        let e = rt
+            .send_message(
+                "NSConditionLock",
+                "lockWhenCondition:beforeDate:",
+                clock,
+                &[FoundationValue::Int(9), FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
     }
 
     #[test]

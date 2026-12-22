@@ -87,6 +87,13 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSAffineTransform, "
          "_OBJC_CLASS_$_NSValueTransformer, "
          "_OBJC_METACLASS_$_NSValueTransformer, "
+         "_OBJC_CLASS_$_NSLock, _OBJC_METACLASS_$_NSLock, "
+         "_OBJC_CLASS_$_NSRecursiveLock, "
+         "_OBJC_METACLASS_$_NSRecursiveLock, "
+         "_OBJC_CLASS_$_NSCondition, "
+         "_OBJC_METACLASS_$_NSCondition, "
+         "_OBJC_CLASS_$_NSConditionLock, "
+         "_OBJC_METACLASS_$_NSConditionLock, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -226,3 +233,4 @@ build_one opqueue GateOpQueueApp com.example.gate.opqueue
 build_one invop GateInvOpApp com.example.gate.invop
 build_one affine GateAffineApp com.example.gate.affine
 build_one transformer GateTransformerApp com.example.gate.transformer
+build_one lock GateLockApp com.example.gate.lock

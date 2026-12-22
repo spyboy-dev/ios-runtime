@@ -3376,6 +3376,10 @@ impl FoundationRuntime {
             | "NSOperationQueue"
             | "NSAffineTransform"
             | "NSValueTransformer"
+            | "NSLock"
+            | "NSRecursiveLock"
+            | "NSCondition"
+            | "NSConditionLock"
         ) {
             return None;
         }
@@ -3414,6 +3418,10 @@ impl FoundationRuntime {
             | "NSOperationQueue"
             | "NSAffineTransform"
             | "NSValueTransformer"
+            | "NSLock"
+            | "NSRecursiveLock"
+            | "NSCondition"
+            | "NSConditionLock"
         ) {
             return None;
         }

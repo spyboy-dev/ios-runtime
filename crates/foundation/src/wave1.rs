@@ -3450,19 +3450,27 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setEstimatedTimeRemaining:", "v@:@"),
             ("performAsCurrentWithPendingUnitCount:usingBlock:", "v@:q@"),
         ]),
+        // Lock family: BOOL answers encode B; the Swift
+        // names (try, lockBefore:, waitUntil:,
+        // lockWhenCondition:before:) are real aliases
+        // here, not batch stubs.
         cls("NSLock", &[
             ("lock", "v@:"),
             ("unlock", "v@:"),
-            ("tryLock", "c@:"),
-            ("lockBeforeDate:", "c@:@"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
         cls("NSRecursiveLock", &[
             ("lock", "v@:"),
             ("unlock", "v@:"),
-            ("tryLock", "c@:"),
-            ("lockBeforeDate:", "c@:@"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
@@ -3470,7 +3478,8 @@ fn service_classes() -> Vec<ObjCClass> {
             ("lock", "v@:"),
             ("unlock", "v@:"),
             ("wait", "v@:"),
-            ("waitUntilDate:", "c@:@"),
+            ("waitUntilDate:", "B@:@"),
+            ("waitUntil:", "B@:@"),
             ("signal", "v@:"),
             ("broadcast", "v@:"),
             ("name", "@@:"),
@@ -3481,12 +3490,15 @@ fn service_classes() -> Vec<ObjCClass> {
             ("condition", "q@:"),
             ("lock", "v@:"),
             ("lockWhenCondition:", "v@:q"),
-            ("tryLock", "c@:"),
-            ("tryLockWhenCondition:", "c@:q"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("tryLockWhenCondition:", "B@:q"),
             ("unlock", "v@:"),
             ("unlockWithCondition:", "v@:q"),
-            ("lockBeforeDate:", "c@:@"),
-            ("lockWhenCondition:beforeDate:", "c@:q@"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
+            ("lockWhenCondition:beforeDate:", "B@:q@"),
+            ("lockWhenCondition:before:", "B@:q@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
@@ -23851,6 +23863,26 @@ impl FoundationRuntime {
 impl FoundationRuntime {
     // ---------------- Locks, conditions, exceptions, threads, ports ----------------
 
+    /// A lock/condition deadline argument: nil or a
+    /// non-date raises NSInvalidArgumentException
+    /// instead of silently acquiring.
+    fn lock_date_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<f64, FoundationError> {
+        let id = a_obj(args, i, selector)?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::Date(seconds)) => Ok(*seconds),
+            _ => Err(FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException".to_string(),
+                code: 0,
+                description: format!("{selector} requires an NSDate"),
+            }),
+        }
+    }
+
     fn lock_send(
         &mut self,
         selector: &str,
@@ -23888,7 +23920,7 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "tryLock" => {
+            "tryLock" | "try" => {
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::Lock { count, recursive, .. }) => {
                         if *count == 0 || *recursive {
@@ -23901,8 +23933,11 @@ impl FoundationRuntime {
                     _ => Err(missing("NSLock")),
                 }
             }
-            "lockBeforeDate:" => {
-                let _ = a_obj(args, 0, selector)?;
+            // A free lock acquires even past the
+            // deadline; a held non-recursive lock times
+            // out (single-thread model: no waiter runs).
+            "lockBeforeDate:" | "lockBefore:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::Lock { count, recursive, .. }) => {
                         if *count == 0 || *recursive {
@@ -23957,10 +23992,37 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "wait" => Ok(FoundationValue::Void),
-            "waitUntilDate:" => {
-                let _ = a_obj(args, 0, selector)?;
-                Ok(FoundationValue::Bool(false))
+            // Waiting requires holding the lock. No
+            // other thread can signal inside one send,
+            // so wait returns with the lock retained
+            // and waitUntilDate: times out (NO), lock
+            // still held, instead of deadlocking.
+            "wait" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Condition { lock_count, .. }) if *lock_count > 0 => {
+                    Ok(FoundationValue::Void)
+                }
+                Some(FoundationObject::Condition { .. }) => Err(FoundationError::Cocoa {
+                    domain: "NSLockException".to_string(),
+                    code: 0,
+                    description: "wait without lock".to_string(),
+                }),
+                _ => Err(missing("NSCondition")),
+            },
+            "waitUntilDate:" | "waitUntil:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::Condition { lock_count, .. })
+                        if *lock_count > 0 =>
+                    {
+                        Ok(FoundationValue::Bool(false))
+                    }
+                    Some(FoundationObject::Condition { .. }) => Err(FoundationError::Cocoa {
+                        domain: "NSLockException".to_string(),
+                        code: 0,
+                        description: "wait without lock".to_string(),
+                    }),
+                    _ => Err(missing("NSCondition")),
+                }
             }
             "signal" | "broadcast" => Ok(FoundationValue::Void),
             "name" => match self.objects.get(&receiver) {
@@ -23993,11 +24055,15 @@ impl FoundationRuntime {
         match selector {
             "initWithCondition:" => {
                 let condition = a_int(args, 0, selector)? as i32;
+                let name = match self.objects.get(&receiver) {
+                    Some(FoundationObject::ConditionLock { name, .. }) => name.clone(),
+                    _ => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::ConditionLock {
                         condition,
                         locked: false,
-                        name: None,
+                        name,
                     };
                 }
                 Ok(FoundationValue::Object(receiver))
@@ -24034,7 +24100,7 @@ impl FoundationRuntime {
                     _ => Err(missing("NSConditionLock")),
                 }
             }
-            "tryLock" => match self.objects.get_mut(&receiver) {
+            "tryLock" | "try" => match self.objects.get_mut(&receiver) {
                 Some(FoundationObject::ConditionLock { locked, .. }) => {
                     if *locked {
                         Ok(FoundationValue::Bool(false))
@@ -24077,8 +24143,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "lockBeforeDate:" => {
-                let _ = a_obj(args, 0, selector)?;
+            "lockBeforeDate:" | "lockBefore:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::ConditionLock { locked, .. }) => {
                         if *locked {
@@ -24091,9 +24157,9 @@ impl FoundationRuntime {
                     _ => Err(missing("NSConditionLock")),
                 }
             }
-            "lockWhenCondition:beforeDate:" => {
+            "lockWhenCondition:beforeDate:" | "lockWhenCondition:before:" => {
                 let wanted = a_int(args, 0, selector)? as i32;
-                let _ = a_obj(args, 1, selector)?;
+                let _ = self.lock_date_arg(args, 1, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::ConditionLock { condition, locked, .. }) => {
                         if *condition == wanted && !*locked {

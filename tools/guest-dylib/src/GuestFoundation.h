@@ -818,6 +818,62 @@ typedef struct _NSAffineTransformStruct {
 // nil staying nil. Builtins share the host class, so
 // +allowsReverseTransformation and +transformedValueClass
 // on NSValueTransformer answer the base values.
+// Host Foundation classes. NSLock is non-recursive:
+// tryLock on a held lock answers NO, lockBeforeDate:
+// on a free lock acquires even past the deadline and
+// on a held lock times out NO. NSRecursiveLock counts
+// nested locks from the same thread, tryLock included.
+// NSCondition wait/waitUntilDate: require holding the
+// lock and keep it; with no signaler inside one send
+// waitUntilDate: times out NO. NSConditionLock gates
+// on its integer condition: tryLockWhenCondition: and
+// lockWhenCondition:beforeDate: answer NO on mismatch
+// without locking, unlockWithCondition: sets the next
+// condition. name defaults nil on all four and
+// setName:nil clears it. A nil or non-date deadline
+// raises NSInvalidArgumentException on the host.
+@interface NSLock : NSObject
+- (void)lock;
+- (void)unlock;
+- (BOOL)tryLock;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+@end
+@interface NSRecursiveLock : NSObject
+- (void)lock;
+- (void)unlock;
+- (BOOL)tryLock;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+@end
+@interface NSCondition : NSObject
+- (void)lock;
+- (void)unlock;
+- (void)wait;
+- (BOOL)waitUntilDate:(NSDate *)limit;
+- (void)signal;
+- (void)broadcast;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+@end
+@interface NSConditionLock : NSObject
+- (instancetype)initWithCondition:(NSInteger)condition;
+- (NSInteger)condition;
+- (void)lock;
+- (void)lockWhenCondition:(NSInteger)condition;
+- (BOOL)tryLock;
+- (BOOL)tryLockWhenCondition:(NSInteger)condition;
+- (void)unlock;
+- (void)unlockWithCondition:(NSInteger)condition;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
+- (BOOL)lockWhenCondition:(NSInteger)condition
+               beforeDate:(NSDate *)limit;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+@end
+
 @interface NSValueTransformer : NSObject
 + (void)setValueTransformer:(NSValueTransformer *)transformer
                     forName:(NSString *)name;
