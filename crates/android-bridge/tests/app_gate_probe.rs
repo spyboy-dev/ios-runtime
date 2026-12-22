@@ -5179,7 +5179,7 @@ fn app_gate() {
     {
         let path = fixture("gate-hashtable-app.ipa");
         if !path.is_file() {
-            println!("GATE gate-lock SKIP (fixture not built)");
+            println!("GATE gate-hashtable SKIP (fixture not built)");
         } else {
             let ipa = std::fs::read(&path).expect("gate fixture present");
             gate_session_app(&mut rows, "gate-hashtable", &ipa, Some(&system), &|s| {

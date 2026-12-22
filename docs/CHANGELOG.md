@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.223.0 (2026-12-22)
+
+Gate widening 64-67 fold: NSValueTransformer, NSLock/NSRecursiveLock/NSCondition/NSConditionLock, NSHashTable/NSMapTable/NSPointerArray/NSPointerFunctions, and NSPipe with NSFileHandle modern edges, each with its gate fixture row in the app-gate probe. Mach IPC: mach_msg send now honors the remote disposition, so COPY_SEND cannot spend a send-once right. Guest packaging: image assembly fails on missing required files instead of silently shipping an incomplete image, and the delivery probe asserts the components tree itself carries Combine. Metal: compute dispatch with no writable output buffer is named in the execution evidence line instead of reading as failure=none. Known issue: the SwiftUI fixture launch still hangs on the emulator tester (v0.222.0 evidence), so SwiftUI Count 0->1 is not proven on this line. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.222.0 (2026-12-22)
 
 Gate widening 60-63 fold: NSProgress, NSOperationQueue, NSInvocationOperation, and NSAffineTransform, each with its gate fixture row in the app-gate probe. Launcher UI audit: GPU card and edit pill touch heights, notice side margins, stacked alert actions over three, badge label removed, system 12/24-hour clock. Metal: Vulkan vs CPU execution evidence counters and first-failure logging, plus the Adreno device proof plan; no device proof claimed. Registry re-audit addendum folded; coverage 34.4% host / 35.0% guest-adjusted, unchanged.
