@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.225.0 (2026-12-23)
+
+Gate widening 71 fold: NSXMLParser real with strict XML 1.0 SAX (namespaces, DTD declarations and defaults, internal and parameter entities, external entities under delegate or policy, encodings, well-formedness errors with line and column), delegate delivery in the bridge, guest header, and its gate-xmlparser fixture row in the app-gate probe. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.224.0 (2026-12-22)
 
 SwiftUI launch SIGSEGV fix: the enum-box tag in bridged dictionary storage is masked at the _swift_isUniquelyReferenced native entries, so the tagged pointer no longer faults under ndk_translation on the tester. Gate widening 69-70 fold: NSOrthography and NSLinguisticTagger, each with its gate fixture row in the app-gate probe. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
