@@ -21706,7 +21706,7 @@ impl FoundationRuntime {
                     let schemes = available_tag_schemes(0, &language);
                     Ok(string_array_value(self, &schemes))
                 }
-                "availableTagSchemesForUnit:language:" => {
+                "availableTagSchemesForUnit:language:" | "availableTagSchemesFor:language:" => {
                     let unit = a_int(args, 0, selector)?;
                     let language = self.tagger_string_arg(args, 1, selector)?;
                     if !(0..=3).contains(&unit) {
@@ -21715,7 +21715,7 @@ impl FoundationRuntime {
                     let schemes = available_tag_schemes(unit, &language);
                     Ok(string_array_value(self, &schemes))
                 }
-                "dominantLanguageForString:" => {
+                "dominantLanguageForString:" | "dominantLanguageFor:" => {
                     let text = self.tagger_string_arg(args, 0, selector)?;
                     match dominant_language_of(&text) {
                         Some(language) => Ok(FoundationValue::Object(
@@ -21724,7 +21724,8 @@ impl FoundationRuntime {
                         None => Ok(FoundationValue::Null),
                     }
                 }
-                "tagForString:atIndex:unit:scheme:orthography:tokenRange:" => {
+                "tagForString:atIndex:unit:scheme:orthography:tokenRange:"
+                | "tagFor:at:unit:scheme:orthography:tokenRange:" => {
                     let text = self.tagger_string_arg(args, 0, selector)?;
                     let index = a_int(args, 1, selector)?;
                     let unit = a_int(args, 2, selector)?;
@@ -21738,7 +21739,8 @@ impl FoundationRuntime {
                         None => Ok(FoundationValue::Null),
                     }
                 }
-                "tagsForString:range:unit:scheme:options:orthography:tokenRanges:" => {
+                "tagsForString:range:unit:scheme:options:orthography:tokenRanges:"
+                | "tagsFor:range:unit:scheme:options:orthography:tokenRanges:" => {
                     let text = self.tagger_string_arg(args, 0, selector)?;
                     let range = a_range(args, 1, selector)?;
                     let unit = a_int(args, 2, selector)?;
@@ -21753,7 +21755,8 @@ impl FoundationRuntime {
                         .collect();
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
                 }
-                "enumerateTagsForString:range:unit:scheme:options:orthography:usingBlock:" => {
+                "enumerateTagsForString:range:unit:scheme:options:orthography:usingBlock:"
+                | "enumerateTagsFor:range:unit:scheme:options:orthography:using:" => {
                     // The bridge drives the guest block from
                     // tagger_class_tags; a host call validates
                     // its arguments and answers void.
@@ -43816,8 +43819,13 @@ impl FoundationRuntime {
             }
             "tagAtIndex:scheme:tokenRange:"
             | "tagAtIndex:unit:scheme:tokenRange:"
-            | "tagAtIndex:scheme:tokenRange:sentenceRange:" => {
-                let (index, unit, scheme) = if selector == "tagAtIndex:unit:scheme:tokenRange:" {
+            | "tagAt:unit:scheme:tokenRange:"
+            | "tagAtIndex:scheme:tokenRange:sentenceRange:"
+            | "tagAt:scheme:tokenRange:sentenceRange:" => {
+                let (index, unit, scheme) = if matches!(
+                    selector,
+                    "tagAtIndex:unit:scheme:tokenRange:" | "tagAt:unit:scheme:tokenRange:"
+                ) {
                     (
                         a_int(args, 0, selector)?,
                         a_int(args, 1, selector)?,
@@ -43839,9 +43847,14 @@ impl FoundationRuntime {
                 }
             }
             "tagsInRange:scheme:options:tokenRanges:"
-            | "tagsInRange:unit:scheme:options:tokenRanges:" => {
-                let (range, unit, scheme, options) =
-                    if selector == "tagsInRange:unit:scheme:options:tokenRanges:" {
+            | "tagsIn:scheme:options:tokenRanges:"
+            | "tagsInRange:unit:scheme:options:tokenRanges:"
+            | "tagsIn:unit:scheme:options:tokenRanges:" => {
+                let (range, unit, scheme, options) = if matches!(
+                    selector,
+                    "tagsInRange:unit:scheme:options:tokenRanges:"
+                        | "tagsIn:unit:scheme:options:tokenRanges:"
+                ) {
                         (
                             a_range(args, 0, selector)?,
                             a_int(args, 1, selector)?,
@@ -43867,12 +43880,17 @@ impl FoundationRuntime {
                 ))
             }
             "enumerateTagsInRange:scheme:options:usingBlock:"
-            | "enumerateTagsInRange:unit:scheme:options:usingBlock:" => {
+            | "enumerateTagsIn:scheme:options:using:"
+            | "enumerateTagsInRange:unit:scheme:options:usingBlock:"
+            | "enumerateTagsIn:unit:scheme:options:using:" => {
                 // The bridge drives the guest block from
                 // tagger_tags; a host call validates its
                 // arguments and answers void.
-                let (range, unit, scheme, options) =
-                    if selector == "enumerateTagsInRange:unit:scheme:options:usingBlock:" {
+                let (range, unit, scheme, options) = if matches!(
+                    selector,
+                    "enumerateTagsInRange:unit:scheme:options:usingBlock:"
+                        | "enumerateTagsIn:unit:scheme:options:using:"
+                ) {
                         (
                             a_range(args, 0, selector)?,
                             a_int(args, 1, selector)?,
@@ -43891,7 +43909,8 @@ impl FoundationRuntime {
                 compute_tags(&text, range, unit, &scheme, options, &hint, selector)?;
                 Ok(FoundationValue::Void)
             }
-            "possibleTagsAtIndex:scheme:tokenRange:sentenceRange:scores:" => {
+            "possibleTagsAtIndex:scheme:tokenRange:sentenceRange:scores:"
+            | "possibleTagsAt:scheme:tokenRange:sentenceRange:scores:" => {
                 let index = a_int(args, 0, selector)?;
                 let scheme = self.tagger_string_arg(args, 1, selector)?;
                 let (text, hint) = self.tagger_text_hint(receiver, &scheme, selector)?;
@@ -43908,7 +43927,7 @@ impl FoundationRuntime {
                     None => Ok(FoundationValue::Null),
                 }
             }
-            "sentenceRangeForRange:" => {
+            "sentenceRangeForRange:" | "sentenceRangeFor:" => {
                 let range = a_range(args, 0, selector)?;
                 let text = self.tagger_string(receiver);
                 check_tagger_range(selector, range, tagger_utf16_len(&text))?;
@@ -43918,7 +43937,7 @@ impl FoundationRuntime {
                     length: sentence.1,
                 })
             }
-            "tokenRangeAtIndex:unit:" => {
+            "tokenRangeAtIndex:unit:" | "tokenRangeAt:unit:" => {
                 let index = a_int(args, 0, selector)?;
                 let unit = a_int(args, 1, selector)?;
                 let text = self.tagger_string(receiver);
@@ -43928,12 +43947,12 @@ impl FoundationRuntime {
                     length: range.1,
                 })
             }
-            "orthographyAtIndex:effectiveRange:" => {
+            "orthographyAtIndex:effectiveRange:" | "orthographyAt:effectiveRange:" => {
                 let index = a_int(args, 0, selector)?;
                 let (id, _) = self.tagger_orthography_at(receiver, index, selector)?;
                 Ok(FoundationValue::Object(id))
             }
-            "stringEditedInRange:changeInLength:" => {
+            "stringEditedInRange:changeInLength:" | "stringEditedIn:changeInLength:" => {
                 let range = a_range(args, 0, selector)?;
                 let _change = a_int(args, 1, selector)?;
                 let text = self.tagger_string(receiver);
