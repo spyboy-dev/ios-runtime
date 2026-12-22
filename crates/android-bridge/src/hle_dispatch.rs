@@ -1316,6 +1316,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSMassFormatter" => "NSFormatter",
         "NSLengthFormatter" => "NSFormatter",
         "NSUndoManager" => "NSObject",
+        "NSValueTransformer" => "NSObject",
         "NSProgress" => "NSObject",
         "NSDateInterval" => "NSObject",
         "NSUUID" => "NSObject",

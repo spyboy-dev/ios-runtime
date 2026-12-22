@@ -804,6 +804,31 @@ typedef struct _NSAffineTransformStruct {
 - (void)set;
 @end
 
+// Host Foundation class. The registry hands out one
+// shared instance per builtin name (negate boolean,
+// is-nil, is-not-nil, unarchive, keyed unarchive,
+// secure unarchive); a custom registration under a
+// builtin name shadows it until a nil registration
+// removes it and the builtin resurfaces. The base
+// transformedValue: raises, and reverseTransformedValue:
+// raises unless the transformer allows reverse
+// transformation. Negate reads boolValue, so nil
+// negates to YES; is-nil answers NO for NSNull. The
+// unarchive family rides the keyed archiver both ways,
+// nil staying nil. Builtins share the host class, so
+// +allowsReverseTransformation and +transformedValueClass
+// on NSValueTransformer answer the base values.
+@interface NSValueTransformer : NSObject
++ (void)setValueTransformer:(NSValueTransformer *)transformer
+                    forName:(NSString *)name;
++ (NSValueTransformer *)valueTransformerForName:(NSString *)name;
++ (NSArray *)valueTransformerNames;
++ (BOOL)allowsReverseTransformation;
++ (Class)transformedValueClass;
+- (id)transformedValue:(id)value;
+- (id)reverseTransformedValue:(id)value;
+@end
+
 // NSProgress tree: progressWithTotalUnitCount: made
 // while a progress is current becomes its implicit
 // child contributing the pending count;

@@ -8454,6 +8454,259 @@ mod tests {
     }
 
     #[test]
+    fn value_transformer_registry_builtins_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let class = "NSValueTransformer";
+        let lookup = |rt: &mut FoundationRuntime, name: &str| {
+            let key = rt.nsstring(name);
+            send_class(rt, class, "valueTransformerForName:", &[
+                FoundationValue::Object(key),
+            ])
+        };
+        let names = |rt: &mut FoundationRuntime| {
+            let list = obj(send_class(rt, class, "valueTransformerNames", &[]));
+            rt.bridge_array_items(list)
+                .iter()
+                .map(|id| text(rt, *id))
+                .collect::<Vec<_>>()
+        };
+        let bool_result = |rt: &mut FoundationRuntime,
+                           transformer: ObjectId,
+                           selector: &str,
+                           value: FoundationValue| {
+            let out = obj(send(rt, class, selector, transformer, &[value]));
+            match send(rt, "NSNumber", "boolValue", out, &[]) {
+                FoundationValue::Bool(b) => b,
+                other => panic!("boolValue: {other:?}"),
+            }
+        };
+        let yes = rt.alloc(FoundationObject::Number(NumberValue::Bool(true)));
+        let no = rt.alloc(FoundationObject::Number(NumberValue::Bool(false)));
+        let two = rt.nsnumber_int(2);
+
+        // Names start as the six builtins, no duplicates.
+        let initial = names(&mut rt);
+        assert_eq!(initial.len(), 6, "{initial:?}");
+        for builtin in [
+            "NSNegateBooleanTransformer",
+            "NSIsNilTransformer",
+            "NSIsNotNilTransformer",
+            "NSUnarchiveFromDataTransformer",
+            "NSKeyedUnarchiveFromDataTransformer",
+            "NSSecureUnarchiveFromDataTransformer",
+        ] {
+            assert!(initial.iter().any(|n| n == builtin), "{builtin}");
+        }
+        // Unknown and nil names answer nil.
+        assert_eq!(lookup(&mut rt, "GateNoSuchTransformer"), FoundationValue::Null);
+        assert_eq!(
+            send_class(&mut rt, class, "valueTransformerForName:", &[
+                FoundationValue::Null,
+            ]),
+            FoundationValue::Null
+        );
+        // Base class answers: no reverse, NSObject class.
+        assert_eq!(
+            send_class(&mut rt, class, "allowsReverseTransformation", &[]),
+            FoundationValue::Bool(false)
+        );
+        let base_class = obj(send_class(&mut rt, class, "transformedValueClass", &[]));
+        assert_eq!(rt.class_name_of(base_class).unwrap(), "NSObject");
+
+        // One shared instance per builtin name.
+        let negate = obj(lookup(&mut rt, "NSNegateBooleanTransformer"));
+        assert_eq!(obj(lookup(&mut rt, "NSNegateBooleanTransformer")), negate);
+        let is_nil = obj(lookup(&mut rt, "NSIsNilTransformer"));
+        let is_not_nil = obj(lookup(&mut rt, "NSIsNotNilTransformer"));
+        assert_ne!(negate, is_nil);
+
+        // Negate reads boolValue both ways; nil is NO, so
+        // nil negates to YES; strings parse like NSString.
+        assert!(!bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(yes)));
+        assert!(bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(no)));
+        assert!(!bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(two)));
+        assert!(bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Null));
+        assert!(bool_result(&mut rt, negate, "reverseTransformedValue:",
+            FoundationValue::Object(no)));
+        let true_text = rt.nsstring("true");
+        let zero_text = rt.nsstring("0");
+        assert!(!bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(true_text)));
+        assert!(bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(zero_text)));
+        // NSNull has no boolValue: negate raises.
+        let null = rt.nsnull();
+        assert!(matches!(
+            rt.send_message(class, "transformedValue:", negate, &[
+                FoundationValue::Object(null),
+            ]),
+            Err(FoundationError::Cocoa { ref domain, .. })
+                if domain == "NSInvalidArgumentException"));
+        assert_eq!(
+            send(&mut rt, class, "allowsReverseTransformation", negate, &[]),
+            FoundationValue::Bool(true)
+        );
+        let negate_class = obj(send(&mut rt, class, "transformedValueClass", negate, &[]));
+        assert_eq!(rt.class_name_of(negate_class).unwrap(), "NSNumber");
+        let description = obj(send(&mut rt, class, "description", negate, &[]));
+        assert!(text(&rt, description).contains("NSNegateBooleanTransformer"));
+
+        // Is-nil distinguishes nil from NSNull and empty
+        // values; neither allows reverse transformation.
+        assert!(bool_result(&mut rt, is_nil, "transformedValue:",
+            FoundationValue::Null));
+        assert!(!bool_result(&mut rt, is_nil, "transformedValue:",
+            FoundationValue::Object(null)));
+        assert!(!bool_result(&mut rt, is_nil, "transformedValue:",
+            FoundationValue::Object(no)));
+        assert!(!bool_result(&mut rt, is_not_nil, "transformedValue:",
+            FoundationValue::Null));
+        assert!(bool_result(&mut rt, is_not_nil, "transformedValue:",
+            FoundationValue::Object(null)));
+        for transformer in [is_nil, is_not_nil] {
+            assert_eq!(
+                send(&mut rt, class, "allowsReverseTransformation", transformer, &[]),
+                FoundationValue::Bool(false)
+            );
+            assert!(matches!(
+                rt.send_message(class, "reverseTransformedValue:", transformer, &[
+                    FoundationValue::Object(yes),
+                ]),
+                Err(FoundationError::Cocoa { ref domain, .. })
+                    if domain == "NSInvalidArgumentException"));
+        }
+
+        // The unarchive family round-trips through data;
+        // nil stays nil, non-data and corrupt data read nil.
+        for name in [
+            "NSUnarchiveFromDataTransformer",
+            "NSKeyedUnarchiveFromDataTransformer",
+            "NSSecureUnarchiveFromDataTransformer",
+        ] {
+            let transformer = obj(lookup(&mut rt, name));
+            assert_eq!(
+                send(&mut rt, class, "allowsReverseTransformation", transformer, &[]),
+                FoundationValue::Bool(true)
+            );
+            let word = rt.nsstring("gate-transformer");
+            let data = obj(send(&mut rt, class, "reverseTransformedValue:",
+                transformer, &[FoundationValue::Object(word)]));
+            assert_eq!(rt.class_name_of(data).unwrap(), "NSData");
+            let back = obj(send(&mut rt, class, "transformedValue:",
+                transformer, &[FoundationValue::Object(data)]));
+            assert_eq!(text(&rt, back), "gate-transformer");
+            assert_eq!(
+                send(&mut rt, class, "transformedValue:", transformer, &[
+                    FoundationValue::Null,
+                ]),
+                FoundationValue::Null
+            );
+            assert_eq!(
+                send(&mut rt, class, "reverseTransformedValue:", transformer, &[
+                    FoundationValue::Null,
+                ]),
+                FoundationValue::Null
+            );
+            assert_eq!(
+                send(&mut rt, class, "transformedValue:", transformer, &[
+                    FoundationValue::Object(word),
+                ]),
+                FoundationValue::Null
+            );
+            let corrupt = rt.alloc(FoundationObject::Data(vec![1, 2, 3]));
+            assert_eq!(
+                send(&mut rt, class, "transformedValue:", transformer, &[
+                    FoundationValue::Object(corrupt),
+                ]),
+                FoundationValue::Null
+            );
+        }
+
+        // The plain base class raises instead of passing
+        // values through, forward and reverse.
+        let plain = rt.alloc_default(class).unwrap();
+        let _ = send(&mut rt, class, "init", plain, &[]);
+        for selector in ["transformedValue:", "reverseTransformedValue:"] {
+            assert!(matches!(
+                rt.send_message(class, selector, plain, &[
+                    FoundationValue::Object(yes),
+                ]),
+                Err(FoundationError::Cocoa { ref domain, .. })
+                    if domain == "NSInvalidArgumentException"));
+        }
+
+        // Custom registration: exact instance back, names
+        // grow once, re-registering replaces.
+        let custom = rt.alloc_default(class).unwrap();
+        let custom_name = rt.nsstring("GateCustomTransformer");
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Object(custom),
+            FoundationValue::Object(custom_name),
+        ]);
+        assert_eq!(obj(lookup(&mut rt, "GateCustomTransformer")), custom);
+        assert_eq!(names(&mut rt).len(), 7);
+        let replacement = rt.alloc_default(class).unwrap();
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Object(replacement),
+            FoundationValue::Object(custom_name),
+        ]);
+        assert_eq!(obj(lookup(&mut rt, "GateCustomTransformer")), replacement);
+        assert_eq!(names(&mut rt).len(), 7);
+
+        // Shadowing a builtin name serves the custom
+        // instance; removing it resurfaces a builtin.
+        let negate_name = rt.nsstring("NSNegateBooleanTransformer");
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Object(custom),
+            FoundationValue::Object(negate_name),
+        ]);
+        assert_eq!(obj(lookup(&mut rt, "NSNegateBooleanTransformer")), custom);
+        assert_eq!(names(&mut rt).len(), 7);
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Null,
+            FoundationValue::Object(negate_name),
+        ]);
+        let resurfaced = obj(lookup(&mut rt, "NSNegateBooleanTransformer"));
+        assert_ne!(resurfaced, custom);
+        assert!(!bool_result(&mut rt, resurfaced, "transformedValue:",
+            FoundationValue::Object(yes)));
+
+        // Removing the custom name drops it from names and
+        // lookup; nil names and non-transformers raise.
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Null,
+            FoundationValue::Object(custom_name),
+        ]);
+        assert_eq!(lookup(&mut rt, "GateCustomTransformer"), FoundationValue::Null);
+        assert_eq!(names(&mut rt).len(), 6);
+        assert!(matches!(
+            rt.send_class_message(class, "setValueTransformer:forName:", &[
+                FoundationValue::Object(custom),
+                FoundationValue::Null,
+            ]),
+            Err(FoundationError::Cocoa { ref domain, .. })
+                if domain == "NSInvalidArgumentException"));
+        let not_transformer = rt.nsstring("nope");
+        assert!(matches!(
+            rt.send_class_message(class, "setValueTransformer:forName:", &[
+                FoundationValue::Object(not_transformer),
+                FoundationValue::Object(custom_name),
+            ]),
+            Err(FoundationError::Cocoa { ref domain, .. })
+                if domain == "NSInvalidArgumentException"));
+
+        // A name matching the class itself instantiates
+        // and registers a plain transformer.
+        let by_class_name = obj(lookup(&mut rt, "NSValueTransformer"));
+        assert_eq!(obj(lookup(&mut rt, "NSValueTransformer")), by_class_name);
+        assert_eq!(names(&mut rt).len(), 7);
+    }
+
+    #[test]
     fn length_formatter_units_person_styles_and_edges() {
         let mut rt = FoundationRuntime::new();
         let fmt = rt.alloc_default("NSLengthFormatter").unwrap();

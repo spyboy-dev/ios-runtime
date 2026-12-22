@@ -85,6 +85,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSMethodSignature, "
          "_OBJC_CLASS_$_NSAffineTransform, "
          "_OBJC_METACLASS_$_NSAffineTransform, "
+         "_OBJC_CLASS_$_NSValueTransformer, "
+         "_OBJC_METACLASS_$_NSValueTransformer, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -223,3 +225,4 @@ build_one nsprogress GateNSProgressApp com.example.gate.nsprogress
 build_one opqueue GateOpQueueApp com.example.gate.opqueue
 build_one invop GateInvOpApp com.example.gate.invop
 build_one affine GateAffineApp com.example.gate.affine
+build_one transformer GateTransformerApp com.example.gate.transformer

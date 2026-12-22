@@ -2951,13 +2951,15 @@ fn value_classes() -> Vec<ObjCClass> {
             ("localizedScannerWithString:", "@@:@"),
         ]),
         cls("NSValueTransformer", &[
+            ("init", "@@:"),
             ("transformedValue:", "@@:@"),
             ("reverseTransformedValue:", "@@:@"),
-            ("allowsReverseTransformation", "c@:"),
+            ("allowsReverseTransformation", "B@:"),
             ("transformedValueClass", "#@:"),
-            ("setValueTransformer:forName:", "v@:@ @"),
+            ("setValueTransformer:forName:", "v@:@@"),
             ("valueTransformerForName:", "@@:@"),
             ("valueTransformerNames", "@@:"),
+            ("description", "@@:"),
         ]),
     ]
 }
@@ -17879,41 +17881,133 @@ impl FoundationRuntime {
 
     // --- NSValueTransformer ---
 
+    /// The transformers Foundation registers itself, by
+    /// name. A custom registration under one of these
+    /// names shadows the builtin until it is removed.
+    const VALUE_TRANSFORMER_BUILTINS: [&str; 6] = [
+        "NSNegateBooleanTransformer",
+        "NSIsNilTransformer",
+        "NSIsNotNilTransformer",
+        "NSUnarchiveFromDataTransformer",
+        "NSKeyedUnarchiveFromDataTransformer",
+        "NSSecureUnarchiveFromDataTransformer",
+    ];
+
+    fn value_transformer_allows_reverse(name: Option<&str>) -> bool {
+        matches!(
+            name,
+            Some("NSNegateBooleanTransformer")
+                | Some("NSUnarchiveFromDataTransformer")
+                | Some("NSKeyedUnarchiveFromDataTransformer")
+                | Some("NSSecureUnarchiveFromDataTransformer")
+        )
+    }
+
+    fn value_transformer_invalid(value: String) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: value,
+        }
+    }
+
     fn nsvaluetransformer_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
+        // A guest subclass instance reaching the superclass
+        // step is an External stand-in with no builtin
+        // name: it answers as the plain base class, whose
+        // transformedValue: raises like Apple's.
         let name = match self.objects.get(&receiver) {
             Some(FoundationObject::ValueTransformer { name }) => name.clone(),
+            Some(FoundationObject::External { .. }) => None,
             _ => return Err(missing("NSValueTransformer")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(format!(
+                    "<{}: {:#x}>",
+                    name.as_deref().unwrap_or("NSValueTransformer"),
+                    receiver.0
+                )),
+            ))),
             "transformedValue:" => {
                 let value = a_opt_obj(args, 0);
-                Ok(self.transform_value(name.as_deref(), value, false))
+                self.transform_value(name.as_deref(), value, false)
             }
             "reverseTransformedValue:" => {
+                // The default reverse path raises when the
+                // transformer does not allow reverse
+                // transformation, as on Apple platforms.
+                if !Self::value_transformer_allows_reverse(name.as_deref()) {
+                    return Err(Self::value_transformer_invalid(format!(
+                        "{} does not allow reverse transformation",
+                        name.as_deref().unwrap_or("NSValueTransformer")
+                    )));
+                }
                 let value = a_opt_obj(args, 0);
-                Ok(self.transform_value(name.as_deref(), value, true))
+                self.transform_value(name.as_deref(), value, true)
             }
-            "allowsReverseTransformation" => Ok(FoundationValue::Bool(matches!(
-                name.as_deref(),
-                Some("NSNegateBooleanTransformer")
-                    | Some("NSUnarchiveFromDataTransformer")
-                    | Some("NSKeyedUnarchiveFromDataTransformer")
-            ))),
-            "transformedValueClass" => Ok(FoundationValue::Object(self.alloc(
-                FoundationObject::External {
-                    addr: 0,
-                    class: "NSObject".to_string(),
-                },
-            ))),
+            // Class methods on Apple platforms, answered
+            // here too: the builtins share the host class,
+            // so the per-builtin answer rides the instance
+            // the registry hands out. The class receiver
+            // answers the base values (NO, NSObject).
+            "allowsReverseTransformation" => Ok(FoundationValue::Bool(
+                Self::value_transformer_allows_reverse(name.as_deref()),
+            )),
+            "transformedValueClass" => {
+                let class = match name.as_deref() {
+                    Some("NSNegateBooleanTransformer")
+                    | Some("NSIsNilTransformer")
+                    | Some("NSIsNotNilTransformer") => "NSNumber",
+                    _ => "NSObject",
+                };
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::External {
+                        addr: 0,
+                        class: class.to_string(),
+                    },
+                )))
+            }
             _ => Err(no_method("NSValueTransformer", selector)),
         }
     }
 
     fn nsvaluetransformer_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
+            "allowsReverseTransformation" => Ok(FoundationValue::Bool(false)),
+            "transformedValueClass" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::External {
+                    addr: 0,
+                    class: "NSObject".to_string(),
+                },
+            ))),
             "setValueTransformer:forName:" => {
-                let transformer = a_obj(args, 0, selector)?;
-                let name = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                let name_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::value_transformer_invalid(
+                        "setValueTransformer:forName: name is nil".to_string(),
+                    )
+                })?;
+                let name = self.string_of(name_id, selector)?;
+                // A nil transformer removes the registration;
+                // a shadowed builtin resurfaces.
+                let Some(transformer) = a_opt_obj(args, 0) else {
+                    self.value_transformers.retain(|(n, _)| *n != name);
+                    return Ok(FoundationValue::Void);
+                };
+                // Host objects of another class are rejected;
+                // a guest subclass instance arrives as an
+                // External stand-in and is accepted.
+                match self.objects.get(&transformer) {
+                    Some(FoundationObject::ValueTransformer { .. })
+                    | Some(FoundationObject::External { .. }) => {}
+                    _ => {
+                        return Err(Self::value_transformer_invalid(format!(
+                            "setValueTransformer:forName: {} is not an NSValueTransformer",
+                            self.class_name_of(transformer).unwrap_or_default()
+                        )));
+                    }
+                }
                 match self.value_transformers.iter_mut().find(|(n, _)| *n == name) {
                     Some(slot) => slot.1 = transformer,
                     None => self.value_transformers.push((name, transformer)),
@@ -17921,87 +18015,132 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "valueTransformerForName:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let Some(name_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let name = self.string_of(name_id, selector)?;
                 if let Some((_, id)) = self.value_transformers.iter().find(|(n, _)| *n == name) {
                     return Ok(FoundationValue::Object(*id));
                 }
-                match name.as_str() {
-                    "NSNegateBooleanTransformer"
-                    | "NSIsNilTransformer"
-                    | "NSIsNotNilTransformer"
-                    | "NSUnarchiveFromDataTransformer"
-                    | "NSKeyedUnarchiveFromDataTransformer" => {
-                        let id = self.alloc(FoundationObject::ValueTransformer { name: Some(name.clone()) });
-                        self.value_transformers.push((name, id));
-                        Ok(FoundationValue::Object(id))
-                    }
-                    _ => Ok(FoundationValue::Null),
+                if Self::VALUE_TRANSFORMER_BUILTINS.contains(&name.as_str()) {
+                    // One shared instance per builtin name,
+                    // cached in the registry like Apple's.
+                    let id = self.alloc(FoundationObject::ValueTransformer {
+                        name: Some(name.clone()),
+                    });
+                    self.value_transformers.push((name, id));
+                    return Ok(FoundationValue::Object(id));
                 }
+                if name == "NSValueTransformer" {
+                    // A name matching a transformer class is
+                    // instantiated and registered.
+                    let id = self.alloc(FoundationObject::ValueTransformer { name: None });
+                    self.value_transformers.push((name, id));
+                    return Ok(FoundationValue::Object(id));
+                }
+                Ok(FoundationValue::Null)
             }
             "valueTransformerNames" => {
-                let registered: Vec<String> =
-                    self.value_transformers.iter().map(|(n, _)| n.clone()).collect();
-                let mut names: Vec<ObjectId> = registered
+                // Registered names plus every builtin, no
+                // duplicates: a shadowed builtin still
+                // appears once. The array is a snapshot.
+                let mut seen: Vec<String> = Vec::new();
+                for (name, _) in &self.value_transformers {
+                    if !seen.contains(name) {
+                        seen.push(name.clone());
+                    }
+                }
+                for builtin in Self::VALUE_TRANSFORMER_BUILTINS {
+                    if !seen.iter().any(|n| n == builtin) {
+                        seen.push(builtin.to_string());
+                    }
+                }
+                let names: Vec<ObjectId> = seen
                     .iter()
                     .map(|n| self.alloc(FoundationObject::String(n.clone())))
                     .collect();
-                for builtin in [
-                    "NSNegateBooleanTransformer",
-                    "NSIsNilTransformer",
-                    "NSIsNotNilTransformer",
-                    "NSUnarchiveFromDataTransformer",
-                    "NSKeyedUnarchiveFromDataTransformer",
-                ] {
-                    if !self.value_transformers.iter().any(|(n, _)| n == builtin) {
-                        names.push(self.alloc(FoundationObject::String(builtin.to_string())));
-                    }
-                }
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(names))))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(names)),
+                ))
             }
             _ => Err(no_method("NSValueTransformer", selector)),
         }
     }
 
-    fn transform_value(&mut self, name: Option<&str>, value: Option<ObjectId>, reverse: bool) -> FoundationValue {
+    fn transform_value(
+        &mut self,
+        name: Option<&str>,
+        value: Option<ObjectId>,
+        reverse: bool,
+    ) -> FResult {
         match name {
             Some("NSNegateBooleanTransformer") => {
-                let flag = value
-                    .and_then(|id| self.number_value(id).ok())
-                    .map(|n| n.as_bool())
-                    .unwrap_or(false);
-                FoundationValue::Object(
+                // [value boolValue] negated, forward and
+                // reverse alike: nil reads NO, so nil
+                // negates to YES. Numbers and strings
+                // answer boolValue; anything else raises,
+                // as messaging boolValue to it would.
+                let flag = match value {
+                    None => false,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(_))
+                        | Some(FoundationObject::DecimalNumber(_)) => {
+                            self.number_value(id).map(|n| n.as_bool())?
+                        }
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => {
+                            parse_bool_value(s)
+                        }
+                        _ => {
+                            return Err(Self::value_transformer_invalid(format!(
+                                "NSNegateBooleanTransformer cannot negate {}",
+                                self.class_name_of(id).unwrap_or_default()
+                            )));
+                        }
+                    },
+                };
+                Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::Number(NumberValue::Bool(!flag))),
-                )
+                ))
             }
-            Some("NSIsNilTransformer") => FoundationValue::Object(
+            Some("NSIsNilTransformer") => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::Number(NumberValue::Bool(value.is_none()))),
-            ),
-            Some("NSIsNotNilTransformer") => FoundationValue::Object(
+            )),
+            Some("NSIsNotNilTransformer") => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::Number(NumberValue::Bool(value.is_some()))),
-            ),
-            Some("NSUnarchiveFromDataTransformer") | Some("NSKeyedUnarchiveFromDataTransformer") => {
+            )),
+            Some("NSUnarchiveFromDataTransformer")
+            | Some("NSKeyedUnarchiveFromDataTransformer")
+            | Some("NSSecureUnarchiveFromDataTransformer") => {
+                // All three ride the keyed archiver here;
+                // the secure form's allowed-classes check
+                // has no guest class list to check against.
+                // Nil stays nil both ways; non-data and
+                // corrupt data read nil, not a crash.
                 if reverse {
                     match value {
                         Some(id) => match self.archive_object_data(id) {
-                            Ok(data) => FoundationValue::Object(self.alloc(FoundationObject::Data(data))),
-                            Err(_) => FoundationValue::Null,
+                            Ok(data) => Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::Data(data)),
+                            )),
+                            Err(_) => Ok(FoundationValue::Null),
                         },
-                        None => FoundationValue::Null,
+                        None => Ok(FoundationValue::Null),
                     }
                 } else {
                     match value.and_then(|id| self.data_value(id)) {
                         Some(bytes) => match self.unarchive_object_data(&bytes) {
-                            Ok(id) => FoundationValue::Object(id),
-                            Err(_) => FoundationValue::Null,
+                            Ok(id) => Ok(FoundationValue::Object(id)),
+                            Err(_) => Ok(FoundationValue::Null),
                         },
-                        None => FoundationValue::Null,
+                        None => Ok(FoundationValue::Null),
                     }
                 }
             }
-            _ => match value {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
-            },
+            _ => Err(Self::value_transformer_invalid(
+                "NSValueTransformer transformedValue: must be overridden by a subclass"
+                    .to_string(),
+            )),
         }
     }
 

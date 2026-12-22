@@ -3375,6 +3375,7 @@ impl FoundationRuntime {
             | "NSInvocationOperation"
             | "NSOperationQueue"
             | "NSAffineTransform"
+            | "NSValueTransformer"
         ) {
             return None;
         }
@@ -3412,6 +3413,7 @@ impl FoundationRuntime {
             | "NSInvocationOperation"
             | "NSOperationQueue"
             | "NSAffineTransform"
+            | "NSValueTransformer"
         ) {
             return None;
         }
