@@ -123,3 +123,24 @@ trap-time wiring: HLE guest `mmap`/`mprotect` honouring
 protections with real mappings (post-load guest code still never
 lands RX), the handler extension itself, and the on-device
 SELinux toggle proof (blockers 1 in part, 3, 4).
+
+## Update (2026-12-22, verify/hle-mmap-mapping)
+
+Blocker 1's HLE half landed: guest `mmap`/`mprotect`/`munmap`/
+`msync` in `guest_libsystem` are real host mappings honouring
+protections, no longer heap allocation plus a no-op `mprotect`.
+Whole-mapping exec registers through `RealMapping`; exec
+subranges of a `PROT_NONE` reservation (the JIT pattern)
+register their exact span in the RX table and are forgotten
+before any overlapping protect or unmap. Core resolver/writable/
+executable spans track the same transitions, so host reads and
+writes refuse `PROT_NONE`/RX spans instead of faulting. Refused
+honestly with errno: W+X (MAP_JIT included), `MAP_FIXED`,
+partial `munmap` (no mapping splitting yet), file mappings are
+a private snapshot (`MAP_SHARED` does not write back). Still
+missing before trap-time wiring: the handler extension itself
+(extend `counter_emulation`, range-check first, chain on any
+failure) and the on-device SELinux RX->RW->RX toggle proof on
+the Snapdragon 720G target (blockers 3, 4). Trap-time rewrite
+stays unwired until both land; load-time rewrite remains the
+only path.

@@ -30,16 +30,17 @@
 //!   mapping itself is unaffected, and `contains` simply
 //!   misses that range.
 //!
-//! What this does not cover yet: guest code that never becomes
-//! a `RealMapping`. The HLE session path's guest `mmap` is heap
-//! allocation ignoring protections and guest `mprotect` is a
-//! no-op, so post-load guest JIT code is not a real RX host
-//! mapping and registers nothing. Making HLE `mmap`/`mprotect`
-//! honour protections with real mappings is the remaining step
-//! before a trap-time handler covers that case; until then the
-//! table covers exactly the loader/dlopen/stub mappings
-//! `RealMapping` creates, which load-time rewriting already
-//! handles. See `docs/pauth-sigill-wiring-assessment.md`.
+//! Coverage: loader/dlopen/stub mappings `RealMapping`
+//! creates, plus post-load guest code from the HLE session
+//! path. HLE guest `mmap`/`mprotect`/`munmap`
+//! (`guest_libsystem`) now use real host mappings honouring
+//! protections: whole-mapping exec registers through
+//! `RealMapping`, and exec subranges of a reservation (the
+//! JIT pattern) register their exact span and are forgotten
+//! before any overlapping protect or unmap. What remains
+//! before a trap-time handler: the handler extension itself
+//! and the on-device SELinux protection-toggle proof. See
+//! `docs/pauth-sigill-wiring-assessment.md`.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 

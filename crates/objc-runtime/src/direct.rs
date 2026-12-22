@@ -1628,13 +1628,20 @@ impl BridgeCore {
     /// Register an identity range the resolver may read and write
     /// (the materialized image segments).
     pub fn add_range(&mut self, guest: u64, host: u64, len: u64) {
-        self.ranges.push((guest, host, len));
+        // Exact duplicates add nothing and would survive a
+        // single span removal as a stale resolver entry;
+        // repeated guest mprotect to the same prot re-adds.
+        if len > 0 && !self.ranges.contains(&(guest, host, len)) {
+            self.ranges.push((guest, host, len));
+        }
         self.last_span.set(None);
     }
 
     /// Mark a guest span writable for host writes.
     pub fn add_writable_range(&mut self, guest: u64, len: u64) {
-        self.writable_ranges.push((guest, len));
+        if len > 0 && !self.writable_ranges.contains(&(guest, len)) {
+            self.writable_ranges.push((guest, len));
+        }
         self.last_writable.set(None);
     }
 
@@ -1652,6 +1659,73 @@ impl BridgeCore {
             self.executable_ranges.push((guest, len));
         }
         self.imp_validation_armed = true;
+    }
+
+    /// Remove `[guest, guest + len)` from the resolver ranges,
+    /// splitting entries that straddle the span. The guest
+    /// `mprotect`/`munmap` path calls this when a span stops
+    /// being readable or is unmapped, so host reads refuse
+    /// instead of dereferencing a `PROT_NONE` or reused host
+    /// address. Overlapping duplicate entries are all cut.
+    pub fn remove_range_span(&mut self, guest: u64, len: u64) {
+        if len == 0 {
+            return;
+        }
+        let end = guest.saturating_add(len);
+        let mut kept: Vec<(u64, u64, u64)> = Vec::with_capacity(self.ranges.len());
+        for (g, h, l) in self.ranges.drain(..) {
+            let g_end = g.saturating_add(l);
+            if g_end <= guest || g >= end {
+                kept.push((g, h, l));
+                continue;
+            }
+            if g < guest {
+                kept.push((g, h, guest - g));
+            }
+            if g_end > end {
+                kept.push((end, h + (end - g), g_end - end));
+            }
+        }
+        self.ranges = kept;
+        self.last_span.set(None);
+    }
+
+    /// Remove `[guest, guest + len)` from the writable spans,
+    /// splitting entries that straddle it. Guest `mprotect`
+    /// away from write and `munmap` call this so host writes
+    /// refuse instead of faulting on a now-RX host page.
+    pub fn remove_writable_span(&mut self, guest: u64, len: u64) {
+        Self::cut_spans(&mut self.writable_ranges, guest, len);
+        self.last_writable.set(None);
+    }
+
+    /// Remove `[guest, guest + len)` from the executable
+    /// spans, splitting entries that straddle it. IMP
+    /// validation stays armed; only the span is forgotten.
+    pub fn remove_executable_span(&mut self, guest: u64, len: u64) {
+        Self::cut_spans(&mut self.executable_ranges, guest, len);
+    }
+
+    fn cut_spans(spans: &mut Vec<(u64, u64)>, guest: u64, len: u64) {
+        if len == 0 {
+            return;
+        }
+        let end = guest.saturating_add(len);
+        let mut kept: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
+        for (g, l) in spans.drain(..) {
+            let g_end = g.saturating_add(l);
+            if g_end <= guest || g >= end {
+                kept.push((g, l));
+                continue;
+            }
+            if g < guest {
+                kept.push((g, guest - g));
+            }
+            if g_end > end {
+                kept.push((end, g_end - end));
+            }
+        }
+        *spans = kept;
     }
 
     /// Note an image's executable segments for IMP validation.

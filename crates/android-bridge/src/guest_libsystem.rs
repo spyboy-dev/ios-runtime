@@ -1625,7 +1625,21 @@ impl Default for MachClock {
 /// for the probe the way `MachClock` is exposed.
 pub use darwin_kernel::guest_clock::GuestClockOffset;
 
+/// One live guest `mmap` region: a real host mapping (guest
+/// address == host address) plus the subranges registered in
+/// the guest RX range table on its behalf. Whole-mapping exec
+/// registration is owned by `RealMapping` itself; subrange
+/// exec spans (the reserve-then-`mprotect` JIT pattern) are
+/// registered here and forgotten before any overlapping
+/// protect or unmap, so no stale range survives reuse.
+struct GuestMapping {
+    mapping: guest_memory::RealMapping,
+    rx_subranges: Vec<(u64, u64)>,
+}
+
 pub struct LibSysState {
+    /// Live guest mmap regions by base address.
+    mappings: HashMap<u64, GuestMapping>,
     heap_free: Vec<(u64, u64)>,
     heap_used: HashMap<u64, (u64, u64, u64)>,
     heap_next: u64,
@@ -1860,6 +1874,7 @@ impl LibSysState {
             }
         }
         Self {
+            mappings: HashMap::new(),
             heap_free: Vec::new(),
             heap_used: HashMap::new(),
             heap_next: 0,
@@ -2174,6 +2189,268 @@ impl LibSysState {
 
     fn heap_size_of(&self, addr: u64) -> u64 {
         self.heap_used.get(&addr).map(|(size, _, _)| *size).unwrap_or(0)
+    }
+
+    // --- guest mmap / mprotect / munmap / msync ---
+    //
+    // Real host mappings, not heap blocks: protections are
+    // honoured by the host, an exec span registers in the
+    // guest RX range table (whole-mapping via `RealMapping`,
+    // subranges via `rx_subranges`), and the core resolver /
+    // writable / executable spans track the same transitions
+    // so host-side reads and writes refuse a span the guest
+    // made PROT_NONE or RX instead of faulting the host.
+    // Honest limits: MAP_FIXED is refused (a fixed guest
+    // address could clobber host mappings), W+X is refused
+    // (MAP_JIT guests included), file mappings are a private
+    // snapshot (MAP_SHARED writes do not write back), and
+    // partial munmap is refused rather than faked.
+
+    fn check_guest_prot(prot: u64) -> Result<u32, i32> {
+        const KNOWN: u64 =
+            (guest_memory::PROT_READ | guest_memory::PROT_WRITE | guest_memory::PROT_EXEC) as u64;
+        if prot & !KNOWN != 0 {
+            return Err(EINVAL);
+        }
+        let prot = prot as u32;
+        if prot & guest_memory::PROT_WRITE != 0 && prot & guest_memory::PROT_EXEC != 0 {
+            return Err(EACCES);
+        }
+        Ok(prot)
+    }
+
+    fn memory_errno(err: &guest_memory::MemoryError) -> i32 {
+        use guest_memory::MemoryError;
+        match err {
+            MemoryError::WritableExecutable { .. } => EACCES,
+            MemoryError::SystemCall { errno, .. } if *errno > 0 => *errno,
+            MemoryError::NotMapped { .. } | MemoryError::OutOfBounds { .. } => ENOMEM,
+            _ => EINVAL,
+        }
+    }
+
+    /// Sync core spans for `[addr, addr + len)` to `prot`
+    /// after a successful host protection change.
+    fn sync_core_spans(core: &mut BridgeCore, addr: u64, len: u64, prot: u32) {
+        if prot & guest_memory::PROT_READ != 0 {
+            core.add_range(addr, addr, len);
+        } else {
+            core.remove_range_span(addr, len);
+        }
+        if prot & guest_memory::PROT_WRITE != 0 {
+            core.add_writable_range(addr, len);
+        } else {
+            core.remove_writable_span(addr, len);
+        }
+        if prot & guest_memory::PROT_EXEC != 0 {
+            core.add_executable_range(addr, len);
+        } else {
+            core.remove_executable_span(addr, len);
+        }
+    }
+
+    fn guest_mmap(
+        &mut self,
+        core: &mut BridgeCore,
+        len: u64,
+        prot: u64,
+        flags: u64,
+        fd: i32,
+        offset: i64,
+    ) -> Result<u64, i32> {
+        const MAP_SHARED: u64 = 0x0001;
+        const MAP_PRIVATE: u64 = 0x0002;
+        const MAP_FIXED: u64 = 0x0010;
+        const MAP_ANON: u64 = 0x1000;
+        // Darwin flag bits this bridge accepts and either
+        // honours or safely ignores in a single process:
+        // SHARED/PRIVATE, RENAMED, NORESERVE, RESERVED,
+        // NOEXTEND, HASSEMAPHORE, NOCACHE, JIT (prot still
+        // W^X-checked), ANON.
+        const KNOWN_FLAGS: u64 = 0x1ff3;
+        if len == 0 {
+            return Err(EINVAL);
+        }
+        let prot = Self::check_guest_prot(prot)?;
+        if flags & !KNOWN_FLAGS != 0 {
+            return Err(EINVAL);
+        }
+        if flags & MAP_FIXED != 0 {
+            return Err(EINVAL);
+        }
+        if flags & (MAP_SHARED | MAP_PRIVATE) == 0 {
+            return Err(EINVAL);
+        }
+        let size = usize::try_from(len).map_err(|_| ENOMEM)?;
+        let anon = flags & MAP_ANON != 0;
+        let mapping = if anon {
+            guest_memory::RealMapping::new_anonymous(size, prot)
+                .map_err(|e| Self::memory_errno(&e))?
+        } else {
+            if offset < 0 {
+                return Err(EINVAL);
+            }
+            // File snapshot: fill while RW, then protect to
+            // the requested prot. Bytes past EOF stay zero,
+            // as a file mapping's tail page does.
+            let mut mapping = guest_memory::RealMapping::new_anonymous(
+                size,
+                guest_memory::PROT_READ | guest_memory::PROT_WRITE,
+            )
+            .map_err(|e| Self::memory_errno(&e))?;
+            match self.fds.get(&fd) {
+                Some(Fd::File(file)) => {
+                    use std::os::unix::fs::FileExt;
+                    let want = size.min(mapping.len());
+                    let mut buf = vec![0u8; want];
+                    match file.read_at(&mut buf, offset as u64) {
+                        Ok(n) => mapping.as_mut_slice()[..n].copy_from_slice(&buf[..n]),
+                        Err(e) => return Err(errno_of(&e)),
+                    }
+                }
+                Some(_) => return Err(EINVAL),
+                None => return Err(EBADF),
+            }
+            if prot != (guest_memory::PROT_READ | guest_memory::PROT_WRITE) {
+                mapping.protect(prot).map_err(|e| Self::memory_errno(&e))?;
+            }
+            mapping
+        };
+        let addr = mapping.as_ptr() as u64;
+        let mapped_len = mapping.len() as u64;
+        Self::sync_core_spans(core, addr, mapped_len, prot);
+        self.mappings.insert(
+            addr,
+            GuestMapping {
+                mapping,
+                rx_subranges: Vec::new(),
+            },
+        );
+        Ok(addr)
+    }
+
+    /// Base of the live mapping containing `[addr, addr+len)`,
+    /// if the whole span sits inside one mapping.
+    fn mapping_containing(&self, addr: u64, len: u64) -> Option<u64> {
+        let end = addr.checked_add(len)?;
+        self.mappings.iter().find_map(|(&base, guest)| {
+            let map_end = base.saturating_add(guest.mapping.len() as u64);
+            (addr >= base && end <= map_end).then_some(base)
+        })
+    }
+
+    fn guest_mprotect(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+        len: u64,
+        prot: u64,
+    ) -> Result<(), i32> {
+        let prot = Self::check_guest_prot(prot)?;
+        if len == 0 || addr % guest_memory::PAGE_SIZE != 0 {
+            return Err(EINVAL);
+        }
+        let rounded = len
+            .checked_add(guest_memory::PAGE_SIZE - 1)
+            .map(|v| v / guest_memory::PAGE_SIZE * guest_memory::PAGE_SIZE)
+            .ok_or(ENOMEM)?;
+        let base = self.mapping_containing(addr, rounded).ok_or(ENOMEM)?;
+        let guest = self.mappings.get_mut(&base).expect("containing mapping");
+        let whole = addr == base && rounded == guest.mapping.len() as u64;
+        // Forget registered exec subranges overlapping the
+        // span before the host change: if the protect then
+        // fails, coverage is lost, never stale.
+        let span_end = addr + rounded;
+        guest.rx_subranges.retain(|&(start, end)| {
+            let overlaps = start < span_end && addr < end;
+            if overlaps {
+                guest_memory::rx_ranges::forget_rx_range(start as usize, end as usize);
+            }
+            !overlaps
+        });
+        if whole {
+            guest
+                .mapping
+                .protect(prot)
+                .map_err(|e| Self::memory_errno(&e))?;
+        } else {
+            guest
+                .mapping
+                .protect_range((addr - base) as usize, rounded as usize, prot)
+                .map_err(|e| Self::memory_errno(&e))?;
+            if prot & guest_memory::PROT_EXEC != 0 {
+                // protect_range forgets the whole-mapping
+                // registration (inexact after a subrange
+                // change); register the exact exec subrange
+                // so the JIT pattern stays covered.
+                guest_memory::rx_ranges::register_rx_range(addr as usize, span_end as usize);
+                guest.rx_subranges.push((addr, span_end));
+            }
+        }
+        Self::sync_core_spans(core, addr, rounded, prot);
+        Ok(())
+    }
+
+    fn guest_munmap(&mut self, core: &mut BridgeCore, addr: u64, len: u64) -> Result<(), i32> {
+        if len == 0 || addr % guest_memory::PAGE_SIZE != 0 {
+            return Err(EINVAL);
+        }
+        let rounded = len
+            .checked_add(guest_memory::PAGE_SIZE - 1)
+            .map(|v| v / guest_memory::PAGE_SIZE * guest_memory::PAGE_SIZE)
+            .ok_or(EINVAL)?;
+        let Some(guest) = self.mappings.get(&addr) else {
+            // Unmapped (or interior) address: Darwin munmap
+            // of an unmapped range succeeds; nothing is
+            // registered to forget. A span starting inside a
+            // live mapping is a partial unmap, refused below
+            // via the containing check.
+            if self.mapping_containing(addr, rounded).is_some() {
+                return Err(EINVAL);
+            }
+            return Ok(());
+        };
+        if rounded != guest.mapping.len() as u64 {
+            // Partial unmap would need mapping splitting;
+            // refuse honestly instead of reporting success
+            // while the pages stay mapped.
+            return Err(EINVAL);
+        }
+        let guest = self.mappings.remove(&addr).expect("live mapping");
+        for (start, end) in &guest.rx_subranges {
+            guest_memory::rx_ranges::forget_rx_range(*start as usize, *end as usize);
+        }
+        let mapped_len = guest.mapping.len() as u64;
+        core.remove_range_span(addr, mapped_len);
+        core.remove_writable_span(addr, mapped_len);
+        core.remove_executable_span(addr, mapped_len);
+        // Drop forgets the whole-mapping RX registration
+        // before the host munmap.
+        drop(guest);
+        Ok(())
+    }
+
+    fn guest_msync(&self, addr: u64, len: u64, flags: u64) -> Result<(), i32> {
+        const MS_ASYNC: u64 = 0x0001;
+        const MS_INVALIDATE: u64 = 0x0002;
+        const MS_SYNC: u64 = 0x0010;
+        if flags & !(MS_ASYNC | MS_INVALIDATE | MS_SYNC) != 0 {
+            return Err(EINVAL);
+        }
+        if len == 0 || addr % guest_memory::PAGE_SIZE != 0 {
+            return Err(EINVAL);
+        }
+        let rounded = len
+            .checked_add(guest_memory::PAGE_SIZE - 1)
+            .map(|v| v / guest_memory::PAGE_SIZE * guest_memory::PAGE_SIZE)
+            .ok_or(ENOMEM)?;
+        if self.mapping_containing(addr, rounded).is_none() {
+            return Err(ENOMEM);
+        }
+        // Anonymous and private-snapshot mappings have no
+        // file to flush to; a validated range is synced by
+        // construction.
+        Ok(())
     }
 
     pub(crate) fn errno_value(&mut self, core: &mut BridgeCore) -> i32 {
@@ -5393,38 +5670,40 @@ pub fn call_libsys_fn(
             ret(gate, 0);
         }
         f::MMAP => {
+            // Real host mapping honouring prot; the hint in
+            // x[0] is ignored (MAP_FIXED is refused inside).
             let mut state = cell.borrow_mut();
-            let len = x[1];
-            if len == 0 {
-                state.libsys.set_errno(core, EINVAL);
-                ret(gate, u64::MAX);
-                return Ok(());
-            }
-            let addr = state.libsys.heap_alloc(core, len, 16384);
-            if addr == 0 {
-                state.libsys.set_errno(core, ENOMEM);
-                ret(gate, u64::MAX);
-                return Ok(());
-            }
-            let fd = x[4] as i32;
-            if fd >= 0 {
-                if let Some(Fd::File(file)) = state.libsys.fds.get(&fd) {
-                    use std::os::unix::fs::FileExt;
-                    let mut buf = vec![0u8; len as usize];
-                    if let Ok(n) = file.read_at(&mut buf, x[5]) {
-                        put_bytes(core, addr, &buf[..n]);
-                    }
+            match state
+                .libsys
+                .guest_mmap(core, x[1], x[2], x[3], x[4] as i32, x[5] as i64)
+            {
+                Ok(addr) => ret(gate, addr),
+                Err(errno) => {
+                    state.libsys.set_errno(core, errno);
+                    ret(gate, u64::MAX);
                 }
             }
-            ret(gate, addr);
         }
         f::MUNMAP => {
             let mut state = cell.borrow_mut();
-            state.libsys.heap_free_block(x[0]);
-            ret(gate, 0);
+            match state.libsys.guest_munmap(core, x[0], x[1]) {
+                Ok(()) => ret(gate, 0),
+                Err(errno) => fail(core, &mut state, gate, errno),
+            }
         }
-        f::MPROTECT | f::MSYNC => {
-            ret(gate, 0);
+        f::MPROTECT => {
+            let mut state = cell.borrow_mut();
+            match state.libsys.guest_mprotect(core, x[0], x[1], x[2]) {
+                Ok(()) => ret(gate, 0),
+                Err(errno) => fail(core, &mut state, gate, errno),
+            }
+        }
+        f::MSYNC => {
+            let mut state = cell.borrow_mut();
+            match state.libsys.guest_msync(x[0], x[1], x[2]) {
+                Ok(()) => ret(gate, 0),
+                Err(errno) => fail(core, &mut state, gate, errno),
+            }
         }
         // Cache maintenance (round 84): real maintenance over
         // the guest range, bounds-checked and resolved against
@@ -12773,6 +13052,216 @@ mod tests {
         );
         assert_eq!(core.cache_maintenance_count, 2);
         assert_eq!(core.cache_refusal_count, 3);
+    }
+
+    #[test]
+    fn mmap_mprotect_munmap_real_mapping_lifecycle() {
+        use guest_memory::rx_ranges::rx_range_contains;
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        const PROT_NONE: u64 = 0;
+        const PROT_READ: u64 = 1;
+        const PROT_WRITE: u64 = 2;
+        const PROT_EXEC: u64 = 4;
+        const MAP_PRIVATE: u64 = 0x0002;
+        const MAP_ANON: u64 = 0x1000;
+
+        // Whole-mapping lifecycle: RW -> RX -> RW -> munmap,
+        // RX table and core spans following each step.
+        let addr = call(
+            &mut core,
+            libsys_fn::MMAP,
+            [0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, u64::MAX, 0, 0, 0, 0],
+        );
+        assert_ne!(addr, u64::MAX, "mmap RW succeeds");
+        assert_eq!(addr % 4096, 0, "page aligned");
+        assert!(!rx_range_contains(addr as usize), "RW is not guest RX");
+        core.write_bytes(addr, &[0x2a; 16]).unwrap();
+        assert_eq!(core.read_bytes(addr, 4).unwrap(), vec![0x2a; 4]);
+
+        let rc = call(
+            &mut core,
+            libsys_fn::MPROTECT,
+            [addr, 8192, PROT_READ | PROT_EXEC, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(rc, 0, "mprotect RX succeeds");
+        assert!(rx_range_contains(addr as usize), "RX registered");
+        assert!(rx_range_contains(addr as usize + 8191));
+        assert!(
+            core.write_bytes(addr, &[0]).is_err(),
+            "host write refuses RX span instead of faulting"
+        );
+        assert_eq!(core.read_bytes(addr, 4).unwrap(), vec![0x2a; 4]);
+
+        let rc = call(
+            &mut core,
+            libsys_fn::MPROTECT,
+            [addr, 8192, PROT_READ | PROT_WRITE, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(rc, 0);
+        assert!(!rx_range_contains(addr as usize), "protect away forgets");
+        core.write_bytes(addr, &[0x11]).unwrap();
+
+        let rc = call(&mut core, libsys_fn::MSYNC, [addr, 8192, 0x10, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(rc, 0, "msync on live mapping succeeds");
+        let rc = call(&mut core, libsys_fn::MUNMAP, [addr, 8192, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(rc, 0, "munmap succeeds");
+        assert!(!rx_range_contains(addr as usize));
+        assert!(core.read_bytes(addr, 4).is_err(), "resolver forgot unmapped span");
+        let rc = call(
+            &mut core,
+            libsys_fn::MPROTECT,
+            [addr, 8192, PROT_READ, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(rc, u64::MAX, "mprotect after munmap fails, not a no-op");
+        assert_eq!(errno(&cell, &mut core), ENOMEM);
+
+        // JIT pattern: PROT_NONE reservation, subrange RW,
+        // subrange RX registers exactly that subrange.
+        let base = call(
+            &mut core,
+            libsys_fn::MMAP,
+            [0, 49152, PROT_NONE, MAP_PRIVATE | MAP_ANON, u64::MAX, 0, 0, 0, 0],
+        );
+        assert_ne!(base, u64::MAX, "PROT_NONE reservation succeeds");
+        assert!(core.read_bytes(base, 4).is_err(), "PROT_NONE not resolver-readable");
+        let mid = base + 16384;
+        let rc = call(
+            &mut core,
+            libsys_fn::MPROTECT,
+            [mid, 16384, PROT_READ | PROT_WRITE, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(rc, 0);
+        core.write_bytes(mid, &[0xc0, 0x03, 0x5f, 0xd6]).unwrap();
+        assert!(!rx_range_contains(mid as usize));
+        let rc = call(
+            &mut core,
+            libsys_fn::MPROTECT,
+            [mid, 16384, PROT_READ | PROT_EXEC, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(rc, 0);
+        assert!(rx_range_contains(mid as usize), "exec subrange registered");
+        assert!(!rx_range_contains(base as usize), "reservation head not covered");
+        assert!(!rx_range_contains(mid as usize + 16384), "tail not covered");
+        let rc = call(
+            &mut core,
+            libsys_fn::MPROTECT,
+            [mid, 16384, PROT_NONE, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(rc, 0);
+        assert!(!rx_range_contains(mid as usize), "subrange protect away forgets");
+        let rc = call(&mut core, libsys_fn::MUNMAP, [base, 49152, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(rc, 0);
+
+        // Failure paths carry errno, never silent success.
+        let bad = call(
+            &mut core,
+            libsys_fn::MMAP,
+            [0, 0, PROT_READ, MAP_PRIVATE | MAP_ANON, u64::MAX, 0, 0, 0, 0],
+        );
+        assert_eq!(bad, u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EINVAL, "len 0");
+        let bad = call(
+            &mut core,
+            libsys_fn::MMAP,
+            [
+                0,
+                4096,
+                PROT_READ | PROT_WRITE | PROT_EXEC,
+                MAP_PRIVATE | MAP_ANON,
+                u64::MAX,
+                0,
+                0,
+                0,
+                0,
+            ],
+        );
+        assert_eq!(bad, u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EACCES, "W+X refused");
+        let bad = call(
+            &mut core,
+            libsys_fn::MMAP,
+            [0x10000, 4096, PROT_READ, MAP_PRIVATE | MAP_ANON | 0x10, u64::MAX, 0, 0, 0, 0],
+        );
+        assert_eq!(bad, u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EINVAL, "MAP_FIXED refused");
+        let bad = call(
+            &mut core,
+            libsys_fn::MMAP,
+            [0, 4096, PROT_READ, MAP_PRIVATE, 4242, 0, 0, 0, 0],
+        );
+        assert_eq!(bad, u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EBADF, "file mmap on unknown fd");
+
+        let live = call(
+            &mut core,
+            libsys_fn::MMAP,
+            [0, 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, u64::MAX, 0, 0, 0, 0],
+        );
+        assert_ne!(live, u64::MAX);
+        let rc = call(
+            &mut core,
+            libsys_fn::MPROTECT,
+            [live + 1, 4096, PROT_READ, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(rc, u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EINVAL, "unaligned mprotect");
+        let rc = call(
+            &mut core,
+            libsys_fn::MPROTECT,
+            [live, 16384, PROT_WRITE | PROT_EXEC, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(rc, u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EACCES, "W+X mprotect refused");
+        core.write_bytes(live, &[0x77]).unwrap();
+        let rc = call(&mut core, libsys_fn::MUNMAP, [live, 4096, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(rc, u64::MAX, "partial munmap refused, not faked");
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(core.read_bytes(live, 1).unwrap(), vec![0x77], "mapping still live");
+        let rc = call(&mut core, libsys_fn::MSYNC, [0xdead_0000, 4096, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(rc, u64::MAX);
+        assert_eq!(errno(&cell, &mut core), ENOMEM, "msync unmapped");
+        let rc = call(&mut core, libsys_fn::MUNMAP, [live, 16384, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(rc, 0);
+
+        // File-backed snapshot honours prot.
+        let path = std::env::temp_dir().join(format!(
+            "ios-runtime-hle-mmap-test-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"guest-file-bytes").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        cell.borrow_mut().libsys.fds.insert(4243, Fd::File(file));
+        let faddr = call(
+            &mut core,
+            libsys_fn::MMAP,
+            [0, 4096, PROT_READ, MAP_PRIVATE, 4243, 0, 0, 0, 0],
+        );
+        assert_ne!(faddr, u64::MAX, "file mmap succeeds");
+        assert_eq!(
+            core.read_bytes(faddr, 16).unwrap(),
+            b"guest-file-bytes".to_vec()
+        );
+        assert!(core.write_bytes(faddr, &[0]).is_err(), "read-only file mapping");
+        let rc = call(&mut core, libsys_fn::MUNMAP, [faddr, 4096, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(rc, 0);
+        let _ = std::fs::remove_file(&path);
     }
 
     fn write_cstr(core: &mut BridgeCore, text: &str) -> u64 {

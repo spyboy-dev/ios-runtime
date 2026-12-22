@@ -1743,6 +1743,66 @@ impl RealMapping {
         })
     }
 
+    /// Map `size` zero-filled anonymous bytes directly with
+    /// `prot` (guest PROT_* bits), the way guest `mmap` with
+    /// `MAP_ANON` does: no writable intermediate window, so a
+    /// `PROT_NONE` reservation or an RX mapping is never
+    /// briefly writable. Rejects W+X and unknown prot bits.
+    /// An executable mapping registers in [`rx_ranges`].
+    pub fn new_anonymous(size: usize, prot: u32) -> Result<Self, MemoryError> {
+        if prot & PROT_WRITE != 0 && prot & PROT_EXEC != 0 {
+            return Err(MemoryError::WritableExecutable {
+                segment: "anonymous mapping".to_string(),
+            });
+        }
+        if prot & !(PROT_READ | PROT_WRITE | PROT_EXEC) != 0 {
+            return Err(MemoryError::InvalidRange {
+                addr: 0,
+                size: size as u64,
+            });
+        }
+        let granule = host_granule();
+        let len = page_align_up(size as u64);
+        if len == 0 || len == u64::MAX {
+            return Err(MemoryError::InvalidRange {
+                addr: 0,
+                size: size as u64,
+            });
+        }
+        let len = len as usize;
+        let host_len = granule_align_up(len, granule).ok_or(MemoryError::InvalidRange {
+            addr: 0,
+            size: size as u64,
+        })?;
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                host_len,
+                guest_prot_to_host(prot),
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return Err(MemoryError::SystemCall {
+                call: "mmap",
+                errno: std::io::Error::last_os_error()
+                    .raw_os_error()
+                    .unwrap_or(-1),
+            });
+        }
+        Ok(Self {
+            base: ptr as *mut u8,
+            host_len,
+            ptr: ptr as *mut u8,
+            len,
+            granule,
+            prot,
+        }
+        .registered_if_exec())
+    }
+
     /// Map `len` bytes of `file` starting at `offset` into a real
     /// host mapping, the way `mmap` with a file descriptor does.
     /// `offset` must be page aligned and `len` is rounded up to a
@@ -2267,6 +2327,31 @@ mod tests {
         // A non-exec mapping never registers.
         let rw = RealMapping::new_with_prot(&bytes, PROT_READ | PROT_WRITE).unwrap();
         assert!(!rx_ranges::rx_range_contains(rw.as_ptr() as usize));
+    }
+
+    #[test]
+    fn anonymous_mapping_honours_prot_and_registers_exec() {
+        // PROT_NONE reservation: mapped, not registered.
+        let reserved = RealMapping::new_anonymous(8192, PROT_NONE).unwrap();
+        assert_eq!(reserved.len(), 8192);
+        assert_eq!(reserved.prot(), PROT_NONE);
+        assert!(!rx_ranges::rx_range_contains(reserved.as_ptr() as usize));
+        drop(reserved);
+
+        // RX anonymous mapping registers; drop forgets.
+        let rx = RealMapping::new_anonymous(4096, PROT_READ | PROT_EXEC).unwrap();
+        let addr = rx.as_ptr() as usize;
+        assert!(rx_ranges::rx_range_contains(addr));
+        drop(rx);
+        assert!(!rx_ranges::rx_range_contains(addr));
+
+        // W+X and unknown prot bits are refused.
+        assert!(matches!(
+            RealMapping::new_anonymous(4096, PROT_READ | PROT_WRITE | PROT_EXEC),
+            Err(MemoryError::WritableExecutable { .. })
+        ));
+        assert!(RealMapping::new_anonymous(4096, 0x8).is_err());
+        assert!(RealMapping::new_anonymous(0, PROT_READ).is_err());
     }
 
     #[test]
