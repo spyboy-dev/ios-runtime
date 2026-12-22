@@ -3374,6 +3374,7 @@ impl FoundationRuntime {
             | "NSBlockOperation"
             | "NSInvocationOperation"
             | "NSOperationQueue"
+            | "NSAffineTransform"
         ) {
             return None;
         }
@@ -3410,6 +3411,7 @@ impl FoundationRuntime {
             | "NSBlockOperation"
             | "NSInvocationOperation"
             | "NSOperationQueue"
+            | "NSAffineTransform"
         ) {
             return None;
         }
