@@ -5618,6 +5618,116 @@ mod tests {
     }
 
     #[test]
+    fn undo_manager_groups_handler_levels_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let manager = rt.alloc_default("NSUndoManager").unwrap();
+        let doc = rt.nsmutable_string();
+        let set = |rt: &mut FoundationRuntime, value: &str| {
+            let old = rt.nsstring(&text(rt, doc));
+            let _ = send(
+                rt,
+                "NSUndoManager",
+                "registerUndoWithTarget:selector:object:",
+                manager,
+                &[
+                    FoundationValue::Object(doc),
+                    FoundationValue::String("setString:".to_string()),
+                    FoundationValue::Object(old),
+                ],
+            );
+            let new = rt.nsstring(value);
+            let _ = send(rt, "NSMutableString", "setString:", doc, &[FoundationValue::Object(new)]);
+        };
+        let ask = |rt: &mut FoundationRuntime, selector: &str| {
+            send(rt, "NSUndoManager", selector, manager, &[])
+        };
+        // Defaults: empty names, plain menu titles.
+        let v = ask(&mut rt, "undoActionName"); assert_eq!(strval(&rt, v), "");
+        let v = ask(&mut rt, "undoMenuItemTitle"); assert_eq!(strval(&rt, v), "Undo");
+        assert!(matches!(ask(&mut rt, "undoRegistrationEnabled"), FoundationValue::Bool(true)));
+        assert!(matches!(ask(&mut rt, "undoing"), FoundationValue::Bool(false)));
+        // Nested groups fold into one undo step.
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        set(&mut rt, "a");
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        assert!(matches!(ask(&mut rt, "groupingLevel"), FoundationValue::Int(2)));
+        set(&mut rt, "b");
+        let name = rt.nsstring("Inner");
+        let _ = send(&mut rt, "NSUndoManager", "setActionName:", manager, &[FoundationValue::Object(name)]);
+        let _ = ask(&mut rt, "endUndoGrouping");
+        set(&mut rt, "c");
+        let _ = ask(&mut rt, "endUndoGrouping");
+        let v = ask(&mut rt, "undoActionName"); assert_eq!(strval(&rt, v), "Inner");
+        let _ = ask(&mut rt, "undo");
+        assert_eq!(text(&rt, doc), "");
+        // setString: registers no inverse, so no redo.
+        assert!(matches!(ask(&mut rt, "canRedo"), FoundationValue::Bool(false)));
+        // undoNestedGroup runs only the innermost group.
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        set(&mut rt, "x");
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        set(&mut rt, "y");
+        let _ = ask(&mut rt, "undoNestedGroup");
+        assert_eq!(text(&rt, doc), "x");
+        assert!(matches!(ask(&mut rt, "groupingLevel"), FoundationValue::Int(1)));
+        let _ = ask(&mut rt, "endUndoGrouping");
+        let _ = ask(&mut rt, "undo");
+        assert_eq!(text(&rt, doc), "");
+        // Handler actions queue a pending block carrying
+        // the target; the inverse registered while it is
+        // in flight becomes the redo group on finish.
+        let guest = rt.external_object(0xabc0, "GateDoc");
+        let _ = send(
+            &mut rt,
+            "NSUndoManager",
+            "registerUndoWithTarget:handler:",
+            manager,
+            &[FoundationValue::Object(guest), FoundationValue::GuestAddr(4242)],
+        );
+        let _ = ask(&mut rt, "undo");
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 4242);
+        assert_eq!(blocks[0].objects, vec![guest]);
+        assert!(matches!(ask(&mut rt, "undoing"), FoundationValue::Bool(true)));
+        set(&mut rt, "redo-me");
+        rt.finish_pending_undos();
+        assert!(matches!(ask(&mut rt, "undoing"), FoundationValue::Bool(false)));
+        assert!(matches!(ask(&mut rt, "canRedo"), FoundationValue::Bool(true)));
+        let _ = ask(&mut rt, "redo");
+        assert_eq!(text(&rt, doc), "");
+        // levelsOfUndo trims at registration and when set.
+        let _ = send(&mut rt, "NSUndoManager", "setLevelsOfUndo:", manager, &[FoundationValue::Int(2)]);
+        set(&mut rt, "1");
+        set(&mut rt, "2");
+        set(&mut rt, "3");
+        let _ = ask(&mut rt, "undo");
+        let _ = ask(&mut rt, "undo");
+        assert_eq!(text(&rt, doc), "1");
+        assert!(matches!(ask(&mut rt, "canUndo"), FoundationValue::Bool(false)));
+        // Disabling nests.
+        let _ = ask(&mut rt, "disableUndoRegistration");
+        let _ = ask(&mut rt, "disableUndoRegistration");
+        set(&mut rt, "off");
+        let _ = ask(&mut rt, "enableUndoRegistration");
+        assert!(matches!(ask(&mut rt, "isUndoRegistrationEnabled"), FoundationValue::Bool(false)));
+        set(&mut rt, "still-off");
+        assert!(matches!(ask(&mut rt, "canUndo"), FoundationValue::Bool(false)));
+        let _ = ask(&mut rt, "enableUndoRegistration");
+        set(&mut rt, "on");
+        assert!(matches!(ask(&mut rt, "canUndo"), FoundationValue::Bool(true)));
+        // Discardable on the open group, then removeAll.
+        let _ = ask(&mut rt, "beginUndoGrouping");
+        set(&mut rt, "gone");
+        let _ = send(&mut rt, "NSUndoManager", "setActionIsDiscardable:", manager, &[FoundationValue::Bool(true)]);
+        assert!(matches!(ask(&mut rt, "undoActionIsDiscardable"), FoundationValue::Bool(true)));
+        let _ = ask(&mut rt, "removeAllActions");
+        assert!(matches!(ask(&mut rt, "groupingLevel"), FoundationValue::Int(0)));
+        assert!(matches!(ask(&mut rt, "canUndo"), FoundationValue::Bool(false)));
+        assert!(matches!(ask(&mut rt, "undoActionIsDiscardable"), FoundationValue::Bool(false)));
+    }
+
+    #[test]
     fn wave1_file_manager_and_bundle() {
         let mut rt = FoundationRuntime::new();
         let root = std::env::temp_dir().join(format!("wave1-fm-{}", std::process::id()));
