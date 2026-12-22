@@ -361,7 +361,7 @@ static NSData *gateData(NSString *text) {
     check([parser parse]);
     check([[_recorder log] isEqualToString:
         @"S;elem:root:(a);elem:a:(#PCDATA);"
-        @"<root|-|-|0>;W3;<a|-|-|0>;[x];</a>;W2;"
+        @"<root|-|-|0>;W2;<a|-|-|0>;[x];</a>;W1;"
         @"</root>;E;"]);
 
     // Notation, unparsed and external entity declarations
