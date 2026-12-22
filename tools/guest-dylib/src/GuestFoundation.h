@@ -693,6 +693,36 @@ enum {
 - (void)setUnitStyle:(NSInteger)unitStyle;
 @end
 
+// Host Foundation class. Units: 0 gram, 1 kilogram,
+// 2 ounce, 3 pound, 4 stone. Unit styles: 1 short and
+// 2 medium (default) read the symbol, 3 long reads the
+// word, singular at exactly one. Person mass reads in
+// pounds; other mass reads grams under a kilogram and
+// kilograms at and above. stringForObjectValue: takes
+// an NSNumber of kilograms only, nil and other classes
+// answer nil; parsing via
+// getObjectValue:forString:errorDescription: is
+// unsupported and answers NO with an error description.
+@interface NSMassFormatter : NSObject
+- (NSString *)stringFromKilograms:(double)kilograms;
+- (NSString *)stringFromValue:(double)value
+    unit:(NSInteger)unit;
+- (NSString *)unitStringFromValue:(double)value
+    unit:(NSInteger)unit;
+- (NSString *)unitStringFromKilograms:(double)kilograms
+    usedUnit:(NSInteger *)usedUnit;
+- (NSString *)stringForObjectValue:(id)obj;
+- (BOOL)getObjectValue:(id *)obj
+    forString:(NSString *)string
+    errorDescription:(NSString **)error;
+- (NSNumberFormatter *)numberFormatter;
+- (void)setNumberFormatter:(NSNumberFormatter *)formatter;
+- (BOOL)isForPersonMassUse;
+- (void)setForPersonMassUse:(BOOL)forPersonMassUse;
+- (NSInteger)unitStyle;
+- (void)setUnitStyle:(NSInteger)unitStyle;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

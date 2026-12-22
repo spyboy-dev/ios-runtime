@@ -3914,9 +3914,15 @@ fn service_classes() -> Vec<ObjCClass> {
             ("stringFromValue:unit:", "@@:dq"),
             ("stringFromKilograms:", "@@:d"),
             ("unitStringFromValue:unit:", "@@:dq"),
+            ("unitStringFromKilograms:usedUnit:", "@@:d^q"),
+            ("stringForObjectValue:", "@@:@"),
+            ("getObjectValue:forString:errorDescription:", "c@:^^@@^^@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("numberFormatter", "@@:"),
             ("setNumberFormatter:", "v@:@"),
             ("isForPersonMassUse", "c@:"),
+            ("forPersonMassUse", "c@:"),
             ("setForPersonMassUse:", "v@:c"),
             ("unitStyle", "q@:"),
             ("setUnitStyle:", "v@:q"),
@@ -35430,16 +35436,67 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "unitStringFromValue:unit:" => {
-                let _ = a_dbl(args, 0, selector)?;
+                let value = a_dbl(args, 0, selector)?;
                 let unit = a_int(args, 1, selector)?;
-                let text = mass_unit_name(unit, unit_style);
+                let text = mass_unit_name_for(value, unit, unit_style);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "unitStringFromKilograms:usedUnit:" => {
+                // The unit string for the unit
+                // stringFromKilograms: would pick; the bridge
+                // writes that unit through the usedUnit:
+                // out-pointer.
+                let kg = a_dbl(args, 0, selector)?;
+                let (value, unit) = mass_display(kg, for_person);
+                let text = mass_unit_name_for(value, unit, unit_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: an NSNumber of
+                // kilograms formats like stringFromKilograms:;
+                // nil and other classes answer nil.
+                let Some(object_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let kg = match self.objects.get(&object_id) {
+                    Some(FoundationObject::Number(n)) => n.as_f64(),
+                    Some(FoundationObject::DecimalNumber(d)) => d.double_value(),
+                    _ => return Ok(FoundationValue::Null),
+                };
+                let text = format_mass(self, number_formatter, kg, for_person, unit_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "getObjectValue:forString:errorDescription:" => {
+                // Parsing is not supported, as on Apple
+                // platforms; the bridge fills the error
+                // description out-parameter.
+                Ok(FoundationValue::Bool(false))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::MassFormatter {
+                    number_formatter,
+                    for_person,
+                    unit_style,
+                },
+            ))),
             "numberFormatter" => Ok(match number_formatter {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::NumberFormatter(
-                    NumberFormatterState::default(),
-                ))),
+                None => {
+                    // Lazily create and keep the default
+                    // formatter so identity is stable and
+                    // edits through the getter stick.
+                    let mut state = NumberFormatterState::default();
+                    state.max_fraction_digits = 2;
+                    let id = self.alloc(FoundationObject::NumberFormatter(state));
+                    if let Some(FoundationObject::MassFormatter {
+                        number_formatter: slot,
+                        ..
+                    }) = self.objects.get_mut(&receiver)
+                    {
+                        *slot = Some(id);
+                    }
+                    FoundationValue::Object(id)
+                }
             }),
             "setNumberFormatter:" => {
                 let formatter = a_opt_obj(args, 0);
@@ -35450,7 +35507,9 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "isForPersonMassUse" => Ok(FoundationValue::Bool(for_person)),
+            "isForPersonMassUse" | "forPersonMassUse" => {
+                Ok(FoundationValue::Bool(for_person))
+            }
             "setForPersonMassUse:" => {
                 let v = a_bool(args, 0, selector)?;
                 if let Some(FoundationObject::MassFormatter { for_person: slot, .. }) =
@@ -36219,23 +36278,42 @@ pub(crate) fn mass_to_kg(value: f64, unit: i64) -> f64 {
     }
 }
 
-pub(crate) fn mass_unit_name(unit: i64, style: i64) -> String {
+/// NSFormattingUnitStyle: short=1, medium=2 (the
+/// default). Short and medium read the symbol; long (3)
+/// reads the word, singular for exactly one (or minus
+/// one).
+pub(crate) fn mass_unit_name_for(value: f64, unit: i64, style: i64) -> String {
+    let singular = value.abs() == 1.0;
     match (unit, style) {
-        (0, 0) => "g".to_string(),
         (0, 1 | 2) => "g".to_string(),
+        (0, _) if singular => "gram".to_string(),
         (0, _) => "grams".to_string(),
-        (1, 0) => "kg".to_string(),
         (1, 1 | 2) => "kg".to_string(),
+        (1, _) if singular => "kilogram".to_string(),
         (1, _) => "kilograms".to_string(),
-        (2, 0) => "oz".to_string(),
         (2, 1 | 2) => "oz".to_string(),
+        (2, _) if singular => "ounce".to_string(),
         (2, _) => "ounces".to_string(),
-        (3, 0) => "lb".to_string(),
         (3, 1 | 2) => "lb".to_string(),
+        (3, _) if singular => "pound".to_string(),
         (3, _) => "pounds".to_string(),
-        (4, 0) => "st".to_string(),
+        (4, 1 | 2) => "st".to_string(),
+        (4, _) if singular => "stone".to_string(),
         (4, _) => "stones".to_string(),
         _ => "kg".to_string(),
+    }
+}
+
+/// The (value, unit) stringFromKilograms: displays: person
+/// mass reads in pounds; other mass reads grams under a
+/// kilogram, kilograms at and above.
+pub(crate) fn mass_display(kg: f64, for_person: bool) -> (f64, i64) {
+    if for_person {
+        (kg / 0.45359237, 3)
+    } else if kg.abs() < 1.0 {
+        (kg * 1000.0, 0)
+    } else {
+        (kg, 1)
     }
 }
 
@@ -36247,15 +36325,12 @@ pub(crate) fn format_mass(
     style: i64,
 ) -> String {
     let state = rt.number_formatter_state_of(number_formatter);
-    let (value, unit) = if for_person {
-        (kg / 0.45359237, 3)
-    } else if kg.abs() < 1.0 {
-        (kg * 1000.0, 0)
-    } else {
-        (kg, 1)
-    };
+    let (value, unit) = mass_display(kg, for_person);
     let number_text = format_decimal(&state, value, false);
-    format!("{number_text} {}", mass_unit_name(unit, style))
+    format!(
+        "{number_text} {}",
+        mass_unit_name_for(value, unit, style)
+    )
 }
 
 pub(crate) fn length_to_meters(value: f64, unit: i64) -> f64 {
