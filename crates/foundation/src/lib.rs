@@ -3768,7 +3768,11 @@ impl FoundationRuntime {
                 let count = self.nsarray_count(receiver)?;
                 let mut found = false;
                 for i in 0..count {
-                    if self.nsarray_object_at(receiver, i)? == other {
+                    // isEqual: semantics, not identity: a
+                    // guest literal equal to a host string
+                    // element is contained (gate-transformer
+                    // valueTransformerNames).
+                    if self.objects_equal(self.nsarray_object_at(receiver, i)?, other) {
                         found = true;
                         break;
                     }
@@ -4932,6 +4936,16 @@ mod tests {
         let two = rt.nsnumber_int(2);
         let contains = send(&mut rt, "NSSet", "containsObject:", set, &[FoundationValue::Object(two)]);
         assert!(matches!(contains, FoundationValue::Bool(true)));
+        // NSArray containsObject: is isEqual:, not
+        // identity: a distinct equal string is contained.
+        let name = rt.nsstring("NSNegateBooleanTransformer");
+        let names = rt.nsarray(&[name]);
+        let probe = rt.nsstring("NSNegateBooleanTransformer");
+        let contains = send(&mut rt, "NSArray", "containsObject:", names, &[FoundationValue::Object(probe)]);
+        assert!(matches!(contains, FoundationValue::Bool(true)));
+        let missing = rt.nsstring("GateNoSuchTransformer");
+        let contains = send(&mut rt, "NSArray", "containsObject:", names, &[FoundationValue::Object(missing)]);
+        assert!(matches!(contains, FoundationValue::Bool(false)));
     }
 
     #[test]
