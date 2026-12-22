@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.221.0 (2026-12-22)
+
+Gate widening 58-59 fold: NSLengthFormatter and NSUndoManager, each with its gate fixture row. SwiftUI launch fix: the v0.218.0 dictionary-header cave used x8 as its scratch register and clobbered it on every x0-destination site, but SwiftUI commonly holds a function pointer in x8 across `ldr x0,[xN,#16]` for the following `blr x8`, so those calls went to the loaded argument and corrupted downstream state (v0.220.0 tester: Equatable witness thunk fault with a garbage witness table for SwiftUI.BloomFilter in IAG LayoutDescriptor compare). The cave now saves and restores x8 unless x8 is the load destination. Coverage 34.4% host / 35.0% guest-adjusted, unchanged.
+
 ## v0.220.0 (2026-12-22)
 
 Gate widening 57 fold: NSMassFormatter with its gate fixture row. SwiftUI launch fix: the v0.219.0 tester crash moved into libswiftCore metadata lookup (isCanonicalStaticallySpecializedGenericMetadata), where a generic class pattern was passed as generic-argument metadata. The v0.219.0 field-offset repair ran over every registered guest Swift class at launch, including generic patterns whose generic-argument slot holds a pattern method pointer, and resolving a generic-parameter field type against it faulted. Repair now defers on a generic pattern until its argument slot holds plausible metadata; the specialization is repaired when the runtime hands it over with arguments filled. Coverage 34.4% host / 35.0% guest-adjusted, unchanged.

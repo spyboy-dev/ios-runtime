@@ -20642,12 +20642,24 @@ fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8])
 /// +40 through x20 into x0/x20) branches with `bl` to a
 /// shared cave per (base, offset, destination) in the
 /// __TEXT tail zero padding before the sweep caves. The
-/// cave saves x30, copies the base into x8 with the tag
-/// bits cleared (`ubfx x8,xN,#0,#62`), replays the load
-/// through x8, moves the result to the destination,
-/// restores x30, and returns; flags and every other
+/// cave saves x8 and x30, copies the base into x8 with
+/// the tag bits cleared (`ubfx x8,xN,#0,#62`), replays
+/// the load through x8, moves the result to the
+/// destination, restores x30 and (unless the destination
+/// is x8 itself) x8, and returns; flags and every other
 /// register are untouched, and masking is the identity
-/// under top-byte-ignore. Sites already rewritten by the
+/// under top-byte-ignore. The x8 save matters: the
+/// v0.218.0 cave clobbered x8 on every x0-destination
+/// site, and SwiftUI commonly holds a function pointer
+/// in x8 across `ldr x0,[xN,#16]` for the following
+/// `blr x8` (e.g. SwiftUI+0x3214bc), so the call went
+/// to the loaded argument instead. That corrupted
+/// downstream state until the v0.220.0 tester launch
+/// fault in the Equatable witness thunk
+/// (libswiftCore+0x2ac234, witness table
+/// 0xb49f230000000000 for SwiftUI.BloomFilter metadata
+/// in IAG LayoutDescriptor compare). Sites already
+/// rewritten by the
 /// sweep or the x20 dictionary patch no longer carry the
 /// load word and are skipped by the scan. Guarded on the
 /// pinned image identity (the fault site and lookup
@@ -20659,8 +20671,8 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     // at 0xaf9000.
     const TEXT_START: usize = 0x4000;
     const TEXT_END: usize = 0x91d234;
-    const CAVE_BASE: usize = 0xaf8b00;
-    const CAVE_WORDS: usize = 6;
+    const CAVE_BASE: usize = 0xaf8500;
+    const CAVE_WORDS: usize = 8;
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < 0xafc000 {
         return false;
     }
@@ -20702,12 +20714,18 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     for (index, (base, offset, dest)) in combos.iter().enumerate() {
         let cave = CAVE_BASE + index * CAVE_WORDS * 4;
         let cave_words = [
-            0xf81f_0ffe,                               // str x30,[sp,#-16]!
+            0xf81e_0fe8,                               // str x8,[sp,#-32]!
+            0xf900_0bfe,                               // str x30,[sp,#16]
             0xd340_f400 | (base << 5) | 8,             // ubfx x8,xN,#0,#62
             load_word(8, *offset, 8),                  // ldr x8,[x8,#offset]
             0xaa08_03e0 | dest,                        // mov xD,x8
-            0xf841_07fe,                               // ldr x30,[sp],#16
-            0xd65f_03c0,                               // ret
+            0xf940_0bfe,                               // ldr x30,[sp,#16]
+            if *dest == 8 {
+                0x9100_83ff // add sp,sp,#32 (result stays in x8)
+            } else {
+                0xf842_07e8 // ldr x8,[sp],#32
+            },
+            0xd65f_03c0, // ret
         ];
         for (i, w) in cave_words.iter().enumerate() {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
@@ -29704,9 +29722,17 @@ mod tests {
             assert_eq!(w & 0xfc00_0000, 0x9400_0000, "site {site:#x}");
             let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
             let target = (site as i64 + imm as i64 * 4) as usize;
-            assert!((0xaf8b00..0xaf9000).contains(&target), "site {site:#x}");
-            assert_eq!(at(&bytes, target), 0xf81f_0ffe);
-            assert_eq!(at(&bytes, target + 20), 0xd65f_03c0);
+            assert!((0xaf8500..0xaf9000).contains(&target), "site {site:#x}");
+            // Cave preserves x8 (unless it is the
+            // destination) and x30 around the replay.
+            assert_eq!(at(&bytes, target), 0xf81e_0fe8);
+            assert_eq!(at(&bytes, target + 4), 0xf900_0bfe);
+            assert_eq!(at(&bytes, target + 20), 0xf940_0bfe);
+            assert!(matches!(
+                at(&bytes, target + 24),
+                0xf842_07e8 | 0x9100_83ff
+            ));
+            assert_eq!(at(&bytes, target + 28), 0xd65f_03c0);
         }
         assert_eq!(at(&bytes, 0x1000c), 0xf940_0a69);
         // Second run refuses: caves are no longer zero.
