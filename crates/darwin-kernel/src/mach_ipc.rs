@@ -18,10 +18,20 @@
 //! valid verbatim because sender and receiver share one
 //! namespace and address space, so messages queue as raw
 //! bytes. Descriptor right refcounts are not transferred.
-//! There is no queue limit and no blocking receive: an empty
-//! queue answers `MACH_RCV_TIMED_OUT` instead of parking the
-//! one guest thread, which could never be woken by a sender
-//! on that same thread.
+//! The header's remote disposition is honored for the
+//! destination right itself: `COPY_SEND`/`MOVE_SEND` need a
+//! send right (`MOVE_SEND` consumes one reference),
+//! `MOVE_SEND_ONCE` needs and consumes a send-once right
+//! even when a send right is also held, and
+//! `MAKE_SEND`/`MAKE_SEND_ONCE` need the receive right.
+//! A zero remote disposition is not a real disposition;
+//! it stays lenient (any send right, send-once consumed
+//! only when it is the sole right) for hand-rolled guest
+//! headers that never set `msgh_bits`. There is no queue
+//! limit and no blocking receive: an empty queue answers
+//! `MACH_RCV_TIMED_OUT` instead of parking the one guest
+//! thread, which could never be woken by a sender on that
+//! same thread.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -184,22 +194,66 @@ impl MachIpc {
             return Err(MACH_SEND_INVALID_DEST);
         }
         let held = self.rights.rights(dest);
-        let (has_send, has_send_once) = match &held {
+        let (has_send, has_send_once, has_receive) = match &held {
             Some(r) => (
                 r.contains_key(&MachRight::Send),
                 r.contains_key(&MachRight::SendOnce),
+                r.contains_key(&MachRight::Receive),
             ),
             None => return Err(MACH_SEND_INVALID_DEST),
         };
-        if !has_send && !has_send_once {
-            return Err(MACH_SEND_INVALID_RIGHT);
-        }
+        // Remote disposition is the low byte of msgh_bits
+        // (MACH_MSGH_BITS(remote, local)). It names which
+        // right the send exercises; checking only that some
+        // send right exists let a COPY_SEND spend a
+        // send-once right and let MOVE_SEND_ONCE keep its
+        // right when a send right was also held.
+        use crate::round4::{
+            MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE,
+            MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MOVE_SEND_ONCE,
+        };
+        let disposition = header_u32(bytes, 0) & 0xff;
+        // Right reference the send consumes, if any.
+        let consume = match disposition {
+            // Unspecified: legacy lenient path, see module doc.
+            0 => {
+                if !has_send && !has_send_once {
+                    return Err(MACH_SEND_INVALID_RIGHT);
+                }
+                (!has_send).then_some(MachRight::SendOnce)
+            }
+            MACH_MSG_TYPE_COPY_SEND => {
+                if !has_send {
+                    return Err(MACH_SEND_INVALID_RIGHT);
+                }
+                None
+            }
+            MACH_MSG_TYPE_MOVE_SEND => {
+                if !has_send {
+                    return Err(MACH_SEND_INVALID_RIGHT);
+                }
+                Some(MachRight::Send)
+            }
+            MACH_MSG_TYPE_MOVE_SEND_ONCE => {
+                if !has_send_once {
+                    return Err(MACH_SEND_INVALID_RIGHT);
+                }
+                Some(MachRight::SendOnce)
+            }
+            MACH_MSG_TYPE_MAKE_SEND | MACH_MSG_TYPE_MAKE_SEND_ONCE => {
+                if !has_receive {
+                    return Err(MACH_SEND_INVALID_RIGHT);
+                }
+                None
+            }
+            _ => return Err(MACH_SEND_INVALID_HEADER),
+        };
         self.queues
             .entry(dest)
             .or_default()
             .push_back(bytes[..size].to_vec());
-        if !has_send && has_send_once {
-            let _ = self.rights.mod_refs(dest, MachRight::SendOnce, -1);
+        if let Some(right) = consume {
+            let _ = self.rights.mod_refs(dest, right, -1);
         }
         Ok(())
     }
@@ -311,6 +365,73 @@ mod tests {
         let second = ipc.receive(set, 256, false).unwrap();
         assert_eq!(&second[MACH_MSG_HEADER_SIZE..], b"b1");
         assert_eq!(header_u32(&second, 12), b);
+    }
+
+    fn message_bits(dest: u32, disposition: u32, body: &[u8]) -> Vec<u8> {
+        let mut msg = message(dest, 0, 1, body);
+        msg[0..4].copy_from_slice(&disposition.to_le_bytes());
+        msg
+    }
+
+    #[test]
+    fn remote_disposition_names_the_right_exercised() {
+        use crate::round4::{
+            MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND, MACH_MSG_TYPE_MOVE_RECEIVE,
+            MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MOVE_SEND_ONCE,
+        };
+        let mut ipc = MachIpc::new();
+        let port = ipc.allocate(MachRight::Receive as u32).unwrap();
+
+        // Receive right alone: MAKE_SEND is the disposition
+        // that may send to one's own port; COPY_SEND may not.
+        assert_eq!(
+            ipc.send(&message_bits(port, MACH_MSG_TYPE_COPY_SEND, b"x")),
+            Err(MACH_SEND_INVALID_RIGHT)
+        );
+        ipc.send(&message_bits(port, MACH_MSG_TYPE_MAKE_SEND, b"x"))
+            .unwrap();
+
+        // Send-once alone cannot COPY_SEND, and the refused
+        // send must not consume it.
+        ipc.insert_right(port, MachRight::SendOnce as u32).unwrap();
+        assert_eq!(
+            ipc.send(&message_bits(port, MACH_MSG_TYPE_COPY_SEND, b"x")),
+            Err(MACH_SEND_INVALID_RIGHT)
+        );
+        assert_eq!(ipc.get_refs(port, MachRight::SendOnce as u32), Ok(1));
+
+        // With both rights held, MOVE_SEND_ONCE still
+        // consumes the send-once right; COPY_SEND keeps
+        // working on the send right afterwards.
+        ipc.insert_right(port, MachRight::Send as u32).unwrap();
+        ipc.send(&message_bits(port, MACH_MSG_TYPE_MOVE_SEND_ONCE, b"x"))
+            .unwrap();
+        assert_eq!(ipc.get_refs(port, MachRight::SendOnce as u32), Ok(0));
+        assert_eq!(
+            ipc.send(&message_bits(port, MACH_MSG_TYPE_MOVE_SEND_ONCE, b"x")),
+            Err(MACH_SEND_INVALID_RIGHT)
+        );
+        ipc.send(&message_bits(port, MACH_MSG_TYPE_COPY_SEND, b"x"))
+            .unwrap();
+        assert_eq!(ipc.get_refs(port, MachRight::Send as u32), Ok(1));
+
+        // MOVE_SEND consumes one send reference.
+        ipc.send(&message_bits(port, MACH_MSG_TYPE_MOVE_SEND, b"x"))
+            .unwrap();
+        assert_eq!(ipc.get_refs(port, MachRight::Send as u32), Ok(0));
+        assert_eq!(
+            ipc.send(&message_bits(port, MACH_MSG_TYPE_COPY_SEND, b"x")),
+            Err(MACH_SEND_INVALID_RIGHT)
+        );
+
+        // A receive disposition on the remote port is a bad
+        // header, and nothing queues for it.
+        let queued = ipc.queued(port);
+        assert_eq!(
+            ipc.send(&message_bits(port, MACH_MSG_TYPE_MOVE_RECEIVE, b"x")),
+            Err(MACH_SEND_INVALID_HEADER)
+        );
+        assert_eq!(ipc.queued(port), queued);
     }
 
     #[test]
