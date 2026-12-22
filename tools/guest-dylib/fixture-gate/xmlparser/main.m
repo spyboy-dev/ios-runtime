@@ -308,7 +308,7 @@ static NSData *gateData(NSString *text) {
     check([parser systemID] == nil);
     check([_recorder rootLine] == 3);
     check([[_recorder log] isEqualToString:
-        @"S;ient:greet=Hello & welcome;"
+        @"S;ient:greet=Hello &amp; welcome;"
         @"attr:p:item.kind:CDATA=plain;"
         @"attr:item.kind:CDATA=plain;"
         @"comment:top;pi:pi=data;"
