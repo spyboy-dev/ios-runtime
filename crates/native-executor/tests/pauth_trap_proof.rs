@@ -12,7 +12,14 @@
 //! trap once the words are plain. Chain behaviour is proven
 //! the same way: gate off, unregistered PC, and a form with
 //! no plain equivalent (`pacga`) all die with the original
-//! SIGILL instead of being rewritten or swallowed.
+//! SIGILL instead of being rewritten or swallowed. The
+//! `segv-rewrite-fault` scenario covers the other half: a
+//! registered page whose exec protection was revoked and
+//! whose granule cannot be toggled writable (shared mapping
+//! of a read-only file) faults SIGSEGV at the PC; the
+//! handler single-step emulates each plain equivalent
+//! (`autia` advances, `braa` branches away) instead of
+//! looping, crashing, or rewriting.
 //!
 //! Each scenario runs in a child process (re-exec of this
 //! test binary, through the configured aarch64 runner when
@@ -30,12 +37,20 @@
 //! ```
 //!
 //! On a host that executes FEAT_PAuth natively the gate-on
-//! child reports a skip instead: there the words never trap
-//! and the plain-pointer sequence is not sound to execute.
-//! The remaining proof after this harness is on-device only:
-//! the SELinux/W^X RX->RW->RX toggle on the Snapdragon 720G
-//! and the SIGSEGV instruction-side path, which qemu on
-//! cortex-a53 does not produce (these forms raise SIGILL).
+//! children report a skip instead: there the words never
+//! trap and the plain-pointer sequence is not sound to
+//! execute. The remaining proof after this harness is
+//! on-device only: whether the Snapdragon 720G app SELinux
+//! domain permits the RX->RW->RX toggle on post-load guest
+//! pages (W^X policy), which signal the real kernel
+//! delivers for the authentication forms, and restore
+//! behaviour under that policy. The SIGSEGV
+//! instruction-side path and the toggle-failure emulation
+//! fallback are proven here; qemu on cortex-a53 raises
+//! SIGILL for the forms themselves, so the scenario
+//! produces the instruction-side SIGSEGV by revoking exec
+//! protection, which is also the revoked-page shape the
+//! fallback exists for.
 
 #[cfg(target_arch = "aarch64")]
 const CHILD_ENV: &str = "PAUTH_TRAP_PROOF_CHILD";
@@ -58,6 +73,7 @@ fn pauth_trap_enablement_proof() {
     // (scenario, gate env for the child, expected signal)
     for (scenario, gate, signal) in [
         ("gate-on", Some("1"), None),
+        ("segv-rewrite-fault", Some("1"), None),
         ("gate-off", None, Some(libc_sigill())),
         ("unregistered", Some("1"), Some(libc_sigill())),
         ("pacga-chain", Some("1"), Some(libc_sigill())),
@@ -75,8 +91,8 @@ fn pauth_trap_enablement_proof() {
                     "{scenario}: child failed: {status}\n{out}"
                 );
                 assert!(
-                    out.contains("PAUTH-PROOF gate-on done")
-                        || out.contains("PAUTH-PROOF gate-on skip-pauth-host"),
+                    out.contains(&format!("PAUTH-PROOF {scenario} done"))
+                        || out.contains(&format!("PAUTH-PROOF {scenario} skip-pauth-host")),
                     "{scenario}: no completion marker:\n{out}"
                 );
             }
@@ -234,6 +250,7 @@ mod imp {
         );
         match scenario {
             "gate-on" => gate_on(),
+            "segv-rewrite-fault" => segv_rewrite_fault(),
             "gate-off" => {
                 assert!(!pauth_trap::gate_on(), "gate off without env");
                 let page = rx_page(&[0xdac1_1020, 0xd65f_03c0], true); // autia x0, x1; ret
@@ -346,6 +363,90 @@ mod imp {
             "gate-on done rewrites={expected_rewrites} options pac={} rcpc={}",
             options.pac, options.rcpc
         ));
+    }
+
+    /// SIGSEGV instruction-side path with an unrewritable
+    /// granule: exec protection revoked after registration
+    /// and the RX->RW toggle denied (shared mapping of a
+    /// read-only file, the off-device shape of a W^X denial).
+    /// Each fetch faults SIGSEGV at the PC; the handler must
+    /// emulate the plain equivalent and move on — `autia`
+    /// advances to `braa`, `braa` branches to the helper —
+    /// never loop on one word, never rewrite, never chain.
+    fn segv_rewrite_fault() {
+        assert!(pauth_trap::gate_on(), "gate on from env");
+        if !pauth_trap::cached_options().pac {
+            marker("segv-rewrite-fault skip-pauth-host");
+            return;
+        }
+        use std::os::unix::io::AsRawFd;
+        // autia x0, x1; braa x1, x2
+        let words: [u32; 2] = [0xdac1_1020, 0xd71f_0822];
+        let granule = unsafe { libc_sysconf_pagesize() };
+        let mut bytes = vec![0u8; granule];
+        for (i, word) in words.iter().enumerate() {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        // Beside the test binary: a directory known to allow
+        // exec mappings, unlike a possibly-noexec temp dir.
+        let path = std::env::current_exe()
+            .unwrap()
+            .with_file_name(format!("pauth-proof-{}.bin", std::process::id()));
+        std::fs::write(&path, &bytes).expect("write guest page file");
+        let file = std::fs::File::open(&path).expect("reopen guest page read-only");
+        // SAFETY: shared read/exec mapping of the read-only
+        // file, then exec revoked; result checked. The
+        // mapping is leaked like rx_page's; the child exits
+        // right after the scenario.
+        let page = unsafe {
+            let page = mmap(
+                core::ptr::null_mut(),
+                granule,
+                1 | 4, // PROT_READ | PROT_EXEC
+                0x01,  // MAP_SHARED
+                file.as_raw_fd(),
+                0,
+            ) as usize;
+            assert_ne!(page, usize::MAX, "mmap shared guest page");
+            assert_eq!(libc_mprotect(page, granule, 1), 0, "revoke exec");
+            page
+        };
+        assert!(
+            guest_memory::rx_ranges::register_rx_range(page, page + granule),
+            "register guest RX range"
+        );
+        let guest: extern "C" fn(u64, usize, u64) -> u64 = unsafe { core::mem::transmute(page) };
+        let rewrites_before = pauth_trap::rewrite_count();
+        let chains_before = pauth_trap::chain_count();
+        let emulations_before = pauth_trap::emulation_count();
+
+        // Two runs: the words are never rewritten, so each
+        // run traps and emulates both words again — bounded
+        // per execution, correct result every time.
+        for run in 1..=2u64 {
+            assert_eq!(
+                guest(41, add7 as *const () as usize, 0x1234),
+                48,
+                "run {run}: emulated autia + braa reach the helper"
+            );
+            assert_eq!(
+                pauth_trap::emulation_count() - emulations_before,
+                2 * run,
+                "run {run}: one emulation per trapping word"
+            );
+        }
+        assert_eq!(
+            pauth_trap::rewrite_count(),
+            rewrites_before,
+            "unwritable granule is never rewritten"
+        );
+        assert_eq!(pauth_trap::chain_count(), chains_before, "nothing chained");
+        assert_eq!(word_at(page, 0), words[0], "guest text untouched");
+        assert_eq!(word_at(page, 1), words[1], "guest text untouched");
+        assert_eq!(pauth_trap::last_error(), None, "no restore failure");
+        assert!(!pauth_trap::rewriting_disabled(), "latch not set");
+        let _ = std::fs::remove_file(&path);
+        marker("segv-rewrite-fault done emulations=4");
     }
 
     // libc is a normal (not dev) dependency of this crate,

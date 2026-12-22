@@ -28,7 +28,9 @@
 //! PAuth path extends (`pauth_trap`): after the counter decode
 //! fails, a trap whose PC is in a registered guest RX range
 //! may rewrite one arm64e PAuth/RCpc word in place and resume
-//! at the same PC. That path is gated off by default
+//! at the same PC, or single-step emulate its plain
+//! equivalent when the rewrite toggle fails. That path is
+//! gated off by default
 //! (`IOS_RUNTIME_PAUTH_TRAP`) until the RX->RW->RX toggle is
 //! proven under Android SELinux on device; while gated off
 //! this handler behaves exactly as the counter-only version,
@@ -379,20 +381,64 @@ mod imp {
                     true,
                     crate::pauth_trap::cached_options(),
                 ) {
-                    crate::pauth_trap::TrapDecision::Rewrite { replacement, .. } => {
-                        // SAFETY: decide verified gate, RX
-                        // range, and a plain equivalent for
-                        // the word at pc; guest entry is
-                        // serialized (see pauth_trap docs).
-                        if unsafe { crate::pauth_trap::rewrite_in_place(pc, replacement) } {
-                            crate::pauth_trap::note_rewritten();
-                            // Resume at the same PC: it now
-                            // holds the plain equivalent.
-                            return;
+                    crate::pauth_trap::TrapDecision::Rewrite { replacement, kind } => {
+                        // Rewrite in place unless a restore
+                        // failure latched rewriting off. On
+                        // toggle failure (read-only/revoked
+                        // page, SELinux denial) nothing
+                        // changed; on restore failure the
+                        // granule is sealed read-only, the
+                        // named error surfaced, and the latch
+                        // set inside rewrite_in_place. Either
+                        // way the bounded fallback is
+                        // single-step emulation of the plain
+                        // equivalent, which moves the PC off
+                        // the trapping word instead of looping
+                        // or resuming into a non-executable
+                        // page. Emulation refusal chains.
+                        let outcome = if crate::pauth_trap::rewriting_disabled() {
+                            crate::pauth_trap::RewriteOutcome::ToggleFailed
+                        } else {
+                            // SAFETY: decide verified gate, RX
+                            // range, and a plain equivalent for
+                            // the word at pc; guest entry is
+                            // serialized (see pauth_trap docs).
+                            unsafe { crate::pauth_trap::rewrite_in_place(pc, replacement) }
+                        };
+                        match outcome {
+                            crate::pauth_trap::RewriteOutcome::Rewritten => {
+                                crate::pauth_trap::note_rewritten();
+                                // Resume at the same PC: it now
+                                // holds the plain equivalent.
+                                return;
+                            }
+                            crate::pauth_trap::RewriteOutcome::ToggleFailed
+                            | crate::pauth_trap::RewriteOutcome::RestoreFailed => {
+                                let mut emu_pc = pc;
+                                // SAFETY: word/kind/replacement
+                                // came from decide for the trap
+                                // at pc; regs are the saved guest
+                                // state; a faulting load address
+                                // chains via the nested fault
+                                // (see emulate_plain docs).
+                                if unsafe {
+                                    crate::pauth_trap::emulate_plain(
+                                        word,
+                                        replacement,
+                                        kind,
+                                        &mut uc.uc_mcontext.regs,
+                                        &mut emu_pc,
+                                    )
+                                } {
+                                    uc.uc_mcontext.pc = emu_pc;
+                                    crate::pauth_trap::note_emulated();
+                                    return;
+                                }
+                                crate::pauth_trap::note_chained();
+                                chain(sig, info, ctx);
+                                return;
+                            }
                         }
-                        crate::pauth_trap::note_chained();
-                        chain(sig, info, ctx);
-                        return;
                     }
                     crate::pauth_trap::TrapDecision::Chain(
                         crate::pauth_trap::ChainReason::NotPauthOrRcpc,

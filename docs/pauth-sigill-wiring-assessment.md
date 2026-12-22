@@ -202,3 +202,64 @@ on-device Snapdragon 720G proof (SELinux/W^X RX->RW->RX
 toggle on post-load guest RX code, SIGSEGV
 instruction-side path, restore-failure behaviour), which
 qemu cannot produce.
+
+## Update (2026-12-22, verify/pauth-sigsegv-restore)
+
+The two off-device gaps from the enablement proof are
+closed; the gate default stays off.
+
+SIGSEGV instruction-side path and toggle failure: when the
+RX->RW toggle fails (read-only page after registration,
+protection revoked, W^X denial) nothing has changed, so
+the handler single-step emulates the plain equivalent in
+the saved register file (`pauth_trap::emulate_plain`:
+identity forms advance the PC, `braa`/`blraa`/`retaa`
+redirect it, `ldraa`/`ldapr`/`ldapur` perform the plain
+load including writeback and sign extension; misaligned
+or wrapping load addresses refuse and chain). Every
+emulation moves the PC off the trapping word, so the
+handler cannot loop on one instruction; a guest loop over
+an unrewritable word traps once per iteration. Proven
+under qemu cortex-a53 by the new `segv-rewrite-fault`
+scenario in `tests/pauth_trap_proof.rs`: a registered page
+with exec revoked whose granule cannot be toggled writable
+(shared mapping of a read-only file) faults SIGSEGV at the
+PC, `autia` emulates forward, `braa` emulates away to the
+helper, correct result on two runs, 4 emulations, 0
+rewrites, 0 chains, guest text untouched. The word read
+still relies on the registration invariant (registered
+means readable; HLE protect/unmap forgets the range before
+revoking); a range revoked to `PROT_NONE` behind the
+runtime's back faults the read inside the handler, chains
+on the host PC, and dies once instead of looping.
+
+Restore failure: if restoring RX after the store fails,
+the granule is sealed read-only (write dropped, no
+writable guest text silently left behind), rewriting
+latches off for the rest of the process
+(`pauth_trap::rewriting_disabled`), the named error
+`PauthTrapError::RestoreFailed { pc, granule_base }` is
+surfaced via `pauth_trap::last_error`, and the current
+word is emulated so the guest never resumes into a
+non-executable page. Later traps emulate or chain; no
+granule is toggled writable again. The failure sequence
+(toggle/store/restore/seal classification, latch, error
+surface) is unit-proven over an abstract protect closure;
+qemu cannot produce a restore failure without fault
+injection, and none was shipped for it.
+
+Still device-only, and the whole remaining gate-on
+question: on the physical Snapdragon 720G, (1) whether
+the app SELinux domain permits the RX->RW->RX `mprotect`
+toggle on post-load guest pages at all (W^X / `execmem`
+policy; if it denies the first toggle, the emulation
+fallback above is what runs, per-trap, and the gate
+decision becomes a performance call, not a correctness
+one); (2) whether the authentication forms deliver
+SIGILL or SIGSEGV from the real kernel (both are handled
+and proven); (3) cache maintenance on Cortex-A76/A55 and
+the 4K/16K granule on the actual device; (4) restore
+behaviour under that policy (the latch/seal/error path
+above is the containment if it ever fires). Flipping the
+gate default is a device verdict on those four points,
+not a code gap.

@@ -44,10 +44,46 @@
 //!   (`IsaRewriteOptions::for_host`, cached at install). On a
 //!   FEAT_PAuth host an `autia` trap is a real authentication
 //!   failure and must chain, not become `nop`.
-//! - Any `mprotect` failure chains. If the restore to RX
-//!   fails the word is already rewritten and the page is left
-//!   RW; chaining hands the fault to the crash disposition
-//!   instead of resuming into a non-executable page.
+//! - A failed RX->RW toggle (read-only page after
+//!   registration, protection revoked, SELinux denial) changes
+//!   nothing, so the handler single-step emulates the plain
+//!   equivalent in the saved register file instead of
+//!   rewriting: `pac`/`aut`/`xpac` advance the PC, branch/ret
+//!   forms redirect it, load forms perform the plain load.
+//!   Every emulation moves the PC off the trapping word, so
+//!   the handler cannot loop on one instruction; a guest loop
+//!   over an unrewritable word traps once per iteration,
+//!   correct but slow. Emulation that cannot be done safely
+//!   (misaligned or wrapping load address) chains.
+//! - A failed restore to RX after the store is the named
+//!   error state [`PauthTrapError::RestoreFailed`]: the
+//!   handler seals the granule read-only (dropping write, so
+//!   no writable guest text is silently left behind), latches
+//!   rewriting off for the rest of the process
+//!   ([`rewriting_disabled`]), surfaces the error through
+//!   [`last_error`], and emulates the current word so the
+//!   guest does not resume into a non-executable page. Later
+//!   traps emulate or chain; nothing rewrites again.
+//! - The word read itself relies on the registration
+//!   invariant: a registered range is readable guest text,
+//!   and the HLE protect/unmap path forgets the range before
+//!   revoking access. A range revoked to `PROT_NONE` behind
+//!   the runtime's back would fault the read inside the
+//!   handler; that nested fault has a host PC, chains to the
+//!   previous disposition, and dies once instead of looping.
+//!
+//! What remains device-only before the gate default flips
+//! (see `docs/pauth-sigill-wiring-assessment.md`): on the
+//! physical Snapdragon 720G, whether the app SELinux domain
+//! permits the RX->RW->RX `mprotect` toggle on post-load
+//! guest pages at all (W^X / `execmem` policy), whether the
+//! authentication forms deliver SIGILL or SIGSEGV from the
+//! real kernel, cache maintenance on Cortex-A76/A55, and
+//! restore behaviour under that policy. Everything else —
+//! decision logic, rewrite, toggle-failure emulation,
+//! SIGSEGV instruction-side handling, restore-failure
+//! latch/seal/error — is proven off-device by the unit tests
+//! here and `tests/pauth_trap_proof.rs` under qemu.
 //!
 //! The handler path is async-signal-safe: atomic loads, the
 //! lock-free RX table scan, one volatile word read/store,
@@ -181,12 +217,46 @@ pub fn granule_span(pc: u64, granule: u64) -> Option<(u64, u64)> {
     Some((pc & !(granule - 1), granule))
 }
 
+/// Outcome of one in-place rewrite attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RewriteOutcome {
+    /// Word stored, granule restored RX; resume at same PC.
+    Rewritten,
+    /// The RX->RW toggle failed; nothing was changed. The
+    /// caller single-step emulates the plain equivalent.
+    ToggleFailed,
+    /// The word was stored but restoring RX failed. The
+    /// granule was sealed read-only (write dropped) and
+    /// rewriting latched off; see [`PauthTrapError`]. The
+    /// caller emulates the current word instead of resuming
+    /// into a non-executable page.
+    RestoreFailed,
+}
+
+/// Named, surfaced error state for the trap path. Set once,
+/// by the first restore failure; never cleared in-process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauthTrapError {
+    /// Restoring RX after an in-place rewrite failed at
+    /// `pc`; `granule_base` was sealed read-only and
+    /// rewriting latched off. On Android this is the
+    /// SELinux/W^X denial shape the device proof must rule
+    /// out before the gate default flips.
+    RestoreFailed { pc: u64, granule_base: u64 },
+}
+
 static GATE_ON: AtomicBool = AtomicBool::new(false);
 static OPT_PAC: AtomicBool = AtomicBool::new(false);
 static OPT_RCPC: AtomicBool = AtomicBool::new(false);
 static GRANULE: AtomicUsize = AtomicUsize::new(4096);
 static REWRITTEN: AtomicU64 = AtomicU64::new(0);
 static CHAINED: AtomicU64 = AtomicU64::new(0);
+static EMULATED: AtomicU64 = AtomicU64::new(0);
+static REWRITE_DISABLED: AtomicBool = AtomicBool::new(false);
+// RestoreFailed payload; ERROR_PC == 0 means no error yet
+// (a trapping PC is never null, so 0 is a safe sentinel).
+static ERROR_PC: AtomicU64 = AtomicU64::new(0);
+static ERROR_GRANULE_BASE: AtomicU64 = AtomicU64::new(0);
 
 /// Cache gate, host options, and granule from the env and
 /// host probes. Normal context only (handler install); the
@@ -237,6 +307,47 @@ pub fn chain_count() -> u64 {
     CHAINED.load(Ordering::Relaxed)
 }
 
+/// Words single-step emulated because the in-place rewrite
+/// could not run (toggle failure, restore failure, or the
+/// rewrite latch). Each one moved the PC off the trapping
+/// word without modifying guest text.
+pub fn emulation_count() -> u64 {
+    EMULATED.load(Ordering::Relaxed)
+}
+
+/// Whether a restore failure latched rewriting off for the
+/// rest of this process. While latched, traps emulate or
+/// chain; no granule is toggled writable again.
+pub fn rewriting_disabled() -> bool {
+    REWRITE_DISABLED.load(Ordering::SeqCst)
+}
+
+/// The named error state, once a restore failure set it.
+pub fn last_error() -> Option<PauthTrapError> {
+    let pc = ERROR_PC.load(Ordering::SeqCst);
+    if pc == 0 {
+        None
+    } else {
+        Some(PauthTrapError::RestoreFailed {
+            pc,
+            granule_base: ERROR_GRANULE_BASE.load(Ordering::SeqCst),
+        })
+    }
+}
+
+/// Record the restore failure: surface the named error and
+/// latch rewriting off. First failure wins; later ones only
+/// keep the latch set. Async-signal-safe (atomics only).
+pub(crate) fn note_restore_failure(pc: u64, granule_base: u64) {
+    if ERROR_PC
+        .compare_exchange(0, pc, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        ERROR_GRANULE_BASE.store(granule_base, Ordering::SeqCst);
+    }
+    REWRITE_DISABLED.store(true, Ordering::SeqCst);
+}
+
 // Called from the aarch64 handler only.
 #[cfg_attr(not(all(unix, target_arch = "aarch64")), allow(dead_code))]
 pub(crate) fn note_rewritten() {
@@ -249,11 +360,180 @@ pub(crate) fn note_chained() {
     CHAINED.fetch_add(1, Ordering::Relaxed);
 }
 
+// Called from the aarch64 handler only.
+#[cfg_attr(not(all(unix, target_arch = "aarch64")), allow(dead_code))]
+pub(crate) fn note_emulated() {
+    EMULATED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Single-step emulate the plain equivalent of a trapping
+/// word in the saved register file, without touching guest
+/// text: the bounded fallback when the in-place rewrite
+/// cannot run. `word` is the trapping instruction,
+/// `replacement`/`kind` its [`decide`] plain equivalent.
+/// Returns false, changing nothing, when emulation is not
+/// safe (misaligned or wrapping load address); the caller
+/// then chains. On true the PC has moved off the trapping
+/// word, so resuming cannot re-trap on the same instruction.
+///
+/// Load forms read guest memory at the address the plain
+/// load would use. A faulting address faults inside the
+/// handler with a host PC, which chains to the previous
+/// disposition and dies once — the same death the guest
+/// load itself would have taken, never a loop.
+///
+/// # Safety
+/// `regs`/`pc` must be the trapped guest register state for
+/// the instruction at `*pc`, and the caller must accept the
+/// load-fault behaviour above (signal handler, or a test
+/// standing in for it with a readable buffer).
+pub unsafe fn emulate_plain(
+    word: u32,
+    replacement: u32,
+    kind: IsaCounter,
+    regs: &mut [u64; 31],
+    pc: &mut u64,
+) -> bool {
+    let rt = (word & 0x1f) as usize;
+    let rn = ((word >> 5) & 0x1f) as usize;
+    let reg = |regs: &[u64; 31], n: usize| if n < 31 { regs[n] } else { 0 };
+    match kind {
+        // Identity forms: every pointer is plain, so signing,
+        // authenticating, and stripping change nothing.
+        IsaCounter::Sign | IsaCounter::Auth | IsaCounter::Xpaci | IsaCounter::Xpacd => {
+            *pc = pc.wrapping_add(4);
+            true
+        }
+        IsaCounter::Branch => {
+            // Replacement is br/blr Xn; bit 21 set is blr.
+            let target = reg(regs, rn);
+            if replacement & (1 << 21) != 0 {
+                regs[30] = pc.wrapping_add(4);
+            }
+            *pc = target;
+            true
+        }
+        IsaCounter::Ret => {
+            *pc = regs[30];
+            true
+        }
+        IsaCounter::Ldraa => {
+            // Replacement is ldr Xt, [Xn, #imm12*8], ldur
+            // Xt, [Xn, #imm9], or ldur pre-index writeback.
+            let base = reg(regs, rn);
+            let (addr, writeback) = if replacement >> 24 == 0xf9 {
+                let offset = u64::from((replacement >> 10) & 0xfff) * 8;
+                (base.checked_add(offset), None)
+            } else {
+                let imm9 = (((replacement >> 12) & 0x1ff) as i64) << 55 >> 55;
+                let addr = base.checked_add_signed(imm9);
+                let writeback = (replacement >> 10) & 0x3 == 0x3;
+                (addr, writeback.then_some(addr))
+            };
+            let Some(addr) = addr.filter(|a| a % 8 == 0) else {
+                return false;
+            };
+            // SAFETY: caller contract; 8-byte aligned load.
+            let value = unsafe { core::ptr::read_volatile(addr as *const u64) };
+            if let Some(Some(new_base)) = writeback {
+                if rn < 31 {
+                    regs[rn] = new_base;
+                }
+            }
+            if rt < 31 {
+                regs[rt] = value;
+            }
+            *pc = pc.wrapping_add(4);
+            true
+        }
+        IsaCounter::Rcpc => {
+            // Replacement is the ldar family (ldapr) or the
+            // ldur family (ldapur): size at bits 31:30, ldur
+            // opc at bits 23:22 and imm9 at bits 20:12.
+            let size = 1usize << (replacement >> 30);
+            let base = reg(regs, rn);
+            let (addr, opc) = if replacement & 0x3fff_fc00 == 0x08df_fc00 {
+                (Some(base), 0b01) // ldar: zero-extending
+            } else {
+                let imm9 = (((replacement >> 12) & 0x1ff) as i64) << 55 >> 55;
+                (base.checked_add_signed(imm9), (replacement >> 22) & 0x3)
+            };
+            let Some(addr) = addr else {
+                return false;
+            };
+            // ldar requires natural alignment; ldur does not.
+            if replacement & 0x3fff_fc00 == 0x08df_fc00 && addr % size as u64 != 0 {
+                return false;
+            }
+            // Byte-wise so an unaligned ldur cannot fault on
+            // the handler's own wider access.
+            let mut raw: u64 = 0;
+            for i in 0..size {
+                // SAFETY: caller contract, as above.
+                let byte = unsafe { core::ptr::read_volatile((addr + i as u64) as *const u8) };
+                raw |= u64::from(byte) << (8 * i);
+            }
+            let value = match opc {
+                0b01 => raw,
+                // Sign-extend to 64, or to 32 then zero-extend.
+                0b10 => ((raw << (64 - 8 * size)) as i64 >> (64 - 8 * size)) as u64,
+                0b11 => {
+                    let v = ((raw << (64 - 8 * size)) as i64 >> (64 - 8 * size)) as u64;
+                    v & 0xffff_ffff
+                }
+                _ => return false,
+            };
+            if rt < 31 {
+                regs[rt] = value;
+            }
+            *pc = pc.wrapping_add(4);
+            true
+        }
+    }
+}
+
+/// Protection bits the rewrite core asks its `protect`
+/// closure for, in order. Values match Linux `PROT_*` so the
+/// production closure passes them to `mprotect` unchanged;
+/// naming them keeps the core testable off-device.
+pub(crate) mod prot {
+    pub const READ: i32 = 1;
+    pub const WRITE: i32 = 2;
+    pub const EXEC: i32 = 4;
+}
+
+/// The rewrite sequence over an abstract `protect`/`store`,
+/// so the failure classification is unit-proven on any host:
+/// toggle RX->RW (failure: [`RewriteOutcome::ToggleFailed`],
+/// nothing stored), store, restore RX (failure: seal
+/// read-only so no writable guest text is left behind, then
+/// [`RewriteOutcome::RestoreFailed`]). The seal is
+/// best-effort; if it also fails the outcome and the latch
+/// the caller sets are unchanged, and the named error is
+/// still surfaced instead of silently leaving RW text.
+pub(crate) fn attempt_rewrite(
+    base: u64,
+    len: u64,
+    protect: &mut dyn FnMut(u64, u64, i32) -> bool,
+    store: &mut dyn FnMut(),
+) -> RewriteOutcome {
+    if !protect(base, len, prot::READ | prot::WRITE) {
+        return RewriteOutcome::ToggleFailed;
+    }
+    store();
+    if protect(base, len, prot::READ | prot::EXEC) {
+        return RewriteOutcome::Rewritten;
+    }
+    let _ = protect(base, len, prot::READ);
+    RewriteOutcome::RestoreFailed
+}
+
 /// Rewrite the word at `pc` in place: toggle its granule
-/// RX->RW, store, flush caches, restore RX. Returns false on
-/// any `mprotect` failure; the caller then chains. A failed
-/// first toggle changes nothing; a failed restore leaves the
-/// rewritten word on an RW page (see module docs).
+/// RX->RW, store, flush caches, restore RX. On
+/// [`RewriteOutcome::RestoreFailed`] the named error is
+/// recorded and rewriting latched off here, so no caller can
+/// forget either; the caller emulates the current word (see
+/// module docs).
 ///
 /// # Safety
 /// `pc` must be a 4-byte-aligned address inside a registered
@@ -262,32 +542,41 @@ pub(crate) fn note_chained() {
 /// while it is writable, and the caller must be the signal
 /// handler (or a test standing in for it) for a trap at `pc`.
 #[cfg(all(unix, target_arch = "aarch64"))]
-pub(crate) unsafe fn rewrite_in_place(pc: u64, replacement: u32) -> bool {
+pub(crate) unsafe fn rewrite_in_place(pc: u64, replacement: u32) -> RewriteOutcome {
     let Some((base, len)) = granule_span(pc, GRANULE.load(Ordering::SeqCst) as u64) else {
-        return false;
+        return RewriteOutcome::ToggleFailed;
     };
-    let base = base as *mut libc::c_void;
-    let len = len as libc::size_t;
-    // SAFETY: mprotect is async-signal-safe; base/len are the
-    // granule span of a verified guest RX pc.
-    unsafe {
-        if libc::mprotect(base, len, libc::PROT_READ | libc::PROT_WRITE) != 0 {
-            return false;
-        }
-        core::ptr::write_volatile(pc as *mut u32, replacement);
-        // Publish the store to the instruction cache before
-        // the page becomes executable again.
-        core::arch::asm!(
-            "dc cvau, {p}",
-            "dsb ish",
-            "ic ivau, {p}",
-            "dsb ish",
-            "isb",
-            p = in(reg) pc,
-            options(nostack)
-        );
-        libc::mprotect(base, len, libc::PROT_READ | libc::PROT_EXEC) == 0
+    let outcome = attempt_rewrite(
+        base,
+        len,
+        &mut |base, len, prot| {
+            // SAFETY: mprotect is async-signal-safe; base/len
+            // are the granule span of a verified guest RX pc.
+            unsafe { libc::mprotect(base as *mut libc::c_void, len as libc::size_t, prot) == 0 }
+        },
+        &mut || {
+            // SAFETY: granule is RW inside the toggle window;
+            // pc is the verified trapping word.
+            unsafe {
+                core::ptr::write_volatile(pc as *mut u32, replacement);
+                // Publish the store to the instruction cache
+                // before the page becomes executable again.
+                core::arch::asm!(
+                    "dc cvau, {p}",
+                    "dsb ish",
+                    "ic ivau, {p}",
+                    "dsb ish",
+                    "isb",
+                    p = in(reg) pc,
+                    options(nostack)
+                );
+            }
+        },
+    );
+    if outcome == RewriteOutcome::RestoreFailed {
+        note_restore_failure(pc, base);
     }
+    outcome
 }
 
 #[cfg(test)]
@@ -531,6 +820,178 @@ mod tests {
         assert_eq!(granule_span(0x1_2340, 1000), None);
     }
 
+    /// Emulate one word through the real decide path, the
+    /// way the handler fallback does.
+    fn emulate(word: u32, regs: &mut [u64; 31], pc: &mut u64) -> bool {
+        let TrapDecision::Rewrite { replacement, kind } = rewrite(word) else {
+            panic!("word {word:#010x} must decide Rewrite");
+        };
+        // SAFETY: test buffers are readable; regs/pc are the
+        // fabricated guest state for `word`.
+        unsafe { emulate_plain(word, replacement, kind, regs, pc) }
+    }
+
+    #[test]
+    fn emulate_identity_branch_and_ret_move_pc_off_word() {
+        let mut regs = [0u64; 31];
+        regs[16] = 0x9000;
+        regs[30] = 0xa000;
+        let mut pc = PC;
+        assert!(emulate(0xdac1_1020, &mut regs, &mut pc)); // autia x0, x1
+        assert_eq!(pc, PC + 4);
+        assert_eq!(regs[0], 0, "identity form changes no register");
+
+        pc = PC;
+        assert!(emulate(0xd71f_0a11, &mut regs, &mut pc)); // braa x16, x17
+        assert_eq!(pc, 0x9000);
+        assert_eq!(regs[30], 0xa000, "braa is not a call");
+
+        pc = PC;
+        assert!(emulate(0xd73f_0a11, &mut regs, &mut pc)); // blraa x16, x17
+        assert_eq!(pc, 0x9000);
+        assert_eq!(regs[30], PC + 4, "blraa links the return");
+
+        pc = PC;
+        assert!(emulate(0xd65f_0bff, &mut regs, &mut pc)); // retaa
+        assert_eq!(pc, PC + 4, "retaa returns through x30");
+    }
+
+    #[test]
+    fn emulate_load_forms_perform_plain_load() {
+        let cell = [40u64, 2, 0x8001];
+        let mut regs = [0u64; 31];
+        regs[1] = cell.as_ptr() as u64;
+        let mut pc = PC;
+        assert!(emulate(0xf820_0420, &mut regs, &mut pc)); // ldraa x0, [x1]
+        assert_eq!((regs[0], pc), (40, PC + 4));
+
+        // ldraa x0, [x1, #16]! writeback: loads cell[2] and
+        // advances the base register.
+        pc = PC;
+        assert!(emulate(0xf820_2c20, &mut regs, &mut pc));
+        assert_eq!(regs[0], 0x8001);
+        assert_eq!(regs[1], cell.as_ptr() as u64 + 16);
+
+        regs[1] = cell.as_ptr() as u64;
+        pc = PC;
+        assert!(emulate(0xf8bf_c020, &mut regs, &mut pc)); // ldapr x0, [x1]
+        assert_eq!(regs[0], 40);
+
+        pc = PC;
+        assert!(emulate(0xd940_8020, &mut regs, &mut pc)); // ldapur x0, [x1, #8]
+        assert_eq!(regs[0], 2);
+
+        // Sign-extending ldapursh w0, [x1, #16]: halfword
+        // 0x8001 sign-extends to 32 bits, zero above.
+        pc = PC;
+        assert!(emulate(0x59c1_0020, &mut regs, &mut pc));
+        assert_eq!(regs[0], 0xffff_8001);
+    }
+
+    #[test]
+    fn emulate_refuses_misaligned_and_wrapping_loads() {
+        let cell = [40u64, 2];
+        let mut regs = [0u64; 31];
+        regs[1] = cell.as_ptr() as u64 + 4;
+        let mut pc = PC;
+        assert!(!emulate(0xf820_0420, &mut regs, &mut pc)); // ldraa, misaligned
+        assert_eq!((regs[0], pc), (0, PC), "refusal changes nothing");
+        assert!(!emulate(0xf8bf_c020, &mut regs, &mut pc)); // ldapr, misaligned
+        assert_eq!(pc, PC);
+
+        regs[1] = u64::MAX - 3;
+        assert!(!emulate(0xd940_8020, &mut regs, &mut pc)); // ldapur wraps
+        assert_eq!(pc, PC);
+    }
+
+    #[test]
+    fn attempt_rewrite_failure_classification() {
+        // (toggle, restore, seal) outcomes -> outcome, store
+        // ran, protection calls in order.
+        for (results, outcome, stored, calls) in [
+            (
+                [true, true, true],
+                RewriteOutcome::Rewritten,
+                true,
+                vec![prot::READ | prot::WRITE, prot::READ | prot::EXEC],
+            ),
+            (
+                [false, true, true],
+                RewriteOutcome::ToggleFailed,
+                false,
+                vec![prot::READ | prot::WRITE],
+            ),
+            (
+                [true, false, true],
+                RewriteOutcome::RestoreFailed,
+                true,
+                vec![
+                    prot::READ | prot::WRITE,
+                    prot::READ | prot::EXEC,
+                    prot::READ,
+                ],
+            ),
+            // Seal failing too does not change the outcome:
+            // the error is surfaced and latched by the caller
+            // instead of silently leaving RW text.
+            (
+                [true, false, false],
+                RewriteOutcome::RestoreFailed,
+                true,
+                vec![
+                    prot::READ | prot::WRITE,
+                    prot::READ | prot::EXEC,
+                    prot::READ,
+                ],
+            ),
+        ] {
+            let mut seen: Vec<i32> = Vec::new();
+            let mut store_ran = false;
+            let mut next = 0;
+            let got = attempt_rewrite(
+                PC,
+                4096,
+                &mut |base, len, p| {
+                    assert_eq!((base, len), (PC, 4096));
+                    seen.push(p);
+                    let ok = results[next];
+                    next += 1;
+                    ok
+                },
+                &mut || store_ran = true,
+            );
+            assert_eq!(got, outcome, "results {results:?}");
+            assert_eq!(store_ran, stored, "results {results:?}");
+            assert_eq!(seen, calls, "results {results:?}");
+        }
+    }
+
+    #[test]
+    fn restore_failure_latches_and_surfaces_named_error() {
+        // Process-global latch: no other unit test consults
+        // it (decide is pure, the probe rewrites directly),
+        // and the proof harness runs scenarios per child.
+        note_restore_failure(PC, PC);
+        assert!(rewriting_disabled());
+        assert_eq!(
+            last_error(),
+            Some(PauthTrapError::RestoreFailed {
+                pc: PC,
+                granule_base: PC
+            })
+        );
+        // First failure wins; the latch stays set.
+        note_restore_failure(PC + 0x1000, PC + 0x1000);
+        assert_eq!(
+            last_error(),
+            Some(PauthTrapError::RestoreFailed {
+                pc: PC,
+                granule_base: PC
+            })
+        );
+        assert!(rewriting_disabled());
+    }
+
     /// In-place rewrite probe over a real RX page, standing in
     /// for the handler: register the range, decide, toggle,
     /// assert the word. Proves the mechanism on aarch64
@@ -592,7 +1053,10 @@ mod tests {
             panic!("autia in registered RX must decide Rewrite");
         };
         // SAFETY: registered RX page, single-threaded probe.
-        assert!(unsafe { rewrite_in_place(pc, replacement) });
+        assert_eq!(
+            unsafe { rewrite_in_place(pc, replacement) },
+            RewriteOutcome::Rewritten
+        );
         assert_eq!(
             unsafe { core::ptr::read_volatile(pc as *const u32) },
             NOP,
