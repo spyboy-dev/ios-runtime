@@ -755,6 +755,55 @@ enum {
 - (void)setUnitStyle:(NSInteger)unitStyle;
 @end
 
+// Host Foundation class. The matrix maps a point as
+// x' = m11*x + m21*y + tX, y' = m12*x + m22*y + tY.
+// appendTransform: applies its argument after the
+// receiver, prependTransform: before it. The
+// translate/rotate/scale conveniences prepend, like
+// AppKit context operations, so translate then rotate
+// turns around the translated origin. invert leaves a
+// singular matrix unchanged. transformSize: ignores
+// translation and keeps the sign. concat and set fold
+// into the current AppKit context; there is none here,
+// so they change nothing.
+typedef struct _NSPoint {
+    double x;
+    double y;
+} NSPoint;
+
+typedef struct _NSSize {
+    double width;
+    double height;
+} NSSize;
+
+typedef struct _NSAffineTransformStruct {
+    double m11;
+    double m12;
+    double m21;
+    double m22;
+    double tX;
+    double tY;
+} NSAffineTransformStruct;
+
+@interface NSAffineTransform : NSObject
++ (NSAffineTransform *)transform;
+- (id)initWithTransform:(NSAffineTransform *)transform;
+- (NSAffineTransformStruct)transformStruct;
+- (void)setTransformStruct:(NSAffineTransformStruct)transformStruct;
+- (void)translateXBy:(double)deltaX yBy:(double)deltaY;
+- (void)rotateByDegrees:(double)angle;
+- (void)rotateByRadians:(double)angle;
+- (void)scaleBy:(double)scale;
+- (void)scaleXBy:(double)scaleX yBy:(double)scaleY;
+- (void)invert;
+- (void)appendTransform:(NSAffineTransform *)transform;
+- (void)prependTransform:(NSAffineTransform *)transform;
+- (NSPoint)transformPoint:(NSPoint)point;
+- (NSSize)transformSize:(NSSize)size;
+- (void)concat;
+- (void)set;
+@end
+
 // NSProgress tree: progressWithTotalUnitCount: made
 // while a progress is current becomes its implicit
 // child contributing the pending count;

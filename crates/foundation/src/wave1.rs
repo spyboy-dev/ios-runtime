@@ -4050,6 +4050,34 @@ fn service_classes() -> Vec<ObjCClass> {
             ("unitStyle", "q@:"),
             ("setUnitStyle:", "v@:q"),
         ]),
+        cls("NSAffineTransform", &[
+            ("transform", "@@:"),
+            ("init", "@@:"),
+            ("initWithTransform:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("transformStruct", "{NSAffineTransformStruct=dddddd}@:"),
+            ("setTransformStruct:", "v@:{NSAffineTransformStruct=dddddd}"),
+            ("translateXBy:yBy:", "v@:dd"),
+            ("rotateByDegrees:", "v@:d"),
+            ("rotateByRadians:", "v@:d"),
+            ("scaleBy:", "v@:d"),
+            ("scaleXBy:yBy:", "v@:dd"),
+            ("invert", "v@:"),
+            ("appendTransform:", "v@:@"),
+            ("append:", "v@:@"),
+            ("prependTransform:", "v@:@"),
+            ("prepend:", "v@:@"),
+            ("transformPoint:", "{NSPoint=dd}@:{NSPoint=dd}"),
+            ("transform:", "{NSPoint=dd}@:{NSPoint=dd}"),
+            ("transformSize:", "{NSSize=dd}@:{NSSize=dd}"),
+            ("concat", "v@:"),
+            ("set", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSCalendar", &[
             ("currentCalendar", "@@:"),
             ("autoupdatingCurrentCalendar", "@@:"),
@@ -20914,6 +20942,9 @@ impl FoundationRuntime {
                 for_person: false,
                 unit_style: 2,
             },
+            "NSAffineTransform" => FoundationObject::AffineTransform {
+                matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            },
             "NSBundleResourceRequest" => FoundationObject::BundleResourceRequest {
                 tags: Vec::new(),
                 priority: 0.5,
@@ -21135,6 +21166,9 @@ impl FoundationRuntime {
             "NSEnergyFormatter" => self.energy_formatter_send(selector, receiver, args),
             "NSMassFormatter" => self.mass_formatter_send(selector, receiver, args),
             "NSLengthFormatter" => self.length_formatter_send(selector, receiver, args),
+            "NSAffineTransform" => {
+                self.affine_transform_send(selector, receiver, args)
+            }
             "NSRegularExpression" => self.regex_send(selector, receiver, args),
             "NSTextCheckingResult" => self.text_checking_send(selector, receiver, args),
             "NSPredicate" | "NSComparisonPredicate" | "NSCompoundPredicate" => {
@@ -21181,6 +21215,16 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match class {
+            "NSAffineTransform" => match selector {
+                // +transform is the identity transform, a
+                // fresh instance on every call.
+                "transform" => Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::AffineTransform {
+                        matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                    },
+                ))),
+                _ => Err(no_method(class, selector)),
+            },
             "NSNotificationCenter" => match selector {
                 "defaultCenter" => Ok(FoundationValue::Object(self.get_or_make_singleton(
                     "notificationCenter",
@@ -36571,6 +36615,235 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             _ => Err(no_method("NSLengthFormatter", selector)),
+        }
+    }
+
+    fn affine_transform_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Matrix order is NSAffineTransformStruct order:
+        // m11, m12, m21, m22, tX, tY, mapping a point as
+        // x' = m11*x + m21*y + tX, y' = m12*x + m22*y + tY.
+        // appendTransform: applies the argument after the
+        // receiver; prependTransform: applies it before.
+        // The translate/rotate/scale conveniences prepend,
+        // like AppKit context operations: each new operation
+        // acts in the space the earlier ones established, so
+        // translate then rotate turns around the translated
+        // origin.
+        fn compose(first: [f64; 6], second: [f64; 6]) -> [f64; 6] {
+            [
+                first[0] * second[0] + first[1] * second[2],
+                first[0] * second[1] + first[1] * second[3],
+                first[2] * second[0] + first[3] * second[2],
+                first[2] * second[1] + first[3] * second[3],
+                first[4] * second[0] + first[5] * second[2] + second[4],
+                first[4] * second[1] + first[5] * second[3] + second[5],
+            ]
+        }
+        let matrix = match self.objects.get(&receiver) {
+            Some(FoundationObject::AffineTransform { matrix }) => *matrix,
+            _ => return Err(missing("NSAffineTransform")),
+        };
+        let store = |runtime: &mut Self, next: [f64; 6]| {
+            if let Some(FoundationObject::AffineTransform { matrix: slot }) =
+                runtime.objects.get_mut(&receiver)
+            {
+                *slot = next;
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                // A fresh transform is the identity; the
+                // coder form has no archived matrix to read
+                // in this runtime and also starts identity.
+                store(self, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTransform:" => {
+                // Copies the argument's matrix; nil leaves
+                // the identity, another class is rejected.
+                if let Some(other) = a_opt_obj(args, 0) {
+                    match self.objects.get(&other) {
+                        Some(FoundationObject::AffineTransform { matrix: source }) => {
+                            let source = *source;
+                            store(self, source);
+                        }
+                        _ => {
+                            return Err(FoundationError::TypeMismatch {
+                                expected: "NSAffineTransform",
+                                value: self.class_name_of(other).unwrap_or_default(),
+                            });
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::AffineTransform { matrix }),
+            )),
+            "transformStruct" => Ok(FoundationValue::Transform(matrix)),
+            "setTransformStruct:" => {
+                let next = match args.first() {
+                    Some(FoundationValue::Transform(values)) => *values,
+                    Some(FoundationValue::StructBytes(bytes)) if bytes.len() >= 48 => {
+                        let mut values = [0.0; 6];
+                        for (i, value) in values.iter_mut().enumerate() {
+                            let word: [u8; 8] =
+                                bytes[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]);
+                            *value = f64::from_le_bytes(word);
+                        }
+                        values
+                    }
+                    _ => return Err(missing(selector)),
+                };
+                store(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "translateXBy:yBy:" => {
+                let dx = a_dbl(args, 0, selector)?;
+                let dy = a_dbl(args, 1, selector)?;
+                store(self, compose([1.0, 0.0, 0.0, 1.0, dx, dy], matrix));
+                Ok(FoundationValue::Void)
+            }
+            "rotateByDegrees:" | "rotateByRadians:" => {
+                let given = a_dbl(args, 0, selector)?;
+                let angle = if selector == "rotateByDegrees:" {
+                    given * std::f64::consts::PI / 180.0
+                } else {
+                    given
+                };
+                let (sin, cos) = angle.sin_cos();
+                store(self, compose([cos, sin, -sin, cos, 0.0, 0.0], matrix));
+                Ok(FoundationValue::Void)
+            }
+            "scaleBy:" => {
+                let scale = a_dbl(args, 0, selector)?;
+                store(self, compose([scale, 0.0, 0.0, scale, 0.0, 0.0], matrix));
+                Ok(FoundationValue::Void)
+            }
+            "scaleXBy:yBy:" => {
+                let sx = a_dbl(args, 0, selector)?;
+                let sy = a_dbl(args, 1, selector)?;
+                store(self, compose([sx, 0.0, 0.0, sy, 0.0, 0.0], matrix));
+                Ok(FoundationValue::Void)
+            }
+            "invert" => {
+                // A singular matrix has no inverse and is
+                // left unchanged, matching
+                // CGAffineTransformInvert.
+                let det = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+                if det != 0.0 {
+                    store(
+                        self,
+                        [
+                            matrix[3] / det,
+                            -matrix[1] / det,
+                            -matrix[2] / det,
+                            matrix[0] / det,
+                            (matrix[2] * matrix[5] - matrix[3] * matrix[4]) / det,
+                            (matrix[1] * matrix[4] - matrix[0] * matrix[5]) / det,
+                        ],
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            "appendTransform:" | "append:" | "prependTransform:" | "prepend:" => {
+                // Nil is a no-op; another class is rejected.
+                if let Some(other) = a_opt_obj(args, 0) {
+                    let source = match self.objects.get(&other) {
+                        Some(FoundationObject::AffineTransform { matrix: source }) => *source,
+                        _ => {
+                            return Err(FoundationError::TypeMismatch {
+                                expected: "NSAffineTransform",
+                                value: self.class_name_of(other).unwrap_or_default(),
+                            });
+                        }
+                    };
+                    let next = if selector.starts_with("append") {
+                        compose(matrix, source)
+                    } else {
+                        compose(source, matrix)
+                    };
+                    store(self, next);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "transformPoint:" | "transform:" => {
+                let (x, y) = match args.first() {
+                    Some(FoundationValue::Point(x, y)) => (*x, *y),
+                    Some(FoundationValue::StructBytes(bytes)) if bytes.len() >= 16 => {
+                        let word = |i: usize| {
+                            let raw: [u8; 8] =
+                                bytes[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]);
+                            f64::from_le_bytes(raw)
+                        };
+                        (word(0), word(1))
+                    }
+                    _ => return Err(missing(selector)),
+                };
+                Ok(FoundationValue::Point(
+                    matrix[0] * x + matrix[2] * y + matrix[4],
+                    matrix[1] * x + matrix[3] * y + matrix[5],
+                ))
+            }
+            "transformSize:" => {
+                // Sizes ignore translation and keep their
+                // sign; no absolute value is taken.
+                let (w, h) = match args.first() {
+                    Some(FoundationValue::Size(w, h)) => (*w, *h),
+                    Some(FoundationValue::StructBytes(bytes)) if bytes.len() >= 16 => {
+                        let word = |i: usize| {
+                            let raw: [u8; 8] =
+                                bytes[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]);
+                            f64::from_le_bytes(raw)
+                        };
+                        (word(0), word(1))
+                    }
+                    _ => return Err(missing(selector)),
+                };
+                Ok(FoundationValue::Size(
+                    matrix[0] * w + matrix[2] * h,
+                    matrix[1] * w + matrix[3] * h,
+                ))
+            }
+            "concat" | "set" => {
+                // These fold the matrix into the current
+                // AppKit graphics context; Foundation has no
+                // current context here, so they change
+                // nothing, including the receiver.
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => matches!(
+                        self.objects.get(&other),
+                        Some(FoundationObject::AffineTransform { matrix: source })
+                            if *source == matrix
+                    ),
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for value in matrix {
+                    hash ^= value.to_bits();
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(format!(
+                    "{{m11={}, m12={}, m21={}, m22={}, tX={}, tY={}}}",
+                    matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]
+                )),
+            ))),
+            _ => Err(no_method("NSAffineTransform", selector)),
         }
     }
 

@@ -2798,8 +2798,8 @@ fn convert_guest_return(
                 "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(double_at(0), double_at(1), double_at(2), double_at(3))
                 }
-                "CGPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
-                "CGSize" => MsgSendResult::Size(double_at(0), double_at(1)),
+                "CGPoint" | "NSPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
+                "CGSize" | "NSSize" => MsgSendResult::Size(double_at(0), double_at(1)),
                 "CGAffineTransform" => MsgSendResult::AffineTransform(
                     buffer_at(0),
                     buffer_at(1),
@@ -5978,10 +5978,10 @@ fn convert_arg(
                     location: cursor.next_int(call),
                     length: cursor.next_int(call),
                 },
-                "CGPoint" => {
+                "CGPoint" | "NSPoint" => {
                     FoundationValue::Point(cursor.next_double(call), cursor.next_double(call))
                 }
-                "CGSize" => {
+                "CGSize" | "NSSize" => {
                     FoundationValue::Size(cursor.next_double(call), cursor.next_double(call))
                 }
                 "CGRect" => FoundationValue::Rect(
@@ -6116,8 +6116,8 @@ fn zero_result(core: &mut BridgeCore, types: Option<&str>, call: &MsgCall) -> Ms
             let name = struct_name(enc).unwrap_or_default();
             match name.as_str() {
                 "_NSRange" | "NSRange" => MsgSendResult::Pair(u64::MAX, 0),
-                "CGPoint" => MsgSendResult::Point(0.0, 0.0),
-                "CGSize" => MsgSendResult::Size(0.0, 0.0),
+                "CGPoint" | "NSPoint" => MsgSendResult::Point(0.0, 0.0),
+                "CGSize" | "NSSize" => MsgSendResult::Size(0.0, 0.0),
                 "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(0.0, 0.0, 0.0, 0.0)
                 }

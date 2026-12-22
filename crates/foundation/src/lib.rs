@@ -657,6 +657,12 @@ enum FoundationObject {
         for_person: bool,
         unit_style: i64,
     },
+    /// NSAffineTransform matrix in NSAffineTransformStruct
+    /// order: m11, m12, m21, m22, tX, tY. A point maps as
+    /// x' = m11*x + m21*y + tX, y' = m12*x + m22*y + tY.
+    AffineTransform {
+        matrix: [f64; 6],
+    },
     Scanner(crate::wave1::ScannerState),
     DiffChange {
         change_type: i64,
@@ -1456,6 +1462,7 @@ impl FoundationRuntime {
             FoundationObject::EnergyFormatter { .. } => "NSEnergyFormatter".to_string(),
             FoundationObject::MassFormatter { .. } => "NSMassFormatter".to_string(),
             FoundationObject::LengthFormatter { .. } => "NSLengthFormatter".to_string(),
+            FoundationObject::AffineTransform { .. } => "NSAffineTransform".to_string(),
             FoundationObject::Scanner(_) => "NSScanner".to_string(),
             FoundationObject::DiffChange { .. } => "NSOrderedCollectionChange".to_string(),
             FoundationObject::Diff { .. } => "NSOrderedCollectionDifference".to_string(),
@@ -8235,6 +8242,216 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn affine_transform_compose_invert_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let class = "NSAffineTransform";
+        let point = |rt: &mut FoundationRuntime, id: ObjectId, x: f64, y: f64| {
+            match send(rt, class, "transformPoint:", id, &[FoundationValue::Point(x, y)]) {
+                FoundationValue::Point(px, py) => (px, py),
+                other => panic!("transformPoint: {other:?}"),
+            }
+        };
+        let matrix = |rt: &mut FoundationRuntime, id: ObjectId| {
+            match send(rt, class, "transformStruct", id, &[]) {
+                FoundationValue::Transform(values) => values,
+                other => panic!("transformStruct: {other:?}"),
+            }
+        };
+        // +transform is a fresh identity every call.
+        let a = obj(rt.send_class_message(class, "transform", &[]).unwrap());
+        let b = obj(rt.send_class_message(class, "transform", &[]).unwrap());
+        assert_ne!(a, b);
+        assert_eq!(matrix(&mut rt, a), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(point(&mut rt, a, 3.0, -4.0), (3.0, -4.0));
+        let description = obj(send(&mut rt, class, "description", a, &[]));
+        assert_eq!(
+            text(&rt, description),
+            "{m11=1, m12=0, m21=0, m22=1, tX=0, tY=0}"
+        );
+        // Conveniences prepend: translate then scale scales
+        // points before the translation lands, so the
+        // translation itself is not scaled. Scale then
+        // translate scales the translation.
+        let _ = send(
+            &mut rt,
+            class,
+            "translateXBy:yBy:",
+            a,
+            &[FoundationValue::Double(10.0), FoundationValue::Double(20.0)],
+        );
+        let _ = send(&mut rt, class, "scaleBy:", a, &[FoundationValue::Double(2.0)]);
+        assert_eq!(matrix(&mut rt, a), [2.0, 0.0, 0.0, 2.0, 10.0, 20.0]);
+        assert_eq!(point(&mut rt, a, 1.0, 1.0), (12.0, 22.0));
+        let _ = send(&mut rt, class, "scaleXBy:yBy:", b, &[
+            FoundationValue::Double(2.0),
+            FoundationValue::Double(3.0),
+        ]);
+        let _ = send(
+            &mut rt,
+            class,
+            "translateXBy:yBy:",
+            b,
+            &[FoundationValue::Double(10.0), FoundationValue::Double(20.0)],
+        );
+        assert_eq!(matrix(&mut rt, b), [2.0, 0.0, 0.0, 3.0, 20.0, 60.0]);
+        assert_eq!(point(&mut rt, b, 1.0, 1.0), (22.0, 63.0));
+        // Rotation is counterclockwise in a y-up space:
+        // 90 degrees sends (1, 0) to (0, 1), by degrees
+        // and by radians alike; -90 undoes it.
+        let r = rt.alloc_default(class).unwrap();
+        let _ = send(&mut rt, class, "rotateByDegrees:", r, &[FoundationValue::Double(90.0)]);
+        let (px, py) = point(&mut rt, r, 1.0, 0.0);
+        assert!(px.abs() < 1e-12 && (py - 1.0).abs() < 1e-12, "{px} {py}");
+        let _ = send(
+            &mut rt,
+            class,
+            "rotateByRadians:",
+            r,
+            &[FoundationValue::Double(-std::f64::consts::FRAC_PI_2)],
+        );
+        let (px, py) = point(&mut rt, r, 5.0, 7.0);
+        assert!((px - 5.0).abs() < 1e-12 && (py - 7.0).abs() < 1e-12, "{px} {py}");
+        // Translate then rotate turns around the translated
+        // origin: (1, 0) rotates first, then moves.
+        let c = rt.alloc_default(class).unwrap();
+        let _ = send(
+            &mut rt,
+            class,
+            "translateXBy:yBy:",
+            c,
+            &[FoundationValue::Double(100.0), FoundationValue::Double(100.0)],
+        );
+        let _ = send(&mut rt, class, "rotateByDegrees:", c, &[FoundationValue::Double(90.0)]);
+        let (px, py) = point(&mut rt, c, 1.0, 0.0);
+        assert!((px - 100.0).abs() < 1e-12 && (py - 101.0).abs() < 1e-12, "{px} {py}");
+        // transformSize: ignores translation, keeps sign.
+        let size = send(&mut rt, class, "transformSize:", c, &[FoundationValue::Size(2.0, 3.0)]);
+        match size {
+            FoundationValue::Size(w, h) => {
+                assert!((w + 3.0).abs() < 1e-12 && (h - 2.0).abs() < 1e-12, "{w} {h}");
+            }
+            other => panic!("transformSize: {other:?}"),
+        }
+        // appendTransform: applies the argument after the
+        // receiver; prependTransform: before it. The short
+        // append:/prepend: spellings agree.
+        let shift = rt.alloc_default(class).unwrap();
+        let _ = send(
+            &mut rt,
+            class,
+            "setTransformStruct:",
+            shift,
+            &[FoundationValue::Transform([1.0, 0.0, 0.0, 1.0, 10.0, 0.0])],
+        );
+        let grow = rt.alloc_default(class).unwrap();
+        let _ = send(&mut rt, class, "scaleBy:", grow, &[FoundationValue::Double(2.0)]);
+        let appended = obj(send(&mut rt, class, "copy", shift, &[]));
+        assert_ne!(appended, shift);
+        let _ = send(&mut rt, class, "appendTransform:", appended, &[FoundationValue::Object(grow)]);
+        assert_eq!(point(&mut rt, appended, 1.0, 0.0), (22.0, 0.0));
+        let prepended = obj(send(&mut rt, class, "copy", shift, &[]));
+        let _ = send(&mut rt, class, "prepend:", prepended, &[FoundationValue::Object(grow)]);
+        assert_eq!(point(&mut rt, prepended, 1.0, 0.0), (12.0, 0.0));
+        // Copy is independent of the original.
+        let _ = send(&mut rt, class, "scaleBy:", appended, &[FoundationValue::Double(10.0)]);
+        assert_eq!(point(&mut rt, shift, 1.0, 0.0), (11.0, 0.0));
+        // Nil append/prepend change nothing; another class
+        // is rejected.
+        let _ = send(&mut rt, class, "appendTransform:", shift, &[FoundationValue::Null]);
+        assert_eq!(matrix(&mut rt, shift), [1.0, 0.0, 0.0, 1.0, 10.0, 0.0]);
+        let text_id = rt.alloc(FoundationObject::String("nope".to_string()));
+        assert!(rt
+            .send_message(class, "appendTransform:", shift, &[FoundationValue::Object(text_id)])
+            .is_err());
+        // setTransformStruct: also reads the raw 48-byte
+        // struct the bridge passes by reference; a shear
+        // maps (2, 3) through m21.
+        let shear = rt.alloc_default(class).unwrap();
+        let mut bytes = Vec::new();
+        for value in [1.0f64, 0.0, 0.5, 1.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let _ = send(
+            &mut rt,
+            class,
+            "setTransformStruct:",
+            shear,
+            &[FoundationValue::StructBytes(bytes)],
+        );
+        assert_eq!(point(&mut rt, shear, 2.0, 3.0), (3.5, 3.0));
+        // invert undoes scale and translation; inverting
+        // again restores the matrix. A singular matrix is
+        // left unchanged.
+        let inv = rt.alloc_default(class).unwrap();
+        let _ = send(
+            &mut rt,
+            class,
+            "setTransformStruct:",
+            inv,
+            &[FoundationValue::Transform([2.0, 0.0, 0.0, 4.0, 10.0, 20.0])],
+        );
+        let _ = send(&mut rt, class, "invert", inv, &[]);
+        assert_eq!(matrix(&mut rt, inv), [0.5, 0.0, 0.0, 0.25, -5.0, -5.0]);
+        assert_eq!(point(&mut rt, inv, 12.0, 24.0), (1.0, 1.0));
+        let _ = send(&mut rt, class, "invert", inv, &[]);
+        assert_eq!(matrix(&mut rt, inv), [2.0, 0.0, 0.0, 4.0, 10.0, 20.0]);
+        let singular = rt.alloc_default(class).unwrap();
+        let _ = send(
+            &mut rt,
+            class,
+            "setTransformStruct:",
+            singular,
+            &[FoundationValue::Transform([1.0, 2.0, 2.0, 4.0, 5.0, 6.0])],
+        );
+        let _ = send(&mut rt, class, "invert", singular, &[]);
+        assert_eq!(matrix(&mut rt, singular), [1.0, 2.0, 2.0, 4.0, 5.0, 6.0]);
+        // initWithTransform: copies, independent after;
+        // nil is identity; another class is rejected.
+        let seeded = rt.alloc_default(class).unwrap();
+        let _ = send(
+            &mut rt,
+            class,
+            "initWithTransform:",
+            seeded,
+            &[FoundationValue::Object(inv)],
+        );
+        assert_eq!(matrix(&mut rt, seeded), [2.0, 0.0, 0.0, 4.0, 10.0, 20.0]);
+        let _ = send(&mut rt, class, "scaleBy:", seeded, &[FoundationValue::Double(3.0)]);
+        assert_eq!(matrix(&mut rt, inv), [2.0, 0.0, 0.0, 4.0, 10.0, 20.0]);
+        let nil_seeded = rt.alloc_default(class).unwrap();
+        let _ = send(&mut rt, class, "initWithTransform:", nil_seeded, &[FoundationValue::Null]);
+        assert_eq!(matrix(&mut rt, nil_seeded), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert!(rt
+            .send_message(class, "initWithTransform:", nil_seeded, &[FoundationValue::Object(text_id)])
+            .is_err());
+        // Equality is by matrix, hash agrees; nil and other
+        // classes are unequal. init resets to identity;
+        // concat and set change nothing.
+        let twin = obj(send(&mut rt, class, "copy", inv, &[]));
+        assert_eq!(
+            send(&mut rt, class, "isEqual:", inv, &[FoundationValue::Object(twin)]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, class, "hash", inv, &[]),
+            send(&mut rt, class, "hash", twin, &[])
+        );
+        assert_eq!(
+            send(&mut rt, class, "isEqual:", inv, &[FoundationValue::Null]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, class, "isEqual:", inv, &[FoundationValue::Object(text_id)]),
+            FoundationValue::Bool(false)
+        );
+        let _ = send(&mut rt, class, "concat", inv, &[]);
+        let _ = send(&mut rt, class, "set", inv, &[]);
+        assert_eq!(matrix(&mut rt, inv), [2.0, 0.0, 0.0, 4.0, 10.0, 20.0]);
+        let _ = send(&mut rt, class, "init", inv, &[]);
+        assert_eq!(matrix(&mut rt, inv), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn length_formatter_units_person_styles_and_edges() {
