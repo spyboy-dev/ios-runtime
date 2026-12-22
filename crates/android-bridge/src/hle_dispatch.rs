@@ -10920,11 +10920,36 @@ fn deliver_center_post(
     if center_addr == 0 {
         return;
     }
-    let name_addr = {
+    // The guest center compares entry names with the guest
+    // isEqualToString: IMP, which reads the argument's
+    // guest ivars: a host object address reads as length
+    // zero there and never matches. Build a guest NSString
+    // through the guest stringWithUTF8String: IMP.
+    let name_addr = (|| {
+        let imp = core
+            .guest_imp("NSString", "stringWithUTF8String:", true)
+            .map(|found| found.imp)?;
+        let class_addr = core.class_object("NSString")?;
+        let mut bytes = name.as_bytes().to_vec();
+        bytes.push(0);
+        let cstr = core.data_slot(&bytes);
+        let sel = core.intern_selector("stringWithUTF8String:");
+        let mut guest_args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 32],
+        };
+        guest_args.ints[0] = cstr;
+        let ret = core
+            .call_guest_method(imp, class_addr, sel, &guest_args, 0)
+            .ok()?;
+        (ret.x0 != 0).then_some(ret.x0)
+    })()
+    .unwrap_or_else(|| {
         let mut state = cell.borrow_mut();
         let id = state.foundation.nsstring(name);
         state.addr_of(core, id)
-    };
+    });
     let object_addr = object.map(|id| addr_of_id(cell, core, id)).unwrap_or(0);
     let _ = guest_call(
         cell,
