@@ -1350,6 +1350,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSDateComponentsFormatter" => "NSFormatter",
         "NSListFormatter" => "NSFormatter",
         "NSPersonNameComponentsFormatter" => "NSFormatter",
+        "NSEnergyFormatter" => "NSFormatter",
         "NSDateInterval" => "NSObject",
         "NSUUID" => "NSObject",
         "NSRunLoop" => "NSObject",
@@ -6423,6 +6424,19 @@ fn write_aux_out_params(
         let ptr = guest_addr(1);
         if ptr != 0 {
             core.write_u64(ptr, encoding);
+        }
+    }
+    if selector == "unitStringFromJoules:usedUnit:" && _class == "NSEnergyFormatter" {
+        // usedUnit: is argument 1, an NSInteger out-pointer
+        // receiving the unit stringFromJoules: would pick.
+        let ptr = guest_addr(1);
+        if ptr != 0 {
+            let joules = f64::from_bits(call.args.floats[0] as u64);
+            let used = state
+                .foundation_id_of(core, call.object_addr)
+                .and_then(|id| state.foundation.energy_formatter_used_unit(id, joules))
+                .unwrap_or(0);
+            core.write_u64(ptr, used as u64);
         }
     }
     if selector == "fileExistsAtPath:isDirectory:" {

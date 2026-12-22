@@ -61,6 +61,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSPersonNameComponents, "
          "_OBJC_CLASS_$_NSPersonNameComponentsFormatter, "
          "_OBJC_METACLASS_$_NSPersonNameComponentsFormatter, "
+         "_OBJC_CLASS_$_NSEnergyFormatter, "
+         "_OBJC_METACLASS_$_NSEnergyFormatter, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -191,3 +193,4 @@ build_one relativedate GateRelativeDateApp com.example.gate.relativedate
 build_one componentsformat GateComponentsFormatApp com.example.gate.componentsformat
 build_one listformat GateListFormatApp com.example.gate.listformat
 build_one personname GatePersonNameApp com.example.gate.personname
+build_one energy GateEnergyApp com.example.gate.energy

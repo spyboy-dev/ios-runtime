@@ -662,6 +662,37 @@ enum {
 - (void)setLocale:(NSLocale *)locale;
 @end
 
+// Host Foundation class. Units: 0 joule, 1 kilojoule,
+// 2 calorie, 3 kilocalorie. Unit styles: 1 short and
+// 2 medium (default) read the symbol, 3 long reads the
+// word, singular at exactly one. Food energy always
+// reads in Calories; other energy reads joules under a
+// kilojoule and kilojoules at and above.
+// stringForObjectValue: takes an NSNumber of joules
+// only, nil and other classes answer nil; parsing via
+// getObjectValue:forString:errorDescription: is
+// unsupported and answers NO with an error description.
+@class NSNumberFormatter;
+@interface NSEnergyFormatter : NSObject
+- (NSString *)stringFromJoules:(double)joules;
+- (NSString *)stringFromValue:(double)value
+    unit:(NSInteger)unit;
+- (NSString *)unitStringFromValue:(double)value
+    unit:(NSInteger)unit;
+- (NSString *)unitStringFromJoules:(double)joules
+    usedUnit:(NSInteger *)usedUnit;
+- (NSString *)stringForObjectValue:(id)obj;
+- (BOOL)getObjectValue:(id *)obj
+    forString:(NSString *)string
+    errorDescription:(NSString **)error;
+- (NSNumberFormatter *)numberFormatter;
+- (void)setNumberFormatter:(NSNumberFormatter *)formatter;
+- (BOOL)isForFoodEnergyUse;
+- (void)setForFoodEnergyUse:(BOOL)forFoodEnergyUse;
+- (NSInteger)unitStyle;
+- (void)setUnitStyle:(NSInteger)unitStyle;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;
