@@ -922,6 +922,8 @@ pub struct FileHandleState {
     pub closed: bool,
     pub readability_handler: u64,
     pub writeability_handler: u64,
+    /// Registry-declared void property storage.
+    pub void: bool,
 }
 
 impl Default for FileHandleState {
@@ -932,6 +934,7 @@ impl Default for FileHandleState {
             closed: false,
             readability_handler: 0,
             writeability_handler: 0,
+            void: false,
         }
     }
 }
@@ -28183,7 +28186,22 @@ impl FoundationRuntime {
                     state.writeability_handler = handler;
                 }
                 Ok(FoundationValue::Void)
+            }
+            "void" | "isVoid" => match self.objects.get(&receiver) {
+                Some(FoundationObject::FileHandle(state)) => {
+                    Ok(FoundationValue::Bool(state.void))
+                }
+                _ => Err(missing("NSFileHandle")),
             },
+            "setVoid:" => {
+                let value = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::FileHandle(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.void = value;
+                }
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method("NSFileHandle", selector)),
         }
     }
