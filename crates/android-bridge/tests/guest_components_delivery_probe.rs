@@ -77,6 +77,17 @@ fn components_overlay_resolves_from_installed_root() {
         return;
     }
 
+    // The components tree itself must carry Combine: the
+    // guest-system tree also ships a Combine dylib, so the
+    // merged-root labels below cannot tell a components
+    // image that dropped it from a complete one.
+    assert!(
+        components
+            .join("System/Library/Frameworks/Combine.framework/Combine")
+            .is_file(),
+        "components image carries Combine.framework"
+    );
+
     // Installed root: the extracted guest system image,
     // then the components overlay copied over it, the way
     // the launcher extracts the packaged assets on device.
@@ -103,6 +114,7 @@ fn components_overlay_resolves_from_installed_root() {
     for label in [
         "System/Library/Frameworks/UIKit.framework/UIKit",
         "System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+        "System/Library/Frameworks/Combine.framework/Combine",
         "usr/lib/swift/libswiftCore.dylib",
         "usr/lib/swift/libswiftFoundation.dylib",
     ] {
