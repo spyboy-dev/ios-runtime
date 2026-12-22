@@ -3040,7 +3040,7 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSUndoManager", &[
             ("prepareWithInvocationTarget:", "@@:@"),
             ("registerUndoWithTarget:selector:object:", "v@:@:@"),
-            ("registerUndoWithTarget:handler:", "v@:@?"),
+            ("registerUndoWithTarget:handler:", "v@:@@?"),
             ("undo", "v@:"),
             ("redo", "v@:"),
             ("canUndo", "c@:"),
