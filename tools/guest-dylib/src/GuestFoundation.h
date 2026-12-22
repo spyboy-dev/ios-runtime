@@ -885,6 +885,92 @@ typedef struct _NSAffineTransformStruct {
 - (NSFileHandle *)fileHandleForReading;
 - (NSFileHandle *)fileHandleForWriting;
 @end
+// Host Foundation classes. NSDataDetector is an
+// NSRegularExpression subclass: the inherited matching
+// selectors answer NSTextCheckingResult values from a
+// detector scan (link, phone number, date, address,
+// transit) instead of a pattern. Unsupported checking
+// type bits are masked out; a mask with no supported
+// bit fails creation (nil, plus an NSCocoaErrorDomain
+// error through error:). checkingTypes reports the
+// supported subset. A nil or non-string match argument
+// raises NSInvalidArgumentException on the host; a
+// range past the end raises NSRangeException.
+@class NSDate;
+@class NSURL;
+typedef unsigned long long NSTextCheckingTypes;
+enum {
+    NSTextCheckingTypeOrthography = 1 << 0,
+    NSTextCheckingTypeSpelling = 1 << 1,
+    NSTextCheckingTypeGrammar = 1 << 2,
+    NSTextCheckingTypeDate = 1 << 3,
+    NSTextCheckingTypeAddress = 1 << 4,
+    NSTextCheckingTypeLink = 1 << 5,
+    NSTextCheckingTypeQuote = 1 << 6,
+    NSTextCheckingTypeDash = 1 << 7,
+    NSTextCheckingTypeReplacement = 1 << 8,
+    NSTextCheckingTypeCorrection = 1 << 9,
+    NSTextCheckingTypeRegularExpression = 1 << 10,
+    NSTextCheckingTypePhoneNumber = 1 << 11,
+    NSTextCheckingTypeTransitInformation = 1 << 12,
+};
+#define NSTextCheckingAllSystemTypes \
+    ((NSTextCheckingTypes)0xFFFFFFFFULL)
+@interface NSTextCheckingResult : NSObject
+- (NSRange)range;
+- (NSUInteger)resultType;
+- (NSUInteger)numberOfRanges;
+- (NSRange)rangeAtIndex:(NSUInteger)index;
+- (NSRange)rangeWithName:(NSString *)name;
+- (id)regularExpression;
+- (NSString *)replacementString;
+- (NSDate *)date;
+- (double)duration;
+- (id)timeZone;
+- (NSURL *)URL;
+- (NSString *)phoneNumber;
+- (NSDictionary *)addressComponents;
+- (NSDictionary *)components;
+@end
+@interface NSRegularExpression : NSObject
++ (NSRegularExpression *)regularExpressionWithPattern:(NSString *)pattern
+    options:(NSUInteger)options error:(NSError **)error;
++ (NSString *)escapedPatternForString:(NSString *)string;
++ (NSString *)escapedTemplateForString:(NSString *)string;
+- (id)initWithPattern:(NSString *)pattern
+    options:(NSUInteger)options error:(NSError **)error;
+- (NSString *)pattern;
+- (NSUInteger)options;
+- (NSUInteger)numberOfCaptureGroups;
+- (NSArray *)matchesInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range;
+- (NSTextCheckingResult *)firstMatchInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range;
+- (NSUInteger)numberOfMatchesInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range;
+- (NSRange)rangeOfFirstMatchInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range;
+- (NSString *)stringByReplacingMatchesInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range
+    withTemplate:(NSString *)templateString;
+- (NSUInteger)replaceMatchesInString:(NSMutableString *)string
+    options:(NSUInteger)options range:(NSRange)range
+    withTemplate:(NSString *)templateString;
+- (void)enumerateMatchesInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range
+    usingBlock:(id)block;
+- (NSString *)replacementStringForResult:(NSTextCheckingResult *)result
+    inString:(NSString *)string offset:(NSInteger)offset
+    template:(NSString *)templateString;
+@end
+@interface NSDataDetector : NSRegularExpression
++ (instancetype)dataDetectorWithTypes:(NSTextCheckingTypes)types
+    error:(NSError **)error;
+- (id)initWithTypes:(NSTextCheckingTypes)types
+    error:(NSError **)error;
+- (id)initWithTypes:(NSTextCheckingTypes)types;
+- (NSTextCheckingTypes)checkingTypes;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

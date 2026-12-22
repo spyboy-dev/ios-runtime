@@ -1287,6 +1287,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSParagraphStyle" => "NSObject",
         "NSMutableParagraphStyle" => "NSParagraphStyle",
         "NSRegularExpression" => "NSObject",
+        "NSDataDetector" => "NSRegularExpression",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -6259,7 +6260,7 @@ fn foundation_state_dispatch(
             // back through the guest setString: IMP so the
             // guest object observes its own mutation.
             if selector == "replaceMatchesInString:options:range:withTemplate:"
-                && class == "NSRegularExpression"
+                && matches!(class, "NSRegularExpression" | "NSDataDetector")
             {
                 if let Some(FoundationValue::Object(string_id)) = args.first() {
                     if let Some(text) = state.foundation.string_value(*string_id) {
@@ -8413,7 +8414,8 @@ fn foundation_guest_interception(
             return Some(stream_task_write(cell, core, call));
         }
         "replaceMatchesInString:options:range:withTemplate:"
-            if class == "NSRegularExpression" && !call.is_class_method =>
+            if matches!(class, "NSRegularExpression" | "NSDataDetector")
+                && !call.is_class_method =>
         {
             // The mutable string argument is a guest object
             // materialized into a host snapshot; Foundation
@@ -9321,7 +9323,7 @@ fn block_enumeration(
             Some(enumerate_tags(cell, core, call))
         }
         "enumerateMatchesInString:options:range:usingBlock:"
-            if class == "NSRegularExpression" =>
+            if matches!(class, "NSRegularExpression" | "NSDataDetector") =>
         {
             Some(enumerate_matches(cell, core, call))
         }

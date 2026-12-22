@@ -946,6 +946,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSPointerFunctions" => "NSObject",
         "NSPipe" => "NSObject",
         "NSFileHandle" => "NSObject",
+        "NSDataDetector" => "NSRegularExpression",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -1380,7 +1381,13 @@ impl FoundationRuntime {
             FoundationObject::DateInterval { .. } => "NSDateInterval".to_string(),
             FoundationObject::DecimalNumber(_) => "NSDecimalNumber".to_string(),
             FoundationObject::DecimalNumberHandler(_) => "NSDecimalNumberHandler".to_string(),
-            FoundationObject::Regex(_) => "NSRegularExpression".to_string(),
+            FoundationObject::Regex(state) => {
+                if state.checking_types.is_some() {
+                    "NSDataDetector".to_string()
+                } else {
+                    "NSRegularExpression".to_string()
+                }
+            }
             FoundationObject::TextCheckingResult(_) => "NSTextCheckingResult".to_string(),
             FoundationObject::Predicate(state) => state.class_name().to_string(),
             FoundationObject::Expression(_) => "NSExpression".to_string(),
@@ -2646,7 +2653,9 @@ impl FoundationRuntime {
             ) => n == m && v == w,
             (O::UrlComponents(s), O::UrlComponents(u)) => s == u,
             (O::Regex(r), O::Regex(t)) => {
-                r.pattern == t.pattern && r.options == t.options
+                r.pattern == t.pattern
+                    && r.options == t.options
+                    && r.checking_types == t.checking_types
             }
             (O::Value(p), O::Value(q)) => p == q,
             (O::Null, O::Null) => true,
@@ -2864,6 +2873,7 @@ impl FoundationRuntime {
             Some(O::Regex(r)) => {
                 let mut bytes = r.pattern.as_bytes().to_vec();
                 bytes.extend_from_slice(&r.options.to_le_bytes());
+                bytes.extend_from_slice(&r.checking_types.unwrap_or(-1).to_le_bytes());
                 fnv(&bytes)
             }
             Some(O::IndexPath(v)) => {
@@ -3091,7 +3101,10 @@ impl FoundationRuntime {
                 None => name.clone(),
             },
             O::UrlComponents(s) => crate::wave1::components_description(s),
-            O::Regex(r) => r.pattern.clone(),
+            O::Regex(r) => match r.checking_types {
+                Some(types) => format!("<NSDataDetector: types {types}>"),
+                None => r.pattern.clone(),
+            },
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
                 format!("Error Domain={domain} Code={code}")
@@ -8597,6 +8610,367 @@ mod tests {
         assert_eq!(domain(&e), "NSFileHandleOperationException");
         assert_eq!(foundation_superclass("NSPipe"), Some("NSObject"));
         assert_eq!(foundation_superclass("NSFileHandle"), Some("NSObject"));
+    }
+
+    #[test]
+    fn data_detector_types_matches_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let objv = |id: ObjectId| FoundationValue::Object(id);
+        let make = |rt: &mut FoundationRuntime, types: i64| {
+            obj(send_class(
+                rt,
+                "NSDataDetector",
+                "dataDetectorWithTypes:error:",
+                &[FoundationValue::Int(types), FoundationValue::GuestAddr(0)],
+            ))
+        };
+        let matches = |rt: &mut FoundationRuntime,
+                       detector: ObjectId,
+                       source: &str,
+                       options: i64,
+                       location: u64,
+                       length: u64| {
+            let source_id = rt.nsstring(source);
+            let array = obj(send(
+                rt,
+                "NSDataDetector",
+                "matchesInString:options:range:",
+                detector,
+                &[
+                    objv(source_id),
+                    FoundationValue::Int(options),
+                    FoundationValue::Range { location, length },
+                ],
+            ));
+            rt.bridge_array_items(array)
+        };
+        let result_type = |rt: &mut FoundationRuntime, result: ObjectId| {
+            int(send(rt, "NSTextCheckingResult", "resultType", result, &[]))
+        };
+        let range_of = |rt: &mut FoundationRuntime, result: ObjectId| {
+            match send(rt, "NSTextCheckingResult", "range", result, &[]) {
+                FoundationValue::Range { location, length } => (location, length),
+                other => panic!("range: {other:?}"),
+            }
+        };
+
+        // Link + phone in one string, in range order, with
+        // exact UTF-16 ranges and payload accessors.
+        let detector = make(&mut rt, 32 | 2048);
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", detector, &[])),
+            32 | 2048
+        );
+        assert_eq!(rt.class_name_of(detector).unwrap(), "NSDataDetector");
+        assert_eq!(
+            foundation_superclass("NSDataDetector"),
+            Some("NSRegularExpression")
+        );
+        assert!(is_subclass_of("NSDataDetector", "NSRegularExpression"));
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSRegularExpression",
+                "numberOfCaptureGroups",
+                detector,
+                &[]
+            )),
+            0
+        );
+        let found = matches(
+            &mut rt,
+            detector,
+            "Call 415-555-0132 or visit https://example.com/path.",
+            0,
+            0,
+            52,
+        );
+        assert_eq!(found.len(), 2);
+        assert_eq!(result_type(&mut rt, found[0]), 2048);
+        assert_eq!(range_of(&mut rt, found[0]), (5, 12));
+        let phone = obj(send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "phoneNumber",
+            found[0],
+            &[],
+        ));
+        assert_eq!(text(&rt, phone), "415-555-0132");
+        assert_eq!(result_type(&mut rt, found[1]), 32);
+        assert_eq!(range_of(&mut rt, found[1]), (27, 24));
+        let url = obj(send(&mut rt, "NSTextCheckingResult", "URL", found[1], &[]));
+        let absolute = send(&mut rt, "NSURL", "absoluteString", url, &[]);
+        assert_eq!(strval(&rt, absolute), "https://example.com/path");
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSTextCheckingResult",
+                "numberOfRanges",
+                found[0],
+                &[]
+            )),
+            1
+        );
+
+        // Date + address + transit, payloads included.
+        let detector = make(&mut rt, 8 | 16 | 4096);
+        let source = "Meet December 31, 2026 at 1 Infinite Loop, Cupertino, CA 95014 then UA 123";
+        let found = matches(&mut rt, detector, source, 0, 0, source.len() as u64);
+        assert_eq!(found.len(), 3);
+        assert_eq!(result_type(&mut rt, found[0]), 8);
+        assert_eq!(range_of(&mut rt, found[0]), (5, 17));
+        let date = obj(send(&mut rt, "NSTextCheckingResult", "date", found[0], &[]));
+        let epoch = send(&mut rt, "NSDate", "timeIntervalSince1970", date, &[]);
+        assert_eq!(epoch, FoundationValue::Double(1_798_675_200.0));
+        assert_eq!(result_type(&mut rt, found[1]), 16);
+        let components = obj(send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "addressComponents",
+            found[1],
+            &[],
+        ));
+        for (key, want) in [
+            ("Street", "1 Infinite Loop"),
+            ("City", "Cupertino"),
+            ("State", "CA"),
+            ("ZIP", "95014"),
+        ] {
+            let key_id = rt.nsstring(key);
+            let value = obj(send(
+                &mut rt,
+                "NSDictionary",
+                "objectForKey:",
+                components,
+                &[objv(key_id)],
+            ));
+            assert_eq!(text(&rt, value), want, "{key}");
+        }
+        assert_eq!(result_type(&mut rt, found[2]), 4096);
+        let components = obj(send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "components",
+            found[2],
+            &[],
+        ));
+        let key_id = rt.nsstring("Flight");
+        let flight = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            components,
+            &[objv(key_id)],
+        ));
+        assert_eq!(text(&rt, flight), "123");
+
+        // Validation: no supported bit fails, unsupported
+        // bits are masked, AllSystemTypes keeps the subset.
+        for types in [0, 2, 1 | 4 | 1024] {
+            let e = rt
+                .send_class_message(
+                    "NSDataDetector",
+                    "dataDetectorWithTypes:error:",
+                    &[FoundationValue::Int(types), FoundationValue::GuestAddr(0)],
+                )
+                .unwrap_err();
+            assert_eq!(domain(&e), "NSCocoaErrorDomain", "{types}");
+        }
+        let masked = make(&mut rt, 32 | 2);
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", masked, &[])),
+            32
+        );
+        let all = make(&mut rt, 0xFFFF_FFFF);
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", all, &[])),
+            8 | 16 | 32 | 2048 | 4096
+        );
+        // The no-error spelling answers nil, not a raise.
+        let plain = rt.alloc_default("NSDataDetector").unwrap();
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSDataDetector",
+                "initWithTypes:",
+                plain,
+                &[FoundationValue::Int(0)]
+            ),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", plain, &[])),
+            0
+        );
+        // Plain init detects nothing; re-init replaces types.
+        let found = matches(&mut rt, plain, "https://example.com", 0, 0, 19);
+        assert!(found.is_empty());
+        let again = obj(send(
+            &mut rt,
+            "NSDataDetector",
+            "initWithTypes:error:",
+            plain,
+            &[FoundationValue::Int(2048), FoundationValue::GuestAddr(0)],
+        ));
+        assert_eq!(again, plain);
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", plain, &[])),
+            2048
+        );
+
+        // Email and www. links, international phone, ISO
+        // date with time, invalid calendar date rejected.
+        let detector = make(&mut rt, 32 | 2048 | 8);
+        let source = "mail bob@example.com or www.example.com, call +1 (415) 555-0132 on 2026-12-31 at 3:30 PM, not 2026-02-30";
+        let found = matches(&mut rt, detector, source, 0, 0, source.len() as u64);
+        assert_eq!(found.len(), 4);
+        let url = obj(send(&mut rt, "NSTextCheckingResult", "URL", found[0], &[]));
+        let absolute = send(&mut rt, "NSURL", "absoluteString", url, &[]);
+        assert_eq!(strval(&rt, absolute), "mailto:bob@example.com");
+        let url = obj(send(&mut rt, "NSTextCheckingResult", "URL", found[1], &[]));
+        let absolute = send(&mut rt, "NSURL", "absoluteString", url, &[]);
+        assert_eq!(strval(&rt, absolute), "http://www.example.com");
+        assert_eq!(result_type(&mut rt, found[2]), 2048);
+        let phone = obj(send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "phoneNumber",
+            found[2],
+            &[],
+        ));
+        assert_eq!(text(&rt, phone), "+1 (415) 555-0132");
+        assert_eq!(result_type(&mut rt, found[3]), 8);
+        let date = obj(send(&mut rt, "NSTextCheckingResult", "date", found[3], &[]));
+        let epoch = send(&mut rt, "NSDate", "timeIntervalSince1970", date, &[]);
+        assert_eq!(
+            epoch,
+            FoundationValue::Double(1_798_675_200.0 + 15.5 * 3600.0)
+        );
+
+        // Range restriction, anchored option, first/count/
+        // rangeOfFirst, template replacement with $0.
+        let detector = make(&mut rt, 32);
+        let source = "https://a.example.com https://b.example.com";
+        let found = matches(&mut rt, detector, source, 0, 22, 21);
+        assert_eq!(found.len(), 1);
+        assert_eq!(range_of(&mut rt, found[0]), (22, 21));
+        let found = matches(&mut rt, detector, source, 4, 1, 42);
+        assert!(found.is_empty());
+        let source_id = rt.nsstring(source);
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSDataDetector",
+                "numberOfMatchesInString:options:range:",
+                detector,
+                &[
+                    objv(source_id),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 43 },
+                ],
+            )),
+            2
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSDataDetector",
+                "rangeOfFirstMatchInString:options:range:",
+                detector,
+                &[
+                    objv(source_id),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 43 },
+                ],
+            ),
+            FoundationValue::Range { location: 0, length: 21 }
+        );
+        let none = rt.nsstring("nothing here");
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSDataDetector",
+                "firstMatchInString:options:range:",
+                detector,
+                &[
+                    objv(none),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 12 },
+                ],
+            ),
+            FoundationValue::Null
+        );
+        let template = rt.nsstring("[$0]");
+        let replaced = obj(send(
+            &mut rt,
+            "NSDataDetector",
+            "stringByReplacingMatchesInString:options:range:withTemplate:",
+            detector,
+            &[
+                objv(source_id),
+                FoundationValue::Int(0),
+                FoundationValue::Range { location: 0, length: 43 },
+                objv(template),
+            ],
+        ));
+        assert_eq!(
+            text(&rt, replaced),
+            "[https://a.example.com] [https://b.example.com]"
+        );
+
+        // Nil string raises invalid argument, a range past
+        // the end raises NSRangeException.
+        let e = rt
+            .send_message(
+                "NSDataDetector",
+                "matchesInString:options:range:",
+                detector,
+                &[
+                    FoundationValue::Null,
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 0 },
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let short = rt.nsstring("ab");
+        let e = rt
+            .send_message(
+                "NSDataDetector",
+                "matchesInString:options:range:",
+                detector,
+                &[
+                    objv(short),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 3 },
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSRangeException");
+
+        // Equality and hash follow checking types; a plain
+        // empty regex is not a detector.
+        let same = make(&mut rt, 32);
+        let other = make(&mut rt, 2048);
+        assert!(rt.objects_equal(detector, same));
+        assert_eq!(rt.object_hash(detector), rt.object_hash(same));
+        assert!(!rt.objects_equal(detector, other));
+        let pattern = rt.nsstring("");
+        let regex = obj(send_class(
+            &mut rt,
+            "NSRegularExpression",
+            "regularExpressionWithPattern:options:error:",
+            &[
+                objv(pattern),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+            ],
+        ));
+        assert!(!rt.objects_equal(detector, regex));
     }
 
     #[test]
