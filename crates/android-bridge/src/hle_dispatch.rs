@@ -10664,6 +10664,7 @@ struct DrainBatch {
     xml_events: Vec<foundation::wave1::PendingXmlEvent>,
     blocks: Vec<foundation::wave1::PendingBlock>,
     cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
+    center_posts: Vec<(String, Option<ObjectId>)>,
 }
 
 impl DrainBatch {
@@ -10676,6 +10677,7 @@ impl DrainBatch {
             && self.xml_events.is_empty()
             && self.blocks.is_empty()
             && self.cache_evictions.is_empty()
+            && self.center_posts.is_empty()
     }
 }
 
@@ -10718,6 +10720,7 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
                 xml_events: state.foundation.take_pending_xml_events(),
                 blocks: state.foundation.take_pending_blocks(),
                 cache_evictions: state.foundation.take_pending_cache_evictions(),
+                center_posts: state.foundation.take_pending_center_posts(),
             }
         };
         if batch.is_empty() {
@@ -10728,6 +10731,11 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
         }
         for item in batch.kvo {
             deliver_kvo(cell, core, item);
+        }
+        // Center posts before performs so a WillUndo post
+        // reaches observers before the undo action runs.
+        for (name, object) in batch.center_posts {
+            deliver_center_post(cell, core, &name, object);
         }
         for item in batch.performs {
             deliver_perform(cell, core, item);
@@ -10882,6 +10890,83 @@ fn deliver_cache_eviction(
             );
         }
     }
+}
+
+/// Post a host-originated notification through the guest
+/// NSNotificationCenter defaultCenter, where guest
+/// observers registered. Without a guest center the host
+/// center post already covered host observers.
+fn deliver_center_post(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    name: &str,
+    object: Option<ObjectId>,
+) {
+    if !core.is_guest_class("NSNotificationCenter") {
+        return;
+    }
+    let center_call = MsgCall {
+        class: "NSNotificationCenter".to_string(),
+        is_class_method: true,
+        object: None,
+        object_addr: core
+            .guest_class("NSNotificationCenter")
+            .map(|g| g.class_addr)
+            .unwrap_or(0),
+        selector: "defaultCenter".to_string(),
+        args: MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 32],
+        },
+        super_class: None,
+        stret_dest: 0,
+    };
+    let Ok(center) = dispatch_call(cell, core, &center_call) else {
+        return;
+    };
+    let center_addr = result_addr(core, &center);
+    if center_addr == 0 {
+        return;
+    }
+    // The guest center compares entry names with the guest
+    // isEqualToString: IMP, which reads the argument's
+    // guest ivars: a host object address reads as length
+    // zero there and never matches. Build a guest NSString
+    // through the guest stringWithUTF8String: IMP.
+    let name_addr = (|| {
+        let imp = core
+            .guest_imp("NSString", "stringWithUTF8String:", true)
+            .map(|found| found.imp)?;
+        let class_addr = core.class_object("NSString")?;
+        let mut bytes = name.as_bytes().to_vec();
+        bytes.push(0);
+        let cstr = core.data_slot(&bytes);
+        let sel = core.intern_selector("stringWithUTF8String:");
+        let mut guest_args = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 32],
+        };
+        guest_args.ints[0] = cstr;
+        let ret = core
+            .call_guest_method(imp, class_addr, sel, &guest_args, 0)
+            .ok()?;
+        (ret.x0 != 0).then_some(ret.x0)
+    })()
+    .unwrap_or_else(|| {
+        let mut state = cell.borrow_mut();
+        let id = state.foundation.nsstring(name);
+        state.addr_of(core, id)
+    });
+    let object_addr = object.map(|id| addr_of_id(cell, core, id)).unwrap_or(0);
+    let _ = guest_call(
+        cell,
+        core,
+        center_addr,
+        "postNotificationName:object:",
+        &[name_addr, object_addr],
+    );
 }
 
 fn deliver_perform(
