@@ -1508,6 +1508,114 @@ enum {
 - (NSString *)localizedName;
 - (BOOL)isEqualToHost:(NSHost *)host;
 @end
+// NSNetService and NSNetServiceBrowser are local-registry
+// only: publish registers the service in the runtime,
+// browse and resolve read that registry, and no mDNS
+// traffic leaves the sandbox. A published service
+// resolves to iphone.local. on both loopbacks with
+// Darwin sockaddr address data. The empty domain is
+// local., the empty name is the computer name, type and
+// domain normalize lowercase with a trailing dot.
+// Delegate events arrive only while scheduled in a run
+// loop with a delegate that implements them. Error
+// dictionaries key NSNetServicesErrorCode (collision
+// -72002, not found -72003, activity in progress -72004)
+// and NSNetServicesErrorDomain (10). Nil, wrong-type or
+// invalid domain, type, name or port arguments raise
+// NSInvalidArgumentException; malformed TXT data answers
+// nil from dictionaryFromTXTRecordData: and NO from
+// setTXTRecordData:. getInputStream:outputStream: answers
+// NO: no listener sits behind the local registry.
+@class NSNetService;
+@class NSNetServiceBrowser;
+@class NSRunLoop;
+@protocol NSNetServiceDelegate
+@optional
+- (void)netServiceWillPublish:(NSNetService *)sender;
+- (void)netServiceDidPublish:(NSNetService *)sender;
+- (void)netService:(NSNetService *)sender
+    didNotPublish:(NSDictionary *)errorDict;
+- (void)netServiceWillResolve:(NSNetService *)sender;
+- (void)netServiceDidResolveAddress:(NSNetService *)sender;
+- (void)netService:(NSNetService *)sender
+    didNotResolve:(NSDictionary *)errorDict;
+- (void)netServiceDidStop:(NSNetService *)sender;
+- (void)netService:(NSNetService *)sender
+    didUpdateTXTRecordData:(NSData *)data;
+@end
+@protocol NSNetServiceBrowserDelegate
+@optional
+- (void)netServiceBrowserWillSearch:
+    (NSNetServiceBrowser *)browser;
+- (void)netServiceBrowserDidStopSearch:
+    (NSNetServiceBrowser *)browser;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didNotSearch:(NSDictionary *)errorDict;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didFindDomain:(NSString *)domainString
+    moreComing:(BOOL)moreDomainsComing;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didRemoveDomain:(NSString *)domainString
+    moreComing:(BOOL)moreDomainsComing;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didFindService:(NSNetService *)service
+    moreComing:(BOOL)moreServicesComing;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didRemoveService:(NSNetService *)service
+    moreComing:(BOOL)moreServicesComing;
+@end
+enum {
+    NSNetServiceNoAutoRename = 1,
+    NSNetServiceListenForConnections = 2
+};
+@interface NSNetService : NSObject
++ (NSData *)dataFromTXTRecordDictionary:
+    (NSDictionary *)txtDictionary;
++ (NSDictionary *)dictionaryFromTXTRecordData:
+    (NSData *)txtData;
+- (instancetype)initWithDomain:(NSString *)domain
+    type:(NSString *)type name:(NSString *)name;
+- (instancetype)initWithDomain:(NSString *)domain
+    type:(NSString *)type name:(NSString *)name
+    port:(NSInteger)port;
+- (NSString *)domain;
+- (NSString *)type;
+- (NSString *)name;
+- (NSInteger)port;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)publish;
+- (void)publishWithOptions:(NSUInteger)options;
+- (void)resolveWithTimeout:(double)timeout;
+- (void)stop;
+- (void)startMonitoring;
+- (void)stopMonitoring;
+- (BOOL)setTXTRecordData:(NSData *)recordData;
+- (NSData *)TXTRecordData;
+- (NSString *)hostName;
+- (NSArray *)addresses;
+- (BOOL)getInputStream:(id *)inputStream
+    outputStream:(id *)outputStream;
+@end
+@interface NSNetServiceBrowser : NSObject
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)includesPeerToPeer;
+- (void)setIncludesPeerToPeer:(BOOL)includesPeerToPeer;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)searchForServicesOfType:(NSString *)type
+    inDomain:(NSString *)domain;
+- (void)searchForBrowsableDomains;
+- (void)searchForRegistrationDomains;
+- (void)stop;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

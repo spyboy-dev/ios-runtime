@@ -1162,6 +1162,72 @@ pub struct HostState {
     pub localized_name: Option<String>,
 }
 
+/// NSNetService state. Bonjour stays inside the sandbox:
+/// publishing registers the service in the runtime's local
+/// registry, browsing and resolving read that registry, and
+/// no mDNS packet is ever sent. Domain and type are
+/// normalized lowercase with a trailing dot; an empty
+/// domain is "local." and an empty name is the guest
+/// computer name. Host name and sockaddr addresses exist
+/// only while published or resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetServiceState {
+    pub domain: String,
+    pub service_type: String,
+    pub name: String,
+    pub port: i64,
+    pub delegate: Option<ObjectId>,
+    pub delegate_addr: u64,
+    pub scheduled_modes: Vec<String>,
+    pub txt: Option<Vec<u8>>,
+    pub host_name: Option<String>,
+    pub addresses: Vec<Vec<u8>>,
+    pub published: bool,
+    pub resolved: bool,
+    pub monitoring: bool,
+}
+
+impl Default for NetServiceState {
+    fn default() -> Self {
+        Self {
+            domain: "local.".to_string(),
+            service_type: "_http._tcp.".to_string(),
+            name: "iphone".to_string(),
+            port: 0,
+            delegate: None,
+            delegate_addr: 0,
+            scheduled_modes: Vec::new(),
+            txt: None,
+            host_name: None,
+            addresses: Vec::new(),
+            published: false,
+            resolved: false,
+            monitoring: false,
+        }
+    }
+}
+
+/// What an NSNetServiceBrowser is searching for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NetSearch {
+    Services {
+        service_type: String,
+        domain: String,
+    },
+    Domains,
+}
+
+/// NSNetServiceBrowser state: one search at a time.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NetServiceBrowserState {
+    pub delegate: Option<ObjectId>,
+    pub delegate_addr: u64,
+    pub scheduled_modes: Vec<String>,
+    pub includes_peer_to_peer: bool,
+    pub search: Option<NetSearch>,
+}
+
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct UrlCacheState {
     pub memory_capacity: i64,
@@ -1688,6 +1754,26 @@ pub struct PendingStreamEvent {
     pub delegate: ObjectId,
     pub event: i64,
 }
+
+/// One argument of a pending NSNetService delegate event.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NetArg {
+    Object(ObjectId),
+    Int(i64),
+}
+
+/// One NSNetService/NSNetServiceBrowser delegate event
+/// waiting for the bridge. Queued only for a service or
+/// browser scheduled in a run loop with a delegate,
+/// matching Apple delivery; the bridge additionally
+/// checks respondsToSelector: before calling.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingNetEvent {
+    pub delegate: ObjectId,
+    pub selector: String,
+    pub args: Vec<NetArg>,
+}
+
 
 /// A block invocation waiting for the bridge: the block
 /// address plus its object arguments (as foundation objects;
@@ -5007,6 +5093,44 @@ fn network_classes() -> Vec<ObjCClass> {
             ("addresses", "@@:"),
             ("localizedName", "@@:"),
             ("isEqualToHost:", "c@:@"),
+        ]),
+        cls("NSNetService", &[
+            ("dataFromTXTRecordDictionary:", "@@:@"),
+            ("dictionaryFromTXTRecordData:", "@@:@"),
+            ("initWithDomain:type:name:", "@@:@ @@"),
+            ("initWithDomain:type:name:port:", "@@:@ @@q"),
+            ("domain", "@@:"),
+            ("type", "@@:"),
+            ("name", "@@:"),
+            ("port", "q@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scheduleInRunLoop:forMode:", "v@:@ @"),
+            ("removeFromRunLoop:forMode:", "v@:@ @"),
+            ("publish", "v@:"),
+            ("publishWithOptions:", "v@:Q"),
+            ("resolveWithTimeout:", "v@:d"),
+            ("stop", "v@:"),
+            ("startMonitoring", "v@:"),
+            ("stopMonitoring", "v@:"),
+            ("setTXTRecordData:", "c@:@"),
+            ("TXTRecordData", "@@:"),
+            ("hostName", "@@:"),
+            ("addresses", "@@:"),
+            ("getInputStream:outputStream:", "c@:^^@@^^@"),
+        ]),
+        cls("NSNetServiceBrowser", &[
+            ("init", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("includesPeerToPeer", "c@:"),
+            ("setIncludesPeerToPeer:", "v@:c"),
+            ("scheduleInRunLoop:forMode:", "v@:@ @"),
+            ("removeFromRunLoop:forMode:", "v@:@ @"),
+            ("searchForServicesOfType:inDomain:", "v@:@ @"),
+            ("searchForBrowsableDomains", "v@:"),
+            ("searchForRegistrationDomains", "v@:"),
+            ("stop", "v@:"),
         ]),
         cls("NSURLCredential", &[
             ("credentialWithUser:password:persistence:", "@@:@ @Q"),
@@ -21270,6 +21394,10 @@ impl FoundationRuntime {
             }
             // A plain alloc/init NSHost is the current host.
             "NSHost" => FoundationObject::Host(current_host_state()),
+            "NSNetService" => FoundationObject::NetService(NetServiceState::default()),
+            "NSNetServiceBrowser" => {
+                FoundationObject::NetServiceBrowser(NetServiceBrowserState::default())
+            }
             "NSURLCache" => FoundationObject::UrlCache(UrlCacheState::default()),
             "NSCachedURLResponse" => FoundationObject::CachedUrlResponse(CachedUrlResponseState {
                 response: ObjectId::default(),
@@ -22455,7 +22583,8 @@ pub(crate) fn is_network_class(class: &str) -> bool {
             | "NSCachedURLResponse" | "NSHTTPCookie" | "NSHTTPCookieStorage" | "NSURLCredential"
             | "NSURLCredentialStorage" | "NSURLProtectionSpace" | "NSURLAuthenticationChallenge"
             | "NSURLSessionTaskMetrics" | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionWebSocketMessage" | "NSURLProtocol" | "NSHost"
+            | "NSURLSessionWebSocketMessage" | "NSURLProtocol" | "NSHost" | "NSNetService"
+            | "NSNetServiceBrowser"
     )
 }
 
@@ -46352,6 +46481,12 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
+            ("NSNetService", "dataFromTXTRecordDictionary:") => {
+                self.net_txt_data_from_dictionary(args, selector)
+            }
+            ("NSNetService", "dictionaryFromTXTRecordData:") => {
+                self.net_txt_dictionary_from_data(args, selector)
+            }
             ("NSURLProtocol", "canInitWithRequest:") => Ok(FoundationValue::Bool(false)),
             ("NSURLProtocol", "canonicalRequestForRequest:") => {
                 Ok(FoundationValue::Object(a_obj(args, 0, selector)?))
@@ -46435,6 +46570,8 @@ impl FoundationRuntime {
             "NSHTTPCookie" => self.http_cookie_send(selector, receiver, args),
             "NSHTTPCookieStorage" => self.cookie_storage_send(selector, receiver, args),
             "NSHost" => self.host_send(selector, receiver, args),
+            "NSNetService" => self.net_service_send(selector, receiver, args),
+            "NSNetServiceBrowser" => self.net_browser_send(selector, receiver, args),
             "NSURLCredential" => self.url_credential_send(selector, receiver, args),
             "NSURLCredentialStorage" => self.credential_storage_send(selector, receiver, args),
             "NSURLProtectionSpace" => self.protection_space_send(selector, receiver, args),
@@ -52459,4 +52596,892 @@ fn resolve_host_address(address: &str) -> Option<HostState> {
         }
     }
     Some(state)
+}
+// ---------------------------------------------------------------------------
+// NSNetService / NSNetServiceBrowser (gate widening 76).
+//
+// Bonjour is local-registry only: publish registers the
+// service in the runtime, browse and resolve read the
+// registry, and no mDNS traffic leaves the sandbox. A
+// published service resolves to the guest host
+// (iphone.local. on both loopbacks) with Darwin sockaddr
+// address data. Delegate events queue only while the
+// service or browser is scheduled in a run loop with a
+// delegate; the bridge checks respondsToSelector:.
+
+/// NSNetServices error codes (domain value 10, the
+/// kCFStreamErrorDomainNetServices domain).
+const NET_ERR_COLLISION: i64 = -72002;
+const NET_ERR_NOT_FOUND: i64 = -72003;
+const NET_ERR_ACTIVITY: i64 = -72004;
+
+fn net_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+/// Normalized domain (lowercase, trailing dot), or None
+/// when invalid. The empty domain is the default local
+/// domain, as on Apple.
+fn net_valid_domain(input: &str) -> Option<String> {
+    let domain = input.trim().to_ascii_lowercase();
+    if domain.is_empty() {
+        return Some("local.".to_string());
+    }
+    let bare = domain.strip_suffix('.').unwrap_or(&domain);
+    if bare.is_empty() || bare.len() > 253 {
+        return None;
+    }
+    let valid_label = |label: &str| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if !bare.split('.').all(valid_label) {
+        return None;
+    }
+    Some(format!("{bare}."))
+}
+
+/// Normalized service type ("_http._tcp."), or None when
+/// invalid: an underscore name of 1-15 letters, digits or
+/// hyphens (at least one letter, no leading or trailing
+/// hyphen) and a _tcp or _udp transport.
+fn net_valid_type(input: &str) -> Option<String> {
+    let kind = input.trim().to_ascii_lowercase();
+    let bare = kind.strip_suffix('.').unwrap_or(&kind);
+    let mut parts = bare.split('.');
+    let name = parts.next()?;
+    let transport = parts.next()?;
+    if parts.next().is_some() || !matches!(transport, "_tcp" | "_udp") {
+        return None;
+    }
+    let name = name.strip_prefix('_')?;
+    if name.is_empty()
+        || name.len() > 15
+        || name.starts_with('-')
+        || name.ends_with('-')
+        || !name.chars().any(|c| c.is_ascii_alphabetic())
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return None;
+    }
+    Some(format!("_{name}.{transport}."))
+}
+
+/// Service instance name, or None when invalid. The empty
+/// name asks for the computer name, as on Apple.
+fn net_valid_name(input: &str) -> Option<String> {
+    if input.is_empty() {
+        return Some("iphone".to_string());
+    }
+    if input.len() > 63 || input.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(input.to_string())
+}
+
+/// Parse TXT record wire data: length-prefixed
+/// "key" / "key=value" strings. None when malformed.
+fn net_parse_txt(bytes: &[u8]) -> Option<Vec<(String, Option<Vec<u8>>)>> {
+    let mut pairs = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let len = bytes[at] as usize;
+        at += 1;
+        if len == 0 || at + len > bytes.len() {
+            return None;
+        }
+        let entry = &bytes[at..at + len];
+        at += len;
+        let (key, value) = match entry.iter().position(|b| *b == b'=') {
+            Some(eq) => (&entry[..eq], Some(entry[eq + 1..].to_vec())),
+            None => (entry, None),
+        };
+        if key.is_empty() || key.len() > 9 + 246 {
+            return None;
+        }
+        let key = String::from_utf8(key.to_vec()).ok()?;
+        if key.chars().any(|c| c.is_control() || c == '=') {
+            return None;
+        }
+        pairs.push((key, value));
+    }
+    Some(pairs)
+}
+
+/// Encode TXT pairs in wire format, keys sorted so the
+/// same dictionary always answers the same data.
+fn net_encode_txt(pairs: &[(String, Option<Vec<u8>>)]) -> Vec<u8> {
+    let mut sorted: Vec<&(String, Option<Vec<u8>>)> = pairs.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut bytes = Vec::new();
+    for (key, value) in sorted {
+        let mut entry = key.as_bytes().to_vec();
+        if let Some(value) = value {
+            entry.push(b'=');
+            entry.extend_from_slice(value);
+        }
+        bytes.push(entry.len() as u8);
+        bytes.extend_from_slice(&entry);
+    }
+    bytes
+}
+
+/// Darwin sockaddr data for the guest host on `port`:
+/// sockaddr_in for 127.0.0.1, sockaddr_in6 for ::1.
+fn net_sockaddrs(port: i64) -> Vec<Vec<u8>> {
+    let port = (port as u16).to_be_bytes();
+    let mut v4 = vec![16, 2, port[0], port[1], 127, 0, 0, 1];
+    v4.extend_from_slice(&[0; 8]);
+    let mut v6 = vec![28, 30, port[0], port[1], 0, 0, 0, 0];
+    v6.extend_from_slice(&[0; 15]);
+    v6.push(1);
+    v6.extend_from_slice(&[0; 4]);
+    vec![v4, v6]
+}
+
+impl FoundationRuntime {
+    fn net_service_state(&self, receiver: ObjectId) -> Result<NetServiceState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::NetService(state)) => Ok(state.clone()),
+            _ => Err(missing("NSNetService")),
+        }
+    }
+
+    fn net_browser_state(
+        &self,
+        receiver: ObjectId,
+    ) -> Result<NetServiceBrowserState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::NetServiceBrowser(state)) => Ok(state.clone()),
+            _ => Err(missing("NSNetServiceBrowser")),
+        }
+    }
+
+    /// An NSString argument; nil and wrong-type raise.
+    fn net_string_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        match args.get(index) {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => self
+                .string_of(*id, selector)
+                .map_err(|_| net_invalid(&format!("{selector} argument is not an NSString"))),
+            _ => Err(net_invalid(&format!(
+                "{selector} nil or wrong-type argument"
+            ))),
+        }
+    }
+
+    /// A delegate argument: nil clears, an object sets,
+    /// anything else raises.
+    fn net_delegate_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        match args.first() {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => Ok(Some(*id)),
+            Some(FoundationValue::Object(_)) | Some(FoundationValue::Null) => Ok(None),
+            _ => Err(net_invalid(&format!(
+                "{selector} argument is not an object"
+            ))),
+        }
+    }
+
+    /// The run-loop mode of schedule/remove, validated
+    /// like NSStream: a non-nil run loop and NSString mode.
+    fn net_schedule_mode(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        if a_opt_obj(args, 0).is_none() {
+            return Err(net_invalid(&format!(
+                "{selector} requires a non-nil run loop"
+            )));
+        }
+        let mode_id = a_opt_obj(args, 1)
+            .ok_or_else(|| net_invalid(&format!("{selector} requires a non-nil mode")))?;
+        self.string_of(mode_id, selector)
+            .map_err(|_| net_invalid(&format!("{selector} requires an NSString mode")))
+    }
+
+    /// Queue a service delegate event, only while the
+    /// service is scheduled with a delegate.
+    fn queue_service_event(&mut self, service: ObjectId, selector: &str, extra: Vec<NetArg>) {
+        let delegate = match self.objects.get(&service) {
+            Some(FoundationObject::NetService(state)) if !state.scheduled_modes.is_empty() => {
+                state.delegate
+            }
+            _ => None,
+        };
+        if let Some(delegate) = delegate {
+            let mut args = vec![NetArg::Object(service)];
+            args.extend(extra);
+            self.pending_net_events.push(PendingNetEvent {
+                delegate,
+                selector: selector.to_string(),
+                args,
+            });
+        }
+    }
+
+    /// Queue a browser delegate event, only while the
+    /// browser is scheduled with a delegate.
+    fn queue_browser_event(&mut self, browser: ObjectId, selector: &str, extra: Vec<NetArg>) {
+        let delegate = match self.objects.get(&browser) {
+            Some(FoundationObject::NetServiceBrowser(state))
+                if !state.scheduled_modes.is_empty() =>
+            {
+                state.delegate
+            }
+            _ => None,
+        };
+        if let Some(delegate) = delegate {
+            let mut args = vec![NetArg::Object(browser)];
+            args.extend(extra);
+            self.pending_net_events.push(PendingNetEvent {
+                delegate,
+                selector: selector.to_string(),
+                args,
+            });
+        }
+    }
+
+    /// The error dictionary of didNotPublish:/didNotResolve:/
+    /// didNotSearch:, keyed as Apple keys it.
+    fn net_error_dict(&mut self, code: i64) -> ObjectId {
+        let code_key = self.nsstring("NSNetServicesErrorCode");
+        let code_value = self.nsnumber_int(code);
+        let domain_key = self.nsstring("NSNetServicesErrorDomain");
+        let domain_value = self.nsnumber_int(10);
+        self.nsdictionary(&[(code_key, code_value), (domain_key, domain_value)])
+            .unwrap_or(ObjectId(0))
+    }
+
+    fn queue_service_error(&mut self, service: ObjectId, selector: &str, code: i64) {
+        let scheduled = matches!(
+            self.objects.get(&service),
+            Some(FoundationObject::NetService(state))
+                if !state.scheduled_modes.is_empty() && state.delegate.is_some()
+        );
+        if scheduled {
+            let dict = self.net_error_dict(code);
+            self.queue_service_event(service, selector, vec![NetArg::Object(dict)]);
+        }
+    }
+
+    fn queue_browser_error(&mut self, browser: ObjectId, code: i64) {
+        let scheduled = matches!(
+            self.objects.get(&browser),
+            Some(FoundationObject::NetServiceBrowser(state))
+                if !state.scheduled_modes.is_empty() && state.delegate.is_some()
+        );
+        if scheduled {
+            let dict = self.net_error_dict(code);
+            self.queue_browser_event(
+                browser,
+                "netServiceBrowser:didNotSearch:",
+                vec![NetArg::Object(dict)],
+            );
+        }
+    }
+
+    /// A fresh unresolved copy of a published service, as
+    /// a browser finds it: identity, port and TXT kept,
+    /// host and addresses wait for resolve.
+    fn net_found_copy(&mut self, source: ObjectId) -> Option<ObjectId> {
+        let mut state = self.net_service_state(source).ok()?;
+        state.delegate = None;
+        state.delegate_addr = 0;
+        state.scheduled_modes.clear();
+        state.host_name = None;
+        state.addresses.clear();
+        state.published = false;
+        state.resolved = false;
+        state.monitoring = false;
+        Some(self.alloc(FoundationObject::NetService(state)))
+    }
+
+    fn net_matches(state: &NetServiceState, service_type: &str, domain: &str) -> bool {
+        state.service_type == service_type && state.domain == domain
+    }
+
+    /// Tell searching browsers a service appeared or went
+    /// away in the local registry.
+    fn net_notify_browsers(&mut self, source: ObjectId, removed: bool) {
+        let Ok(state) = self.net_service_state(source) else {
+            return;
+        };
+        for browser in self.net_browsers.clone() {
+            let searching = match self.net_browser_state(browser) {
+                Ok(browser_state) => match browser_state.search {
+                    Some(NetSearch::Services {
+                        service_type,
+                        domain,
+                    }) => Self::net_matches(&state, &service_type, &domain),
+                    _ => false,
+                },
+                Err(_) => false,
+            };
+            if searching {
+                if let Some(found) = self.net_found_copy(source) {
+                    let selector = if removed {
+                        "netServiceBrowser:didRemoveService:moreComing:"
+                    } else {
+                        "netServiceBrowser:didFindService:moreComing:"
+                    };
+                    self.queue_browser_event(
+                        browser,
+                        selector,
+                        vec![NetArg::Object(found), NetArg::Int(0)],
+                    );
+                }
+            }
+        }
+    }
+
+    /// Tell TXT monitors of this service identity that the
+    /// record changed.
+    fn net_notify_monitors(&mut self, source: ObjectId) {
+        let Ok(state) = self.net_service_state(source) else {
+            return;
+        };
+        for monitor in self.net_monitors.clone() {
+            let same = self
+                .net_service_state(monitor)
+                .map(|other| {
+                    other.domain == state.domain
+                        && other.service_type == state.service_type
+                        && other.name == state.name
+                })
+                .unwrap_or(false);
+            if same {
+                let data = self.alloc(FoundationObject::Data(
+                    state.txt.clone().unwrap_or_default(),
+                ));
+                self.queue_service_event(
+                    monitor,
+                    "netService:didUpdateTXTRecordData:",
+                    vec![NetArg::Object(data)],
+                );
+            }
+        }
+    }
+
+    fn net_publish(&mut self, receiver: ObjectId) -> FResult {
+        let state = self.net_service_state(receiver)?;
+        if state.published {
+            self.queue_service_error(receiver, "netService:didNotPublish:", NET_ERR_COLLISION);
+            return Ok(FoundationValue::Void);
+        }
+        let collision = self.net_published.iter().any(|other| {
+            *other != receiver
+                && self
+                    .net_service_state(*other)
+                    .map(|other| {
+                        other.domain == state.domain
+                            && other.service_type == state.service_type
+                            && other.name == state.name
+                    })
+                    .unwrap_or(false)
+        });
+        self.queue_service_event(receiver, "netServiceWillPublish:", Vec::new());
+        if collision {
+            self.queue_service_error(receiver, "netService:didNotPublish:", NET_ERR_COLLISION);
+            return Ok(FoundationValue::Void);
+        }
+        if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+            slot.published = true;
+            slot.host_name = Some("iphone.local.".to_string());
+            slot.addresses = net_sockaddrs(slot.port);
+        }
+        if !self.net_published.contains(&receiver) {
+            self.net_published.push(receiver);
+        }
+        self.queue_service_event(receiver, "netServiceDidPublish:", Vec::new());
+        self.net_notify_browsers(receiver, false);
+        Ok(FoundationValue::Void)
+    }
+
+    fn net_service_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "initWithDomain:type:name:" | "initWithDomain:type:name:port:" => {
+                let domain = net_valid_domain(&self.net_string_arg(args, 0, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid domain")))?;
+                let service_type = net_valid_type(&self.net_string_arg(args, 1, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid type")))?;
+                let name = net_valid_name(&self.net_string_arg(args, 2, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid name")))?;
+                let port = if selector.ends_with("port:") {
+                    let port = a_int(args, 3, selector)
+                        .map_err(|_| net_invalid(&format!("{selector} port is not an integer")))?;
+                    if !(0..=65535).contains(&port) {
+                        return Err(net_invalid(&format!("{selector} port out of range")));
+                    }
+                    port
+                } else {
+                    0
+                };
+                self.net_published.retain(|id| *id != receiver);
+                self.net_monitors.retain(|id| *id != receiver);
+                let old = self.net_service_state(receiver).unwrap_or_default();
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::NetService(NetServiceState {
+                        domain,
+                        service_type,
+                        name,
+                        port,
+                        delegate: old.delegate,
+                        delegate_addr: old.delegate_addr,
+                        scheduled_modes: old.scheduled_modes,
+                        ..NetServiceState::default()
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "domain" | "type" | "name" => {
+                let state = self.net_service_state(receiver)?;
+                let text = match selector {
+                    "domain" => state.domain,
+                    "type" => state.service_type,
+                    _ => state.name,
+                };
+                Ok(FoundationValue::Object(self.nsstring(&text)))
+            }
+            "port" => Ok(FoundationValue::Int(self.net_service_state(receiver)?.port)),
+            "delegate" => Ok(FoundationValue::GuestAddr(
+                self.net_service_state(receiver)?.delegate_addr,
+            )),
+            "setDelegate:" => {
+                let delegate = self.net_delegate_arg(args, selector)?;
+                let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
+                if let Some(FoundationObject::NetService(state)) = self.objects.get_mut(&receiver) {
+                    state.delegate = delegate;
+                    state.delegate_addr = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scheduleInRunLoop:forMode:" => {
+                let mode = self.net_schedule_mode(args, selector)?;
+                if let Some(FoundationObject::NetService(state)) = self.objects.get_mut(&receiver) {
+                    if !state.scheduled_modes.contains(&mode) {
+                        state.scheduled_modes.push(mode);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "removeFromRunLoop:forMode:" => {
+                let mode = self.net_schedule_mode(args, selector)?;
+                if let Some(FoundationObject::NetService(state)) = self.objects.get_mut(&receiver) {
+                    state.scheduled_modes.retain(|m| *m != mode);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "publish" => self.net_publish(receiver),
+            "publishWithOptions:" => {
+                a_int(args, 0, selector)
+                    .map_err(|_| net_invalid("publishWithOptions: argument is not an integer"))?;
+                self.net_publish(receiver)
+            }
+            "resolveWithTimeout:" => {
+                let timeout = a_dbl(args, 0, selector)
+                    .map_err(|_| net_invalid("resolveWithTimeout: argument is not a number"))?;
+                if timeout < 0.0 {
+                    return Err(net_invalid("resolveWithTimeout: negative timeout"));
+                }
+                let state = self.net_service_state(receiver)?;
+                self.queue_service_event(receiver, "netServiceWillResolve:", Vec::new());
+                let found = self.net_published.iter().copied().find(|other| {
+                    self.net_service_state(*other)
+                        .map(|other| {
+                            other.domain == state.domain
+                                && other.service_type == state.service_type
+                                && other.name == state.name
+                        })
+                        .unwrap_or(false)
+                });
+                match found {
+                    Some(source) => {
+                        let source_state = self.net_service_state(source)?;
+                        if let Some(FoundationObject::NetService(slot)) =
+                            self.objects.get_mut(&receiver)
+                        {
+                            slot.port = source_state.port;
+                            slot.txt = source_state.txt.clone();
+                            slot.host_name = Some("iphone.local.".to_string());
+                            slot.addresses = net_sockaddrs(source_state.port);
+                            slot.resolved = true;
+                        }
+                        self.queue_service_event(
+                            receiver,
+                            "netServiceDidResolveAddress:",
+                            Vec::new(),
+                        );
+                    }
+                    None => {
+                        self.queue_service_error(
+                            receiver,
+                            "netService:didNotResolve:",
+                            NET_ERR_NOT_FOUND,
+                        );
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "stop" => {
+                let state = self.net_service_state(receiver)?;
+                let was_active = state.published || state.resolved || state.monitoring;
+                let was_published = state.published;
+                self.net_published.retain(|id| *id != receiver);
+                self.net_monitors.retain(|id| *id != receiver);
+                if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+                    slot.published = false;
+                    slot.resolved = false;
+                    slot.monitoring = false;
+                    slot.host_name = None;
+                    slot.addresses.clear();
+                }
+                if was_published {
+                    self.net_notify_browsers(receiver, true);
+                }
+                if was_active {
+                    self.queue_service_event(receiver, "netServiceDidStop:", Vec::new());
+                }
+                Ok(FoundationValue::Void)
+            }
+            "startMonitoring" => {
+                let state = self.net_service_state(receiver)?;
+                if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+                    slot.monitoring = true;
+                }
+                if !self.net_monitors.contains(&receiver) {
+                    self.net_monitors.push(receiver);
+                }
+                let data = self.alloc(FoundationObject::Data(state.txt.unwrap_or_default()));
+                self.queue_service_event(
+                    receiver,
+                    "netService:didUpdateTXTRecordData:",
+                    vec![NetArg::Object(data)],
+                );
+                Ok(FoundationValue::Void)
+            }
+            "stopMonitoring" => {
+                self.net_monitors.retain(|id| *id != receiver);
+                if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+                    slot.monitoring = false;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "setTXTRecordData:" => {
+                let txt = match args.first() {
+                    Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                        let bytes = self.data_value(*id).ok_or_else(|| {
+                            net_invalid("setTXTRecordData: argument is not an NSData")
+                        })?;
+                        if net_parse_txt(&bytes).is_none() {
+                            return Ok(FoundationValue::Bool(false));
+                        }
+                        Some(bytes)
+                    }
+                    Some(FoundationValue::Object(_)) | Some(FoundationValue::Null) => None,
+                    _ => return Err(net_invalid("setTXTRecordData: argument is not an NSData")),
+                };
+                if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+                    slot.txt = txt;
+                }
+                self.net_notify_monitors(receiver);
+                Ok(FoundationValue::Bool(true))
+            }
+            "TXTRecordData" => {
+                let state = self.net_service_state(receiver)?;
+                Ok(match state.txt {
+                    Some(bytes) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::Data(bytes)))
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "hostName" => {
+                let state = self.net_service_state(receiver)?;
+                Ok(match state.host_name {
+                    Some(host) => FoundationValue::Object(self.nsstring(&host)),
+                    None => FoundationValue::Null,
+                })
+            }
+            "addresses" => {
+                let state = self.net_service_state(receiver)?;
+                let items: Vec<ObjectId> = state
+                    .addresses
+                    .into_iter()
+                    .map(|bytes| self.alloc(FoundationObject::Data(bytes)))
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(items)),
+                ))
+            }
+            // No listener exists behind the local registry,
+            // so a connection cannot be opened; answer NO
+            // rather than vending dead streams.
+            "getInputStream:outputStream:" => Ok(FoundationValue::Bool(false)),
+            _ => Err(no_method("NSNetService", selector)),
+        }
+    }
+
+    fn net_txt_data_from_dictionary(
+        &mut self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> FResult {
+        let dict = match args.first() {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => *id,
+            _ => {
+                return Err(net_invalid(&format!(
+                    "{selector} nil or wrong-type argument"
+                )))
+            }
+        };
+        let entries = self
+            .nsdictionary_entries(dict)
+            .map_err(|_| net_invalid(&format!("{selector} argument is not an NSDictionary")))?;
+        let mut pairs = Vec::new();
+        for (key_id, value_id) in entries {
+            let key = self
+                .string_of(key_id, selector)
+                .map_err(|_| net_invalid(&format!("{selector} key is not an NSString")))?;
+            if key.is_empty() || key.contains('=') || key.chars().any(|c| c.is_control()) {
+                return Err(net_invalid(&format!("{selector} invalid TXT key")));
+            }
+            let value = if matches!(self.objects.get(&value_id), Some(FoundationObject::Null)) {
+                None
+            } else if let Some(bytes) = self.data_value(value_id) {
+                Some(bytes)
+            } else if let Ok(text) = self.string_of(value_id, selector) {
+                Some(text.into_bytes())
+            } else {
+                return Err(net_invalid(&format!(
+                    "{selector} value is not an NSData or NSString"
+                )));
+            };
+            if key.len() + 1 + value.as_ref().map(|v| v.len()).unwrap_or(0) > 255 {
+                return Err(net_invalid(&format!("{selector} TXT entry too long")));
+            }
+            pairs.push((key, value));
+        }
+        Ok(FoundationValue::Object(
+            self.alloc(FoundationObject::Data(net_encode_txt(&pairs))),
+        ))
+    }
+
+    fn net_txt_dictionary_from_data(
+        &mut self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> FResult {
+        let data = match args.first() {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => *id,
+            _ => {
+                return Err(net_invalid(&format!(
+                    "{selector} nil or wrong-type argument"
+                )))
+            }
+        };
+        let bytes = self
+            .data_value(data)
+            .ok_or_else(|| net_invalid(&format!("{selector} argument is not an NSData")))?;
+        let Some(pairs) = net_parse_txt(&bytes) else {
+            return Ok(FoundationValue::Null);
+        };
+        let mut entries = Vec::new();
+        for (key, value) in pairs {
+            let key_id = self.nsstring(&key);
+            let value_id = match value {
+                Some(bytes) => self.alloc(FoundationObject::Data(bytes)),
+                None => self.alloc(FoundationObject::Null),
+            };
+            entries.push((key_id, value_id));
+        }
+        Ok(FoundationValue::Object(
+            self.nsdictionary(&entries).unwrap_or(ObjectId(0)),
+        ))
+    }
+
+    fn net_browser_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                self.net_browsers.retain(|id| *id != receiver);
+                let old = self.net_browser_state(receiver).unwrap_or_default();
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::NetServiceBrowser(NetServiceBrowserState {
+                        delegate: old.delegate,
+                        delegate_addr: old.delegate_addr,
+                        scheduled_modes: old.scheduled_modes,
+                        ..NetServiceBrowserState::default()
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "delegate" => Ok(FoundationValue::GuestAddr(
+                self.net_browser_state(receiver)?.delegate_addr,
+            )),
+            "setDelegate:" => {
+                let delegate = self.net_delegate_arg(args, selector)?;
+                let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.delegate = delegate;
+                    state.delegate_addr = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "includesPeerToPeer" => Ok(FoundationValue::Bool(
+                self.net_browser_state(receiver)?.includes_peer_to_peer,
+            )),
+            "setIncludesPeerToPeer:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => return Err(net_invalid("setIncludesPeerToPeer: argument is not a BOOL")),
+                };
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.includes_peer_to_peer = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scheduleInRunLoop:forMode:" => {
+                let mode = self.net_schedule_mode(args, selector)?;
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    if !state.scheduled_modes.contains(&mode) {
+                        state.scheduled_modes.push(mode);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "removeFromRunLoop:forMode:" => {
+                let mode = self.net_schedule_mode(args, selector)?;
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.scheduled_modes.retain(|m| *m != mode);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "searchForServicesOfType:inDomain:" => {
+                let service_type = net_valid_type(&self.net_string_arg(args, 0, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid type")))?;
+                let domain = net_valid_domain(&self.net_string_arg(args, 1, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid domain")))?;
+                if self.net_browser_state(receiver)?.search.is_some() {
+                    self.queue_browser_error(receiver, NET_ERR_ACTIVITY);
+                    return Ok(FoundationValue::Void);
+                }
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.search = Some(NetSearch::Services {
+                        service_type: service_type.clone(),
+                        domain: domain.clone(),
+                    });
+                }
+                if !self.net_browsers.contains(&receiver) {
+                    self.net_browsers.push(receiver);
+                }
+                self.queue_browser_event(receiver, "netServiceBrowserWillSearch:", Vec::new());
+                let matches: Vec<ObjectId> = self
+                    .net_published
+                    .iter()
+                    .copied()
+                    .filter(|source| {
+                        self.net_service_state(*source)
+                            .map(|state| Self::net_matches(&state, &service_type, &domain))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                let total = matches.len();
+                for (index, source) in matches.into_iter().enumerate() {
+                    if let Some(found) = self.net_found_copy(source) {
+                        self.queue_browser_event(
+                            receiver,
+                            "netServiceBrowser:didFindService:moreComing:",
+                            vec![
+                                NetArg::Object(found),
+                                NetArg::Int(if index + 1 < total { 1 } else { 0 }),
+                            ],
+                        );
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "searchForBrowsableDomains" | "searchForRegistrationDomains" => {
+                if self.net_browser_state(receiver)?.search.is_some() {
+                    self.queue_browser_error(receiver, NET_ERR_ACTIVITY);
+                    return Ok(FoundationValue::Void);
+                }
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.search = Some(NetSearch::Domains);
+                }
+                if !self.net_browsers.contains(&receiver) {
+                    self.net_browsers.push(receiver);
+                }
+                self.queue_browser_event(receiver, "netServiceBrowserWillSearch:", Vec::new());
+                let domain = self.nsstring("local.");
+                self.queue_browser_event(
+                    receiver,
+                    "netServiceBrowser:didFindDomain:moreComing:",
+                    vec![NetArg::Object(domain), NetArg::Int(0)],
+                );
+                Ok(FoundationValue::Void)
+            }
+            "stop" => {
+                let was_searching = self.net_browser_state(receiver)?.search.is_some();
+                self.net_browsers.retain(|id| *id != receiver);
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.search = None;
+                }
+                if was_searching {
+                    self.queue_browser_event(
+                        receiver,
+                        "netServiceBrowserDidStopSearch:",
+                        Vec::new(),
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSNetServiceBrowser", selector)),
+        }
+    }
+
+    pub fn take_pending_net_events(&mut self) -> Vec<PendingNetEvent> {
+        std::mem::take(&mut self.pending_net_events)
+    }
 }

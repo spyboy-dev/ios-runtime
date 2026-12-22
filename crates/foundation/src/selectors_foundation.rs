@@ -3396,6 +3396,8 @@ impl FoundationRuntime {
             | "NSHTTPCookie"
             | "NSHTTPCookieStorage"
             | "NSHost"
+            | "NSNetService"
+            | "NSNetServiceBrowser"
         ) {
             return None;
         }
@@ -3454,6 +3456,8 @@ impl FoundationRuntime {
             | "NSHTTPCookie"
             | "NSHTTPCookieStorage"
             | "NSHost"
+            | "NSNetService"
+            | "NSNetServiceBrowser"
         ) {
             return None;
         }

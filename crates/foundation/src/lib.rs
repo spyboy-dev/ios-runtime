@@ -550,6 +550,8 @@ enum FoundationObject {
     HttpCookie(crate::wave1::HttpCookieState),
     HttpCookieStorage(crate::wave1::HttpCookieStorageState),
     Host(crate::wave1::HostState),
+    NetService(crate::wave1::NetServiceState),
+    NetServiceBrowser(crate::wave1::NetServiceBrowserState),
     UrlCache(crate::wave1::UrlCacheState),
     CachedUrlResponse(crate::wave1::CachedUrlResponseState),
     UrlCredential(crate::wave1::UrlCredentialState),
@@ -978,6 +980,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSHTTPCookie" => "NSObject",
         "NSHTTPCookieStorage" => "NSObject",
         "NSHost" => "NSObject",
+        "NSNetService" => "NSObject",
+        "NSNetServiceBrowser" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1085,6 +1089,14 @@ pub struct FoundationRuntime {
     pub(crate) pending_xml_events: Vec<crate::wave1::PendingXmlEvent>,
     /// NSStream delegate events waiting for bridge delivery.
     pub(crate) pending_stream_events: Vec<crate::wave1::PendingStreamEvent>,
+    /// NSNetService/Browser delegate events waiting for bridge delivery.
+    pub(crate) pending_net_events: Vec<crate::wave1::PendingNetEvent>,
+    /// Local Bonjour registry: published services, searching
+    /// browsers and TXT monitors. No mDNS traffic ever leaves
+    /// the sandbox; publish, browse and resolve meet here.
+    pub(crate) net_published: Vec<ObjectId>,
+    pub(crate) net_browsers: Vec<ObjectId>,
+    pub(crate) net_monitors: Vec<ObjectId>,
     /// Block invocations waiting for bridge execution:
     /// (block address, integer arguments).
     pub(crate) pending_blocks: Vec<crate::wave1::PendingBlock>,
@@ -1184,6 +1196,10 @@ impl FoundationRuntime {
             pending_timers: Vec::new(),
             pending_xml_events: Vec::new(),
             pending_stream_events: Vec::new(),
+            pending_net_events: Vec::new(),
+            net_published: Vec::new(),
+            net_browsers: Vec::new(),
+            net_monitors: Vec::new(),
             pending_blocks: Vec::new(),
             pending_cache_evictions: Vec::new(),
             current_progress: None,
@@ -1450,6 +1466,8 @@ impl FoundationRuntime {
             FoundationObject::HttpCookie(_) => "NSHTTPCookie".to_string(),
             FoundationObject::HttpCookieStorage(_) => "NSHTTPCookieStorage".to_string(),
             FoundationObject::Host(_) => "NSHost".to_string(),
+            FoundationObject::NetService(_) => "NSNetService".to_string(),
+            FoundationObject::NetServiceBrowser(_) => "NSNetServiceBrowser".to_string(),
             FoundationObject::UrlCache(_) => "NSURLCache".to_string(),
             FoundationObject::CachedUrlResponse(_) => "NSCachedURLResponse".to_string(),
             FoundationObject::UrlCredential(_) => "NSURLCredential".to_string(),
@@ -3244,6 +3262,15 @@ impl FoundationRuntime {
                 id.0,
                 state.names.first().map(|n| n.as_str()).unwrap_or("(null)"),
                 state.addresses.join(", ")
+            ),
+            O::NetService(state) => format!(
+                "<NSNetService: 0x{:x}> {{domain = {}; type = {}; name = {}; port = {}}}",
+                id.0, state.domain, state.service_type, state.name, state.port
+            ),
+            O::NetServiceBrowser(state) => format!(
+                "<NSNetServiceBrowser: 0x{:x}> {{searching = {}}}",
+                id.0,
+                state.search.is_some()
             ),
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
@@ -12502,6 +12529,418 @@ mod tests {
         ));
         assert_eq!(count(&rt, sorted), 0);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn net_service_publish_browse_resolve_and_edges() {
+        use crate::wave1::NetArg;
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(foundation_superclass("NSNetService"), Some("NSObject"));
+        assert_eq!(
+            foundation_superclass("NSNetServiceBrowser"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+        let selectors = |rt: &mut FoundationRuntime| -> Vec<String> {
+            rt.take_pending_net_events()
+                .into_iter()
+                .map(|event| event.selector)
+                .collect()
+        };
+        let make_service = |rt: &mut FoundationRuntime,
+                            domain: &str,
+                            kind: &str,
+                            name: &str,
+                            port: i64| {
+            let service = rt.alloc_default("NSNetService").unwrap();
+            let (d, t, n) = (rt.nsstring(domain), rt.nsstring(kind), rt.nsstring(name));
+            obj(send(
+                rt,
+                "NSNetService",
+                "initWithDomain:type:name:port:",
+                service,
+                &[ov(d), ov(t), ov(n), FoundationValue::Int(port)],
+            ))
+        };
+        let schedule = |rt: &mut FoundationRuntime, class: &str, object: ObjectId| {
+            let delegate = rt.nsstring("delegate");
+            send(rt, class, "setDelegate:", object, &[ov(delegate)]);
+            let run_loop = rt.nsstring("runloop");
+            let mode = rt.nsstring("kCFRunLoopDefaultMode");
+            send(
+                rt,
+                class,
+                "scheduleInRunLoop:forMode:",
+                object,
+                &[ov(run_loop), ov(mode)],
+            );
+        };
+
+        // Init normalization: empty domain is local., type
+        // lowercased with trailing dot, empty name is the
+        // computer name. Nothing resolved yet.
+        let service = make_service(&mut rt, "", "_Gate._TCP", "", 8123);
+        assert_eq!(rt.class_name_of(service).unwrap(), "NSNetService");
+        let domain = obj(send(&mut rt, "NSNetService", "domain", service, &[]));
+        assert_eq!(text(&rt, domain), "local.");
+        let kind = obj(send(&mut rt, "NSNetService", "type", service, &[]));
+        assert_eq!(text(&rt, kind), "_gate._tcp.");
+        let name = obj(send(&mut rt, "NSNetService", "name", service, &[]));
+        assert_eq!(text(&rt, name), "iphone");
+        assert_eq!(
+            send(&mut rt, "NSNetService", "port", service, &[]),
+            FoundationValue::Int(8123)
+        );
+        assert_eq!(
+            send(&mut rt, "NSNetService", "hostName", service, &[]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            send(&mut rt, "NSNetService", "TXTRecordData", service, &[]),
+            FoundationValue::Null
+        );
+        assert!(rt.object_description(service).contains("_gate._tcp."));
+
+        // TXT dictionary round-trip: sorted keys, NSData
+        // and NSString values, a valueless key is NSNull.
+        let (k1, v1) = (rt.nsstring("path"), rt.nsstring("/gate"));
+        let k2 = rt.nsstring("flag");
+        let null = rt.alloc(FoundationObject::Null);
+        let dict = rt.nsdictionary(&[(k1, v1), (k2, null)]).unwrap();
+        let txt = obj(send_class(
+            &mut rt,
+            "NSNetService",
+            "dataFromTXTRecordDictionary:",
+            &[ov(dict)],
+        ));
+        let bytes = rt.data_value(txt).unwrap();
+        assert_eq!(bytes, b"\x04flag\x0apath=/gate".to_vec());
+        let back = obj(send_class(
+            &mut rt,
+            "NSNetService",
+            "dictionaryFromTXTRecordData:",
+            &[ov(txt)],
+        ));
+        let entries = rt.nsdictionary_entries(back).unwrap();
+        assert_eq!(entries.len(), 2);
+        let path_value = entries
+            .iter()
+            .find(|(k, _)| text(&rt, *k) == "path")
+            .map(|(_, v)| rt.data_value(*v).unwrap())
+            .unwrap();
+        assert_eq!(path_value, b"/gate".to_vec());
+        let flag_value = entries
+            .iter()
+            .find(|(k, _)| text(&rt, *k) == "flag")
+            .map(|(_, v)| *v)
+            .unwrap();
+        assert!(matches!(
+            rt.objects.get(&flag_value),
+            Some(FoundationObject::Null)
+        ));
+        // Malformed TXT data answers nil; setting it is NO.
+        let bad = rt.alloc(FoundationObject::Data(vec![9, b'a']));
+        assert_eq!(
+            send_class(
+                &mut rt,
+                "NSNetService",
+                "dictionaryFromTXTRecordData:",
+                &[ov(bad)]
+            ),
+            FoundationValue::Null
+        );
+        assert!(!boolean(send(
+            &mut rt,
+            "NSNetService",
+            "setTXTRecordData:",
+            service,
+            &[ov(bad)]
+        )));
+        assert!(boolean(send(
+            &mut rt,
+            "NSNetService",
+            "setTXTRecordData:",
+            service,
+            &[ov(txt)]
+        )));
+
+        // Unscheduled publish registers silently; a second
+        // scheduled publish of the same identity collides.
+        send(&mut rt, "NSNetService", "publish", service, &[]);
+        assert!(selectors(&mut rt).is_empty());
+        let host = obj(send(&mut rt, "NSNetService", "hostName", service, &[]));
+        assert_eq!(text(&rt, host), "iphone.local.");
+        let addresses = obj(send(&mut rt, "NSNetService", "addresses", service, &[]));
+        let items = match rt.objects.get(&addresses) {
+            Some(FoundationObject::Array(items)) => items.clone(),
+            other => panic!("expected array, got {other:?}"),
+        };
+        assert_eq!(items.len(), 2);
+        let v4 = rt.data_value(items[0]).unwrap();
+        assert_eq!(&v4[..8], &[16, 2, 0x1f, 0xbb, 127, 0, 0, 1]);
+        let rival = make_service(&mut rt, "local.", "_gate._tcp.", "iphone", 9000);
+        schedule(&mut rt, "NSNetService", rival);
+        send(&mut rt, "NSNetService", "publish", rival, &[]);
+        let events = rt.take_pending_net_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].selector, "netServiceWillPublish:");
+        assert_eq!(events[1].selector, "netService:didNotPublish:");
+        let dict = match &events[1].args[1] {
+            NetArg::Object(id) => *id,
+            other => panic!("expected error dict, got {other:?}"),
+        };
+        let code = rt
+            .nsdictionary_entries(dict)
+            .unwrap()
+            .into_iter()
+            .find(|(k, _)| text(&rt, *k) == "NSNetServicesErrorCode")
+            .map(|(_, v)| rt.nsnumber_int_value(v).unwrap())
+            .unwrap();
+        assert_eq!(code, -72002);
+
+        // Browser finds the published service, moreComing
+        // NO on the last; a second search is an activity
+        // error; stop reports didStopSearch.
+        let browser = rt.alloc_default("NSNetServiceBrowser").unwrap();
+        obj(send(&mut rt, "NSNetServiceBrowser", "init", browser, &[]));
+        assert!(!boolean(send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "includesPeerToPeer",
+            browser,
+            &[]
+        )));
+        send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "setIncludesPeerToPeer:",
+            browser,
+            &[FoundationValue::Bool(true)],
+        );
+        assert!(boolean(send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "includesPeerToPeer",
+            browser,
+            &[]
+        )));
+        schedule(&mut rt, "NSNetServiceBrowser", browser);
+        let (t, d) = (rt.nsstring("_gate._tcp."), rt.nsstring("local."));
+        send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "searchForServicesOfType:inDomain:",
+            browser,
+            &[ov(t), ov(d)],
+        );
+        let events = rt.take_pending_net_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].selector, "netServiceBrowserWillSearch:");
+        assert_eq!(
+            events[1].selector,
+            "netServiceBrowser:didFindService:moreComing:"
+        );
+        assert_eq!(events[1].args[2], NetArg::Int(0));
+        let found = match &events[1].args[1] {
+            NetArg::Object(id) => *id,
+            other => panic!("expected found service, got {other:?}"),
+        };
+        assert_ne!(found, service);
+        assert_eq!(
+            send(&mut rt, "NSNetService", "port", found, &[]),
+            FoundationValue::Int(8123)
+        );
+        assert_eq!(
+            send(&mut rt, "NSNetService", "hostName", found, &[]),
+            FoundationValue::Null
+        );
+        let (t, d) = (rt.nsstring("_gate._tcp."), rt.nsstring("local."));
+        send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "searchForServicesOfType:inDomain:",
+            browser,
+            &[ov(t), ov(d)],
+        );
+        assert_eq!(selectors(&mut rt), vec!["netServiceBrowser:didNotSearch:"]);
+
+        // Resolve the found copy: host, addresses, TXT and
+        // port arrive; monitoring reports the TXT record.
+        schedule(&mut rt, "NSNetService", found);
+        send(
+            &mut rt,
+            "NSNetService",
+            "resolveWithTimeout:",
+            found,
+            &[FoundationValue::Double(5.0)],
+        );
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netServiceWillResolve:", "netServiceDidResolveAddress:"]
+        );
+        let host = obj(send(&mut rt, "NSNetService", "hostName", found, &[]));
+        assert_eq!(text(&rt, host), "iphone.local.");
+        let found_txt = obj(send(&mut rt, "NSNetService", "TXTRecordData", found, &[]));
+        assert_eq!(rt.data_value(found_txt).unwrap(), bytes);
+        send(&mut rt, "NSNetService", "startMonitoring", found, &[]);
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netService:didUpdateTXTRecordData:"]
+        );
+        // A TXT change on the published service reaches
+        // the monitor.
+        let (k, v) = (rt.nsstring("path"), rt.nsstring("/new"));
+        let dict = rt.nsdictionary(&[(k, v)]).unwrap();
+        let new_txt = obj(send_class(
+            &mut rt,
+            "NSNetService",
+            "dataFromTXTRecordDictionary:",
+            &[ov(dict)],
+        ));
+        send(
+            &mut rt,
+            "NSNetService",
+            "setTXTRecordData:",
+            service,
+            &[ov(new_txt)],
+        );
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netService:didUpdateTXTRecordData:"]
+        );
+
+        // Stopping the published service removes it from
+        // the searching browser; resolving after that is
+        // not-found. Browser stop ends the search.
+        send(&mut rt, "NSNetService", "stop", service, &[]);
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netServiceBrowser:didRemoveService:moreComing:"]
+        );
+        let ghost = make_service(&mut rt, "local.", "_gate._tcp.", "iphone", 0);
+        schedule(&mut rt, "NSNetService", ghost);
+        send(
+            &mut rt,
+            "NSNetService",
+            "resolveWithTimeout:",
+            ghost,
+            &[FoundationValue::Double(1.0)],
+        );
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netServiceWillResolve:", "netService:didNotResolve:"]
+        );
+        send(&mut rt, "NSNetServiceBrowser", "stop", browser, &[]);
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netServiceBrowserDidStopSearch:"]
+        );
+        // Domain search finds local. only.
+        send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "searchForBrowsableDomains",
+            browser,
+            &[],
+        );
+        assert_eq!(
+            selectors(&mut rt),
+            vec![
+                "netServiceBrowserWillSearch:",
+                "netServiceBrowser:didFindDomain:moreComing:"
+            ]
+        );
+        send(&mut rt, "NSNetServiceBrowser", "stop", browser, &[]);
+        let _ = selectors(&mut rt);
+        // Idle stop is silent.
+        send(&mut rt, "NSNetServiceBrowser", "stop", browser, &[]);
+        assert!(selectors(&mut rt).is_empty());
+
+        // Nil and wrong-type arguments raise
+        // NSInvalidArgumentException; invalid domain, type,
+        // name and port raise too.
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let fresh = rt.alloc_default("NSNetService").unwrap();
+        for (d, t, n, p) in [
+            ("bad domain!", "_gate._tcp.", "x", 1),
+            ("local.", "gate", "x", 1),
+            ("local.", "_gate._sctp.", "x", 1),
+            ("local.", "_gate._tcp.", "bad\tname", 1),
+            ("local.", "_gate._tcp.", "x", 70000),
+            ("local.", "_gate._tcp.", "x", -1),
+        ] {
+            let (d, t, n) = (rt.nsstring(d), rt.nsstring(t), rt.nsstring(n));
+            let err = rt
+                .send_message(
+                    "NSNetService",
+                    "initWithDomain:type:name:port:",
+                    fresh,
+                    &[ov(d), ov(t), ov(n), FoundationValue::Int(p)],
+                )
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException");
+        }
+        let number = rt.nsnumber_int(7);
+        let (t, n) = (rt.nsstring("_gate._tcp."), rt.nsstring("x"));
+        let err = rt
+            .send_message(
+                "NSNetService",
+                "initWithDomain:type:name:",
+                fresh,
+                &[FoundationValue::Null, ov(t), ov(n)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let (d, n) = (rt.nsstring("local."), rt.nsstring("x"));
+        let err = rt
+            .send_message(
+                "NSNetService",
+                "initWithDomain:type:name:",
+                fresh,
+                &[ov(d), ov(number), ov(n)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let err = rt
+            .send_message(
+                "NSNetService",
+                "setTXTRecordData:",
+                service,
+                &[ov(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let err = rt
+            .send_message(
+                "NSNetService",
+                "resolveWithTimeout:",
+                service,
+                &[ov(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let err = rt
+            .send_class_message(
+                "NSNetService",
+                "dataFromTXTRecordDictionary:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let (t, d) = (rt.nsstring("bogus"), rt.nsstring("local."));
+        let err = rt
+            .send_message(
+                "NSNetServiceBrowser",
+                "searchForServicesOfType:inDomain:",
+                browser,
+                &[ov(t), ov(d)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
     }
 
     #[test]

@@ -1298,6 +1298,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSHTTPCookie" => "NSObject",
         "NSHTTPCookieStorage" => "NSObject",
         "NSHost" => "NSObject",
+        "NSNetService" => "NSObject",
+        "NSNetServiceBrowser" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -10978,6 +10980,7 @@ struct DrainBatch {
     timers: Vec<foundation::wave1::PendingTimer>,
     xml_events: Vec<foundation::wave1::PendingXmlEvent>,
     stream_events: Vec<foundation::wave1::PendingStreamEvent>,
+    net_events: Vec<foundation::wave1::PendingNetEvent>,
     blocks: Vec<foundation::wave1::PendingBlock>,
     cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
 }
@@ -10991,6 +10994,7 @@ impl DrainBatch {
             && self.timers.is_empty()
             && self.xml_events.is_empty()
             && self.stream_events.is_empty()
+            && self.net_events.is_empty()
             && self.blocks.is_empty()
             && self.cache_evictions.is_empty()
     }
@@ -11034,6 +11038,7 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
                 timers: state.foundation.take_pending_timers(),
                 xml_events: state.foundation.take_pending_xml_events(),
                 stream_events: state.foundation.take_pending_stream_events(),
+                net_events: state.foundation.take_pending_net_events(),
                 blocks: state.foundation.take_pending_blocks(),
                 cache_evictions: state.foundation.take_pending_cache_evictions(),
             }
@@ -11068,6 +11073,9 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
         }
         for item in batch.stream_events {
             deliver_stream_event(cell, core, item);
+        }
+        for item in batch.net_events {
+            deliver_net_event(cell, core, item);
         }
         for item in batch.blocks {
             deliver_block(cell, core, item);
@@ -11117,6 +11125,53 @@ fn deliver_stream_event(
                     FoundationValue::Int(item.event),
                 ],
             );
+        }
+    }
+}
+
+/// An NSNetService/NSNetServiceBrowser delegate event,
+/// only when the delegate implements the selector.
+fn deliver_net_event(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    item: foundation::wave1::PendingNetEvent,
+) {
+    use foundation::wave1::NetArg;
+    let delegate_addr = {
+        let state = cell.borrow_mut();
+        state.foundation.external_addr(item.delegate)
+    };
+    match delegate_addr {
+        Some(addr) if addr != 0 => {
+            if delegate_responds(core, addr, &item.selector) {
+                let args: Vec<u64> = item
+                    .args
+                    .iter()
+                    .map(|arg| match arg {
+                        NetArg::Object(id) => addr_of_id(cell, core, *id),
+                        NetArg::Int(value) => *value as u64,
+                    })
+                    .collect();
+                let _ = guest_call(cell, core, addr, &item.selector, &args);
+            }
+        }
+        _ => {
+            let mut state = cell.borrow_mut();
+            let class = state
+                .foundation
+                .object_class_name(item.delegate)
+                .unwrap_or_else(|_| "NSObject".to_string());
+            let args: Vec<FoundationValue> = item
+                .args
+                .iter()
+                .map(|arg| match arg {
+                    NetArg::Object(id) => FoundationValue::Object(*id),
+                    NetArg::Int(value) => FoundationValue::Int(*value),
+                })
+                .collect();
+            let _ = state
+                .foundation
+                .send_message(&class, &item.selector, item.delegate, &args);
         }
     }
 }
