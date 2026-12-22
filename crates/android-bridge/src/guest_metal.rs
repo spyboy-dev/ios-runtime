@@ -434,6 +434,95 @@ fn log_gpu_capability_once() {
     });
 }
 
+// --- Execution evidence -------------------------------------
+//
+// The capability line proves a Vulkan device enumerated; it
+// does not prove a draw ran on it, because a Vulkan failure
+// falls back to the CPU rasterizer with the same pixels.
+// These counters record which backend actually executed each
+// shader draw and compute dispatch, so a device log can
+// distinguish GPU execution from CPU fallback. Clear-only
+// draws (no vertices) execute no shader and are not counted.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExecKind {
+    Draw,
+    Compute,
+}
+
+impl ExecKind {
+    fn name(self) -> &'static str {
+        match self {
+            ExecKind::Draw => "draw",
+            ExecKind::Compute => "compute",
+        }
+    }
+}
+
+static VULKAN_DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CPU_DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static VULKAN_COMPUTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CPU_COMPUTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static VULKAN_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn execution_evidence_line(
+    vulkan_draws: u64,
+    cpu_draws: u64,
+    vulkan_compute: u64,
+    cpu_compute: u64,
+    vulkan_failures: u64,
+) -> String {
+    format!(
+        "vulkan_draws={vulkan_draws};cpu_draws={cpu_draws};\
+         vulkan_compute={vulkan_compute};cpu_compute={cpu_compute};\
+         vulkan_failures={vulkan_failures}"
+    )
+}
+
+/// Which backend executed Metal work in this process so far:
+/// `vulkan_draws=<n>;cpu_draws=<n>;vulkan_compute=<n>;`
+/// `cpu_compute=<n>;vulkan_failures=<n>`. A device GPU proof
+/// needs `vulkan_draws` above zero with `cpu_draws` at zero
+/// for the fixture run; see docs/METAL-ADRENO-PROOF-PLAN.md.
+pub fn metal_execution_evidence() -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    execution_evidence_line(
+        VULKAN_DRAWS.load(Relaxed),
+        CPU_DRAWS.load(Relaxed),
+        VULKAN_COMPUTE.load(Relaxed),
+        CPU_COMPUTE.load(Relaxed),
+        VULKAN_FAILURES.load(Relaxed),
+    )
+}
+
+/// Record one executed draw or dispatch. Logs the first
+/// execution on each backend per kind and the first Vulkan
+/// failure (with its error), so logcat carries the proof
+/// without a line per frame.
+fn note_execution(kind: ExecKind, vulkan: bool, failure: Option<&str>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let counter = match (kind, vulkan) {
+        (ExecKind::Draw, true) => &VULKAN_DRAWS,
+        (ExecKind::Draw, false) => &CPU_DRAWS,
+        (ExecKind::Compute, true) => &VULKAN_COMPUTE,
+        (ExecKind::Compute, false) => &CPU_COMPUTE,
+    };
+    let first = counter.fetch_add(1, Relaxed) == 0;
+    let first_failure = match failure {
+        Some(_) => VULKAN_FAILURES.fetch_add(1, Relaxed) == 0,
+        None => false,
+    };
+    if first || first_failure {
+        eprintln!(
+            "guest-metal: execution kind={} backend={} {} failure={}",
+            kind.name(),
+            if vulkan { "vulkan" } else { "cpu" },
+            metal_execution_evidence(),
+            failure.unwrap_or("none"),
+        );
+    }
+}
+
 fn read_guest_string(core: &BridgeCore, ptr: u64, len: u64) -> String {
     if ptr == 0 || len == 0 || len > MAX_SOURCE_BYTES as u64 {
         return String::new();
@@ -2157,6 +2246,7 @@ fn execute_draw(
     // below. The scene carries the pre-clear framebuffer, so
     // load/clear semantics match the CPU path.
     let mut vulkan_fb: Option<Framebuffer> = None;
+    let mut vulkan_failure: Option<String> = None;
     if draw.vertex_count > 0 {
         let (program, shaders) = program_shaders
             .clone()
@@ -2165,6 +2255,11 @@ fn execute_draw(
         #[cfg(any(target_arch = "x86_64", target_os = "android"))]
         {
             if metal_backend() != MetalBackend::Cpu {
+                if shaders.is_none() {
+                    vulkan_failure = Some("no SPIR-V shaders for draw".to_string());
+                } else if metal_compat::vulkan::shared_device().is_none() {
+                    vulkan_failure = Some("no Vulkan device".to_string());
+                }
                 if let (Some(shaders), Some(device)) =
                     (&shaders, metal_compat::vulkan::shared_device())
                 {
@@ -2220,15 +2315,29 @@ fn execute_draw(
                             },
                         ),
                     };
-                    if let Ok(out) = device.render_scene(&scene) {
-                        vulkan_fb = Framebuffer::from_rgba_depth_stencil(
-                            w, h, out.rgba, out.depth, out.stencil,
-                        )
-                        .ok();
+                    match device.render_scene(&scene) {
+                        Ok(out) => {
+                            vulkan_fb = Framebuffer::from_rgba_depth_stencil(
+                                w, h, out.rgba, out.depth, out.stencil,
+                            )
+                            .ok();
+                            if vulkan_fb.is_none() {
+                                vulkan_failure =
+                                    Some("Vulkan output framebuffer rejected".to_string());
+                            }
+                        }
+                        Err(e) => vulkan_failure = Some(format!("{e:?}")),
                     }
                 }
             }
         }
+    }
+    if draw.vertex_count > 0 {
+        note_execution(
+            ExecKind::Draw,
+            vulkan_fb.is_some(),
+            vulkan_failure.as_deref(),
+        );
     }
     let mut fb = match vulkan_fb {
         Some(fb) => fb,
@@ -2381,32 +2490,48 @@ fn execute_compute(
     // Vulkan compute when a device is available; any
     // failure falls back to the CPU kernel interpreter.
     let mut vulkan_out: Option<Vec<f32>> = None;
+    let mut vulkan_failure: Option<String> = None;
     #[cfg(any(target_arch = "x86_64", target_os = "android"))]
     {
         if metal_backend() != MetalBackend::Cpu {
-            if let (Ok(spv), Some(device)) = (
+            match (
                 pipeline_state.prepare_dispatch(),
                 metal_compat::vulkan::shared_device(),
             ) {
-                let ordered: Vec<&[f32]> = bindings
-                    .iter()
-                    .map(|(name, ..)| inputs[name].as_slice())
-                    .collect();
-                let output_index = bindings
-                    .iter()
-                    .position(|(name, writable, ..)| {
-                        *writable && *name == kernel.assignment.target_buffer
-                    })
-                    .unwrap_or(usize::MAX);
-                if output_index != usize::MAX {
-                    vulkan_out = device
-                        .dispatch_compute_buffers(&spv, &ordered, output_index, job.count)
-                        .ok();
+                (Ok(spv), Some(device)) => {
+                    let ordered: Vec<&[f32]> = bindings
+                        .iter()
+                        .map(|(name, ..)| inputs[name].as_slice())
+                        .collect();
+                    let output_index = bindings
+                        .iter()
+                        .position(|(name, writable, ..)| {
+                            *writable && *name == kernel.assignment.target_buffer
+                        })
+                        .unwrap_or(usize::MAX);
+                    if output_index != usize::MAX {
+                        match device.dispatch_compute_buffers(
+                            &spv,
+                            &ordered,
+                            output_index,
+                            job.count,
+                        ) {
+                            Ok(out) => vulkan_out = Some(out),
+                            Err(e) => vulkan_failure = Some(format!("{e:?}")),
+                        }
+                    }
                 }
+                (Err(e), _) => vulkan_failure = Some(format!("{e:?}")),
+                (_, None) => vulkan_failure = Some("no Vulkan device".to_string()),
             }
         }
     }
     let _ = &pipeline_state;
+    note_execution(
+        ExecKind::Compute,
+        vulkan_out.is_some(),
+        vulkan_failure.as_deref(),
+    );
     let out = match vulkan_out {
         Some(out) => out,
         None => kernel
@@ -2488,6 +2613,20 @@ mod tests {
         assert!(parse_block(&b).is_err());
         let good = block(&[(OP_END_PASS, vec![])]);
         assert_eq!(parse_block(&good).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn execution_evidence_line_names_each_backend() {
+        assert_eq!(
+            execution_evidence_line(3, 0, 1, 0, 0),
+            "vulkan_draws=3;cpu_draws=0;vulkan_compute=1;\
+             cpu_compute=0;vulkan_failures=0"
+        );
+        assert_eq!(
+            execution_evidence_line(0, 2, 0, 1, 2),
+            "vulkan_draws=0;cpu_draws=2;vulkan_compute=0;\
+             cpu_compute=1;vulkan_failures=2"
+        );
     }
 
     #[test]
