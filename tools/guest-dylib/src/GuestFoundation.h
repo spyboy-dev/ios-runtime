@@ -492,6 +492,48 @@ enum {
 - (void)setCalendar:(NSCalendar *)calendar;
 @end
 
+// Host Foundation class. Defaults are numeric date-time
+// style and full units style. Positive intervals read
+// future ("in 1 hour"), negative past ("1 hour ago"), zero
+// is "in 0 seconds"; named style gives now/yesterday/
+// tomorrow/last/next week/month/year. Nil dates and
+// components format to nil; stringForObjectValue: takes
+// an NSDate relative to now, other classes answer nil.
+typedef NSInteger NSRelativeDateTimeFormatterStyle;
+enum {
+    NSRelativeDateTimeFormatterStyleNumeric = 0,
+    NSRelativeDateTimeFormatterStyleNamed = 1,
+};
+typedef NSInteger NSRelativeDateTimeFormatterUnitsStyle;
+enum {
+    NSRelativeDateTimeFormatterUnitsStyleFull = 0,
+    NSRelativeDateTimeFormatterUnitsStyleShort = 1,
+    NSRelativeDateTimeFormatterUnitsStyleAbbreviated = 2,
+    NSRelativeDateTimeFormatterUnitsStyleSpellOut = 3,
+};
+@class NSDateComponents;
+@interface NSRelativeDateTimeFormatter : NSObject
+- (NSString *)localizedStringForDate:(NSDate *)date
+                      relativeToDate:(NSDate *)referenceDate;
+- (NSString *)localizedStringFromDateComponents:
+    (NSDateComponents *)dateComponents;
+- (NSString *)localizedStringFromTimeInterval:
+    (double)timeInterval;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSRelativeDateTimeFormatterStyle)dateTimeStyle;
+- (void)setDateTimeStyle:
+    (NSRelativeDateTimeFormatterStyle)dateTimeStyle;
+- (NSRelativeDateTimeFormatterUnitsStyle)unitsStyle;
+- (void)setUnitsStyle:
+    (NSRelativeDateTimeFormatterUnitsStyle)unitsStyle;
+- (NSInteger)formattingContext;
+- (void)setFormattingContext:(NSInteger)formattingContext;
+- (NSLocale *)locale;
+- (void)setLocale:(NSLocale *)locale;
+- (NSCalendar *)calendar;
+- (void)setCalendar:(NSCalendar *)calendar;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

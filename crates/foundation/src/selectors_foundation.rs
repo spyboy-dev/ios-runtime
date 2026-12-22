@@ -3361,6 +3361,7 @@ impl FoundationRuntime {
             | "NSISO8601DateFormatter"
             | "NSByteCountFormatter"
             | "NSDateInterval"
+            | "NSRelativeDateTimeFormatter"
         ) {
             return None;
         }
@@ -3384,6 +3385,7 @@ impl FoundationRuntime {
             | "NSISO8601DateFormatter"
             | "NSByteCountFormatter"
             | "NSDateInterval"
+            | "NSRelativeDateTimeFormatter"
         ) {
             return None;
         }
