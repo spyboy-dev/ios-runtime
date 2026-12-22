@@ -596,6 +596,24 @@ enum {
 - (void)setFormattingContext:(NSInteger)formattingContext;
 @end
 
+// Host Foundation class. English joins with the Oxford
+// comma ("a, b, and c"); other locales reshape the
+// conjunction and drop it. Items read through
+// itemFormatter when set, else by description.
+// stringForObjectValue: takes an NSArray only, nil and
+// other classes answer nil; joining nil strings is "".
+@class NSFormatter;
+@interface NSListFormatter : NSObject
++ (NSString *)localizedStringByJoiningStrings:
+    (NSArray *)strings;
+- (NSString *)stringFromItems:(NSArray *)items;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSFormatter *)itemFormatter;
+- (void)setItemFormatter:(NSFormatter *)itemFormatter;
+- (NSLocale *)locale;
+- (void)setLocale:(NSLocale *)locale;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

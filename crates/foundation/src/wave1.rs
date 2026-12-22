@@ -3644,6 +3644,7 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSNumberFormatter", &[
             ("localizedStringFromNumber:numberStyle:", "@@:@ Q"),
             ("stringFromNumber:", "@@:@"),
+            ("stringForObjectValue:", "@@:@"),
             ("numberFromString:", "@@:@"),
             ("getObjectValue:forString:range:error:", &format!("c@:^^@@^{R}^@")),
             ("numberStyle", "Q@:"),
@@ -3784,6 +3785,11 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSListFormatter", &[
             ("localizedStringByJoiningStrings:", "@@:@"),
             ("stringFromItems:", "@@:@"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("itemFormatter", "@@:"),
+            ("setItemFormatter:", "v@:@"),
             ("locale", "@@:"),
             ("setLocale:", "v@:@"),
         ]),
@@ -20792,7 +20798,10 @@ impl FoundationRuntime {
             "NSMeasurementFormatter" => {
                 FoundationObject::MeasurementFormatter(MeasurementFormatterState::default())
             }
-            "NSListFormatter" => FoundationObject::ListFormatter { locale: None },
+            "NSListFormatter" => FoundationObject::ListFormatter {
+                locale: None,
+                item_formatter: None,
+            },
             "NSRelativeDateTimeFormatter" => FoundationObject::RelativeDateTimeFormatter(
                 RelativeDateTimeFormatterState::default(),
             ),
@@ -21405,12 +21414,27 @@ impl FoundationRuntime {
             },
             "NSListFormatter" => match selector {
                 "localizedStringByJoiningStrings:" => {
-                    let items = self.array_items(a_obj(args, 0, selector)?)?;
-                    let mut strings = Vec::new();
-                    for item in items {
-                        strings.push(self.string_of(item, selector)?);
-                    }
-                    let text = join_list(&strings);
+                    // Nil and empty both join to the empty
+                    // string; non-string elements read by
+                    // description, never an exception.
+                    let Some(list_id) = a_opt_obj(args, 0) else {
+                        return Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(String::new())),
+                        ));
+                    };
+                    let items = match self.array_items(list_id) {
+                        Ok(items) => items,
+                        Err(_) => {
+                            return Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::String(String::new())),
+                            ));
+                        }
+                    };
+                    let strings: Vec<String> = items
+                        .iter()
+                        .map(|item| self.object_description(*item))
+                        .collect();
+                    let text = join_list_locale(&strings, None);
                     Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::String(text)),
                     ))
@@ -31897,6 +31921,24 @@ impl FoundationRuntime {
                 let text = format_number_styled(&state, number.as_f64());
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "stringForObjectValue:" => {
+                // NSFormatter contract, and the entry point
+                // NSListFormatter itemFormatter dispatch uses:
+                // numbers format styled, nil and other
+                // classes answer nil.
+                let Some(id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                match self.number_value(id) {
+                    Ok(number) => {
+                        let text = format_number_styled(&state, number.as_f64());
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(text)),
+                        ))
+                    }
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
             "numberFromString:" => {
                 let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 match parse_number_styled(&state, &text) {
@@ -33680,6 +33722,65 @@ pub(crate) fn join_list(strings: &[String]) -> String {
     }
 }
 
+/// Locale-aware list join (CLDR standard list patterns for
+/// the locales named here; unknown locales read English).
+/// English keeps the Oxford comma, most other conjunction
+/// locales drop it; Japanese joins with the ideographic
+/// comma and no conjunction, Chinese with the ideographic
+/// comma plus the final conjunction.
+pub(crate) fn join_list_locale(strings: &[String], locale: Option<&str>) -> String {
+    let language = locale
+        .unwrap_or("en_US")
+        .split(['_', '-'])
+        .next()
+        .unwrap_or("en")
+        .to_ascii_lowercase();
+    match strings.len() {
+        0 => String::new(),
+        1 => strings[0].clone(),
+        _ => {
+            let (last, rest) = strings.split_last().unwrap();
+            match language.as_str() {
+                "ja" => strings.join("\u{3001}"),
+                "zh" => format!("{}\u{548c}{}", rest.join("\u{3001}"), last),
+                _ => {
+                    let (word, oxford): (&str, bool) = match language.as_str() {
+                        "de" => ("und", false),
+                        "fr" => ("et", false),
+                        "es" => {
+                            // Spanish y becomes e before an
+                            // i sound (hijos e hijas).
+                            let lower = last.to_ascii_lowercase();
+                            if lower.starts_with('i') || lower.starts_with("hi") {
+                                ("e", false)
+                            } else {
+                                ("y", false)
+                            }
+                        }
+                        "it" | "pt" => ("e", false),
+                        "nl" => ("en", false),
+                        "da" | "nb" | "nn" | "no" => ("og", false),
+                        "sv" => ("och", false),
+                        "fi" => ("ja", false),
+                        "pl" => ("i", false),
+                        "cs" | "sk" => ("a", false),
+                        "ru" => ("\u{438}", false),
+                        "uk" => ("\u{456}", false),
+                        _ => ("and", true),
+                    };
+                    if strings.len() == 2 {
+                        format!("{} {} {}", strings[0], word, strings[1])
+                    } else if oxford {
+                        format!("{}, {} {}", rest.join(", "), word, last)
+                    } else {
+                        format!("{} {} {}", rest.join(", "), word, last)
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl FoundationRuntime {
     // ---------------- Remaining formatters ----------------
 
@@ -34001,34 +34102,88 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        let (locale, item_formatter) = match self.objects.get(&receiver) {
+            Some(FoundationObject::ListFormatter {
+                locale,
+                item_formatter,
+            }) => (*locale, *item_formatter),
+            _ => return Err(missing("NSListFormatter")),
+        };
         match selector {
-            "stringFromItems:" => {
-                let items = self.array_items(a_obj(args, 0, selector)?)?;
+            "stringFromItems:" | "stringForObjectValue:" => {
+                // NSFormatter contract: only an array
+                // formats; nil and other classes answer nil.
+                // Each item reads through itemFormatter when
+                // set (a nil answer falls back to the item
+                // description), else by description.
+                let Some(list_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let items = match self.array_items(list_id) {
+                    Ok(items) => items,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
                 let mut strings = Vec::new();
                 for item in items {
-                    strings.push(self.object_description(item));
+                    let mut text = None;
+                    if let Some(formatter) = item_formatter {
+                        if let Ok(FoundationValue::Object(text_id)) = self.send_to(
+                            formatter,
+                            "stringForObjectValue:",
+                            &[FoundationValue::Object(item)],
+                        ) {
+                            text = self.string_of(text_id, selector).ok();
+                        }
+                    }
+                    strings.push(text.unwrap_or_else(|| self.object_description(item)));
                 }
-                let text = join_list(&strings);
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+                let identifier = locale.and_then(|id| match self.objects.get(&id) {
+                    Some(FoundationObject::Locale { identifier }) => {
+                        Some(identifier.clone())
+                    }
+                    _ => None,
+                });
+                let text = join_list_locale(&strings, identifier.as_deref());
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(text)),
+                ))
             }
-            "locale" => match self.objects.get(&receiver) {
-                Some(FoundationObject::ListFormatter { locale }) => Ok(match locale {
-                    Some(id) => FoundationValue::Object(*id),
-                    None => FoundationValue::Object(self.alloc(FoundationObject::Locale {
-                        identifier: "en_US".to_string(),
-                    })),
-                }),
-                _ => Err(missing("NSListFormatter")),
-            },
-            "setLocale:" => {
-                let locale = a_opt_obj(args, 0);
-                if let Some(FoundationObject::ListFormatter { locale: slot }) =
-                    self.objects.get_mut(&receiver)
+            "itemFormatter" => Ok(match item_formatter {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "setItemFormatter:" => {
+                let formatter = a_opt_obj(args, 0);
+                if let Some(FoundationObject::ListFormatter {
+                    item_formatter: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
                 {
-                    *slot = locale;
+                    *slot = formatter;
                 }
                 Ok(FoundationValue::Void)
             }
+            "locale" => Ok(match locale {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Object(self.alloc(FoundationObject::Locale {
+                    identifier: "en_US".to_string(),
+                })),
+            }),
+            "setLocale:" => {
+                let new_locale = a_opt_obj(args, 0);
+                if let Some(FoundationObject::ListFormatter { locale: slot, .. }) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = new_locale;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::ListFormatter {
+                    locale,
+                    item_formatter,
+                },
+            ))),
             _ => Err(no_method("NSListFormatter", selector)),
         }
     }

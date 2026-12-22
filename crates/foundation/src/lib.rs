@@ -483,6 +483,7 @@ enum FoundationObject {
     MeasurementFormatter(crate::wave1::MeasurementFormatterState),
     ListFormatter {
         locale: Option<ObjectId>,
+        item_formatter: Option<ObjectId>,
     },
     RelativeDateTimeFormatter(crate::wave1::RelativeDateTimeFormatterState),
     DateComponentsFormatter(crate::wave1::DateComponentsFormatterState),
@@ -6734,6 +6735,208 @@ mod tests {
         assert_eq!(
             send(&mut rt, class, "unitsStyle", fmt, &[]),
             FoundationValue::Int(0)
+        );
+    }
+
+    #[test]
+    fn list_formatter_join_item_formatter_locale_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSListFormatter").unwrap();
+        let class = "NSListFormatter";
+        let list = |rt: &mut FoundationRuntime, items: &[&str]| {
+            let ids: Vec<ObjectId> = items.iter().map(|s| rt.nsstring(s)).collect();
+            rt.nsarray(&ids)
+        };
+        let join = |rt: &mut FoundationRuntime, items: &[&str]| {
+            let array = list(rt, items);
+            let v = send(
+                rt,
+                class,
+                "stringFromItems:",
+                fmt,
+                &[FoundationValue::Object(array)],
+            );
+            text(rt, obj(v))
+        };
+        // English default: empty, one, pair, Oxford comma.
+        assert_eq!(join(&mut rt, &[]), "");
+        assert_eq!(join(&mut rt, &["a"]), "a");
+        assert_eq!(join(&mut rt, &["a", "b"]), "a and b");
+        assert_eq!(join(&mut rt, &["a", "b", "c"]), "a, b, and c");
+        assert_eq!(join(&mut rt, &["a", "b", "c", "d"]), "a, b, c, and d");
+        // No item formatter by default; locale defaults en_US.
+        assert_eq!(
+            send(&mut rt, class, "itemFormatter", fmt, &[]),
+            FoundationValue::Null
+        );
+        let locale = obj(send(&mut rt, class, "locale", fmt, &[]));
+        let ident = obj(send(&mut rt, "NSLocale", "localeIdentifier", locale, &[]));
+        assert_eq!(text(&rt, ident), "en_US");
+        // Class one-shot agrees; nil joins to empty.
+        let array = list(&mut rt, &["a", "b", "c"]);
+        let v = send_class(
+            &mut rt,
+            class,
+            "localizedStringByJoiningStrings:",
+            &[FoundationValue::Object(array)],
+        );
+        assert_eq!(text(&rt, obj(v)), "a, b, and c");
+        let v = send_class(
+            &mut rt,
+            class,
+            "localizedStringByJoiningStrings:",
+            &[FoundationValue::Null],
+        );
+        assert_eq!(text(&rt, obj(v)), "");
+        // Locale reshapes the conjunction and drops the
+        // Oxford comma outside English.
+        for (identifier, want) in [
+            ("de_DE", "a, b und c"),
+            ("fr_FR", "a, b et c"),
+            ("es_ES", "a, b y c"),
+            ("ja_JP", "a\u{3001}b\u{3001}c"),
+        ] {
+            let locale = rt.alloc(FoundationObject::Locale {
+                identifier: identifier.to_string(),
+            });
+            let _ = send(
+                &mut rt,
+                class,
+                "setLocale:",
+                fmt,
+                &[FoundationValue::Object(locale)],
+            );
+            assert_eq!(join(&mut rt, &["a", "b", "c"]), want, "{identifier}");
+        }
+        // Spanish y becomes e before an i sound.
+        let locale = rt.alloc(FoundationObject::Locale {
+            identifier: "es_ES".to_string(),
+        });
+        let _ = send(
+            &mut rt,
+            class,
+            "setLocale:",
+            fmt,
+            &[FoundationValue::Object(locale)],
+        );
+        assert_eq!(join(&mut rt, &["padres", "hijos"]), "padres e hijos");
+        let _ = send(&mut rt, class, "setLocale:", fmt, &[FoundationValue::Null]);
+        assert_eq!(join(&mut rt, &["a", "b", "c"]), "a, b, and c");
+        // itemFormatter formats each item through its
+        // stringForObjectValue: (decimal grouping here);
+        // an item it answers nil for falls back to its
+        // description.
+        let numbers = rt.alloc_default("NSNumberFormatter").unwrap();
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setNumberStyle:",
+            numbers,
+            &[FoundationValue::Int(1)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setItemFormatter:",
+            fmt,
+            &[FoundationValue::Object(numbers)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "itemFormatter", fmt, &[]),
+            FoundationValue::Object(numbers)
+        );
+        let ids = [
+            rt.nsnumber_int(1000),
+            rt.nsnumber_int(2000),
+            rt.nsnumber_int(3000),
+        ];
+        let array = rt.nsarray(&ids);
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromItems:",
+            fmt,
+            &[FoundationValue::Object(array)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1,000, 2,000, and 3,000");
+        let mixed = [rt.nsnumber_int(1000), rt.nsstring("x")];
+        let array = rt.nsarray(&mixed);
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromItems:",
+            fmt,
+            &[FoundationValue::Object(array)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1,000 and x");
+        // stringForObjectValue: takes an array only; nil
+        // and other classes answer nil, as does
+        // stringFromItems: on nil.
+        let array = list(&mut rt, &["a", "b"]);
+        let _ = send(&mut rt, class, "setItemFormatter:", fmt, &[FoundationValue::Null]);
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(array)],
+        );
+        assert_eq!(text(&rt, obj(v)), "a and b");
+        for selector in ["stringForObjectValue:", "stringFromItems:"] {
+            assert_eq!(
+                send(&mut rt, class, selector, fmt, &[FoundationValue::Null]),
+                FoundationValue::Null,
+                "{selector} nil"
+            );
+            let word = rt.nsstring("a");
+            assert_eq!(
+                send(
+                    &mut rt,
+                    class,
+                    selector,
+                    fmt,
+                    &[FoundationValue::Object(word)]
+                ),
+                FoundationValue::Null,
+                "{selector} non-array"
+            );
+        }
+        // Copy is distinct, keeps locale and item
+        // formatter, and edits do not leak back.
+        let _ = send(
+            &mut rt,
+            class,
+            "setItemFormatter:",
+            fmt,
+            &[FoundationValue::Object(numbers)],
+        );
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        assert_eq!(
+            send(&mut rt, class, "itemFormatter", copy, &[]),
+            FoundationValue::Object(numbers)
+        );
+        let german = rt.alloc(FoundationObject::Locale {
+            identifier: "de_DE".to_string(),
+        });
+        let _ = send(
+            &mut rt,
+            class,
+            "setLocale:",
+            copy,
+            &[FoundationValue::Object(german)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setItemFormatter:",
+            copy,
+            &[FoundationValue::Null],
+        );
+        assert_eq!(join(&mut rt, &["a", "b", "c"]), "a, b, and c");
+        assert_eq!(
+            send(&mut rt, class, "itemFormatter", fmt, &[]),
+            FoundationValue::Object(numbers)
         );
     }
 

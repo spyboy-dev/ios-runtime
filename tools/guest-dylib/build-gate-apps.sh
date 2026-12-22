@@ -56,6 +56,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSDateIntervalFormatter, _OBJC_METACLASS_$_NSDateIntervalFormatter, "
          "_OBJC_CLASS_$_NSRelativeDateTimeFormatter, _OBJC_METACLASS_$_NSRelativeDateTimeFormatter, "
          "_OBJC_CLASS_$_NSDateComponentsFormatter, _OBJC_METACLASS_$_NSDateComponentsFormatter, "
+         "_OBJC_CLASS_$_NSListFormatter, _OBJC_METACLASS_$_NSListFormatter, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -184,3 +185,4 @@ build_one dateinterval GateDateIntervalApp com.example.gate.dateinterval
 build_one intervalformat GateIntervalFormatApp com.example.gate.intervalformat
 build_one relativedate GateRelativeDateApp com.example.gate.relativedate
 build_one componentsformat GateComponentsFormatApp com.example.gate.componentsformat
+build_one listformat GateListFormatApp com.example.gate.listformat
