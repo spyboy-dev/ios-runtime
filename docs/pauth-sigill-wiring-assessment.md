@@ -1,0 +1,107 @@
+# PAuth trap-time SIGILL wiring: assessment (2026-12-22)
+
+Verdict: do not wire today. The decoder core is ready, but there is
+no safe production registrant for guest RX ranges, and the
+in-handler page-protection toggle is unproven on device. A handler
+installed now would either cover nothing real or risk rewriting
+stale ranges. Load-time rewriting (`nopauth`, materialize-time ISA
+rewrite) already covers every image the loader and dlopen staging
+produce; the uncovered case is private RX code appearing after
+load, and that path does not exist as real RX mappings yet.
+
+## What exists
+
+- `crates/dyld-compat/src/pauth_rewrite.rs` (958 lines, 12 tests):
+  pure decoder plus a `RangeTracker` with unmap/replacement/
+  protect/exec invalidation. Zero callers; its own header says
+  handler wiring is the caller's job and not done.
+- The word decoder is shared: `guest_memory::isa::plain_equivalent`
+  with `IsaRewriteOptions::for_host()`. `native-executor` already
+  depends on `guest-memory`, so a handler needs no new crate edge
+  for decoding (only the HINT-space PAC names live solely in
+  `pauth_rewrite::decode`; those forms execute as NOP without
+  FEAT_PAuth and never trap).
+- One SIGILL handler already exists in the executor:
+  `counter_emulation` (CNTPCT/CNTFRQ emulation), installed once
+  from `enter_guest_once`, chaining non-counter traps to the
+  disposition captured at install. In the app that capture is
+  `startup_trail`'s crash handler, installed earlier from
+  `MainActivity.onCreate`. Any PAuth path must extend this handler,
+  not install a second SIGILL handler that would fight its
+  chaining.
+
+## Blockers
+
+1. **No range owner.** Trap-time rewrite is only safe for ranges
+   known to be private guest RX, forgotten on unmap, replacement
+   and protection change, or a reused address gets its bytes
+   rewritten. No single owner tracks that today:
+   - Production guest `mmap` is HLE heap allocation ignoring
+     protections, and guest `mprotect` is a no-op returning 0
+     (`crates/android-bridge/src/guest_libsystem.rs`, `f::MMAP` /
+     `f::MPROTECT`). Guest JIT code therefore never becomes a real
+     RX host mapping through the session path; registering ranges
+     there registers nothing executable.
+   - `darwin-kernel` has real whole-mapping mmap/mprotect/munmap,
+     but that is the syscall layer, not the HLE session path, so
+     wiring only it gives no production coverage.
+   - Materialized images (`macho-loader::materialize*`) and dlopen
+     staging (`hle_dispatch` prepare/nopauth) already rewrite at
+     load; `RealMapping` drop has no unregister hook, so ranges
+     registered there would go stale on unload and address reuse.
+2. **Tracker is not signal-safe.** `RangeTracker` is a `Vec` that
+   allocates and mutates on track/forget; reading it from a signal
+   handler races those mutations. The handler needs a fixed-size
+   atomic range table (lock-free read, register/forget from normal
+   context) in `native-executor` or `guest-memory`, duplicating
+   the tracker's invalidation rules at every registrant.
+3. **In-handler protection toggle unproven.** Guest RX pages are
+   W^X (`RealMapping` rejects W+X). Rewriting in place means
+   `mprotect` RX->RW, store, icache flush (`dc cvau`/`ic ivau`),
+   `mprotect` back to RX, resume at the same PC. `mprotect` is
+   async-signal-safe, but: the Android SELinux/W^X behaviour of
+   toggling an anonymous RX page writable and back is unproven on
+   the Snapdragon 720G target; the writable window covers a whole
+   host granule (up to 16 KB); if the restore `mprotect` fails the
+   page stays non-executable and the resumed guest dies with
+   SIGSEGV inside no recovery path. Guest entry is serialized, so
+   concurrent guest traps on one page are not expected, but that
+   invariant would become load-bearing.
+4. **No local proof possible in this stream.** The handler is
+   `cfg(all(unix, target_arch = "aarch64"))`; the build host is
+   x86_64, so a targeted test would not even compile the handler.
+   Proof needs the aarch64 tester plus a device run for the
+   SELinux toggle, neither available while the v222 publish stream
+   owns CI.
+
+## Design when unblocked
+
+Prerequisite: one mapping lifecycle owner. Put register/forget in
+`guest-memory::RealMapping` itself (register when a mapping
+becomes RX, forget on `protect` away from RX and on drop), and
+make HLE `mmap`/`mprotect` honour protections with real mappings
+so post-load guest code actually lands RX. Then:
+
+- Fixed atomic range table (e.g. 512 slots, start/end atomics,
+  claim by CAS) in `native-executor`; register/forget are the
+  `RealMapping` hooks above, nothing else registers.
+- Extend the `counter_emulation` SIGILL handler: after the counter
+  decode fails, range-check the fault PC first (never dereference
+  an unchecked PC; host PCs chain untouched), read the word,
+  decode with the `IsaRewriteOptions` cached at install time
+  (never rewrite a family the host executes: on a FEAT_PAuth host
+  an `autia` trap is a real authentication failure and must chain,
+  not become `nop`).
+- On a plain equivalent: `mprotect` the granule RW, store, flush
+  icache, restore RX, resume at the same PC. Any `mprotect`
+  failure chains to the previous disposition. No-plain-equivalent
+  forms (`pacga`, `stlur`, out-of-range `ldraa`) chain; there is
+  no emulation fallback today.
+- Tests: pure table/decode tests on any host; aarch64 probe in the
+  `counter_emulation` test shape (fabricated ucontext over a real
+  RX page holding `autia`/`ldapr`, assert word rewritten and PC
+  unchanged; non-guest PC chains); device probe for the SELinux
+  toggle before release.
+
+Until the mapping-owner prerequisite lands, trap-time rewrite
+stays unwired and load-time rewrite remains the only path.
