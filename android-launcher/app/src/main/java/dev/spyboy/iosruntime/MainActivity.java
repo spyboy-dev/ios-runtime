@@ -1003,7 +1003,12 @@ public class MainActivity extends AppCompatActivity {
     private View alertButtonRow(String[] buttons, boolean[] destructive,
                                 Runnable[] actions) {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        // More than three actions (snapshot restore/delete
+        // lists) stack full-width; side by side they squeeze
+        // each label into a narrow column that clips.
+        boolean stacked = buttons.length > 3;
+        row.setOrientation(stacked
+                ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         AlertDialog[] holder = new AlertDialog[1];
         for (int i = 0; i < buttons.length; i++) {
             TextView button = new TextView(this);
@@ -1012,6 +1017,9 @@ public class MainActivity extends AppCompatActivity {
             Design.text(button, 17,
                     destructive[i] ? Design.DESTRUCTIVE : 0xFF0A84FF, emphasized);
             button.setGravity(Gravity.CENTER);
+            button.setSingleLine(true);
+            button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            button.setPadding(dp(12), 0, dp(12), 0);
             android.graphics.drawable.GradientDrawable normal =
                     new android.graphics.drawable.GradientDrawable();
             normal.setColor(0x29787880);
@@ -1034,10 +1042,16 @@ public class MainActivity extends AppCompatActivity {
                     actions[index].run();
                 }
             });
-            LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
-                    0, dp(48), 1f);
+            LinearLayout.LayoutParams buttonParams = stacked
+                    ? new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+                    : new LinearLayout.LayoutParams(0, dp(48), 1f);
             if (i > 0) {
-                buttonParams.leftMargin = dp(10);
+                if (stacked) {
+                    buttonParams.topMargin = dp(10);
+                } else {
+                    buttonParams.leftMargin = dp(10);
+                }
             }
             row.addView(button, buttonParams);
         }
