@@ -1316,6 +1316,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSMassFormatter" => "NSFormatter",
         "NSLengthFormatter" => "NSFormatter",
         "NSUndoManager" => "NSObject",
+        "NSProgress" => "NSObject",
         "NSDateInterval" => "NSObject",
         "NSUUID" => "NSObject",
         "NSRunLoop" => "NSObject",
@@ -10647,6 +10648,9 @@ fn drain_foundation_pending(cell: &HleCell, core: &mut BridgeCore) {
         state.drain_depth -= 1;
         state.drain_depth == 0
     };
+    if outermost {
+        cell.borrow_mut().foundation.finish_progress_performs();
+    }
     if outermost && cell.borrow_mut().foundation.finish_pending_undos() {
         // Finishing posts Did notifications; deliver them.
         drain_foundation_pending(cell, core);

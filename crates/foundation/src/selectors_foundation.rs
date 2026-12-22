@@ -3369,6 +3369,7 @@ impl FoundationRuntime {
             | "NSMassFormatter"
             | "NSLengthFormatter"
             | "NSUndoManager"
+            | "NSProgress"
         ) {
             return None;
         }
@@ -3400,6 +3401,7 @@ impl FoundationRuntime {
             | "NSMassFormatter"
             | "NSLengthFormatter"
             | "NSUndoManager"
+            | "NSProgress"
         ) {
             return None;
         }
