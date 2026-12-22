@@ -21054,6 +21054,94 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
     true
 }
 
+/// Tagged native-object entry repair for the pinned guest
+/// libswiftCore. The v0.223.0 tester SwiftUI launch got
+/// past the dictionary-header hang fix and then died
+/// SIGSEGV (fault 0, SI_KERNEL) at pc libswiftCore+0x339188,
+/// the first instruction of
+/// `_swift_isUniquelyReferenced_nonNull_native`
+/// (`ldr x8,[x0,#8]`), called from SwiftUI+0x8a9d8c in the
+/// same Text-resolution function as the patched header
+/// load at +0x8a9c48, with x0=0x4000000f02024000: the
+/// bridged attribute dictionary storage still carrying its
+/// enum-box tag in bits 63:62. Genuine arm64 tolerates the
+/// tag via top-byte-ignore; the emulator's ndk_translation
+/// faults the refcount load. The `_bridgeObject` variants
+/// already mask the tag bits themselves; the native
+/// variants assume an untagged native object, so mask x0
+/// at their entries (identity under top-byte-ignore, and
+/// x0 is caller-saved with the result returned in w0).
+/// The nullable `_native` sibling (+0x3391d8, `cbz x0`
+/// then the same load) takes the same tagged storage
+/// shape, so it is covered too; masking preserves null.
+/// The ObjC-aware variants are untouched: their bit-63 /
+/// small-pointer checks are how tagged ObjC pointers are
+/// refused, and masking first would dereference them.
+/// Plain `b` to per-site caves in the __TEXT tail zero
+/// padding after the small-metadata guard caves, never
+/// `bl`, so x30 keeps the caller's return address.
+/// Guarded on the exact entry words and zero cave words;
+/// any mismatch refuses the whole patch.
+fn patch_guest_swiftcore_uniquely_referenced_tagged(
+    install_name: &str,
+    bytes: &mut [u8],
+) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 2] = [
+        // _swift_isUniquelyReferenced_nonNull_native
+        (0x339188, 0xf940_0408, 0x4a3160),
+        // _swift_isUniquelyReferenced_native
+        (0x3391d8, 0xb400_0260, 0x4a3180),
+    ];
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..4 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (index, (site, site_word, cave)) in SITES.iter().enumerate() {
+        // ubfx x0,x0,#0,#62 first in both caves.
+        let words: [u32; 4] = if index == 0 {
+            [
+                0xd340_f400,
+                *site_word, // ldr x8,[x0,#8]
+                branch(cave + 8, site + 4),
+                0,
+            ]
+        } else {
+            [
+                0xd340_f400,
+                0xb400_0060, // cbz x0, cave+16
+                branch(cave + 8, site + 4),
+                branch(cave + 12, 0x339224), // null path ret
+            ]
+        };
+        let count = if index == 0 { 3 } else { 4 };
+        for (i, w) in words[..count].iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(*site, *cave);
+        bytes[*site..*site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -25545,6 +25633,7 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftui_tagged_dict_storage(&shipped.install_name, &mut patched);
         patch_guest_swiftui_tagged_dict_header(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_small_metadata_guard(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_uniquely_referenced_tagged(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -30957,6 +31046,59 @@ mod tests {
             &mut bytes
         ));
     }
+    #[test]
+    fn guest_swiftcore_uniquely_referenced_tagged_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x4a31a0];
+        let put = |bytes: &mut [u8], off: usize, w: u32| {
+            bytes[off..off + 4].copy_from_slice(&w.to_le_bytes());
+        };
+        put(&mut bytes, 0x339188, 0xf940_0408); // ldr x8,[x0,#8]
+        put(&mut bytes, 0x3391d8, 0xb400_0260); // cbz x0,+0x48
+        // ObjC-aware variant entry must stay untouched: its
+        // small-pointer check refuses tagged ObjC pointers.
+        put(&mut bytes, 0x3393dc, 0xf100_041f); // cmp x0,#1
+        assert!(!patch_guest_swiftcore_uniquely_referenced_tagged(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftcore_uniquely_referenced_tagged(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+        let at = |bytes: &[u8], off: usize| {
+            u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+        };
+        for (site, cave) in [(0x339188usize, 0x4a3160usize), (0x3391d8, 0x4a3180)] {
+            let w = at(&bytes, site);
+            assert_eq!(w & 0xfc00_0000, 0x1400_0000, "site {site:#x} plain b");
+            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
+            assert_eq!((site as i64 + imm as i64 * 4) as usize, cave);
+            assert_eq!(at(&bytes, cave), 0xd340_f400, "ubfx x0,x0,#0,#62");
+        }
+        // nonNull_native cave replays the refcount load and
+        // branches back; native cave replays the null check
+        // against the cave-local null path, which branches
+        // to the original ret at +0x339224.
+        assert_eq!(at(&bytes, 0x4a3164), 0xf940_0408);
+        assert_eq!(at(&bytes, 0x4a3184), 0xb400_0060);
+        for (cave_word, target) in [
+            (0x4a3168usize, 0x33918cusize),
+            (0x4a3188, 0x3391dc),
+            (0x4a318c, 0x339224),
+        ] {
+            let w = at(&bytes, cave_word);
+            assert_eq!(w & 0xfc00_0000, 0x1400_0000, "cave plain b");
+            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
+            assert_eq!((cave_word as i64 + imm as i64 * 4) as usize, target);
+        }
+        assert_eq!(at(&bytes, 0x3393dc), 0xf100_041f);
+        // Second application refuses.
+        assert!(!patch_guest_swiftcore_uniquely_referenced_tagged(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+    }
+
     #[test]
     fn guest_return_converts_by_type_encoding() {
         let (mut bridge, _state) = test_bridge();
