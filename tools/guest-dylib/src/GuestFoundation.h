@@ -723,6 +723,38 @@ enum {
 - (void)setUnitStyle:(NSInteger)unitStyle;
 @end
 
+// Host Foundation class. Units: 0 millimeter,
+// 1 centimeter, 2 meter, 3 kilometer, 4 inch, 5 foot,
+// 6 yard, 7 mile. Unit styles: 1 short and 2 medium
+// (default) read the symbol, 3 long reads the word,
+// singular at exactly one. Person height reads feet and
+// whole inches; other length reads millimeters under a
+// centimeter, centimeters under a meter, meters under a
+// kilometer, kilometers at and above. stringForObjectValue:
+// takes an NSNumber of meters only, nil and other classes
+// answer nil; parsing via
+// getObjectValue:forString:errorDescription: is
+// unsupported and answers NO with an error description.
+@interface NSLengthFormatter : NSObject
+- (NSString *)stringFromMeters:(double)meters;
+- (NSString *)stringFromValue:(double)value
+    unit:(NSInteger)unit;
+- (NSString *)unitStringFromValue:(double)value
+    unit:(NSInteger)unit;
+- (NSString *)unitStringFromMeters:(double)meters
+    usedUnit:(NSInteger *)usedUnit;
+- (NSString *)stringForObjectValue:(id)obj;
+- (BOOL)getObjectValue:(id *)obj
+    forString:(NSString *)string
+    errorDescription:(NSString **)error;
+- (NSNumberFormatter *)numberFormatter;
+- (void)setNumberFormatter:(NSNumberFormatter *)formatter;
+- (BOOL)isForPersonHeightUse;
+- (void)setForPersonHeightUse:(BOOL)forPersonHeightUse;
+- (NSInteger)unitStyle;
+- (void)setUnitStyle:(NSInteger)unitStyle;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

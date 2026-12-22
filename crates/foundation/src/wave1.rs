@@ -3931,9 +3931,15 @@ fn service_classes() -> Vec<ObjCClass> {
             ("stringFromValue:unit:", "@@:dq"),
             ("stringFromMeters:", "@@:d"),
             ("unitStringFromValue:unit:", "@@:dq"),
+            ("unitStringFromMeters:usedUnit:", "@@:d^q"),
+            ("stringForObjectValue:", "@@:@"),
+            ("getObjectValue:forString:errorDescription:", "c@:^^@@^^@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("numberFormatter", "@@:"),
             ("setNumberFormatter:", "v@:@"),
             ("isForPersonHeightUse", "c@:"),
+            ("forPersonHeightUse", "c@:"),
             ("setForPersonHeightUse:", "v@:c"),
             ("unitStyle", "q@:"),
             ("setUnitStyle:", "v@:q"),
@@ -35559,16 +35565,67 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "unitStringFromValue:unit:" => {
-                let _ = a_dbl(args, 0, selector)?;
+                let value = a_dbl(args, 0, selector)?;
                 let unit = a_int(args, 1, selector)?;
-                let text = length_unit_name(unit, unit_style);
+                let text = length_unit_name_for(value, unit, unit_style);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "unitStringFromMeters:usedUnit:" => {
+                // The unit string for the unit
+                // stringFromMeters: would pick; the bridge
+                // writes that unit through the usedUnit:
+                // out-pointer.
+                let meters = a_dbl(args, 0, selector)?;
+                let (value, unit) = length_display(meters, for_person);
+                let text = length_unit_name_for(value, unit, unit_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: an NSNumber of
+                // meters formats like stringFromMeters:;
+                // nil and other classes answer nil.
+                let Some(object_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let meters = match self.objects.get(&object_id) {
+                    Some(FoundationObject::Number(n)) => n.as_f64(),
+                    Some(FoundationObject::DecimalNumber(d)) => d.double_value(),
+                    _ => return Ok(FoundationValue::Null),
+                };
+                let text = format_length(self, number_formatter, meters, for_person, unit_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "getObjectValue:forString:errorDescription:" => {
+                // Parsing is not supported, as on Apple
+                // platforms; the bridge fills the error
+                // description out-parameter.
+                Ok(FoundationValue::Bool(false))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::LengthFormatter {
+                    number_formatter,
+                    for_person,
+                    unit_style,
+                },
+            ))),
             "numberFormatter" => Ok(match number_formatter {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::NumberFormatter(
-                    NumberFormatterState::default(),
-                ))),
+                None => {
+                    // Lazily create and keep the default
+                    // formatter so identity is stable and
+                    // edits through the getter stick.
+                    let mut state = NumberFormatterState::default();
+                    state.max_fraction_digits = 2;
+                    let id = self.alloc(FoundationObject::NumberFormatter(state));
+                    if let Some(FoundationObject::LengthFormatter {
+                        number_formatter: slot,
+                        ..
+                    }) = self.objects.get_mut(&receiver)
+                    {
+                        *slot = Some(id);
+                    }
+                    FoundationValue::Object(id)
+                }
             }),
             "setNumberFormatter:" => {
                 let formatter = a_opt_obj(args, 0);
@@ -35579,7 +35636,9 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "isForPersonHeightUse" => Ok(FoundationValue::Bool(for_person)),
+            "isForPersonHeightUse" | "forPersonHeightUse" => {
+                Ok(FoundationValue::Bool(for_person))
+            }
             "setForPersonHeightUse:" => {
                 let v = a_bool(args, 0, selector)?;
                 if let Some(FoundationObject::LengthFormatter { for_person: slot, .. }) =
@@ -36348,33 +36407,57 @@ pub(crate) fn length_to_meters(value: f64, unit: i64) -> f64 {
     }
 }
 
-pub(crate) fn length_unit_name(unit: i64, style: i64) -> String {
+/// NSFormattingUnitStyle: short=1, medium=2 (the
+/// default). Short and medium read the symbol; long (3)
+/// reads the word, singular for exactly one (or minus
+/// one). Foot is the irregular singular of feet.
+pub(crate) fn length_unit_name_for(value: f64, unit: i64, style: i64) -> String {
+    let singular = value.abs() == 1.0;
     match (unit, style) {
-        (0, 0) => "mm".to_string(),
         (0, 1 | 2) => "mm".to_string(),
+        (0, _) if singular => "millimeter".to_string(),
         (0, _) => "millimeters".to_string(),
-        (1, 0) => "cm".to_string(),
         (1, 1 | 2) => "cm".to_string(),
+        (1, _) if singular => "centimeter".to_string(),
         (1, _) => "centimeters".to_string(),
-        (2, 0) => "m".to_string(),
         (2, 1 | 2) => "m".to_string(),
+        (2, _) if singular => "meter".to_string(),
         (2, _) => "meters".to_string(),
-        (3, 0) => "km".to_string(),
         (3, 1 | 2) => "km".to_string(),
+        (3, _) if singular => "kilometer".to_string(),
         (3, _) => "kilometers".to_string(),
-        (4, 0) => "in".to_string(),
         (4, 1 | 2) => "in".to_string(),
+        (4, _) if singular => "inch".to_string(),
         (4, _) => "inches".to_string(),
-        (5, 0) => "ft".to_string(),
         (5, 1 | 2) => "ft".to_string(),
+        (5, _) if singular => "foot".to_string(),
         (5, _) => "feet".to_string(),
-        (6, 0) => "yd".to_string(),
         (6, 1 | 2) => "yd".to_string(),
+        (6, _) if singular => "yard".to_string(),
         (6, _) => "yards".to_string(),
-        (7, 0) => "mi".to_string(),
         (7, 1 | 2) => "mi".to_string(),
+        (7, _) if singular => "mile".to_string(),
         (7, _) => "miles".to_string(),
         _ => "m".to_string(),
+    }
+}
+
+/// The (value, unit) stringFromMeters: displays: person
+/// height reads in feet; other length reads millimeters
+/// under a centimeter, centimeters under a meter, meters
+/// under a kilometer, kilometers at and above. Zero reads
+/// meters.
+pub(crate) fn length_display(meters: f64, for_person: bool) -> (f64, i64) {
+    if for_person {
+        (meters / 0.3048, 5)
+    } else if meters.abs() >= 1000.0 {
+        (meters / 1000.0, 3)
+    } else if meters.abs() < 0.01 && meters != 0.0 {
+        (meters * 1000.0, 0)
+    } else if meters.abs() < 1.0 && meters != 0.0 {
+        (meters * 100.0, 1)
+    } else {
+        (meters, 2)
     }
 }
 
@@ -36387,22 +36470,23 @@ pub(crate) fn format_length(
 ) -> String {
     let state = rt.number_formatter_state_of(number_formatter);
     if for_person {
-        let feet_total = meters / 0.3048;
-        let feet = feet_total.floor() as i64;
-        let inches = ((feet_total - feet as f64) * 12.0).round() as i64;
-        return format!("{feet}′ {inches}″");
+        // Feet and whole inches, inches rounded from the
+        // total so 11.6 inches carries into the next foot
+        // instead of reading 12 inches.
+        let total_inches = (meters / 0.0254).round() as i64;
+        let feet = total_inches / 12;
+        let inches = (total_inches % 12).abs();
+        if total_inches < 0 && feet == 0 {
+            return format!("-0\u{2032} {inches}\u{2033}");
+        }
+        return format!("{feet}\u{2032} {inches}\u{2033}");
     }
-    let (value, unit) = if meters.abs() >= 1000.0 {
-        (meters / 1000.0, 3)
-    } else if meters.abs() < 0.01 && meters != 0.0 {
-        (meters * 1000.0, 0)
-    } else if meters.abs() < 1.0 && meters != 0.0 {
-        (meters * 100.0, 1)
-    } else {
-        (meters, 2)
-    };
+    let (value, unit) = length_display(meters, for_person);
     let number_text = format_decimal(&state, value, false);
-    format!("{number_text} {}", length_unit_name(unit, style))
+    format!(
+        "{number_text} {}",
+        length_unit_name_for(value, unit, style)
+    )
 }
 
 impl FoundationRuntime {
