@@ -20796,64 +20796,69 @@ fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8])
     true
 }
 
-/// Tagged dictionary-storage dereference repair, general
-/// shape, for the pinned guest SwiftUI image. The v0.217.0
-/// dictionary patch above covers only the count/bucket
-/// loads whose storage pointer was loaded into x20 first.
-/// The same bridged attribute dictionary then faults one
-/// call later (v0.217.0 tester, SwiftUI+0x8a9c48,
-/// `ldr x8,[x25,#16]`, x25=0x4000000f02024000): Text
-/// resolution receives the storage pointer as an argument
-/// in a callee-saved register and reads the storage header
-/// directly (count at +16, the bridged object at +40,
-/// buckets at +56), and the lookup helper it calls reads
-/// +40 through x20 into x0/x20. Genuine arm64 tolerates
-/// the enum-box tag bits in 63:62 via top-byte-ignore;
-/// the emulator's ndk_translation faults them. Rather
-/// than chase one register shape per tester cycle, every
-/// header load of this shape in __text (base x19-x28,
-/// offset +16/+40/+56 into x8, +16/+56 into x0, and
-/// +40 through x20 into x0/x20) branches with `bl` to a
-/// shared cave per (base, offset, destination) in the
-/// __TEXT tail zero padding before the sweep caves. The
-/// cave saves x8 and x30, copies the base into x8 with
-/// the tag bits cleared (`ubfx x8,xN,#0,#62`), replays
-/// the load through x8, moves the result to the
-/// destination, restores x30 and (unless the destination
-/// is x8 itself) x8, and returns; flags and every other
-/// register are untouched, and masking is the identity
-/// under top-byte-ignore. The x8 save matters: the
-/// v0.218.0 cave clobbered x8 on every x0-destination
-/// site, and SwiftUI commonly holds a function pointer
-/// in x8 across `ldr x0,[xN,#16]` for the following
-/// `blr x8` (e.g. SwiftUI+0x3214bc), so the call went
-/// to the loaded argument instead. That corrupted
-/// downstream state until the v0.220.0 tester launch
-/// fault in the Equatable witness thunk
-/// (libswiftCore+0x2ac234, witness table
-/// 0xb49f230000000000 for SwiftUI.BloomFilter metadata
-/// in IAG LayoutDescriptor compare). The save slots sit
-/// below the 128-byte red zone Apple platforms guarantee
-/// under sp: the earlier cave stored at [sp,#-32], inside
-/// that zone, clobbering leaf-function locals at any
-/// patched site in a leaf (the v0.221.0 tester guest then
-/// blocked inside launch, trail stopping after a
-/// DynamicPropertyCache.fields cache-miss store, with no
-/// crash). Sites already rewritten by the
-/// sweep or the x20 dictionary patch no longer carry the
-/// load word and are skipped by the scan. Guarded on the
-/// pinned image identity (the fault site and lookup
-/// helper words) and on every cave word still being
-/// zero; any mismatch refuses the whole patch.
+/// Tagged dictionary-header dereference repair for the
+/// pinned guest SwiftUI image, exact sites only. The
+/// v0.217.0 dictionary patch above covers only the
+/// count/bucket loads whose storage pointer was loaded
+/// into x20 first. The same bridged attribute dictionary
+/// then faults one call later (v0.217.0 tester,
+/// SwiftUI+0x8a9c48, `ldr x8,[x25,#16]`,
+/// x25=0x4000000f02024000): Text resolution receives the
+/// storage pointer as an argument in a callee-saved
+/// register and reads the storage header directly, and
+/// the lookup helper it calls reads +40 through x20 at
+/// SwiftUI+0x38fb04 (`ldr x20,[x20,#40]`). Genuine arm64
+/// tolerates the enum-box tag bits in 63:62 via
+/// top-byte-ignore; the emulator's ndk_translation
+/// faults them.
+///
+/// The v0.218.0 general-shape version of this patch
+/// rewrote every header-shaped load in __text (11125
+/// sites in the pinned image) with `bl` to a shared cave
+/// per (base, offset, destination). That is the
+/// v0.221.0/v0.222.0 SwiftUI launch hang: `bl` overwrites
+/// x30 with site+4 before the cave can save anything, so
+/// the cave's save/restore only preserves site+4 and the
+/// enclosing function's own return address is lost. In a
+/// non-leaf function the prologue/epilogue stack slot
+/// hides this; in a leaf function the final `ret`
+/// branches back to site+4 and the function tail loops
+/// forever (tester trail stops after the
+/// DynamicPropertyCache.fields cache-miss store,
+/// LAUNCHWATCH guest_pc=0x680336c00 depth=8 seq_delta=0
+/// at 20-35 s, no crash). The x8-preserve (v0.221.0) and
+/// red-zone (v0.222.0) cave revisions could not fix it:
+/// the return address was already gone at the `bl`.
+/// Per-site caves for all 11125 sites need ~131 KB of
+/// executable padding; the image tail has ~14 KB, already
+/// spent on the sweep and dictionary caves.
+///
+/// So this patch covers the two proven fault sites with
+/// the same shape as the dictionary-storage patch above:
+/// each site branches with `b` (x30 untouched) to a
+/// per-site cave in the __TEXT tail zero padding that
+/// copies the base into x16 with the tag bits cleared
+/// (`ubfx x16,xN,#0,#62`), replays the load through x16,
+/// and branches back. x16 is the intra-procedure-call
+/// scratch register the tagged-deref sweep already uses
+/// for store sites; no other register, flag, or stack
+/// slot is touched, and masking is the identity under
+/// top-byte-ignore. Guarded on the exact instruction
+/// words at both sites and all three zero cave words at
+/// both caves; any mismatch refuses the whole patch. A
+/// further tagged header site, if one exists on the
+/// launch path, will fault by name on the tester instead
+/// of hanging silently, and gets its own exact site here.
 fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) -> bool {
-    // __text of the pinned image; caves sit in the zero
-    // padding after __oslogstring, before the sweep caves
-    // at 0xaf9000.
-    const TEXT_START: usize = 0x4000;
-    const TEXT_END: usize = 0x91d234;
-    const CAVE_BASE: usize = 0xaf8500;
-    const CAVE_WORDS: usize = 10;
-    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") || bytes.len() < 0xafc000 {
+    // (site, site word, cave, base register, offset,
+    // destination register)
+    const SITES: [(usize, u32, usize, u32, u32, u32); 2] = [
+        // Text resolution header count load.
+        (0x8a9c48, 0xf940_0b28, 0xaf8500, 25, 16, 8),
+        // Lookup helper bridged-object load.
+        (0x38fb04, 0xf940_1694, 0xaf850c, 20, 40, 20),
+    ];
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
         return false;
     }
     let word = |bytes: &[u8], off: usize| -> Option<u32> {
@@ -20861,80 +20866,36 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
             .get(off..off + 4)
             .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
     };
-    // Pinned-image identity: the v0.217.0 fault site
-    // `ldr x8,[x25,#16]` and the lookup helper's
-    // `ldr x20,[x20,#40]`.
-    if word(bytes, 0x8a9c48) != Some(0xf940_0b28) || word(bytes, 0x38fb04) != Some(0xf940_1694) {
-        return false;
-    }
-    // (base, offset, destination) combinations.
-    let mut combos: Vec<(u32, u32, u32)> = Vec::new();
-    for base in 19..=28u32 {
-        for offset in [16u32, 40, 56] {
-            combos.push((base, offset, 8));
-        }
-        for offset in [16u32, 56] {
-            combos.push((base, offset, 0));
-        }
-    }
-    combos.push((20, 40, 0));
-    combos.push((20, 40, 20));
-    let cave_end = CAVE_BASE + combos.len() * CAVE_WORDS * 4;
-    if cave_end > 0xaf9000 {
-        return false;
-    }
-    for off in (CAVE_BASE..cave_end).step_by(4) {
-        if word(bytes, off) != Some(0) {
+    for (site, site_word, cave, ..) in SITES {
+        if word(bytes, site) != Some(site_word) {
             return false;
         }
+        for i in 0..3 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
     }
-    let load_word = |base: u32, offset: u32, dest: u32| -> u32 {
-        0xf940_0000 | ((offset / 8) << 10) | (base << 5) | dest
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
     };
-    for (index, (base, offset, dest)) in combos.iter().enumerate() {
-        let cave = CAVE_BASE + index * CAVE_WORDS * 4;
-        // Save slots below the 128-byte red zone under
-        // the caller's sp: drop sp by 160 first, so the
-        // slots at [sp] and [sp,#16] land at
-        // [caller_sp,#-160] and [caller_sp,#-144], past
-        // the zone, never inside it.
+    for (site, _site_word, cave, base, offset, dest) in SITES {
+        // ubfx x16, xN, #0, #62; ldr xD, [x16, #offset];
+        // b site+4. Plain branch, never bl: x30 keeps the
+        // enclosing function's return address.
         let cave_words = [
-            0xd102_83ff,                               // sub sp,sp,#160
-            0xf900_03e8,                               // str x8,[sp]
-            0xf900_0bfe,                               // str x30,[sp,#16]
-            0xd340_f400 | (base << 5) | 8,             // ubfx x8,xN,#0,#62
-            load_word(8, *offset, 8),                  // ldr x8,[x8,#offset]
-            0xaa08_03e0 | dest,                        // mov xD,x8
-            0xf940_0bfe,                               // ldr x30,[sp,#16]
-            if *dest == 8 {
-                0xd503_201f // nop (result stays in x8)
-            } else {
-                0xf940_03e8 // ldr x8,[sp]
-            },
-            0x9102_83ff, // add sp,sp,#160
-            0xd65f_03c0, // ret
+            0xd340_f400 | (base << 5) | 16,
+            0xf940_0000 | ((offset / 8) << 10) | (16 << 5) | dest,
+            branch(cave + 8, site + 4),
         ];
         for (i, w) in cave_words.iter().enumerate() {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
     }
-    let mut patched = 0usize;
-    for site in (TEXT_START..TEXT_END).step_by(4) {
-        let Some(site_word) = word(bytes, site) else {
-            return false;
-        };
-        for (index, (base, offset, dest)) in combos.iter().enumerate() {
-            if site_word == load_word(*base, *offset, *dest) {
-                let cave = CAVE_BASE + index * CAVE_WORDS * 4;
-                let imm = ((cave as i64 - site as i64) / 4) as u32;
-                let bl = 0x9400_0000 | (imm & 0x03ff_ffff);
-                bytes[site..site + 4].copy_from_slice(&bl.to_le_bytes());
-                patched += 1;
-                break;
-            }
-        }
-    }
-    patched > 0
+    true
 }
 
 /// +0x32dabc, which null-checks the same return.
@@ -29883,14 +29844,17 @@ mod tests {
         let put = |bytes: &mut [u8], off: usize, w: u32| {
             bytes[off..off + 4].copy_from_slice(&w.to_le_bytes());
         };
-        // Identity sites: fault ldr x8,[x25,#16] and helper
-        // ldr x20,[x20,#40], plus one load of each shape.
-        put(&mut bytes, 0x8a9c48, 0xf940_0b28);
-        put(&mut bytes, 0x38fb04, 0xf940_1694);
+        // The two proven fault sites, plus header-shaped
+        // loads elsewhere that must stay untouched: the
+        // v0.218.0 blind rewrite of every such site with
+        // `bl` to a shared cave clobbered the enclosing
+        // function's x30 and hung leaf functions in their
+        // tail (v0.221.0/v0.222.0 launch hang).
+        put(&mut bytes, 0x8a9c48, 0xf940_0b28); // ldr x8,[x25,#16]
+        put(&mut bytes, 0x38fb04, 0xf940_1694); // ldr x20,[x20,#40]
         put(&mut bytes, 0x10000, 0xf940_0a68); // ldr x8,[x19,#16]
         put(&mut bytes, 0x10004, 0xf940_1f28); // ldr x8,[x25,#56]
         put(&mut bytes, 0x10008, 0xf940_1680); // ldr x0,[x20,#40]
-        put(&mut bytes, 0x1000c, 0xf940_0a69); // ldr x9,[x19,#16] untouched
         assert!(!patch_guest_swiftui_tagged_dict_header(
             "/System/Library/Frameworks/UIKit.framework/UIKit",
             &mut bytes
@@ -29902,32 +29866,32 @@ mod tests {
         let at = |bytes: &[u8], off: usize| {
             u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
         };
-        // Every shaped site became a bl into the cave block;
-        // the unshaped load is unchanged.
-        for site in [0x8a9c48usize, 0x38fb04, 0x10000, 0x10004, 0x10008] {
+        // Exact sites became plain branches (never bl, so
+        // x30 keeps the enclosing return address) to
+        // per-site caves that mask the base into x16,
+        // replay the load, and branch back to site+4.
+        for (site, cave, ubfx, replay) in [
+            (0x8a9c48usize, 0xaf8500usize, 0xd340_f730u32, 0xf940_0a08u32),
+            (0x38fb04, 0xaf850c, 0xd340_f690, 0xf940_1614),
+        ] {
             let w = at(&bytes, site);
-            assert_eq!(w & 0xfc00_0000, 0x9400_0000, "site {site:#x}");
+            assert_eq!(w & 0xfc00_0000, 0x1400_0000, "site {site:#x} plain b");
             let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
-            let target = (site as i64 + imm as i64 * 4) as usize;
-            assert!((0xaf8500..0xaf9000).contains(&target), "site {site:#x}");
-            // Cave preserves x8 (unless it is the
-            // destination) and x30 around the replay, with
-            // save slots below the 128-byte red zone under
-            // the caller's sp (drop 160, slots at the new
-            // sp), never inside the zone.
-            assert_eq!(at(&bytes, target), 0xd102_83ff);
-            assert_eq!(at(&bytes, target + 4), 0xf900_03e8);
-            assert_eq!(at(&bytes, target + 8), 0xf900_0bfe);
-            assert_eq!(at(&bytes, target + 24), 0xf940_0bfe);
-            assert!(matches!(
-                at(&bytes, target + 28),
-                0xf940_03e8 | 0xd503_201f
-            ));
-            assert_eq!(at(&bytes, target + 32), 0x9102_83ff);
-            assert_eq!(at(&bytes, target + 36), 0xd65f_03c0);
+            assert_eq!((site as i64 + imm as i64 * 4) as usize, cave);
+            assert_eq!(at(&bytes, cave), ubfx, "ubfx x16,base,#0,#62");
+            assert_eq!(at(&bytes, cave + 4), replay, "ldr dest,[x16,#off]");
+            let back = at(&bytes, cave + 8);
+            assert_eq!(back & 0xfc00_0000, 0x1400_0000, "cave plain b back");
+            let imm = ((back & 0x03ff_ffff) as i32) << 6 >> 6;
+            assert_eq!((cave as i64 + 8 + imm as i64 * 4) as usize, site + 4);
         }
-        assert_eq!(at(&bytes, 0x1000c), 0xf940_0a69);
-        // Second run refuses: caves are no longer zero.
+        // Header-shaped loads at unproven sites are not
+        // rewritten.
+        assert_eq!(at(&bytes, 0x10000), 0xf940_0a68);
+        assert_eq!(at(&bytes, 0x10004), 0xf940_1f28);
+        assert_eq!(at(&bytes, 0x10008), 0xf940_1680);
+        // Second run refuses: sites no longer carry the
+        // load words and caves are no longer zero.
         assert!(!patch_guest_swiftui_tagged_dict_header(
             "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
             &mut bytes
