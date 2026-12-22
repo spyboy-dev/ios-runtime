@@ -2497,6 +2497,8 @@ fn value_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSMutableAttributedString", &[
             ("mutableString", "@@:"),
+            ("appendString:", "v@:@"),
+            ("setString:", "v@:@"),
             ("setAttributedString:", "v@:@"),
             ("replaceCharactersInRange:withString:", &format!("v@:{R}@")),
             ("replaceCharactersInRange:withAttributedString:", &format!("v@:{R}@")),
@@ -14232,8 +14234,24 @@ impl FoundationRuntime {
         let (_, runs) = self.attributed_parts(id).ok()?;
         for run in &runs {
             if index >= run.location && index < run.location + run.length {
-                let start = run.location.max(limit.0);
-                let end = (run.location + run.length).min(limit.0 + limit.1);
+                // Longest range spans adjacent runs whose
+                // attributes are equal.
+                let mut start = run.location;
+                let mut end = run.location + run.length;
+                for other in &runs {
+                    if other.location + other.length == start
+                        && self.objects_equal(other.attributes, run.attributes)
+                    {
+                        start = other.location;
+                    }
+                    if other.location == end
+                        && self.objects_equal(other.attributes, run.attributes)
+                    {
+                        end = other.location + other.length;
+                    }
+                }
+                let start = start.max(limit.0);
+                let end = end.min(limit.0 + limit.1);
                 return Some((run.attributes, start, end - start));
             }
         }
@@ -14264,7 +14282,26 @@ impl FoundationRuntime {
             if start > cursor {
                 segments.push((None, cursor, start - cursor));
             }
-            segments.push((Some(run.attributes), start, end - start));
+            // Adjacent runs with equal attributes are one
+            // segment, as after filling a gap with the same
+            // attributes the neighbours already carry.
+            let coalesce = match segments.last() {
+                Some((Some(prev), prev_start, prev_len))
+                    if *prev_start + *prev_len == start
+                        && self.objects_equal(*prev, run.attributes) =>
+                {
+                    Some(end - *prev_start)
+                }
+                _ => None,
+            };
+            match coalesce {
+                Some(new_len) => {
+                    if let Some(last) = segments.last_mut() {
+                        last.2 = new_len;
+                    }
+                }
+                None => segments.push((Some(run.attributes), start, end - start)),
+            }
             cursor = end;
         }
         if cursor < limit_end {
@@ -14291,6 +14328,19 @@ impl FoundationRuntime {
                 let string_id = self.alloc(FoundationObject::MutableString(text.clone()));
                 self.attr_string_backing.insert(string_id, receiver);
                 Ok(FoundationValue::Object(string_id))
+            }
+            // The mutableString backing object can resolve
+            // back to this receiver in the bridge; an append
+            // addressed here rewrites the attributed text.
+            "appendString:" if mutable => {
+                let other = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                self.set_attributed(receiver, format!("{text}{other}"), runs);
+                Ok(FoundationValue::Void)
+            }
+            "setString:" if mutable => {
+                let other = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                self.set_attributed(receiver, other, runs);
+                Ok(FoundationValue::Void)
             }
             "fixAttributesInRange:" => Ok(FoundationValue::Void),
             "string" => Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text)))),

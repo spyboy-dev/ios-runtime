@@ -189,9 +189,9 @@ static NSString *gateLabel(NSString *prefix) {
 
     // NSNotFound is the no-row marker and round-trips.
     NSIndexPath *none =
-        [NSIndexPath indexPathForRow:NSNotFound inSection:0];
+        [NSIndexPath indexPathForRow:NSNotFound inSection:1];
     check([none row] == NSNotFound);
-    check([none section] == 0);
+    check([none section] == 1);
     check([none indexAtPosition:1] == (NSUInteger)NSNotFound);
     check([a compare:none] == NSOrderedAscending);
 
