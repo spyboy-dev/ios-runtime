@@ -1656,6 +1656,19 @@ impl FoundationRuntime {
         }
     }
 
+    /// The NSMassFormatterUnit stringFromKilograms: picks
+    /// for this formatter, for the bridge's usedUnit:
+    /// out-pointer write. None when the receiver is not a
+    /// mass formatter.
+    pub fn mass_formatter_used_unit(&self, id: ObjectId, kg: f64) -> Option<i64> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::MassFormatter { for_person, .. }) => {
+                Some(crate::wave1::mass_display(kg, *for_person).1)
+            }
+            _ => None,
+        }
+    }
+
     pub fn nsstring_value(&self, id: ObjectId) -> Option<String> {
         match self.objects.get(&id) {
             Some(FoundationObject::String(s)) => Some(s.clone()),
@@ -7496,6 +7509,219 @@ mod tests {
         );
         assert_eq!(
             send(&mut rt, class, "isForFoodEnergyUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+    }
+
+
+    #[test]
+    fn mass_formatter_units_person_styles_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSMassFormatter").unwrap();
+        let class = "NSMassFormatter";
+        let kilograms = |rt: &mut FoundationRuntime, value: f64| {
+            let v = send(
+                rt,
+                class,
+                "stringFromKilograms:",
+                fmt,
+                &[FoundationValue::Double(value)],
+            );
+            text(rt, obj(v))
+        };
+        // Defaults: medium unit style, not person mass.
+        assert_eq!(
+            send(&mut rt, class, "unitStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, class, "isForPersonMassUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, class, "forPersonMassUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        // Grams under a kilogram, kilograms at and above,
+        // grouping and sign preserved.
+        assert_eq!(kilograms(&mut rt, 0.0), "0 g");
+        assert_eq!(kilograms(&mut rt, 0.5), "500 g");
+        assert_eq!(kilograms(&mut rt, 0.999), "999 g");
+        assert_eq!(kilograms(&mut rt, 1.0), "1 kg");
+        assert_eq!(kilograms(&mut rt, 1.5), "1.5 kg");
+        assert_eq!(kilograms(&mut rt, -2.5), "-2.5 kg");
+        assert_eq!(kilograms(&mut rt, 1234.0), "1,234 kg");
+        // Value in a named unit converts through kilograms:
+        // gram=0, kilogram=1, ounce=2, pound=3, stone=4.
+        for (value, unit, want) in [
+            (250.0, 0, "250 g"),
+            (1.5, 1, "1.5 kg"),
+            (32.0, 2, "907.18 g"),
+            (2.0, 3, "907.18 g"),
+            (1.0, 4, "6.35 kg"),
+            (100.0, 3, "45.36 kg"),
+        ] {
+            let v = send(
+                &mut rt,
+                class,
+                "stringFromValue:unit:",
+                fmt,
+                &[FoundationValue::Double(value), FoundationValue::Int(unit)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{value} unit {unit}");
+        }
+        // Long style reads words, singular at exactly one;
+        // short style reads the symbol like medium.
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(kilograms(&mut rt, 0.001), "1 gram");
+        assert_eq!(kilograms(&mut rt, 0.002), "2 grams");
+        assert_eq!(kilograms(&mut rt, 1.0), "1 kilogram");
+        assert_eq!(kilograms(&mut rt, 2.0), "2 kilograms");
+        for (value, unit, want) in [
+            (1.0, 2, "ounce"),
+            (2.0, 2, "ounces"),
+            (1.0, 3, "pound"),
+            (2.0, 3, "pounds"),
+            (1.0, 4, "stone"),
+            (2.0, 4, "stones"),
+        ] {
+            let v = send(
+                &mut rt,
+                class,
+                "unitStringFromValue:unit:",
+                fmt,
+                &[FoundationValue::Double(value), FoundationValue::Int(unit)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{value} unit {unit}");
+        }
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(kilograms(&mut rt, 1.5), "1.5 kg");
+        // Person mass always reads in pounds.
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(2)]);
+        let _ = send(
+            &mut rt,
+            class,
+            "setForPersonMassUse:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "forPersonMassUse", fmt, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(kilograms(&mut rt, 70.0), "154.32 lb");
+        assert_eq!(kilograms(&mut rt, 0.45359237), "1 lb");
+        assert_eq!(kilograms(&mut rt, 0.0), "0 lb");
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(kilograms(&mut rt, 0.45359237), "1 pound");
+        assert_eq!(kilograms(&mut rt, 0.90718474), "2 pounds");
+        // unitStringFromKilograms: names the picked unit;
+        // the used-unit helper behind the out-pointer
+        // agrees.
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(2)]);
+        let v = send(
+            &mut rt,
+            class,
+            "unitStringFromKilograms:usedUnit:",
+            fmt,
+            &[FoundationValue::Double(70.0), FoundationValue::GuestAddr(0)],
+        );
+        assert_eq!(text(&rt, obj(v)), "lb");
+        assert_eq!(rt.mass_formatter_used_unit(fmt, 70.0), Some(3));
+        let _ = send(
+            &mut rt,
+            class,
+            "setForPersonMassUse:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        assert_eq!(rt.mass_formatter_used_unit(fmt, 0.5), Some(0));
+        assert_eq!(rt.mass_formatter_used_unit(fmt, 1.5), Some(1));
+        // stringForObjectValue: takes an NSNumber of
+        // kilograms only; nil and other classes answer nil.
+        let number = rt.alloc(FoundationObject::Number(NumberValue::Double(1.5)));
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(number)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1.5 kg");
+        assert_eq!(
+            send(&mut rt, class, "stringForObjectValue:", fmt, &[FoundationValue::Null]),
+            FoundationValue::Null
+        );
+        let word = rt.nsstring("1.5");
+        assert_eq!(
+            send(
+                &mut rt,
+                class,
+                "stringForObjectValue:",
+                fmt,
+                &[FoundationValue::Object(word)],
+            ),
+            FoundationValue::Null
+        );
+        // Parsing is unsupported.
+        assert_eq!(
+            send(
+                &mut rt,
+                class,
+                "getObjectValue:forString:errorDescription:",
+                fmt,
+                &[
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::Object(word),
+                    FoundationValue::GuestAddr(0),
+                ],
+            ),
+            FoundationValue::Bool(false)
+        );
+        // The default number formatter is stable and edits
+        // through the getter stick.
+        let nf = obj(send(&mut rt, class, "numberFormatter", fmt, &[]));
+        assert_eq!(obj(send(&mut rt, class, "numberFormatter", fmt, &[])), nf);
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMaximumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(0)],
+        );
+        assert_eq!(kilograms(&mut rt, 1.567), "2 kg");
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMinimumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(2)],
+        );
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMaximumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(2)],
+        );
+        assert_eq!(kilograms(&mut rt, 1.5), "1.50 kg");
+        // Copies are distinct, keep the number formatter,
+        // and edits do not leak back.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        assert_eq!(
+            obj(send(&mut rt, class, "numberFormatter", copy, &[])),
+            nf
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setForPersonMassUse:",
+            copy,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "isForPersonMassUse", fmt, &[]),
             FoundationValue::Bool(false)
         );
     }

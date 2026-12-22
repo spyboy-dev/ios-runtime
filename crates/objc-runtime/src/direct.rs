@@ -4112,6 +4112,31 @@ impl BridgeCore {
         false
     }
 
+    /// Whether a generic-argument slot holds real metadata
+    /// rather than a pattern word: an enumerated kind or an
+    /// isa pointer in the first word, and a value witness
+    /// table with a bounded size in the word before it. A
+    /// method pointer left by a generic pattern fails both:
+    /// its first word is instruction bytes.
+    fn metadata_arg_plausible(&self, arg: u64) -> bool {
+        if arg == 0 || arg & 7 != 0 {
+            return false;
+        }
+        let Ok(kind) = self.read_u64(arg) else {
+            return false;
+        };
+        if kind >= 0x1000 && (kind & 7 != 0 || kind >> 48 != 0) {
+            return false;
+        }
+        let Ok(vwt) = self.read_u64(arg.wrapping_sub(8)) else {
+            return false;
+        };
+        if vwt == 0 || vwt & 7 != 0 || vwt >> 48 != 0 {
+            return false;
+        }
+        matches!(self.read_u64(vwt + 64), Ok(size) if size <= (1 << 20))
+    }
+
     /// Recompute a Swift class's field-offset vector against
     /// the actual guest superclass size. Returns false when a
     /// field type could not be resolved yet (repair stays
@@ -4246,6 +4271,24 @@ impl BridgeCore {
             && existing.windows(2).all(|pair| pair[0] <= pair[1]);
         if plausible && (swift_superclass || existing[0] >= super_size) {
             return true;
+        }
+        // A generic class pattern carries pattern words in
+        // its generic-argument slots (v0.219.0 tester: the
+        // launch-time repair reached a generic pattern,
+        // resolved its generic-parameter field against a
+        // method pointer in the argument slot, and
+        // libswiftCore checkMetadataState dereferenced that
+        // code pointer as metadata). Field types that name
+        // a generic parameter can only resolve once a
+        // specialization fills the arguments, which the
+        // runtime does before objc_readClassPair hands the
+        // specialization to the repair. Defer until then.
+        let descriptor_flags = self.read_u32(descriptor).unwrap_or(0);
+        if descriptor_flags & 0x80 != 0 {
+            let arg = self.read_u64(meta + 0x50).unwrap_or(0);
+            if !self.metadata_arg_plausible(arg) {
+                return false;
+            }
         }
         let Ok(field_rel) = self.read_i32(descriptor + 16) else {
             return true;
@@ -8256,6 +8299,74 @@ mod tests {
         assert_eq!(core.read_u64(meta + 96).unwrap(), 64);
         assert_eq!(core.read_u64(meta + 104).unwrap(), 72);
         assert_eq!(core.read_u32(meta + 0x30).unwrap(), 80);
+    }
+
+    #[test]
+    fn field_offset_repair_defers_generic_pattern_until_specialized() {
+        // v0.219.0 tester: the launch-time repair reached a
+        // generic class pattern, resolved its
+        // generic-parameter field against a method pointer
+        // in the generic-argument slot, and libswiftCore
+        // checkMetadataState dereferenced that code pointer
+        // as metadata. The repair must defer while the
+        // argument slot holds a pattern word, then run once
+        // a specialization fills it with real metadata.
+        let mut core = BridgeCore::new().unwrap();
+        core.swift_get_type_by_mangled_name_in_context = 1;
+        let superclass = core.data_alloc(96, 8);
+        let super_ro = core.data_alloc(96, 8);
+        core.write_u32(super_ro, 0x80);
+        core.write_u64(superclass + 32, super_ro);
+        core.write_u32(superclass + 0x30, 64);
+        let meta = core.data_alloc(160, 8);
+        let ro = core.data_alloc(96, 8);
+        core.write_u32(ro, 0x80);
+        core.write_u64(meta + 8, superclass);
+        core.write_u64(meta + 32, ro);
+        let descriptor = core.data_alloc(96, 8);
+        core.write_u64(meta + 0x40, descriptor);
+        // Generic class descriptor (kind 16, generic bit).
+        core.write_u32(descriptor, 0xd0);
+        core.write_u32(descriptor + 36, 2);
+        core.write_u32(descriptor + 40, 12);
+        let field_desc = core.data_alloc(96, 8);
+        core.write_u32(
+            descriptor + 16,
+            (field_desc as i64 - (descriptor as i64 + 16)) as u32,
+        );
+        core.write_u16(field_desc + 10, 12);
+        core.write_u32(field_desc + 12, 2);
+        let type_name = core.data_alloc(32, 8);
+        core.write_bytes(type_name, b"So8NSObjectC\0").unwrap();
+        for i in 0..2u64 {
+            let record = field_desc + 16 + i * 12;
+            core.write_u32(
+                record + 4,
+                (type_name as i64 - (record as i64 + 4)) as u32,
+            );
+        }
+        core.write_u64(meta + 96, 64);
+        core.write_u64(meta + 104, descriptor);
+        // Pattern argument slot: a method pointer whose
+        // first word is instruction bytes.
+        let pattern_word = core.data_alloc(96, 8);
+        core.write_u64(pattern_word, 0xa908_5ff8_d103_03ff);
+        core.write_u64(meta + 0x50, pattern_word);
+        core.fix_swift_field_offsets(meta);
+        assert_eq!(core.read_u64(meta + 104).unwrap(), descriptor);
+        assert!(core.pending_field_repairs.contains(&meta));
+        // Specialization fills the slot with struct metadata
+        // (kind 0x200) preceded by its witness table.
+        let vwt = core.data_alloc(96, 8);
+        core.write_u64(vwt + 64, 8);
+        let arg_base = core.data_alloc(96, 8);
+        core.write_u64(arg_base, vwt);
+        core.write_u64(arg_base + 8, 0x200);
+        core.write_u64(meta + 0x50, arg_base + 8);
+        core.fix_swift_field_offsets(meta);
+        assert_eq!(core.read_u64(meta + 96).unwrap(), 64);
+        assert_eq!(core.read_u64(meta + 104).unwrap(), 72);
+        assert!(!core.pending_field_repairs.contains(&meta));
     }
 
     #[test]
