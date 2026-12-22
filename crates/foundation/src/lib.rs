@@ -39,6 +39,7 @@ pub mod system;
 pub mod undo;
 pub mod values;
 pub mod wave1;
+pub mod xml;
 
 pub use archiver::{ArchivedValue, ArchiveError, NSKeyedArchiver, NSKeyedUnarchiver};
 pub use cf_file_descriptor::{
@@ -950,6 +951,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSDataDetector" => "NSRegularExpression",
         "NSOrthography" => "NSObject",
         "NSLinguisticTagger" => "NSObject",
+        "NSXMLParser" => "NSObject",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -12037,6 +12039,352 @@ mod tests {
         assert_eq!(rt.object_description(one), "(\\d+)");
     }
 
+
+    #[test]
+    fn xml_parser_namespaces_dtd_entities_and_edges() {
+        use crate::wave1::XmlEventKind as Kind;
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        assert_eq!(foundation_superclass("NSXMLParser"), Some("NSObject"));
+        let make = |rt: &mut FoundationRuntime, xml: &str| {
+            let data = rt.make_data(xml.as_bytes().to_vec());
+            let parser = rt.alloc_default("NSXMLParser").unwrap();
+            obj(send(
+                rt,
+                "NSXMLParser",
+                "initWithData:",
+                parser,
+                &[FoundationValue::Object(data)],
+            ))
+        };
+        let parse = |rt: &mut FoundationRuntime, parser: ObjectId| {
+            matches!(
+                send(rt, "NSXMLParser", "parse", parser, &[]),
+                FoundationValue::Bool(true)
+            )
+        };
+        let kinds = |rt: &mut FoundationRuntime| {
+            rt.take_pending_xml_events()
+                .into_iter()
+                .map(|event| event.kind)
+                .collect::<Vec<_>>()
+        };
+
+        // Namespaces, prefix mapping, DTD defaults,
+        // internal entities, CDATA, comment and PI.
+        let parser = make(
+            &mut rt,
+            "<?xml version=\"1.0\"?>\n\
+             <!DOCTYPE root [<!ENTITY greet \"Hello &amp; welcome\">\
+             <!ATTLIST p:item kind CDATA \"plain\">\
+             <!ATTLIST item kind CDATA \"plain\">]>\n\
+             <!--top--><?pi data?>\
+             <root xmlns=\"urn:default\" xmlns:p=\"urn:p\">\
+             <p:item id=\"7\">&greet;&#65;<![CDATA[<raw>]]></p:item>\
+             <item/></root>",
+        );
+        assert_eq!(rt.class_name_of(parser).unwrap(), "NSXMLParser");
+        send(&mut rt, "NSXMLParser", "setShouldProcessNamespaces:", parser, &[FoundationValue::Bool(true)]);
+        send(&mut rt, "NSXMLParser", "setShouldReportNamespacePrefixes:", parser, &[FoundationValue::Bool(true)]);
+        assert!(parse(&mut rt, parser));
+        let events = kinds(&mut rt);
+        assert!(matches!(events.first(), Some(Kind::StartDocument)));
+        assert!(matches!(events.last(), Some(Kind::EndDocument)));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::StartMappingPrefix { prefix, uri }
+                if prefix == "p" && uri == "urn:p"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::StartElement { name, namespace_uri, qualified_name, attributes }
+                if name == "item"
+                    && namespace_uri.as_deref() == Some("urn:p")
+                    && qualified_name.as_deref() == Some("p:item")
+                    && attributes.iter().any(|(k, v)| k == "kind" && v == "plain")
+                    && attributes.iter().any(|(k, v)| k == "id" && v == "7")
+                    && !attributes.iter().any(|(k, _)| k.starts_with("xmlns"))
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::Characters(text) if text == "Hello & welcome"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::CData(bytes) if bytes == b"<raw>"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::Comment(text) if text == "top"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::ProcessingInstruction { target, data }
+                if target == "pi" && data == "data"
+        )));
+        assert!(matches!(
+            send(&mut rt, "NSXMLParser", "parserError", parser, &[]),
+            FoundationValue::Null
+        ));
+
+        // Without namespace processing: qualified names,
+        // nil URI/qualified name, xmlns is an attribute.
+        let parser = make(&mut rt, "<p:a xmlns:p=\"urn:p\" x=\"1\">t</p:a>");
+        assert!(parse(&mut rt, parser));
+        let events = kinds(&mut rt);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::StartElement { name, namespace_uri, qualified_name, attributes }
+                if name == "p:a"
+                    && namespace_uri.is_none()
+                    && qualified_name.is_none()
+                    && attributes.len() == 2
+        )));
+
+        // Unbound prefix and duplicate expanded attributes
+        // are errors when namespaces are processed.
+        let parser = make(&mut rt, "<p:a/>");
+        send(&mut rt, "NSXMLParser", "setShouldProcessNamespaces:", parser, &[FoundationValue::Bool(true)]);
+        assert!(!parse(&mut rt, parser));
+        let _ = kinds(&mut rt);
+        let error = obj(send(&mut rt, "NSXMLParser", "parserError", parser, &[]));
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), 31);
+
+        // Ignorable whitespace, declarations, DOCTYPE ids.
+        let parser = make(
+            &mut rt,
+            "<!DOCTYPE root PUBLIC \"-//X//DTD//EN\" \"root.dtd\" [\
+             <!ELEMENT root (a)><!ELEMENT a (#PCDATA)>\
+             <!NOTATION gif SYSTEM \"viewer\">\
+             <!ENTITY logo SYSTEM \"logo.gif\" NDATA gif>]>\
+             <root>\n <a>x</a>\n</root>",
+        );
+        assert!(parse(&mut rt, parser));
+        let events = kinds(&mut rt);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, Kind::IgnorableWhitespace(_)))
+                .count(),
+            2
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::FoundNotation { name, .. } if name == "gif"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::FoundUnparsedEntity { name, notation, .. }
+                if name == "logo" && notation == "gif"
+        )));
+        let public = obj(send(&mut rt, "NSXMLParser", "publicID", parser, &[]));
+        assert_eq!(text(&rt, public), "-//X//DTD//EN");
+        let system = obj(send(&mut rt, "NSXMLParser", "systemID", parser, &[]));
+        assert_eq!(text(&rt, system), "root.dtd");
+
+        // Parameter entities and nested internal entities.
+        let parser = make(
+            &mut rt,
+            "<!DOCTYPE root [<!ENTITY % decl \"<!ENTITY inner 'deep'>\">\
+             %decl;<!ENTITY outer \"<b>&inner;</b>\">]>\
+             <root>&outer;</root>",
+        );
+        assert!(parse(&mut rt, parser));
+        let events = kinds(&mut rt);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::StartElement { name, .. } if name == "b"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::Characters(text) if text == "deep"
+        )));
+
+        // External entity: skipped when resolving is off,
+        // a resolve event when a delegate is present.
+        let parser = make(
+            &mut rt,
+            "<!DOCTYPE root [<!ENTITY ext SYSTEM \"ext.xml\">]>\
+             <root>&ext;</root>",
+        );
+        assert!(parse(&mut rt, parser));
+        let events = kinds(&mut rt);
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, Kind::ResolveExternalEntity { .. })));
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        send(&mut rt, "NSXMLParser", "setDelegate:", parser, &[FoundationValue::Object(delegate)]);
+        send(&mut rt, "NSXMLParser", "setShouldResolveExternalEntities:", parser, &[FoundationValue::Bool(true)]);
+        assert_eq!(
+            int(send(&mut rt, "NSXMLParser", "externalEntityResolvingPolicy", parser, &[])),
+            3
+        );
+        assert!(parse(&mut rt, parser));
+        let events = kinds(&mut rt);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::ResolveExternalEntity { name, system_id }
+                if name == "ext" && system_id == "ext.xml"
+        )));
+        // The bridge helper parses delegate-supplied data
+        // and falls back to a load error for nil.
+        let fragment = rt.xml_external_entity_events(
+            parser,
+            "ext",
+            "ext.xml",
+            Some(b"<sub>deep</sub>".to_vec()),
+            1,
+            1,
+        );
+        assert!(fragment.iter().any(|e| matches!(
+            &e.kind,
+            Kind::Characters(text) if text == "deep"
+        )));
+        let missing = rt.xml_external_entity_events(parser, "ext", "ext.xml", None, 1, 1);
+        assert!(missing.iter().any(|e| matches!(
+            &e.kind,
+            Kind::Error { code: 1, .. }
+        )));
+
+        // Policy and allowed URLs round-trip; wrong types
+        // and out-of-range policies raise.
+        send(&mut rt, "NSXMLParser", "setExternalEntityResolvingPolicy:", parser, &[FoundationValue::Int(2)]);
+        assert!(matches!(
+            send(&mut rt, "NSXMLParser", "shouldResolveExternalEntities", parser, &[]),
+            FoundationValue::Bool(true)
+        ));
+        let url_text = rt.nsstring("file:///tmp/ext.xml");
+        let url = obj(send_class(&mut rt, "NSURL", "URLWithString:", &[FoundationValue::Object(url_text)]));
+        let set = obj(send_class(&mut rt, "NSSet", "setWithObject:", &[FoundationValue::Object(url)]));
+        send(&mut rt, "NSXMLParser", "setAllowedExternalEntityURLs:", parser, &[FoundationValue::Object(set)]);
+        let allowed = obj(send(&mut rt, "NSXMLParser", "allowedExternalEntityURLs", parser, &[]));
+        assert_eq!(int(send(&mut rt, "NSSet", "count", allowed, &[])), 1);
+        assert!(matches!(
+            send(&mut rt, "NSSet", "containsObject:", allowed, &[FoundationValue::Object(url)]),
+            FoundationValue::Bool(true)
+        ));
+        send(&mut rt, "NSXMLParser", "setAllowedExternalEntityURLs:", parser, &[FoundationValue::Null]);
+        assert!(matches!(
+            send(&mut rt, "NSXMLParser", "allowedExternalEntityURLs", parser, &[]),
+            FoundationValue::Null
+        ));
+        let e = rt
+            .send_message("NSXMLParser", "setExternalEntityResolvingPolicy:", parser, &[FoundationValue::Int(9)])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let not_urls = rt.nsstring("nope");
+        let e = rt
+            .send_message("NSXMLParser", "setAllowedExternalEntityURLs:", parser, &[FoundationValue::Object(not_urls)])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+
+        // Well-formedness errors: mismatch, empty,
+        // duplicate attribute, undefined entity, junk.
+        for (xml, code) in [
+            ("<root><a></root>", 76),
+            ("", 4),
+            ("<root a=\"1\" a=\"2\"/>", 38),
+            ("<root>&nope;</root>", 23),
+            ("<root/><extra/>", 5),
+            ("text<root/>", 3),
+            ("<root><!-- a -- b --></root>", 61),
+            ("<root a=\"<\"/>", 34),
+        ] {
+            let parser = make(&mut rt, xml);
+            assert!(!parse(&mut rt, parser), "{xml}");
+            let events = kinds(&mut rt);
+            assert!(
+                events.iter().any(|e| matches!(
+                    e,
+                    Kind::Error { code: c, .. } if *c == code
+                )),
+                "{xml} events {events:?}"
+            );
+            assert!(!events.iter().any(|e| matches!(e, Kind::EndDocument)));
+            let error = obj(send(&mut rt, "NSXMLParser", "parserError", parser, &[]));
+            assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), code);
+            let domain_id = obj(send(&mut rt, "NSError", "domain", error, &[]));
+            assert_eq!(text(&rt, domain_id), "NSXMLParserErrorDomain");
+        }
+
+        // Encodings: UTF-16LE BOM, ISO-8859-1 declaration,
+        // unsupported encoding.
+        let mut utf16 = vec![0xFF, 0xFE];
+        for unit in "<root>cafe</root>".encode_utf16() {
+            utf16.extend_from_slice(&unit.to_le_bytes());
+        }
+        let data = rt.make_data(utf16);
+        let parser = rt.alloc_default("NSXMLParser").unwrap();
+        let parser = obj(send(&mut rt, "NSXMLParser", "initWithData:", parser, &[FoundationValue::Object(data)]));
+        assert!(parse(&mut rt, parser));
+        let _ = kinds(&mut rt);
+        let mut latin1 =
+            b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><root>caf".to_vec();
+        latin1.push(0xE9);
+        latin1.extend_from_slice(b"</root>");
+        let data = rt.make_data(latin1);
+        let parser = rt.alloc_default("NSXMLParser").unwrap();
+        let parser = obj(send(&mut rt, "NSXMLParser", "initWithData:", parser, &[FoundationValue::Object(data)]));
+        assert!(parse(&mut rt, parser));
+        let events = kinds(&mut rt);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Kind::Characters(text) if text == "caf\u{e9}"
+        )));
+        let parser = make(
+            &mut rt,
+            "<?xml version=\"1.0\" encoding=\"Shift_JIS\"?><root/>",
+        );
+        assert!(!parse(&mut rt, parser));
+        let _ = kinds(&mut rt);
+        let error = obj(send(&mut rt, "NSXMLParser", "parserError", parser, &[]));
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), 28);
+
+        // Initializers: nil/wrong type raise, unloadable
+        // URL is nil, stream reads, plain init has no
+        // source, re-init replaces.
+        let parser = rt.alloc_default("NSXMLParser").unwrap();
+        let e = rt
+            .send_message("NSXMLParser", "initWithData:", parser, &[FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let not_data = rt.nsstring("nope");
+        let e = rt
+            .send_message("NSXMLParser", "initWithData:", parser, &[FoundationValue::Object(not_data)])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let url_text = rt.nsstring("file:///no/such/file.xml");
+        let url = obj(send_class(&mut rt, "NSURL", "URLWithString:", &[FoundationValue::Object(url_text)]));
+        assert!(matches!(
+            send(&mut rt, "NSXMLParser", "initWithContentsOfURL:", parser, &[FoundationValue::Object(url)]),
+            FoundationValue::Null
+        ));
+        let stream_data = rt.make_data(b"<root>s</root>".to_vec());
+        let stream = obj(send_class(&mut rt, "NSInputStream", "inputStreamWithData:", &[FoundationValue::Object(stream_data)]));
+        let parser = obj(send(&mut rt, "NSXMLParser", "initWithStream:", parser, &[FoundationValue::Object(stream)]));
+        assert!(parse(&mut rt, parser));
+        let _ = kinds(&mut rt);
+        let plain = rt.alloc_default("NSXMLParser").unwrap();
+        let plain = obj(send(&mut rt, "NSXMLParser", "init", plain, &[]));
+        assert!(!parse(&mut rt, plain));
+        let _ = kinds(&mut rt);
+        let data = rt.make_data(b"<new/>".to_vec());
+        let plain = obj(send(&mut rt, "NSXMLParser", "initWithData:", plain, &[FoundationValue::Object(data)]));
+        assert!(parse(&mut rt, plain));
+        let _ = kinds(&mut rt);
+        // Line and column after a multi-line document.
+        let parser = make(&mut rt, "<root>\n<a/>\n</root>");
+        assert!(parse(&mut rt, parser));
+        let events = rt.take_pending_xml_events();
+        assert!(events.iter().any(|e| matches!(
+            &e.kind,
+            Kind::StartElement { name, .. } if name == "a"
+        ) && e.line == 2));
+        assert_eq!(int(send(&mut rt, "NSXMLParser", "lineNumber", parser, &[])), 3);
+    }
 
     #[test]
     fn wave1_defaults_measurements_xml_network() {

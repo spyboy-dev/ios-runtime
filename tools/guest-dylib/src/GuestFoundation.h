@@ -1107,6 +1107,130 @@ enum {
 - (void)stringEditedInRange:(NSRange)range
     changeInLength:(NSInteger)delta;
 @end
+// Host Foundation class. NSXMLParser is a SAX parser: the
+// delegate receives document, element (with namespace
+// processing and prefix-mapping reports when enabled),
+// character, CDATA, comment, processing-instruction and
+// DTD declaration events in document order, with the
+// parser line/column and DOCTYPE public/system IDs set
+// during each callback. Internal entities expand as
+// content, DTD attribute defaults apply, external entities
+// resolve through the delegate or load under the external
+// entity policy and allowed URL set. Well-formedness
+// errors stop the parse: parse answers NO, parserError is
+// in NSXMLParserErrorDomain and the delegate receives
+// parser:parseErrorOccurred:. abortParsing from a callback
+// stops delivery with error 512. Nil or wrong-type
+// initializer arguments raise NSInvalidArgumentException
+// on the host; an unloadable contents URL answers nil.
+#define NSXMLParserErrorDomain @"NSXMLParserErrorDomain"
+typedef NSInteger NSXMLParserExternalEntityResolvingPolicy;
+enum {
+    NSXMLParserResolveExternalEntitiesNever = 0,
+    NSXMLParserResolveExternalEntitiesNoNetwork = 1,
+    NSXMLParserResolveExternalEntitiesSameOriginOnly = 2,
+    NSXMLParserResolveExternalEntitiesAlways = 3,
+};
+typedef NSInteger NSXMLParserError;
+enum {
+    NSXMLParserInternalError = 1,
+    NSXMLParserDocumentStartError = 3,
+    NSXMLParserEmptyDocumentError = 4,
+    NSXMLParserPrematureDocumentEndError = 5,
+    NSXMLParserInvalidCharacterError = 9,
+    NSXMLParserAttributeRedefinedError = 38,
+    NSXMLParserTagNameMismatchError = 76,
+    NSXMLParserUnfinishedTagError = 77,
+    NSXMLParserDelegateAbortedParseError = 512,
+};
+@class NSXMLParser;
+@protocol NSXMLParserDelegate
+@optional
+- (void)parserDidStartDocument:(NSXMLParser *)parser;
+- (void)parserDidEndDocument:(NSXMLParser *)parser;
+- (void)parser:(NSXMLParser *)parser
+    didStartElement:(NSString *)elementName
+    namespaceURI:(NSString *)namespaceURI
+    qualifiedName:(NSString *)qName
+    attributes:(NSDictionary *)attributeDict;
+- (void)parser:(NSXMLParser *)parser
+    didEndElement:(NSString *)elementName
+    namespaceURI:(NSString *)namespaceURI
+    qualifiedName:(NSString *)qName;
+- (void)parser:(NSXMLParser *)parser
+    didStartMappingPrefix:(NSString *)prefix
+    toURI:(NSString *)namespaceURI;
+- (void)parser:(NSXMLParser *)parser
+    didEndMappingPrefix:(NSString *)prefix;
+- (void)parser:(NSXMLParser *)parser
+    foundCharacters:(NSString *)string;
+- (void)parser:(NSXMLParser *)parser
+    foundIgnorableWhitespace:(NSString *)whitespaceString;
+- (void)parser:(NSXMLParser *)parser
+    foundComment:(NSString *)comment;
+- (void)parser:(NSXMLParser *)parser
+    foundCDATA:(NSData *)CDATABlock;
+- (void)parser:(NSXMLParser *)parser
+    foundProcessingInstructionWithTarget:(NSString *)target
+    data:(NSString *)data;
+- (void)parser:(NSXMLParser *)parser
+    foundElementDeclarationWithName:(NSString *)elementName
+    model:(NSString *)model;
+- (void)parser:(NSXMLParser *)parser
+    foundAttributeDeclarationWithName:(NSString *)attributeName
+    forElement:(NSString *)elementName
+    type:(NSString *)type
+    defaultValue:(NSString *)defaultValue;
+- (void)parser:(NSXMLParser *)parser
+    foundInternalEntityDeclarationWithName:(NSString *)name
+    value:(NSString *)value;
+- (void)parser:(NSXMLParser *)parser
+    foundExternalEntityDeclarationWithName:(NSString *)name
+    publicID:(NSString *)publicID
+    systemID:(NSString *)systemID;
+- (void)parser:(NSXMLParser *)parser
+    foundUnparsedEntityDeclarationWithName:(NSString *)name
+    publicID:(NSString *)publicID
+    systemID:(NSString *)systemID
+    notationName:(NSString *)notationName;
+- (void)parser:(NSXMLParser *)parser
+    foundNotationDeclarationWithName:(NSString *)name
+    publicID:(NSString *)publicID
+    systemID:(NSString *)systemID;
+- (NSData *)parser:(NSXMLParser *)parser
+    resolveExternalEntityName:(NSString *)name
+    systemID:(NSString *)systemID;
+- (void)parser:(NSXMLParser *)parser
+    parseErrorOccurred:(NSError *)parseError;
+- (void)parser:(NSXMLParser *)parser
+    validationErrorOccurred:(NSError *)validationError;
+@end
+@interface NSXMLParser : NSObject
+- (id)initWithData:(NSData *)data;
+- (id)initWithContentsOfURL:(id)url;
+- (id)initWithStream:(id)stream;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)shouldProcessNamespaces;
+- (void)setShouldProcessNamespaces:(BOOL)flag;
+- (BOOL)shouldReportNamespacePrefixes;
+- (void)setShouldReportNamespacePrefixes:(BOOL)flag;
+- (BOOL)shouldResolveExternalEntities;
+- (void)setShouldResolveExternalEntities:(BOOL)flag;
+- (id)allowedExternalEntityURLs;
+- (void)setAllowedExternalEntityURLs:(id)urls;
+- (NSXMLParserExternalEntityResolvingPolicy)
+    externalEntityResolvingPolicy;
+- (void)setExternalEntityResolvingPolicy:
+    (NSXMLParserExternalEntityResolvingPolicy)policy;
+- (BOOL)parse;
+- (void)abortParsing;
+- (NSError *)parserError;
+- (NSInteger)lineNumber;
+- (NSInteger)columnNumber;
+- (NSString *)publicID;
+- (NSString *)systemID;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;
