@@ -648,7 +648,19 @@ pub mod libsys_fn {
     pub const READLINKAT: u32 = 1216;
     pub const SYMLINKAT: u32 = 1217;
     pub const MKDIRAT: u32 = 1218;
-    pub const LAST: u32 = 1218;
+    // Vector IO (syscalls.master readv 120, writev 121,
+    // preadv 540, pwritev 541) past the *at family so no
+    // existing index moves: the svc route named all four
+    // with no symbol alias, so they answered ENOSYS
+    // despite DarwinLayer/GuestFdTable readv/writev, the
+    // round4 preadv/pwritev batch, and the bridge
+    // fd_read_errno/fd_write_errno + FileExt read_at/
+    // write_at paths already existing host-side.
+    pub const READV: u32 = 1219;
+    pub const WRITEV: u32 = 1220;
+    pub const PREADV: u32 = 1221;
+    pub const PWRITEV: u32 = 1222;
+    pub const LAST: u32 = 1222;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -708,6 +720,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_readlinkat" => f::READLINKAT,
         "_symlinkat" => f::SYMLINKAT,
         "_mkdirat" => f::MKDIRAT,
+        "_readv" => f::READV,
+        "_writev" => f::WRITEV,
+        "_preadv" => f::PREADV,
+        "_pwritev" => f::PWRITEV,
         "_close" => f::CLOSE,
         "_lseek" => f::LSEEK,
         "_fstat" => f::FSTAT,
@@ -3046,6 +3062,7 @@ const EAGAIN: i32 = 35;
 const ENOSYS: i32 = 78;
 const ENOTEMPTY: i32 = 66;
 const ELOOP: i32 = 62;
+const ESPIPE: i32 = 29;
 
 fn read_cstr_lossy(core: &BridgeCore, addr: u64) -> String {
     if addr == 0 {
@@ -4338,6 +4355,186 @@ fn at_family_guest(
     }
 }
 
+/// Darwin `IOV_MAX` (`sys/syslimits.h`): more iovecs than
+/// this, or a non-positive count, is EINVAL.
+const IOV_MAX: i32 = 1024;
+
+/// Parse a guest `struct iovec` array: 16 bytes per entry
+/// on arm64, `iov_base` (u64) then `iov_len` (size_t).
+/// The whole array is validated before any IO, so a bad
+/// entry faults (EFAULT) with nothing consumed or written:
+/// an unreadable array, a null base with a nonzero length,
+/// or a base+len wrap. A summed length past INT_MAX is
+/// EINVAL, the readv(2)/writev(2) overflow rule. Zero-length
+/// entries are kept (they move no bytes, null base or not).
+fn parse_iovecs(core: &BridgeCore, addr: u64, count: i32) -> Result<Vec<(u64, u64)>, i32> {
+    if count <= 0 || count > IOV_MAX {
+        return Err(EINVAL);
+    }
+    if addr == 0 {
+        return Err(EFAULT);
+    }
+    let mut iovecs = Vec::with_capacity(count as usize);
+    let mut total: u64 = 0;
+    for i in 0..count as u64 {
+        let entry = addr
+            .checked_add(i * 16)
+            .ok_or(EFAULT)
+            .and_then(|at| core.read_bytes(at, 16).map_err(|_| EFAULT))?;
+        let base = u64::from_le_bytes(entry[0..8].try_into().unwrap());
+        let len = u64::from_le_bytes(entry[8..16].try_into().unwrap());
+        if len > 0 && (base == 0 || base.checked_add(len).is_none()) {
+            return Err(EFAULT);
+        }
+        total = total.checked_add(len).ok_or(EINVAL)?;
+        if total > i32::MAX as u64 {
+            return Err(EINVAL);
+        }
+        iovecs.push((base, len));
+    }
+    Ok(iovecs)
+}
+
+/// Vector IO: readv (120), writev (121), preadv (540),
+/// pwritev (541), all `(fd, iov, iovcnt)` plus `offset`
+/// for the positioned pair. The unpositioned pair reuses
+/// the bridge `fd_read_errno`/`fd_write_errno` (files,
+/// pipes, sockets, stdio, with their EPIPE/EAGAIN/EBADF
+/// edges), the same one-read/write-per-iovec order
+/// DarwinLayer::readv/writev and GuestFdTable::readv/
+/// writev use host-side. The positioned pair is the
+/// round4 preadv/pwritev semantics over `FileExt`
+/// read_at/write_at: bytes move at `offset` and the
+/// descriptor position never changes; a negative offset
+/// is EINVAL, an unknown fd EBADF, and a known
+/// non-seekable fd (pipe, socket, stdio, directory,
+/// kqueue) ESPIPE.
+///
+/// Partial counts follow the real calls: a short read or
+/// write stops the vector and returns what moved; an
+/// error after some bytes moved returns that count, and
+/// only an error with nothing moved is reported. Guest
+/// buffers move in 64 KiB chunks so a large iov_len never
+/// forces a matching host allocation; a buffer faulting
+/// mid-vector likewise returns the bytes already moved.
+fn vector_io_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    use std::os::unix::fs::FileExt;
+    let fd = x[0] as i32;
+    let iovecs = parse_iovecs(core, x[1], x[2] as i32)?;
+    let positioned = matches!(index, f::PREADV | f::PWRITEV);
+    let reading = matches!(index, f::READV | f::PREADV);
+    let offset = if positioned {
+        let offset = x[3] as i64;
+        if offset < 0 {
+            return Err(EINVAL);
+        }
+        offset as u64
+    } else {
+        0
+    };
+    // Standard fds exist from process start, as in read/write.
+    state.libsys.ensure_files(core);
+    if positioned {
+        if state.libsys.closed_fds.contains(&fd) {
+            return Err(EBADF);
+        }
+        match state.libsys.fds.get(&fd) {
+            Some(Fd::File(_)) => {}
+            Some(_) => return Err(ESPIPE),
+            None => return Err(EBADF),
+        }
+    }
+    let mut total: u64 = 0;
+    for (base, len) in iovecs {
+        let mut done: u64 = 0;
+        while done < len {
+            let chunk = (len - done).min(64 * 1024) as usize;
+            let at = base + done;
+            let moved = if reading {
+                let mut buf = vec![0u8; chunk];
+                let result = if positioned {
+                    match state.libsys.fds.get(&fd) {
+                        Some(Fd::File(file)) => file
+                            .read_at(&mut buf, offset + total)
+                            .map_err(|e| errno_of(&e)),
+                        _ => Err(EBADF),
+                    }
+                } else {
+                    state.libsys.fd_read_errno(fd, &mut buf)
+                };
+                match result {
+                    Ok(0) => return Ok(total as i64),
+                    Ok(n) => {
+                        if core.write_bytes(at, &buf[..n]).is_err() {
+                            return if total > 0 {
+                                Ok(total as i64)
+                            } else {
+                                Err(EFAULT)
+                            };
+                        }
+                        n
+                    }
+                    Err(e) => {
+                        return if total > 0 {
+                            Ok(total as i64)
+                        } else {
+                            Err(e)
+                        }
+                    }
+                }
+            } else {
+                let bytes = match core.read_bytes(at, chunk) {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        return if total > 0 {
+                            Ok(total as i64)
+                        } else {
+                            Err(EFAULT)
+                        }
+                    }
+                };
+                let result = if positioned {
+                    match state.libsys.fds.get(&fd) {
+                        Some(Fd::File(file)) => file
+                            .write_at(&bytes, offset + total)
+                            .map_err(|e| errno_of(&e)),
+                        _ => Err(EBADF),
+                    }
+                } else {
+                    let HleState {
+                        libsys, log_lines, ..
+                    } = &mut *state;
+                    libsys.fd_write_errno(log_lines, fd, &bytes)
+                };
+                match result {
+                    Ok(0) => return Ok(total as i64),
+                    Ok(n) => n,
+                    Err(e) => {
+                        return if total > 0 {
+                            Ok(total as i64)
+                        } else {
+                            Err(e)
+                        }
+                    }
+                }
+            };
+            total += moved as u64;
+            done += moved as u64;
+            if moved < chunk {
+                // Short read/write stops the vector.
+                return Ok(total as i64);
+            }
+        }
+    }
+    Ok(total as i64)
+}
+
 fn fd_meta(state: &HleState, fd: i32) -> Option<std::fs::Metadata> {
     match state.libsys.fds.get(&fd) {
         Some(Fd::File(file)) => file.metadata().ok(),
@@ -5334,6 +5531,16 @@ pub fn call_libsys_fn(
         | f::MKDIRAT => {
             let mut state = cell.borrow_mut();
             match at_family_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        // Vector IO: one helper over fd_read_errno/
+        // fd_write_errno and FileExt read_at/write_at
+        // (see vector_io_guest).
+        f::READV | f::WRITEV | f::PREADV | f::PWRITEV => {
+            let mut state = cell.borrow_mut();
+            match vector_io_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -14547,5 +14754,191 @@ mod tests {
                 "{name} stays ENOSYS"
             );
         }
+    }
+
+    #[test]
+    fn vector_io_symbols_and_guest_round_trip() {
+        // readv/writev/preadv/pwritev (120/121/540/541)
+        // used to answer ENOSYS on the svc route for want
+        // of a symbol alias; all four now resolve inside
+        // the libSystem range.
+        for (symbol, index) in [
+            ("_readv", libsys_fn::READV),
+            ("_writev", libsys_fn::WRITEV),
+            ("_preadv", libsys_fn::PREADV),
+            ("_pwritev", libsys_fn::PWRITEV),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Deliberately still ENOSYS, never guessed:
+        // kevent64 takes seven arguments past the svc
+        // gate's six, mach_vm_map eleven, getattrlistat's
+        // attrlist surface is unmodelled on this bridge,
+        // and the fstatat64/stat64 legacy stat layout is
+        // unverified.
+        for name in [
+            "kevent64",
+            "mach_vm_map",
+            "getattrlistat",
+            "fstatat64",
+            "stat64",
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        // Lay out an iovec array in guest memory.
+        let iov_array = |core: &mut BridgeCore, entries: &[(u64, u64)]| -> u64 {
+            let addr = core.data_alloc(entries.len() * 16, 8);
+            for (i, (base, len)) in entries.iter().enumerate() {
+                core.write_bytes(addr + (i as u64) * 16, &base.to_le_bytes())
+                    .unwrap();
+                core.write_bytes(addr + (i as u64) * 16 + 8, &len.to_le_bytes())
+                    .unwrap();
+            }
+            addr
+        };
+
+        let path = std::env::temp_dir().join(format!(
+            "ios-runtime-vector-io-{}",
+            std::process::id()
+        ));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        let mut probe = file.try_clone().unwrap();
+        cell.borrow_mut().libsys.fds.insert(42, Fd::File(file));
+
+        // writev: two real iovecs around a zero-length
+        // null-base entry move in order.
+        let a = core.data_alloc(64, 8);
+        let b = core.data_alloc(64, 8);
+        core.write_bytes(a, b"hello ").unwrap();
+        core.write_bytes(b, b"vector").unwrap();
+        let iov = iov_array(&mut core, &[(a, 6), (0, 0), (b, 6)]);
+        assert_eq!(
+            call(&mut core, libsys_fn::WRITEV, [42, iov, 3, 0, 0, 0, 0, 0, 0]),
+            12
+        );
+        use std::io::{Read, Seek, SeekFrom};
+        probe.seek(SeekFrom::Start(0)).unwrap();
+        let mut contents = String::new();
+        probe.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "hello vector");
+
+        // readv from the start: the second iovec asks for
+        // more than remains, so the count is the partial
+        // total and the vector stops there.
+        probe.seek(SeekFrom::Start(0)).unwrap();
+        let c = core.data_alloc(64, 8);
+        let d = core.data_alloc(64, 8);
+        let iov = iov_array(&mut core, &[(c, 5), (d, 64)]);
+        assert_eq!(
+            call(&mut core, libsys_fn::READV, [42, iov, 2, 0, 0, 0, 0, 0, 0]),
+            12
+        );
+        assert_eq!(core.read_bytes(c, 5).unwrap(), b"hello");
+        assert_eq!(core.read_bytes(d, 7).unwrap(), b" vector");
+
+        // pwritev/preadv move bytes at the offset and leave
+        // the descriptor position where it was (3).
+        probe.seek(SeekFrom::Start(3)).unwrap();
+        core.write_bytes(a, b"WORLD").unwrap();
+        let iov = iov_array(&mut core, &[(a, 2), (a + 2, 3)]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PWRITEV,
+                [42, iov, 2, 6, 0, 0, 0, 0, 0]
+            ),
+            5
+        );
+        assert_eq!(probe.stream_position().unwrap(), 3);
+        let iov = iov_array(&mut core, &[(c, 6), (d, 6)]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PREADV,
+                [42, iov, 2, 0, 0, 0, 0, 0, 0]
+            ),
+            12
+        );
+        assert_eq!(core.read_bytes(c, 6).unwrap(), b"hello ");
+        assert_eq!(core.read_bytes(d, 6).unwrap(), b"WORLDr".as_slice());
+        assert_eq!(probe.stream_position().unwrap(), 3);
+
+        // Edges: bad counts and a negative offset are
+        // EINVAL, an unknown fd EBADF, a null/unmapped
+        // iovec array or null nonzero base EFAULT, and a
+        // positioned call on stdin ESPIPE.
+        let iov = iov_array(&mut core, &[(c, 4)]);
+        for (index, x, want) in [
+            (libsys_fn::READV, [42, iov, 0, 0, 0, 0, 0, 0, 0], EINVAL),
+            (
+                libsys_fn::READV,
+                [42, iov, (IOV_MAX + 1) as u64, 0, 0, 0, 0, 0, 0],
+                EINVAL,
+            ),
+            (
+                libsys_fn::PREADV,
+                [42, iov, 1, (-1i64) as u64, 0, 0, 0, 0, 0],
+                EINVAL,
+            ),
+            (libsys_fn::READV, [999, iov, 1, 0, 0, 0, 0, 0, 0], EBADF),
+            (
+                libsys_fn::PWRITEV,
+                [999, iov, 1, 0, 0, 0, 0, 0, 0],
+                EBADF,
+            ),
+            (libsys_fn::READV, [42, 0, 1, 0, 0, 0, 0, 0, 0], EFAULT),
+            (
+                libsys_fn::WRITEV,
+                [42, 0xdead_0000, 1, 0, 0, 0, 0, 0, 0],
+                EFAULT,
+            ),
+            (libsys_fn::PREADV, [0, iov, 1, 0, 0, 0, 0, 0, 0], ESPIPE),
+        ] {
+            assert_eq!(call(&mut core, index, x), -1, "index {index}");
+            assert_eq!(errno(&cell, &mut core), want, "index {index}");
+        }
+        let bad = iov_array(&mut core, &[(0, 4)]);
+        assert_eq!(
+            call(&mut core, libsys_fn::READV, [42, bad, 1, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        drop(probe);
+        cell.borrow_mut().libsys.fds.remove(&42);
+        let _ = std::fs::remove_file(&path);
     }
 }
