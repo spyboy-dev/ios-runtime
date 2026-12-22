@@ -65,6 +65,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSEnergyFormatter, "
          "_OBJC_CLASS_$_NSMassFormatter, "
          "_OBJC_METACLASS_$_NSMassFormatter, "
+         "_OBJC_CLASS_$_NSLengthFormatter, "
+         "_OBJC_METACLASS_$_NSLengthFormatter, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -197,3 +199,4 @@ build_one listformat GateListFormatApp com.example.gate.listformat
 build_one personname GatePersonNameApp com.example.gate.personname
 build_one energy GateEnergyApp com.example.gate.energy
 build_one mass GateMassApp com.example.gate.mass
+build_one length GateLengthApp com.example.gate.length

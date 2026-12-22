@@ -3367,6 +3367,7 @@ impl FoundationRuntime {
             | "NSPersonNameComponentsFormatter"
             | "NSEnergyFormatter"
             | "NSMassFormatter"
+            | "NSLengthFormatter"
         ) {
             return None;
         }
@@ -3396,6 +3397,7 @@ impl FoundationRuntime {
             | "NSPersonNameComponentsFormatter"
             | "NSEnergyFormatter"
             | "NSMassFormatter"
+            | "NSLengthFormatter"
         ) {
             return None;
         }
