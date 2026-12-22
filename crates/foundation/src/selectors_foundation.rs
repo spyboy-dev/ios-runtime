@@ -3389,6 +3389,7 @@ impl FoundationRuntime {
             | "NSOrthography"
             | "NSLinguisticTagger"
             | "NSXMLParser"
+            | "NSFileWrapper"
         ) {
             return None;
         }
@@ -3440,6 +3441,7 @@ impl FoundationRuntime {
             | "NSOrthography"
             | "NSLinguisticTagger"
             | "NSXMLParser"
+            | "NSFileWrapper"
         ) {
             return None;
         }

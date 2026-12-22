@@ -1502,6 +1502,50 @@ pub struct XmlParserState {
     pub source_url: Option<String>,
 }
 
+
+/// NSFileWrapper state: a regular file, a directory of
+/// child wrappers keyed by filename, or a symbolic link.
+/// kind: 1 regular file, 2 directory, 3 symbolic link.
+/// Attributes keep only the plist-shaped values file
+/// attributes carry (string, number, bool, date, data) so
+/// the serialized representation round-trips them.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileWrapperAttr {
+    Str(String),
+    Int(i64),
+    UInt(u64),
+    Double(f64),
+    Bool(bool),
+    Date(f64),
+    Data(Vec<u8>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileWrapperState {
+    pub kind: i64,
+    pub contents: Vec<u8>,
+    pub children: Vec<(String, ObjectId)>,
+    pub symlink_dest: Option<String>,
+    pub filename: Option<String>,
+    pub preferred_filename: Option<String>,
+    pub attributes: Vec<(String, FileWrapperAttr)>,
+}
+
+impl Default for FileWrapperState {
+    fn default() -> Self {
+        // Plain init is an empty directory wrapper.
+        Self {
+            kind: 2,
+            contents: Vec::new(),
+            children: Vec::new(),
+            symlink_dest: None,
+            filename: None,
+            preferred_filename: None,
+            attributes: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ScannerState {
     pub string: String,
@@ -5110,6 +5154,49 @@ fn misc_classes() -> Vec<ObjCClass> {
             ("compact", "v@:"),
             ("allObjects", "@@:"),
             ("pointerFunctions", "@@:"),
+        ]),
+cls("NSFileWrapper", &[
+            ("init", "@@:"),
+            ("initRegularFileWithContents:", "@@:@"),
+            ("initDirectoryWithFileWrappers:", "@@:@"),
+            ("initSymbolicLinkWithDestination:", "@@:@"),
+            ("initSymbolicLinkWithDestinationURL:", "@@:@"),
+            ("initWithURL:options:error:", "@@:@ Q^@"),
+            ("initWithPath:", "@@:@"),
+            ("initWithSerializedRepresentation:", "@@:@"),
+            ("isRegularFile", "c@:"),
+            ("isDirectory", "c@:"),
+            ("isSymbolicLink", "c@:"),
+            ("regularFile", "c@:"),
+            ("directory", "c@:"),
+            ("symbolicLink", "c@:"),
+            ("preferredFilename", "@@:"),
+            ("setPreferredFilename:", "v@:@"),
+            ("filename", "@@:"),
+            ("setFilename:", "v@:@"),
+            ("fileAttributes", "@@:"),
+            ("setFileAttributes:", "v@:@"),
+            ("regularFileContents", "@@:"),
+            ("fileWrappers", "@@:"),
+            ("symbolicLinkDestination", "@@:"),
+            ("symbolicLinkDestinationURL", "@@:"),
+            ("addFileWrapper:", "@@:@"),
+            ("addRegularFileWithContents:preferredFilename:", "@@:@ @"),
+            ("addSymbolicLinkWithDestination:preferredFilename:", "@@:@ @"),
+            ("addSymbolicLinkWithDestinationURL:preferredFilename:", "@@:@ @"),
+            ("addFileWithPath:", "@@:@"),
+            ("removeFileWrapper:", "v@:@"),
+            ("keyForFileWrapper:", "@@:@"),
+            ("writeToURL:options:originalContentsURL:error:", "c@:@ Q@^@"),
+            ("readFromURL:options:error:", "c@:@ Q^@"),
+            ("matchesContentsOfURL:", "c@:@"),
+            ("writeToFile:atomically:updateFilenames:", "c@:@ cc"),
+            ("needsToBeUpdatedFromPath:", "c@:@"),
+            ("updateFromPath:", "c@:@"),
+            ("serializedRepresentation", "@@:"),
+            ("description", "@@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
         ]),
         cls("NSXMLParser", &[
             ("init", "@@:"),
@@ -21169,6 +21256,7 @@ impl FoundationRuntime {
             "NSHashTable" => FoundationObject::HashTable(HashTableState::default()),
             "NSPointerArray" => FoundationObject::PointerArray(PointerArrayState::default()),
             "NSXMLParser" => FoundationObject::XmlParser(XmlParserState::default()),
+            "NSFileWrapper" => FoundationObject::FileWrapper(FileWrapperState::default()),
             "NSUserDefaults" => FoundationObject::UserDefaults { suite: String::new() },
             "NSAutoreleasePool" => FoundationObject::AutoreleasePool { depth: 1 },
             "NSAssertionHandler" => FoundationObject::AssertionHandler,
@@ -21437,6 +21525,7 @@ impl FoundationRuntime {
                 self.stream_send(selector, receiver, args)
             }
             "NSXMLParser" => self.xml_parser_send(selector, receiver, args),
+            "NSFileWrapper" => self.file_wrapper_send(selector, receiver, args),
             "NSMapTable" => self.map_table_send(selector, receiver, args),
             "NSHashTable" => self.hash_table_send(selector, receiver, args),
             "NSPointerArray" => self.pointer_array_send(selector, receiver, args),
@@ -49494,4 +49583,1117 @@ impl FoundationRuntime {
         Some(self.alloc(FoundationObject::Url(crate::parse_url(&url))))
     }
 
+}
+
+// ---------------------------------------------------------------------------
+// NSFileWrapper: regular file, directory of child wrappers,
+// or symbolic link, with disk read/write inside the sandbox
+// and a serialized representation that round-trips the tree.
+
+impl FoundationRuntime {
+    fn fw_invalid(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("-[NSFileWrapper {selector}]: {what}"),
+        }
+    }
+
+    fn fw_state(&self, receiver: ObjectId) -> Result<FileWrapperState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::FileWrapper(state)) => Ok(state.clone()),
+            _ => Err(missing("NSFileWrapper")),
+        }
+    }
+
+    fn fw_set(&mut self, receiver: ObjectId, state: FileWrapperState) {
+        if let Some(slot) = self.objects.get_mut(&receiver) {
+            *slot = FoundationObject::FileWrapper(state);
+        }
+    }
+
+    fn fw_alloc(&mut self, state: FileWrapperState) -> ObjectId {
+        self.alloc(FoundationObject::FileWrapper(state))
+    }
+
+    /// A required NSString argument; nil or a wrong type
+    /// raises NSInvalidArgumentException.
+    fn fw_string(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, index)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires a non-nil string"))?;
+        self.string_value(id)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires NSString"))
+    }
+
+    fn fw_opt_string(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<Option<String>, FoundationError> {
+        match a_opt_obj(args, index) {
+            None => Ok(None),
+            Some(id) => self
+                .string_value(id)
+                .map(Some)
+                .ok_or_else(|| Self::fw_invalid(selector, "requires NSString or nil")),
+        }
+    }
+
+    fn fw_data(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<Vec<u8>, FoundationError> {
+        let id = a_opt_obj(args, index)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires non-nil data"))?;
+        self.data_value(id)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires NSData"))
+    }
+
+    /// The file-system path of a required file URL argument.
+    fn fw_url_path(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, index)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires a non-nil URL"))?;
+        let parsed = self
+            .url_parsed(id)
+            .map_err(|_| Self::fw_invalid(selector, "requires NSURL"))?;
+        match parsed.scheme.as_deref() {
+            None | Some("file") => Ok(percent_decode(&parsed.path)),
+            Some(_) => Err(Self::fw_invalid(selector, "requires a file URL")),
+        }
+    }
+
+    fn fw_attr_from_object(
+        &self,
+        id: ObjectId,
+        selector: &str,
+    ) -> Result<FileWrapperAttr, FoundationError> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::String(s)) | Some(FoundationObject::MutableString(s)) => {
+                Ok(FileWrapperAttr::Str(s.clone()))
+            }
+            Some(FoundationObject::Number(NumberValue::Bool(b))) => {
+                Ok(FileWrapperAttr::Bool(*b))
+            }
+            Some(FoundationObject::Number(NumberValue::Int(n))) => {
+                Ok(FileWrapperAttr::Int(*n))
+            }
+            Some(FoundationObject::Number(NumberValue::UInt(n))) => {
+                Ok(FileWrapperAttr::UInt(*n))
+            }
+            Some(FoundationObject::Number(NumberValue::Double(d))) => {
+                Ok(FileWrapperAttr::Double(*d))
+            }
+            Some(FoundationObject::Date(t)) => Ok(FileWrapperAttr::Date(*t)),
+            Some(FoundationObject::Data(b)) | Some(FoundationObject::MutableData(b)) => {
+                Ok(FileWrapperAttr::Data(b.clone()))
+            }
+            _ => Err(Self::fw_invalid(
+                selector,
+                "file attribute values must be string, number, date or data",
+            )),
+        }
+    }
+
+    fn fw_attr_object(&mut self, attr: &FileWrapperAttr) -> ObjectId {
+        let object = match attr {
+            FileWrapperAttr::Str(s) => FoundationObject::String(s.clone()),
+            FileWrapperAttr::Int(n) => FoundationObject::Number(NumberValue::Int(*n)),
+            FileWrapperAttr::UInt(n) => FoundationObject::Number(NumberValue::UInt(*n)),
+            FileWrapperAttr::Double(d) => {
+                FoundationObject::Number(NumberValue::Double(*d))
+            }
+            FileWrapperAttr::Bool(b) => FoundationObject::Number(NumberValue::Bool(*b)),
+            FileWrapperAttr::Date(t) => FoundationObject::Date(*t),
+            FileWrapperAttr::Data(b) => FoundationObject::Data(b.clone()),
+        };
+        self.alloc(object)
+    }
+
+    /// fileAttributes as a fresh dictionary: the stored
+    /// attributes plus NSFileType, and NSFileSize for a
+    /// regular file, when they are not stored.
+    fn fw_attributes_dict(&mut self, state: &FileWrapperState) -> ObjectId {
+        let mut attrs = state.attributes.clone();
+        if !attrs.iter().any(|(k, _)| k == "NSFileType") {
+            let file_type = match state.kind {
+                2 => "NSFileTypeDirectory",
+                3 => "NSFileTypeSymbolicLink",
+                _ => "NSFileTypeRegular",
+            };
+            attrs.push((
+                "NSFileType".to_string(),
+                FileWrapperAttr::Str(file_type.to_string()),
+            ));
+        }
+        if state.kind == 1 && !attrs.iter().any(|(k, _)| k == "NSFileSize") {
+            attrs.push((
+                "NSFileSize".to_string(),
+                FileWrapperAttr::UInt(state.contents.len() as u64),
+            ));
+        }
+        let mut entries = Vec::new();
+        for (key, value) in &attrs {
+            let key_id = self.nsstring(key);
+            let value_id = self.fw_attr_object(value);
+            entries.push((key_id, value_id));
+        }
+        self.alloc(FoundationObject::Dictionary {
+            entries,
+            mutable: false,
+        })
+    }
+
+    /// True when `target` is `root` or inside its subtree,
+    /// so adding it under `root` would make a cycle.
+    fn fw_contains(&self, root: ObjectId, target: ObjectId, depth: usize) -> bool {
+        if root == target {
+            return true;
+        }
+        if depth > 64 {
+            return false;
+        }
+        match self.objects.get(&root) {
+            Some(FoundationObject::FileWrapper(state)) => state
+                .children
+                .iter()
+                .any(|(_, child)| self.fw_contains(*child, target, depth + 1)),
+            _ => false,
+        }
+    }
+
+    /// Insert a child under a uniquified key derived from
+    /// `preferred`: an existing key gains " 2", " 3", ...
+    /// before its extension. Answers the key used and sets
+    /// the child's filename to it.
+    fn fw_add_child(
+        &mut self,
+        receiver: ObjectId,
+        child: ObjectId,
+        preferred: &str,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let state = self.fw_state(receiver)?;
+        if state.kind != 2 {
+            return Err(Self::fw_invalid(
+                selector,
+                "only a directory wrapper can hold children",
+            ));
+        }
+        if self.fw_contains(child, receiver, 0) {
+            return Err(Self::fw_invalid(
+                selector,
+                "adding this wrapper would create a cycle",
+            ));
+        }
+        let base = preferred
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("untitled")
+            .to_string();
+        let mut key = base.clone();
+        let mut suffix = 2;
+        while state.children.iter().any(|(k, _)| *k == key) {
+            key = match base.rfind('.') {
+                Some(dot) if dot > 0 => {
+                    format!("{} {suffix}{}", &base[..dot], &base[dot..])
+                }
+                _ => format!("{base} {suffix}"),
+            };
+            suffix += 1;
+        }
+        if let Some(FoundationObject::FileWrapper(child_state)) =
+            self.objects.get_mut(&child)
+        {
+            child_state.filename = Some(key.clone());
+            if child_state.preferred_filename.is_none() {
+                child_state.preferred_filename = Some(key.clone());
+            }
+        }
+        if let Some(FoundationObject::FileWrapper(parent)) =
+            self.objects.get_mut(&receiver)
+        {
+            parent.children.push((key.clone(), child));
+        }
+        Ok(key)
+    }
+
+    /// Read a host path (already sandbox-resolved) into a
+    /// fresh wrapper state, recursively for directories.
+    /// Symlinks stay links; their targets are recorded as
+    /// written, with a sandbox-absolute target mapped back
+    /// to the guest path.
+    fn fw_read_host(&mut self, host: &Path, guest_name: &str) -> Result<FileWrapperState, FoundationError> {
+        let metadata = std::fs::symlink_metadata(host).map_err(|e| io_error(&e))?;
+        let mut state = FileWrapperState {
+            filename: Some(guest_name.to_string()),
+            preferred_filename: Some(guest_name.to_string()),
+            ..FileWrapperState::default()
+        };
+        if metadata.file_type().is_symlink() {
+            let target = std::fs::read_link(host).map_err(|e| io_error(&e))?;
+            let text = match target.strip_prefix(&self.sandbox_root) {
+                Ok(rel) => format!("/{}", rel.to_string_lossy()),
+                Err(_) => target.to_string_lossy().to_string(),
+            };
+            state.kind = 3;
+            state.symlink_dest = Some(text);
+        } else if metadata.is_dir() {
+            state.kind = 2;
+            let mut names: Vec<String> = Vec::new();
+            for entry in std::fs::read_dir(host).map_err(|e| io_error(&e))? {
+                let entry = entry.map_err(|e| io_error(&e))?;
+                names.push(entry.file_name().to_string_lossy().to_string());
+            }
+            names.sort();
+            for name in names {
+                let child_state = self.fw_read_host(&host.join(&name), &name)?;
+                let child = self.fw_alloc(child_state);
+                state.children.push((name, child));
+            }
+        } else {
+            state.kind = 1;
+            state.contents = std::fs::read(host).map_err(|e| io_error(&e))?;
+        }
+        // Stored attributes from disk, minus the synthesized
+        // type and size the getter supplies anyway.
+        let dict = self.file_attributes_dict(host);
+        if let Ok(entries) = self.dict_entries(dict) {
+            for (key_id, value_id) in entries {
+                if let Some(key) = self.string_value(key_id) {
+                    if key == "NSFileType" || key == "NSFileSize" {
+                        continue;
+                    }
+                    if let Ok(attr) = self.fw_attr_from_object(value_id, "readFromURL:") {
+                        state.attributes.push((key, attr));
+                    }
+                }
+            }
+        }
+        Ok(state)
+    }
+
+    /// Read a guest path into a fresh wrapper state. Bundle
+    /// files read as regular files when the sandbox has no
+    /// such path.
+    fn fw_read_guest(&mut self, path: &str) -> Result<FileWrapperState, FoundationError> {
+        let name = path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        match self.resolve_path_no_follow(path) {
+            Ok(host) if std::fs::symlink_metadata(&host).is_ok() => {
+                self.fw_read_host(&host, &name)
+            }
+            _ => match self.bundle_files.get(path.trim_start_matches('/')).cloned() {
+                Some(bytes) => Ok(FileWrapperState {
+                    kind: 1,
+                    contents: bytes,
+                    filename: Some(name.clone()),
+                    preferred_filename: Some(name),
+                    ..FileWrapperState::default()
+                }),
+                None => Err(FoundationError::Cocoa {
+                    domain: "NSCocoaErrorDomain".to_string(),
+                    code: 260,
+                    description: format!("no such file: {path}"),
+                }),
+            },
+        }
+    }
+
+    /// Write a wrapper tree to a host path. An existing
+    /// destination of the same shape is replaced; children
+    /// are written under their keys.
+    fn fw_write_host(
+        &self,
+        state: &FileWrapperState,
+        host: &Path,
+        depth: usize,
+    ) -> Result<(), FoundationError> {
+        if depth > 64 {
+            return Err(Self::fw_invalid("writeToURL:", "wrapper tree too deep"));
+        }
+        match state.kind {
+            3 => {
+                let dest = state.symlink_dest.clone().unwrap_or_default();
+                if std::fs::symlink_metadata(host).is_ok() {
+                    if host.is_dir() && !host.is_symlink() {
+                        std::fs::remove_dir_all(host).map_err(|e| io_error(&e))?;
+                    } else {
+                        std::fs::remove_file(host).map_err(|e| io_error(&e))?;
+                    }
+                }
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&dest, host).map_err(|e| io_error(&e))?;
+                #[cfg(not(unix))]
+                std::fs::write(host, dest.as_bytes()).map_err(|e| io_error(&e))?;
+                Ok(())
+            }
+            2 => {
+                if std::fs::symlink_metadata(host)
+                    .map(|m| !m.is_dir() || m.file_type().is_symlink())
+                    .unwrap_or(false)
+                {
+                    std::fs::remove_file(host).map_err(|e| io_error(&e))?;
+                }
+                std::fs::create_dir_all(host).map_err(|e| io_error(&e))?;
+                for (key, child) in &state.children {
+                    let child_state = self.fw_state(*child)?;
+                    self.fw_write_host(&child_state, &host.join(key), depth + 1)?;
+                }
+                Ok(())
+            }
+            _ => {
+                if std::fs::symlink_metadata(host)
+                    .map(|m| m.is_dir() && !m.file_type().is_symlink())
+                    .unwrap_or(false)
+                {
+                    std::fs::remove_dir_all(host).map_err(|e| io_error(&e))?;
+                }
+                if let Some(parent) = host.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| io_error(&e))?;
+                }
+                std::fs::write(host, &state.contents).map_err(|e| io_error(&e))
+            }
+        }
+    }
+
+    /// Write to a guest path, honoring the atomic option
+    /// (write beside the destination, then rename over it)
+    /// and name updating (filename follows the destination
+    /// for the wrapper and, recursively, its children).
+    fn fw_write_guest(
+        &mut self,
+        receiver: ObjectId,
+        path: &str,
+        atomic: bool,
+        update_names: bool,
+        selector: &str,
+    ) -> Result<(), FoundationError> {
+        if path.is_empty() || path.ends_with('/') {
+            return Err(FoundationError::Cocoa {
+                domain: "NSCocoaErrorDomain".to_string(),
+                code: 260,
+                description: format!("no destination name in path: {path}"),
+            });
+        }
+        let host = self.resolve_path_intermediates(path)?;
+        let state = self.fw_state(receiver)?;
+        if atomic {
+            let parent = host.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            std::fs::create_dir_all(&parent).map_err(|e| io_error(&e))?;
+            let temp = parent.join(format!(
+                ".fw-atomic-{}-{}",
+                std::process::id(),
+                receiver.0
+            ));
+            let _ = std::fs::remove_dir_all(&temp);
+            let _ = std::fs::remove_file(&temp);
+            self.fw_write_host(&state, &temp, 0)?;
+            if std::fs::symlink_metadata(&host).is_ok() {
+                if host.is_dir() && !host.is_symlink() {
+                    std::fs::remove_dir_all(&host).map_err(|e| io_error(&e))?;
+                } else {
+                    std::fs::remove_file(&host).map_err(|e| io_error(&e))?;
+                }
+            }
+            std::fs::rename(&temp, &host).map_err(|e| io_error(&e))?;
+        } else {
+            self.fw_write_host(&state, &host, 0)?;
+        }
+        if update_names {
+            let name = path.rsplit('/').next().unwrap_or("").to_string();
+            self.fw_update_names(receiver, &name, 0);
+        }
+        let _ = selector;
+        Ok(())
+    }
+
+    fn fw_update_names(&mut self, receiver: ObjectId, name: &str, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        let children = match self.objects.get_mut(&receiver) {
+            Some(FoundationObject::FileWrapper(state)) => {
+                state.filename = Some(name.to_string());
+                state.children.clone()
+            }
+            _ => return,
+        };
+        for (key, child) in children {
+            self.fw_update_names(child, &key, depth + 1);
+        }
+    }
+
+    /// True when the wrapper tree matches what is on disk
+    /// at the guest path: kind, regular contents, link
+    /// target, and directory children by key.
+    fn fw_matches_guest(&mut self, receiver: ObjectId, path: &str, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let Ok(state) = self.fw_state(receiver) else {
+            return false;
+        };
+        let Ok(disk) = self.fw_read_guest(path) else {
+            return false;
+        };
+        if state.kind != disk.kind {
+            return false;
+        }
+        match state.kind {
+            1 => state.contents == disk.contents,
+            3 => state.symlink_dest == disk.symlink_dest,
+            _ => {
+                if state.children.len() != disk.children.len() {
+                    return false;
+                }
+                state.children.iter().all(|(key, child)| {
+                    disk.children
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, disk_child)| {
+                            let disk_state = self.fw_state(*disk_child).ok();
+                            match disk_state {
+                                Some(disk_state) => {
+                                    let child_state = self.fw_state(*child).ok();
+                                    match child_state {
+                                        Some(child_state) => {
+                                            child_state.kind == disk_state.kind
+                                                && match child_state.kind {
+                                                    1 => {
+                                                        child_state.contents
+                                                            == disk_state.contents
+                                                    }
+                                                    3 => {
+                                                        child_state.symlink_dest
+                                                            == disk_state.symlink_dest
+                                                    }
+                                                    _ => {
+                                                        // Recurse through a
+                                                        // path join.
+                                                        let joined = format!(
+                                                            "{}/{}",
+                                                            path.trim_end_matches('/'),
+                                                            key
+                                                        );
+                                                        self.fw_matches_guest(
+                                                            *child,
+                                                            &joined,
+                                                            depth + 1,
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                        None => false,
+                                    }
+                                }
+                                None => false,
+                            }
+                        })
+                        .unwrap_or(false)
+                })
+            }
+        }
+    }
+
+    fn fw_serialize(&self, receiver: ObjectId, out: &mut Vec<u8>, depth: usize) {
+        fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+            out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            out.extend_from_slice(bytes);
+        }
+        fn put_opt(out: &mut Vec<u8>, value: &Option<String>) {
+            match value {
+                None => out.push(0),
+                Some(text) => {
+                    out.push(1);
+                    put_bytes(out, text.as_bytes());
+                }
+            }
+        }
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileWrapper(state)) => state.clone(),
+            _ => FileWrapperState::default(),
+        };
+        out.extend_from_slice(&state.kind.to_le_bytes());
+        put_opt(out, &state.filename);
+        put_opt(out, &state.preferred_filename);
+        put_opt(out, &state.symlink_dest);
+        put_bytes(out, &state.contents);
+        out.extend_from_slice(&(state.attributes.len() as u64).to_le_bytes());
+        for (key, value) in &state.attributes {
+            put_bytes(out, key.as_bytes());
+            match value {
+                FileWrapperAttr::Str(s) => {
+                    out.push(0);
+                    put_bytes(out, s.as_bytes());
+                }
+                FileWrapperAttr::Int(n) => {
+                    out.push(1);
+                    out.extend_from_slice(&n.to_le_bytes());
+                }
+                FileWrapperAttr::UInt(n) => {
+                    out.push(2);
+                    out.extend_from_slice(&n.to_le_bytes());
+                }
+                FileWrapperAttr::Double(d) => {
+                    out.push(3);
+                    out.extend_from_slice(&d.to_bits().to_le_bytes());
+                }
+                FileWrapperAttr::Bool(b) => {
+                    out.push(4);
+                    out.push(*b as u8);
+                }
+                FileWrapperAttr::Date(t) => {
+                    out.push(5);
+                    out.extend_from_slice(&t.to_bits().to_le_bytes());
+                }
+                FileWrapperAttr::Data(b) => {
+                    out.push(6);
+                    put_bytes(out, b);
+                }
+            }
+        }
+        out.extend_from_slice(&(state.children.len() as u64).to_le_bytes());
+        if depth <= 64 {
+            for (key, child) in &state.children {
+                put_bytes(out, key.as_bytes());
+                self.fw_serialize(*child, out, depth + 1);
+            }
+        }
+    }
+
+    fn fw_deserialize(
+        &mut self,
+        bytes: &[u8],
+        pos: &mut usize,
+        depth: usize,
+    ) -> Option<FileWrapperState> {
+        fn take<'a>(bytes: &'a [u8], pos: &mut usize, count: usize) -> Option<&'a [u8]> {
+            let slice = bytes.get(*pos..*pos + count)?;
+            *pos += count;
+            Some(slice)
+        }
+        fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
+            let raw = take(bytes, pos, 8)?;
+            Some(u64::from_le_bytes(raw.try_into().ok()?))
+        }
+        fn take_bytes(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+            let len = take_u64(bytes, pos)? as usize;
+            if len > bytes.len() {
+                return None;
+            }
+            Some(take(bytes, pos, len)?.to_vec())
+        }
+        fn take_opt(bytes: &[u8], pos: &mut usize) -> Option<Option<String>> {
+            match take(bytes, pos, 1)?[0] {
+                0 => Some(None),
+                1 => Some(Some(String::from_utf8(take_bytes(bytes, pos)?).ok()?)),
+                _ => None,
+            }
+        }
+        if depth > 64 {
+            return None;
+        }
+        let kind = take_u64(bytes, pos)? as i64;
+        if !(1..=3).contains(&kind) {
+            return None;
+        }
+        let filename = take_opt(bytes, pos)?;
+        let preferred_filename = take_opt(bytes, pos)?;
+        let symlink_dest = take_opt(bytes, pos)?;
+        let contents = take_bytes(bytes, pos)?;
+        let attr_count = take_u64(bytes, pos)? as usize;
+        if attr_count > 4096 {
+            return None;
+        }
+        let mut attributes = Vec::new();
+        for _ in 0..attr_count {
+            let key = String::from_utf8(take_bytes(bytes, pos)?).ok()?;
+            let tag = take(bytes, pos, 1)?[0];
+            let value = match tag {
+                0 => FileWrapperAttr::Str(String::from_utf8(take_bytes(bytes, pos)?).ok()?),
+                1 => FileWrapperAttr::Int(take_u64(bytes, pos)? as i64),
+                2 => FileWrapperAttr::UInt(take_u64(bytes, pos)?),
+                3 => FileWrapperAttr::Double(f64::from_bits(take_u64(bytes, pos)?)),
+                4 => FileWrapperAttr::Bool(take(bytes, pos, 1)?[0] != 0),
+                5 => FileWrapperAttr::Date(f64::from_bits(take_u64(bytes, pos)?)),
+                6 => FileWrapperAttr::Data(take_bytes(bytes, pos)?),
+                _ => return None,
+            };
+            attributes.push((key, value));
+        }
+        let child_count = take_u64(bytes, pos)? as usize;
+        if child_count > 65536 {
+            return None;
+        }
+        let mut children = Vec::new();
+        for _ in 0..child_count {
+            let key = String::from_utf8(take_bytes(bytes, pos)?).ok()?;
+            let child_state = self.fw_deserialize(bytes, pos, depth + 1)?;
+            let child = self.fw_alloc(child_state);
+            children.push((key, child));
+        }
+        Some(FileWrapperState {
+            kind,
+            contents,
+            children,
+            symlink_dest,
+            filename,
+            preferred_filename,
+            attributes,
+        })
+    }
+
+    fn file_wrapper_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                self.fw_set(receiver, FileWrapperState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initRegularFileWithContents:" => {
+                let contents = self.fw_data(args, 0, selector)?;
+                self.fw_set(
+                    receiver,
+                    FileWrapperState {
+                        kind: 1,
+                        contents,
+                        ..FileWrapperState::default()
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initDirectoryWithFileWrappers:" => {
+                let mut children: Vec<(String, ObjectId)> = Vec::new();
+                if let Some(dict) = a_opt_obj(args, 0) {
+                    let entries = self.dict_entries(dict).map_err(|_| {
+                        Self::fw_invalid(selector, "requires NSDictionary or nil")
+                    })?;
+                    for (key_id, child) in entries {
+                        let key = self.string_value(key_id).ok_or_else(|| {
+                            Self::fw_invalid(selector, "child keys must be NSString")
+                        })?;
+                        if !matches!(
+                            self.objects.get(&child),
+                            Some(FoundationObject::FileWrapper(_))
+                        ) {
+                            return Err(Self::fw_invalid(
+                                selector,
+                                "child values must be NSFileWrapper",
+                            ));
+                        }
+                        if children.iter().any(|(k, _)| *k == key) {
+                            return Err(Self::fw_invalid(
+                                selector,
+                                "duplicate child filename",
+                            ));
+                        }
+                        children.push((key, child));
+                    }
+                }
+                self.fw_set(
+                    receiver,
+                    FileWrapperState {
+                        kind: 2,
+                        children: Vec::new(),
+                        ..FileWrapperState::default()
+                    },
+                );
+                for (key, child) in children {
+                    // Keys are exact here, not uniquified: a
+                    // duplicate already raised above.
+                    if let Some(FoundationObject::FileWrapper(child_state)) =
+                        self.objects.get_mut(&child)
+                    {
+                        child_state.filename = Some(key.clone());
+                        if child_state.preferred_filename.is_none() {
+                            child_state.preferred_filename = Some(key.clone());
+                        }
+                    }
+                    if let Some(FoundationObject::FileWrapper(parent)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        parent.children.push((key, child));
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initSymbolicLinkWithDestination:" => {
+                let dest = self.fw_string(args, 0, selector)?;
+                self.fw_set(
+                    receiver,
+                    FileWrapperState {
+                        kind: 3,
+                        symlink_dest: Some(dest),
+                        ..FileWrapperState::default()
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initSymbolicLinkWithDestinationURL:" => {
+                let dest = self.fw_url_path(args, 0, selector)?;
+                self.fw_set(
+                    receiver,
+                    FileWrapperState {
+                        kind: 3,
+                        symlink_dest: Some(dest),
+                        ..FileWrapperState::default()
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:options:error:" => {
+                let path = self.fw_url_path(args, 0, selector)?;
+                let _options = a_int(args, 1, selector)?;
+                let state = self.fw_read_guest(&path)?;
+                self.fw_set(receiver, state);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPath:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                match self.fw_read_guest(&path) {
+                    Ok(state) => {
+                        self.fw_set(receiver, state);
+                        Ok(FoundationValue::Object(receiver))
+                    }
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
+            "initWithSerializedRepresentation:" => {
+                let bytes = self.fw_data(args, 0, selector)?;
+                if !bytes.starts_with(b"NSFW1") {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut pos = 5usize;
+                match self.fw_deserialize(&bytes, &mut pos, 0) {
+                    Some(state) if pos == bytes.len() => {
+                        self.fw_set(receiver, state);
+                        Ok(FoundationValue::Object(receiver))
+                    }
+                    _ => Ok(FoundationValue::Null),
+                }
+            }
+            "isRegularFile" | "regularFile" => {
+                Ok(FoundationValue::Bool(self.fw_state(receiver)?.kind == 1))
+            }
+            "isDirectory" | "directory" => {
+                Ok(FoundationValue::Bool(self.fw_state(receiver)?.kind == 2))
+            }
+            "isSymbolicLink" | "symbolicLink" => {
+                Ok(FoundationValue::Bool(self.fw_state(receiver)?.kind == 3))
+            }
+            "preferredFilename" => {
+                let state = self.fw_state(receiver)?;
+                Ok(opt_string_value(self, state.preferred_filename))
+            }
+            "setPreferredFilename:" => {
+                let name = self.fw_opt_string(args, 0, selector)?;
+                if let Some(FoundationObject::FileWrapper(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.preferred_filename = name;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "filename" => {
+                let state = self.fw_state(receiver)?;
+                Ok(opt_string_value(self, state.filename))
+            }
+            "setFilename:" => {
+                let name = self.fw_opt_string(args, 0, selector)?;
+                if let Some(FoundationObject::FileWrapper(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.filename = name;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "fileAttributes" => {
+                let state = self.fw_state(receiver)?;
+                Ok(FoundationValue::Object(self.fw_attributes_dict(&state)))
+            }
+            "setFileAttributes:" => {
+                let mut attributes = Vec::new();
+                if let Some(dict) = a_opt_obj(args, 0) {
+                    let entries = self.dict_entries(dict).map_err(|_| {
+                        Self::fw_invalid(selector, "requires NSDictionary or nil")
+                    })?;
+                    for (key_id, value_id) in entries {
+                        let key = self.string_value(key_id).ok_or_else(|| {
+                            Self::fw_invalid(selector, "attribute keys must be NSString")
+                        })?;
+                        let value = self.fw_attr_from_object(value_id, selector)?;
+                        attributes.push((key, value));
+                    }
+                }
+                if let Some(FoundationObject::FileWrapper(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.attributes = attributes;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "regularFileContents" => {
+                let state = self.fw_state(receiver)?;
+                if state.kind != 1 {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Data(state.contents)),
+                ))
+            }
+            "fileWrappers" => {
+                let state = self.fw_state(receiver)?;
+                if state.kind != 2 {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut entries = Vec::new();
+                for (key, child) in &state.children {
+                    let key_id = self.nsstring(key);
+                    entries.push((key_id, *child));
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Dictionary {
+                        entries,
+                        mutable: false,
+                    },
+                )))
+            }
+            "symbolicLinkDestination" => {
+                let state = self.fw_state(receiver)?;
+                if state.kind != 3 {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(opt_string_value(self, state.symlink_dest))
+            }
+            "symbolicLinkDestinationURL" => {
+                let state = self.fw_state(receiver)?;
+                if state.kind != 3 {
+                    return Ok(FoundationValue::Null);
+                }
+                match state.symlink_dest {
+                    None => Ok(FoundationValue::Null),
+                    Some(dest) => {
+                        let url = if dest.starts_with('/') {
+                            format!("file://{dest}")
+                        } else {
+                            format!("file:///{dest}")
+                        };
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::Url(crate::parse_url(&url))),
+                        ))
+                    }
+                }
+            }
+            "addFileWrapper:" => {
+                let child = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::fw_invalid(selector, "requires a non-nil child wrapper")
+                })?;
+                let child_state = match self.objects.get(&child) {
+                    Some(FoundationObject::FileWrapper(state)) => state.clone(),
+                    _ => {
+                        return Err(Self::fw_invalid(
+                            selector,
+                            "requires NSFileWrapper",
+                        ))
+                    }
+                };
+                let preferred = child_state
+                    .preferred_filename
+                    .clone()
+                    .or(child_state.filename.clone())
+                    .unwrap_or_else(|| "untitled".to_string());
+                let key = self.fw_add_child(receiver, child, &preferred, selector)?;
+                Ok(FoundationValue::Object(self.nsstring(&key)))
+            }
+            "addRegularFileWithContents:preferredFilename:" => {
+                let contents = self.fw_data(args, 0, selector)?;
+                let preferred = self.fw_string(args, 1, selector)?;
+                if self.fw_state(receiver)?.kind != 2 {
+                    return Err(Self::fw_invalid(
+                        selector,
+                        "only a directory wrapper can hold children",
+                    ));
+                }
+                let child = self.fw_alloc(FileWrapperState {
+                    kind: 1,
+                    contents,
+                    preferred_filename: Some(preferred.clone()),
+                    ..FileWrapperState::default()
+                });
+                let key = self.fw_add_child(receiver, child, &preferred, selector)?;
+                Ok(FoundationValue::Object(self.nsstring(&key)))
+            }
+            "addSymbolicLinkWithDestination:preferredFilename:" => {
+                let dest = self.fw_string(args, 0, selector)?;
+                let preferred = self.fw_string(args, 1, selector)?;
+                if self.fw_state(receiver)?.kind != 2 {
+                    return Err(Self::fw_invalid(
+                        selector,
+                        "only a directory wrapper can hold children",
+                    ));
+                }
+                let child = self.fw_alloc(FileWrapperState {
+                    kind: 3,
+                    symlink_dest: Some(dest),
+                    preferred_filename: Some(preferred.clone()),
+                    ..FileWrapperState::default()
+                });
+                let key = self.fw_add_child(receiver, child, &preferred, selector)?;
+                Ok(FoundationValue::Object(self.nsstring(&key)))
+            }
+            "addSymbolicLinkWithDestinationURL:preferredFilename:" => {
+                let dest = self.fw_url_path(args, 0, selector)?;
+                let preferred = self.fw_string(args, 1, selector)?;
+                if self.fw_state(receiver)?.kind != 2 {
+                    return Err(Self::fw_invalid(
+                        selector,
+                        "only a directory wrapper can hold children",
+                    ));
+                }
+                let child = self.fw_alloc(FileWrapperState {
+                    kind: 3,
+                    symlink_dest: Some(dest),
+                    preferred_filename: Some(preferred.clone()),
+                    ..FileWrapperState::default()
+                });
+                let key = self.fw_add_child(receiver, child, &preferred, selector)?;
+                Ok(FoundationValue::Object(self.nsstring(&key)))
+            }
+            "addFileWithPath:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                if self.fw_state(receiver)?.kind != 2 {
+                    return Err(Self::fw_invalid(
+                        selector,
+                        "only a directory wrapper can hold children",
+                    ));
+                }
+                match self.fw_read_guest(&path) {
+                    Ok(child_state) => {
+                        let preferred = child_state
+                            .preferred_filename
+                            .clone()
+                            .unwrap_or_else(|| "untitled".to_string());
+                        let child = self.fw_alloc(child_state);
+                        let key =
+                            self.fw_add_child(receiver, child, &preferred, selector)?;
+                        Ok(FoundationValue::Object(self.nsstring(&key)))
+                    }
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
+            "removeFileWrapper:" => {
+                let child = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::fw_invalid(selector, "requires a non-nil child wrapper")
+                })?;
+                if let Some(FoundationObject::FileWrapper(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.children.retain(|(_, id)| *id != child);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "keyForFileWrapper:" => {
+                let child = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::fw_invalid(selector, "requires a non-nil child wrapper")
+                })?;
+                let state = self.fw_state(receiver)?;
+                let key = state
+                    .children
+                    .iter()
+                    .find(|(_, id)| *id == child)
+                    .map(|(key, _)| key.clone());
+                Ok(opt_string_value(self, key))
+            }
+            "writeToURL:options:originalContentsURL:error:" => {
+                let path = self.fw_url_path(args, 0, selector)?;
+                let options = a_int(args, 1, selector)?;
+                // NSFileWrapperWritingAtomic = 1,
+                // NSFileWrapperWritingWithNameUpdating = 2.
+                self.fw_write_guest(
+                    receiver,
+                    &path,
+                    options & 1 != 0,
+                    options & 2 != 0,
+                    selector,
+                )?;
+                Ok(FoundationValue::Bool(true))
+            }
+            "readFromURL:options:error:" => {
+                let path = self.fw_url_path(args, 0, selector)?;
+                let _options = a_int(args, 1, selector)?;
+                let state = self.fw_read_guest(&path)?;
+                self.fw_set(receiver, state);
+                Ok(FoundationValue::Bool(true))
+            }
+            "matchesContentsOfURL:" => {
+                let path = self.fw_url_path(args, 0, selector)?;
+                Ok(FoundationValue::Bool(
+                    self.fw_matches_guest(receiver, &path, 0),
+                ))
+            }
+            "writeToFile:atomically:updateFilenames:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                let atomic = a_bool(args, 1, selector)?;
+                let update = a_bool(args, 2, selector)?;
+                match self.fw_write_guest(receiver, &path, atomic, update, selector) {
+                    Ok(()) => Ok(FoundationValue::Bool(true)),
+                    Err(_) => Ok(FoundationValue::Bool(false)),
+                }
+            }
+            "needsToBeUpdatedFromPath:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                Ok(FoundationValue::Bool(
+                    !self.fw_matches_guest(receiver, &path, 0),
+                ))
+            }
+            "updateFromPath:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                match self.fw_read_guest(&path) {
+                    Ok(state) => {
+                        self.fw_set(receiver, state);
+                        Ok(FoundationValue::Bool(true))
+                    }
+                    Err(_) => Ok(FoundationValue::Bool(false)),
+                }
+            }
+            "serializedRepresentation" => {
+                let mut bytes = b"NSFW1".to_vec();
+                self.fw_serialize(receiver, &mut bytes, 0);
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Data(bytes)),
+                ))
+            }
+            "description" => {
+                let text = self.object_description(receiver);
+                Ok(FoundationValue::Object(self.nsstring(&text)))
+            }
+            "copy" | "copyWithZone:" => {
+                let copied = self.copy_object(receiver, false)?;
+                Ok(FoundationValue::Object(copied))
+            }
+            _ => Err(no_method("NSFileWrapper", selector)),
+        }
+    }
 }

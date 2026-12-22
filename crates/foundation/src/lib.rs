@@ -578,6 +578,7 @@ enum FoundationObject {
     HashTable(crate::wave1::HashTableState),
     PointerArray(crate::wave1::PointerArrayState),
     XmlParser(crate::wave1::XmlParserState),
+    FileWrapper(crate::wave1::FileWrapperState),
     UserDefaults {
         suite: String,
     },
@@ -952,6 +953,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSOrthography" => "NSObject",
         "NSLinguisticTagger" => "NSObject",
         "NSXMLParser" => "NSObject",
+        "NSFileWrapper" => "NSObject",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -1467,6 +1469,7 @@ impl FoundationRuntime {
             FoundationObject::HashTable(_) => "NSHashTable".to_string(),
             FoundationObject::PointerArray(_) => "NSPointerArray".to_string(),
             FoundationObject::XmlParser(_) => "NSXMLParser".to_string(),
+            FoundationObject::FileWrapper(_) => "NSFileWrapper".to_string(),
             FoundationObject::UserDefaults { .. } => "NSUserDefaults".to_string(),
             FoundationObject::ValueTransformer { .. } => "NSValueTransformer".to_string(),
             FoundationObject::AutoreleasePool { .. } => "NSAutoreleasePool".to_string(),
@@ -3174,6 +3177,25 @@ impl FoundationRuntime {
                     parts.join("; ")
                 )
             }
+            O::FileWrapper(state) => {
+                let kind = match state.kind {
+                    2 => "directory",
+                    3 => "symbolic link",
+                    _ => "regular file",
+                };
+                let name = state
+                    .filename
+                    .clone()
+                    .or_else(|| state.preferred_filename.clone())
+                    .unwrap_or_else(|| "(unnamed)".to_string());
+                format!(
+                    "<NSFileWrapper: 0x{:x}> {{filename = {}; kind = {}; children = {}}}",
+                    id.0,
+                    name,
+                    kind,
+                    state.children.len()
+                )
+            }
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
                 format!("Error Domain={domain} Code={code}")
@@ -3349,6 +3371,18 @@ impl FoundationRuntime {
                 self.alloc(O::DateInterval { start, duration })
             }
             O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
+            // Deep copy: children copy recursively so the
+            // copy's tree is independent of the original.
+            O::FileWrapper(state) => {
+                let mut copied = state.clone();
+                let mut children = Vec::new();
+                for (key, child) in &state.children {
+                    let child_copy = self.copy_object(*child, mutable)?;
+                    children.push((key.clone(), child_copy));
+                }
+                copied.children = children;
+                self.alloc(O::FileWrapper(copied))
+            }
             O::Orthography {
                 dominant_script,
                 language_map,
@@ -11894,6 +11928,511 @@ mod tests {
         assert_eq!(rt.object_hash(one), rt.object_hash(same));
         assert!(!rt.objects_equal(one, other_options));
         assert_eq!(rt.object_description(one), "(\\d+)");
+    }
+
+
+    #[test]
+    fn file_wrapper_tree_disk_and_serialized_edges() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-fw-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(foundation_superclass("NSFileWrapper"), Some("NSObject"));
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, code, .. } => (domain.clone(), *code),
+            other => (format!("{other:?}"), -1),
+        };
+        let alloc = |rt: &mut FoundationRuntime| rt.alloc_default("NSFileWrapper").unwrap();
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+
+        // Regular file: kind, contents, synthesized
+        // attributes, nil children and link destination.
+        let data = rt.make_data(b"hello wrapper".to_vec());
+        let file = alloc(&mut rt);
+        let file = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "initRegularFileWithContents:",
+            file,
+            &[ov(data)],
+        ));
+        assert_eq!(rt.class_name_of(file).unwrap(), "NSFileWrapper");
+        assert!(boolean(send(&mut rt, "NSFileWrapper", "isRegularFile", file, &[])));
+        assert!(boolean(send(&mut rt, "NSFileWrapper", "regularFile", file, &[])));
+        assert!(!boolean(send(&mut rt, "NSFileWrapper", "isDirectory", file, &[])));
+        let contents = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "regularFileContents",
+            file,
+            &[],
+        ));
+        assert_eq!(rt.data_value(contents).unwrap(), b"hello wrapper");
+        assert!(matches!(
+            send(&mut rt, "NSFileWrapper", "fileWrappers", file, &[]),
+            FoundationValue::Null
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSFileWrapper", "symbolicLinkDestination", file, &[]),
+            FoundationValue::Null
+        ));
+        let attrs = obj(send(&mut rt, "NSFileWrapper", "fileAttributes", file, &[]));
+        let type_key = rt.nsstring("NSFileType");
+        let file_type = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            attrs,
+            &[ov(type_key)],
+        ));
+        assert_eq!(text(&rt, file_type), "NSFileTypeRegular");
+        let size_key = rt.nsstring("NSFileSize");
+        let size = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            attrs,
+            &[ov(size_key)],
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSNumber", "longLongValue", size, &[])),
+            13
+        );
+
+        // Directory: add with uniquified keys, key lookup,
+        // removal, nested directory, symlink child.
+        let dir = alloc(&mut rt);
+        let dir = obj(send(&mut rt, "NSFileWrapper", "init", dir, &[]));
+        assert!(boolean(send(&mut rt, "NSFileWrapper", "isDirectory", dir, &[])));
+        let note = rt.make_data(b"note".to_vec());
+        let name = rt.nsstring("note.txt");
+        let key = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "addRegularFileWithContents:preferredFilename:",
+            dir,
+            &[ov(note), ov(name)],
+        ));
+        assert_eq!(text(&rt, key), "note.txt");
+        let note2 = rt.make_data(b"second".to_vec());
+        let name2 = rt.nsstring("note.txt");
+        let key2 = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "addRegularFileWithContents:preferredFilename:",
+            dir,
+            &[ov(note2), ov(name2)],
+        ));
+        assert_eq!(text(&rt, key2), "note 2.txt");
+        let dest = rt.nsstring("/docs/note.txt");
+        let link_name = rt.nsstring("link");
+        let link_key = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "addSymbolicLinkWithDestination:preferredFilename:",
+            dir,
+            &[ov(dest), ov(link_name)],
+        ));
+        assert_eq!(text(&rt, link_key), "link");
+        let wrappers = obj(send(&mut rt, "NSFileWrapper", "fileWrappers", dir, &[]));
+        assert_eq!(
+            int(send(&mut rt, "NSDictionary", "count", wrappers, &[])),
+            3
+        );
+        let link_key_id = rt.nsstring("link");
+        let link = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            wrappers,
+            &[ov(link_key_id)],
+        ));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "isSymbolicLink",
+            link,
+            &[]
+        )));
+        let link_dest = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "symbolicLinkDestination",
+            link,
+            &[],
+        ));
+        assert_eq!(text(&rt, link_dest), "/docs/note.txt");
+        let link_url = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "symbolicLinkDestinationURL",
+            link,
+            &[],
+        ));
+        let link_url_text =
+            send(&mut rt, "NSURL", "absoluteString", link_url, &[]);
+        assert_eq!(strval(&rt, link_url_text), "file:///docs/note.txt");
+        let found_key = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "keyForFileWrapper:",
+            dir,
+            &[ov(link)],
+        ));
+        assert_eq!(text(&rt, found_key), "link");
+        // A fresh wrapper is not a child.
+        let stray = alloc(&mut rt);
+        assert!(matches!(
+            send(&mut rt, "NSFileWrapper", "keyForFileWrapper:", dir, &[ov(stray)]),
+            FoundationValue::Null
+        ));
+        // Adding the directory to itself is a cycle.
+        let err = rt
+            .send_message("NSFileWrapper", "addFileWrapper:", dir, &[ov(dir)])
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        // Adding a child to a regular file raises.
+        let err = rt
+            .send_message("NSFileWrapper", "addFileWrapper:", file, &[ov(link)])
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+
+        // Names: preferred and filename round-trip, nil
+        // clears.
+        let preferred = rt.nsstring("bundle.pkg");
+        send(
+            &mut rt,
+            "NSFileWrapper",
+            "setPreferredFilename:",
+            dir,
+            &[ov(preferred)],
+        );
+        let got = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "preferredFilename",
+            dir,
+            &[],
+        ));
+        assert_eq!(text(&rt, got), "bundle.pkg");
+        send(
+            &mut rt,
+            "NSFileWrapper",
+            "setFilename:",
+            dir,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(
+            send(&mut rt, "NSFileWrapper", "filename", dir, &[]),
+            FoundationValue::Null
+        ));
+
+        // Serialized representation round-trips the tree,
+        // names and custom attributes; garbage answers nil.
+        let custom_key = rt.nsstring("custom");
+        let custom_value = rt.nsstring("kept");
+        let custom = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(custom_key, custom_value)],
+            mutable: false,
+        });
+        send(
+            &mut rt,
+            "NSFileWrapper",
+            "setFileAttributes:",
+            dir,
+            &[ov(custom)],
+        );
+        let serialized = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "serializedRepresentation",
+            dir,
+            &[],
+        ));
+        let restored = alloc(&mut rt);
+        let restored = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "initWithSerializedRepresentation:",
+            restored,
+            &[ov(serialized)],
+        ));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "isDirectory",
+            restored,
+            &[]
+        )));
+        let restored_wrappers = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileWrappers",
+            restored,
+            &[],
+        ));
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSDictionary",
+                "count",
+                restored_wrappers,
+                &[]
+            )),
+            3
+        );
+        let restored_attrs = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileAttributes",
+            restored,
+            &[],
+        ));
+        let custom_key2 = rt.nsstring("custom");
+        let kept = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            restored_attrs,
+            &[ov(custom_key2)],
+        ));
+        assert_eq!(text(&rt, kept), "kept");
+        let garbage = rt.make_data(b"not a wrapper".to_vec());
+        let bad = alloc(&mut rt);
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileWrapper",
+                "initWithSerializedRepresentation:",
+                bad,
+                &[ov(garbage)]
+            ),
+            FoundationValue::Null
+        ));
+
+        // Copy is deep: removing a child from the copy
+        // leaves the original whole.
+        let copied = obj(send(&mut rt, "NSFileWrapper", "copy", dir, &[]));
+        assert_ne!(copied, dir);
+        let copied_wrappers = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileWrappers",
+            copied,
+            &[],
+        ));
+        let note_key = rt.nsstring("note.txt");
+        let copied_note = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            copied_wrappers,
+            &[ov(note_key)],
+        ));
+        send(
+            &mut rt,
+            "NSFileWrapper",
+            "removeFileWrapper:",
+            copied,
+            &[ov(copied_note)],
+        );
+        let copied_wrappers = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileWrappers",
+            copied,
+            &[],
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSDictionary", "count", copied_wrappers, &[])),
+            2
+        );
+        let wrappers = obj(send(&mut rt, "NSFileWrapper", "fileWrappers", dir, &[]));
+        assert_eq!(
+            int(send(&mut rt, "NSDictionary", "count", wrappers, &[])),
+            3
+        );
+
+        // Disk: write the tree atomically with name
+        // updating, read it back, match, then drift.
+        let url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/bundle.pkg",
+        )));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "writeToURL:options:originalContentsURL:error:",
+            dir,
+            &[
+                ov(url),
+                FoundationValue::Int(3),
+                FoundationValue::Null,
+                FoundationValue::Null,
+            ],
+        )));
+        let filename = obj(send(&mut rt, "NSFileWrapper", "filename", dir, &[]));
+        assert_eq!(text(&rt, filename), "bundle.pkg");
+        assert_eq!(
+            std::fs::read(root.join("docs/bundle.pkg/note.txt")).unwrap(),
+            b"note"
+        );
+        assert_eq!(
+            std::fs::read(root.join("docs/bundle.pkg/note 2.txt")).unwrap(),
+            b"second"
+        );
+        assert_eq!(
+            std::fs::read_link(root.join("docs/bundle.pkg/link"))
+                .unwrap()
+                .to_string_lossy(),
+            "/docs/note.txt"
+        );
+        let url2 = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/bundle.pkg",
+        )));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "matchesContentsOfURL:",
+            dir,
+            &[ov(url2)],
+        )));
+        let reread = alloc(&mut rt);
+        let url3 = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/bundle.pkg",
+        )));
+        let reread = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "initWithURL:options:error:",
+            reread,
+            &[ov(url3), FoundationValue::Int(0), FoundationValue::Null],
+        ));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "isDirectory",
+            reread,
+            &[]
+        )));
+        let reread_wrappers = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileWrappers",
+            reread,
+            &[],
+        ));
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSDictionary",
+                "count",
+                reread_wrappers,
+                &[]
+            )),
+            3
+        );
+        // Drift on disk: matches answers NO and
+        // needsToBeUpdatedFromPath: answers YES.
+        std::fs::write(root.join("docs/bundle.pkg/note.txt"), b"changed").unwrap();
+        let url4 = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/bundle.pkg",
+        )));
+        assert!(!boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "matchesContentsOfURL:",
+            dir,
+            &[ov(url4)],
+        )));
+        let path = rt.nsstring("/docs/bundle.pkg");
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "needsToBeUpdatedFromPath:",
+            dir,
+            &[ov(path)],
+        )));
+        let path2 = rt.nsstring("/docs/bundle.pkg");
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "updateFromPath:",
+            dir,
+            &[ov(path2)],
+        )));
+        let path3 = rt.nsstring("/docs/bundle.pkg");
+        assert!(!boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "needsToBeUpdatedFromPath:",
+            dir,
+            &[ov(path3)],
+        )));
+
+        // Missing URL: init raises the Cocoa 260 error the
+        // bridge writes to the error out-parameter.
+        let missing = alloc(&mut rt);
+        let missing_url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/absent.pkg",
+        )));
+        let err = rt
+            .send_message(
+                "NSFileWrapper",
+                "initWithURL:options:error:",
+                missing,
+                &[
+                    ov(missing_url),
+                    FoundationValue::Int(0),
+                    FoundationValue::Null,
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), ("NSCocoaErrorDomain".to_string(), 260));
+        // Deprecated path init answers nil instead.
+        let missing2 = alloc(&mut rt);
+        let missing_path = rt.nsstring("/docs/absent.pkg");
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileWrapper",
+                "initWithPath:",
+                missing2,
+                &[ov(missing_path)]
+            ),
+            FoundationValue::Null
+        ));
+        // Nil and wrong-type arguments raise.
+        let bad2 = alloc(&mut rt);
+        let err = rt
+            .send_message(
+                "NSFileWrapper",
+                "initRegularFileWithContents:",
+                bad2,
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        let bad3 = alloc(&mut rt);
+        let not_data = rt.nsstring("text");
+        let err = rt
+            .send_message(
+                "NSFileWrapper",
+                "initRegularFileWithContents:",
+                bad3,
+                &[ov(not_data)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        // Description names the kind and filename.
+        let description = rt.object_description(dir);
+        assert!(description.contains("bundle.pkg"), "{description}");
+        assert!(description.contains("directory"), "{description}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
 

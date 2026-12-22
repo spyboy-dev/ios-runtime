@@ -1291,6 +1291,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSOrthography" => "NSObject",
         "NSLinguisticTagger" => "NSObject",
         "NSXMLParser" => "NSObject",
+        "NSFileWrapper" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",

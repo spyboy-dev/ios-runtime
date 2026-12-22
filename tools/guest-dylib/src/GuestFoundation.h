@@ -1231,6 +1231,77 @@ enum {
 - (NSString *)publicID;
 - (NSString *)systemID;
 @end
+// Host Foundation class. NSFileWrapper is a regular file,
+// a directory of child wrappers keyed by filename, or a
+// symbolic link. Plain init is an empty directory. Adding
+// a child uniquifies its key ("note.txt", "note 2.txt")
+// and answers the key used; adding to a non-directory or
+// creating a cycle raises NSInvalidArgumentException on
+// the host. fileAttributes carries the stored attributes
+// plus NSFileType and, for regular files, NSFileSize.
+// Writing honors the atomic and name-updating options
+// inside the app sandbox; reading a missing URL answers
+// nil with an NSCocoaErrorDomain 260 error. The
+// serialized representation round-trips the whole tree
+// with names and attributes; foreign data answers nil.
+typedef NSUInteger NSFileWrapperReadingOptions;
+enum {
+    NSFileWrapperReadingImmediate = 1 << 0,
+    NSFileWrapperReadingWithoutMapping = 1 << 1,
+};
+typedef NSUInteger NSFileWrapperWritingOptions;
+enum {
+    NSFileWrapperWritingAtomic = 1 << 0,
+    NSFileWrapperWritingWithNameUpdating = 1 << 1,
+};
+@interface NSFileWrapper : NSObject
+- (id)initRegularFileWithContents:(NSData *)contents;
+- (id)initDirectoryWithFileWrappers:(NSDictionary *)children;
+- (id)initSymbolicLinkWithDestination:(NSString *)destination;
+- (id)initSymbolicLinkWithDestinationURL:(id)destinationURL;
+- (id)initWithURL:(id)url
+    options:(NSFileWrapperReadingOptions)options
+    error:(NSError **)error;
+- (id)initWithPath:(NSString *)path;
+- (id)initWithSerializedRepresentation:(NSData *)data;
+- (BOOL)isRegularFile;
+- (BOOL)isDirectory;
+- (BOOL)isSymbolicLink;
+- (NSString *)preferredFilename;
+- (void)setPreferredFilename:(NSString *)name;
+- (NSString *)filename;
+- (void)setFilename:(NSString *)name;
+- (NSDictionary *)fileAttributes;
+- (void)setFileAttributes:(NSDictionary *)attributes;
+- (NSData *)regularFileContents;
+- (NSDictionary *)fileWrappers;
+- (NSString *)symbolicLinkDestination;
+- (id)symbolicLinkDestinationURL;
+- (NSString *)addFileWrapper:(NSFileWrapper *)child;
+- (NSString *)addRegularFileWithContents:(NSData *)contents
+    preferredFilename:(NSString *)name;
+- (NSString *)addSymbolicLinkWithDestination:(NSString *)destination
+    preferredFilename:(NSString *)name;
+- (NSString *)addSymbolicLinkWithDestinationURL:(id)destinationURL
+    preferredFilename:(NSString *)name;
+- (NSString *)addFileWithPath:(NSString *)path;
+- (void)removeFileWrapper:(NSFileWrapper *)child;
+- (NSString *)keyForFileWrapper:(NSFileWrapper *)child;
+- (BOOL)writeToURL:(id)url
+    options:(NSFileWrapperWritingOptions)options
+    originalContentsURL:(id)originalContentsURL
+    error:(NSError **)error;
+- (BOOL)readFromURL:(id)url
+    options:(NSFileWrapperReadingOptions)options
+    error:(NSError **)error;
+- (BOOL)matchesContentsOfURL:(id)url;
+- (BOOL)writeToFile:(NSString *)path
+    atomically:(BOOL)atomic
+    updateFilenames:(BOOL)updateFilenames;
+- (BOOL)needsToBeUpdatedFromPath:(NSString *)path;
+- (BOOL)updateFromPath:(NSString *)path;
+- (NSData *)serializedRepresentation;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;
