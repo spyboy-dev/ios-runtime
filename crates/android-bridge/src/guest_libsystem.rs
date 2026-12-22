@@ -697,7 +697,23 @@ pub mod libsys_fn {
     pub const FPATHCONF: u32 = 1235;
     pub const GETRLIMIT: u32 = 1236;
     pub const SETRLIMIT: u32 = 1237;
-    pub const LAST: u32 = 1237;
+    // Process groups, sessions, and supplementary groups
+    // (syscalls.master getgroups 79, setgroups 80,
+    // getpgrp 81, setpgid 82, setsid 147, getpgid 151,
+    // getsid 310) past the resource limits so no
+    // existing index moves: all seven had no symbol
+    // alias and answered ENOSYS on the svc route,
+    // despite the round2 identity groups and the
+    // round10 session table existing host-side in
+    // darwin-kernel.
+    pub const GETGROUPS: u32 = 1238;
+    pub const SETGROUPS: u32 = 1239;
+    pub const GETPGRP: u32 = 1240;
+    pub const SETPGID: u32 = 1241;
+    pub const SETSID: u32 = 1242;
+    pub const GETPGID: u32 = 1243;
+    pub const GETSID: u32 = 1244;
+    pub const LAST: u32 = 1244;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -800,6 +816,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fpathconf" => f::FPATHCONF,
         "_getrlimit" => f::GETRLIMIT,
         "_setrlimit" => f::SETRLIMIT,
+        "_getgroups" => f::GETGROUPS,
+        "_setgroups" => f::SETGROUPS,
+        "_getpgrp" => f::GETPGRP,
+        "_setpgid" => f::SETPGID,
+        "_setsid" => f::SETSID,
+        "_getpgid" => f::GETPGID,
+        "_getsid" => f::GETSID,
         "_opendir" => f::OPENDIR,
         "_readdir" => f::READDIR,
         "_closedir" => f::CLOSEDIR,
@@ -1815,6 +1838,18 @@ pub struct LibSysState {
     /// reads back, not an enforcement wall.
     nofile_limit: darwin_kernel::fileport::NofileState,
     rlimits: HashMap<i32, (u64, u64)>,
+    /// Process group / session state (round10) for the
+    /// single guest process: seeded under pid 1 in
+    /// pid 1's group and session, matching getpid
+    /// (host pid) and getppid (1), so the guest starts
+    /// as neither group nor session leader and both
+    /// setpgid(0, 0) and setsid() can succeed once,
+    /// after which the POSIX leader rules bite.
+    /// Supplementary groups are the round2 identity
+    /// set; setgroups cannot move them (EPERM, the
+    /// guest identity 501 is not the superuser).
+    session_table: darwin_kernel::round10::SessionTable10,
+    guest_groups: Vec<u32>,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2056,6 +2091,18 @@ impl LibSysState {
             posix_sem_handles: HashMap::new(),
             nofile_limit: darwin_kernel::fileport::NofileState::grounded(),
             rlimits: HashMap::new(),
+            session_table: {
+                let mut table = darwin_kernel::round10::SessionTable10::new();
+                table.add_init10();
+                let pid = std::process::id() as i32;
+                if pid != 1 {
+                    table.add_process10(pid, 1, 1, 1);
+                }
+                table
+            },
+            guest_groups: darwin_kernel::round2::Identity::default()
+                .groups
+                .to_vec(),
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -3139,6 +3186,7 @@ const ERANGE: i32 = 34;
 const ENOATTR: i32 = 93;
 const EOVERFLOW: i32 = 75;
 const EPERM: i32 = 1;
+const ESRCH: i32 = 3;
 
 fn read_cstr_lossy(core: &BridgeCore, addr: u64) -> String {
     if addr == 0 {
@@ -4846,6 +4894,119 @@ fn parse_iovecs(core: &BridgeCore, addr: u64, count: i32) -> Result<Vec<(u64, u6
     Ok(iovecs)
 }
 
+
+/// Process groups, sessions, and supplementary groups:
+/// getgroups (79), setgroups (80), getpgrp (81),
+/// setpgid (82), setsid (147), getpgid (151), getsid
+/// (310), over the round10 session table seeded for
+/// the single guest process (host pid, parent pid 1,
+/// starting in pid 1's group and session) and the
+/// round2 identity supplementary groups. pid 0 means
+/// the caller for getpgid/getsid/setpgid; an unknown
+/// pid is ESRCH, a negative pgid EINVAL, and the
+/// leader rules are round10's POSIX ones (setsid by a
+/// group leader and moving a session leader are
+/// EPERM, joining a group outside the session is
+/// EPERM). getgroups with size 0 answers the count
+/// without touching the pointer, a size under the
+/// count is EINVAL, NULL with a usable size EFAULT;
+/// gid_t is u32. setgroups validates the count
+/// (Darwin NGROUPS_MAX 16, past it EINVAL, NULL with
+/// a nonzero count EFAULT) and then answers EPERM:
+/// the guest identity (501) is not the superuser, so
+/// the supplementary set never moves. Honest limit:
+/// there is one guest process and no job control, so
+/// no other pid exists to move or query beyond pid 1
+/// and the caller, and no SIGHUP/SIGCONT is ever sent
+/// to an orphaned group; there is no such signal
+/// model.
+fn procgroup_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    fn errno_of_kernel(err: darwin_kernel::DarwinError) -> i32 {
+        match err {
+            darwin_kernel::DarwinError::SystemCall { errno, .. } => errno,
+            _ => EINVAL,
+        }
+    }
+    let self_pid = std::process::id() as i32;
+    let table = &mut state.libsys.session_table;
+    match index {
+        f::GETGROUPS => {
+            let size = x[0] as i32;
+            let count = state.libsys.guest_groups.len() as i32;
+            if size < 0 {
+                return Err(EINVAL);
+            }
+            if size == 0 {
+                return Ok(count as i64);
+            }
+            if size < count {
+                return Err(EINVAL);
+            }
+            if x[1] == 0 {
+                return Err(EFAULT);
+            }
+            let mut bytes = Vec::with_capacity(count as usize * 4);
+            for gid in &state.libsys.guest_groups {
+                bytes.extend_from_slice(&gid.to_le_bytes());
+            }
+            put_bytes(core, x[1], &bytes);
+            Ok(count as i64)
+        }
+        f::SETGROUPS => {
+            const NGROUPS_MAX: i32 = 16;
+            let count = x[0] as i32;
+            if !(0..=NGROUPS_MAX).contains(&count) {
+                return Err(EINVAL);
+            }
+            if count > 0 && x[1] == 0 {
+                return Err(EFAULT);
+            }
+            if count > 0 && guest_bytes(core, x[1], count as usize * 4).len()
+                != count as usize * 4
+            {
+                return Err(EFAULT);
+            }
+            Err(EPERM)
+        }
+        f::GETPGRP => table
+            .getpgid10(self_pid)
+            .map(|pgid| pgid as i64)
+            .map_err(errno_of_kernel),
+        f::GETPGID | f::GETSID => {
+            let pid = if x[0] as i32 == 0 {
+                self_pid
+            } else {
+                x[0] as i32
+            };
+            let result = if index == f::GETPGID {
+                table.getpgid10(pid)
+            } else {
+                table.getsid10(pid)
+            };
+            result.map(|id| id as i64).map_err(errno_of_kernel)
+        }
+        f::SETPGID => {
+            if (x[1] as i32) < 0 {
+                return Err(EINVAL);
+            }
+            table
+                .setpgid10(self_pid, x[0] as i32, x[1] as i32)
+                .map(|()| 0)
+                .map_err(errno_of_kernel)
+        }
+        f::SETSID => table
+            .setsid10(self_pid)
+            .map(|sid| sid as i64)
+            .map_err(errno_of_kernel),
+        _ => Err(ENOSYS),
+    }
+}
 
 /// Resource limits and path configuration:
 /// getdtablesize (89), pathconf (191), fpathconf (192),
@@ -10897,6 +11058,14 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::GETGROUPS | f::SETGROUPS | f::GETPGRP | f::SETPGID | f::SETSID
+        | f::GETPGID | f::GETSID => {
+            let mut state = cell.borrow_mut();
+            match procgroup_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -16325,6 +16494,237 @@ mod tests {
             -1
         );
         assert_eq!(errno(&cell, &mut core), EFAULT);
+    }
+
+    #[test]
+    fn procgroup_session_family_symbols_and_guest_round_trip() {
+        // getgroups/setgroups/getpgrp/setpgid/setsid/
+        // getpgid/getsid (79/80/81/82/147/151/310) had
+        // no alias and answered ENOSYS; all seven now
+        // resolve inside the libSystem range.
+        for (symbol, index) in [
+            ("_getgroups", libsys_fn::GETGROUPS),
+            ("_setgroups", libsys_fn::SETGROUPS),
+            ("_getpgrp", libsys_fn::GETPGRP),
+            ("_setpgid", libsys_fn::SETPGID),
+            ("_setsid", libsys_fn::SETSID),
+            ("_getpgid", libsys_fn::GETPGID),
+            ("_getsid", libsys_fn::GETSID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Darwin constants pinned (sys/errno.h, limits.h).
+        assert_eq!(EPERM, 1);
+        assert_eq!(ESRCH, 3);
+        // Deliberately still ENOSYS, never guessed.
+        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let pid = std::process::id() as i64;
+        assert!(pid > 1, "guest pid {pid} is not pid 1");
+        let pid = pid as u64;
+        const UNKNOWN: u64 = i32::MAX as u64;
+
+        // Seeded under pid 1: parent group and session,
+        // neither leader, consistent with getppid == 1.
+        assert_eq!(call(&mut core, libsys_fn::GETPGRP, [0; 9]), 1);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPGID, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPGID, [pid, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPGID, [1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSID, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSID, [1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        // Unknown pids are ESRCH on both queries.
+        for index in [libsys_fn::GETPGID, libsys_fn::GETSID] {
+            assert_eq!(
+                call(&mut core, index, [UNKNOWN, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1,
+                "index {index}"
+            );
+            assert_eq!(errno(&cell, &mut core), ESRCH, "index {index}");
+        }
+        // setpgid edges before any move: negative pgid
+        // EINVAL, unknown target and moving the parent
+        // ESRCH, joining a group that does not exist in
+        // the session EPERM.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETPGID,
+                [0, u64::MAX, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        for target in [UNKNOWN, 1] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::SETPGID,
+                    [target, 0, 0, 0, 0, 0, 0, 0, 0]
+                ),
+                -1,
+                "target {target}"
+            );
+            assert_eq!(errno(&cell, &mut core), ESRCH, "target {target}");
+        }
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETPGID,
+                [0, 424242, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        // Own group, then setsid is refused for a group
+        // leader; rejoining pid 1's group in the same
+        // session works, and setsid then succeeds once.
+        assert_eq!(
+            call(&mut core, libsys_fn::SETPGID, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(call(&mut core, libsys_fn::GETPGRP, [0; 9]), pid as i64);
+        assert_eq!(call(&mut core, libsys_fn::SETSID, [0; 9]), -1);
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETPGID, [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(call(&mut core, libsys_fn::GETPGRP, [0; 9]), 1);
+        assert_eq!(call(&mut core, libsys_fn::SETSID, [0; 9]), pid as i64);
+        assert_eq!(call(&mut core, libsys_fn::GETPGRP, [0; 9]), pid as i64);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSID, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            pid as i64
+        );
+        // A session leader can neither setsid again nor
+        // be moved to another group.
+        assert_eq!(call(&mut core, libsys_fn::SETSID, [0; 9]), -1);
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETPGID, [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+
+        // Supplementary groups: size 0 answers the count
+        // with a NULL pointer, a full buffer reads the
+        // round2 identity set back as u32 gid_t values.
+        let buf = core.data_alloc(64, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPS, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            3
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETGROUPS,
+                [3, buf, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            3
+        );
+        let bytes = guest_bytes(&core, buf, 12);
+        let groups: Vec<u32> = bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(groups, vec![20, 12, 61]);
+        // Undersized and negative sizes EINVAL, NULL
+        // with a usable size EFAULT.
+        for (size, want) in [(2u64, EINVAL), (u64::MAX, EINVAL)] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::GETGROUPS,
+                    [size, buf, 0, 0, 0, 0, 0, 0, 0]
+                ),
+                -1,
+                "size {size}"
+            );
+            assert_eq!(errno(&cell, &mut core), want, "size {size}");
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPS, [3, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        // setgroups validates then refuses: the guest
+        // identity is not the superuser, so even an
+        // empty set is EPERM and the groups never move.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETGROUPS,
+                [1, buf, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETGROUPS, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETGROUPS,
+                [17, buf, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETGROUPS, [1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPS, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            3
+        );
     }
 
 }

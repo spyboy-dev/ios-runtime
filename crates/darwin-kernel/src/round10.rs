@@ -297,14 +297,19 @@ impl SessionTable10 {
     /// Add the first process (pid 1, its own session and
     /// group leader).
     pub fn add_init10(&mut self) {
-        if self.get(1).is_none() {
-            self.procs.push(Proc10 {
-                pid: 1,
-                ppid: 0,
-                pgid: 1,
-                sid: 1,
-            });
-            self.foreground.insert(1, 1);
+        self.add_process10(1, 0, 1, 1);
+    }
+
+    /// Seed one process with an explicit parent, group,
+    /// and session (the bridge seeds its single guest
+    /// process under pid 1 this way). A pid already in
+    /// the table is left untouched; the session's
+    /// foreground group is recorded only when the
+    /// session has none yet.
+    pub fn add_process10(&mut self, pid: i32, ppid: i32, pgid: i32, sid: i32) {
+        if self.get(pid).is_none() {
+            self.procs.push(Proc10 { pid, ppid, pgid, sid });
+            self.foreground.entry(sid).or_insert(pgid);
         }
     }
 
