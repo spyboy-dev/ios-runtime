@@ -3363,6 +3363,8 @@ impl FoundationRuntime {
             | "NSDateInterval"
             | "NSRelativeDateTimeFormatter"
             | "NSDateComponentsFormatter"
+            | "NSListFormatter"
+            | "NSPersonNameComponentsFormatter"
         ) {
             return None;
         }
@@ -3388,6 +3390,8 @@ impl FoundationRuntime {
             | "NSDateInterval"
             | "NSRelativeDateTimeFormatter"
             | "NSDateComponentsFormatter"
+            | "NSListFormatter"
+            | "NSPersonNameComponentsFormatter"
         ) {
             return None;
         }

@@ -483,6 +483,7 @@ enum FoundationObject {
     MeasurementFormatter(crate::wave1::MeasurementFormatterState),
     ListFormatter {
         locale: Option<ObjectId>,
+        item_formatter: Option<ObjectId>,
     },
     RelativeDateTimeFormatter(crate::wave1::RelativeDateTimeFormatterState),
     DateComponentsFormatter(crate::wave1::DateComponentsFormatterState),
@@ -634,6 +635,7 @@ enum FoundationObject {
     PersonNameFormatter {
         style: i64,
         phonetic: bool,
+        locale: Option<ObjectId>,
     },
     Iso8601Formatter {
         options: i64,
@@ -6762,6 +6764,518 @@ mod tests {
             FoundationValue::Int(0)
         );
     }
+
+    #[test]
+    fn list_formatter_join_item_formatter_locale_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSListFormatter").unwrap();
+        let class = "NSListFormatter";
+        let list = |rt: &mut FoundationRuntime, items: &[&str]| {
+            let ids: Vec<ObjectId> = items.iter().map(|s| rt.nsstring(s)).collect();
+            rt.nsarray(&ids)
+        };
+        let join = |rt: &mut FoundationRuntime, items: &[&str]| {
+            let array = list(rt, items);
+            let v = send(
+                rt,
+                class,
+                "stringFromItems:",
+                fmt,
+                &[FoundationValue::Object(array)],
+            );
+            text(rt, obj(v))
+        };
+        // English default: empty, one, pair, Oxford comma.
+        assert_eq!(join(&mut rt, &[]), "");
+        assert_eq!(join(&mut rt, &["a"]), "a");
+        assert_eq!(join(&mut rt, &["a", "b"]), "a and b");
+        assert_eq!(join(&mut rt, &["a", "b", "c"]), "a, b, and c");
+        assert_eq!(join(&mut rt, &["a", "b", "c", "d"]), "a, b, c, and d");
+        // No item formatter by default; locale defaults en_US.
+        assert_eq!(
+            send(&mut rt, class, "itemFormatter", fmt, &[]),
+            FoundationValue::Null
+        );
+        let locale = obj(send(&mut rt, class, "locale", fmt, &[]));
+        let ident = obj(send(&mut rt, "NSLocale", "localeIdentifier", locale, &[]));
+        assert_eq!(text(&rt, ident), "en_US");
+        // Class one-shot agrees; nil joins to empty.
+        let array = list(&mut rt, &["a", "b", "c"]);
+        let v = send_class(
+            &mut rt,
+            class,
+            "localizedStringByJoiningStrings:",
+            &[FoundationValue::Object(array)],
+        );
+        assert_eq!(text(&rt, obj(v)), "a, b, and c");
+        let v = send_class(
+            &mut rt,
+            class,
+            "localizedStringByJoiningStrings:",
+            &[FoundationValue::Null],
+        );
+        assert_eq!(text(&rt, obj(v)), "");
+        // Locale reshapes the conjunction and drops the
+        // Oxford comma outside English.
+        for (identifier, want) in [
+            ("de_DE", "a, b und c"),
+            ("fr_FR", "a, b et c"),
+            ("es_ES", "a, b y c"),
+            ("ja_JP", "a\u{3001}b\u{3001}c"),
+        ] {
+            let locale = rt.alloc(FoundationObject::Locale {
+                identifier: identifier.to_string(),
+            });
+            let _ = send(
+                &mut rt,
+                class,
+                "setLocale:",
+                fmt,
+                &[FoundationValue::Object(locale)],
+            );
+            assert_eq!(join(&mut rt, &["a", "b", "c"]), want, "{identifier}");
+        }
+        // Spanish y becomes e before an i sound.
+        let locale = rt.alloc(FoundationObject::Locale {
+            identifier: "es_ES".to_string(),
+        });
+        let _ = send(
+            &mut rt,
+            class,
+            "setLocale:",
+            fmt,
+            &[FoundationValue::Object(locale)],
+        );
+        assert_eq!(join(&mut rt, &["padres", "hijos"]), "padres e hijos");
+        let _ = send(&mut rt, class, "setLocale:", fmt, &[FoundationValue::Null]);
+        assert_eq!(join(&mut rt, &["a", "b", "c"]), "a, b, and c");
+        // itemFormatter formats each item through its
+        // stringForObjectValue: (decimal grouping here);
+        // an item it answers nil for falls back to its
+        // description.
+        let numbers = rt.alloc_default("NSNumberFormatter").unwrap();
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setNumberStyle:",
+            numbers,
+            &[FoundationValue::Int(1)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setItemFormatter:",
+            fmt,
+            &[FoundationValue::Object(numbers)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "itemFormatter", fmt, &[]),
+            FoundationValue::Object(numbers)
+        );
+        let ids = [
+            rt.nsnumber_int(1000),
+            rt.nsnumber_int(2000),
+            rt.nsnumber_int(3000),
+        ];
+        let array = rt.nsarray(&ids);
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromItems:",
+            fmt,
+            &[FoundationValue::Object(array)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1,000, 2,000, and 3,000");
+        let mixed = [rt.nsnumber_int(1000), rt.nsstring("x")];
+        let array = rt.nsarray(&mixed);
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromItems:",
+            fmt,
+            &[FoundationValue::Object(array)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1,000 and x");
+        // stringForObjectValue: takes an array only; nil
+        // and other classes answer nil, as does
+        // stringFromItems: on nil.
+        let array = list(&mut rt, &["a", "b"]);
+        let _ = send(&mut rt, class, "setItemFormatter:", fmt, &[FoundationValue::Null]);
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(array)],
+        );
+        assert_eq!(text(&rt, obj(v)), "a and b");
+        for selector in ["stringForObjectValue:", "stringFromItems:"] {
+            assert_eq!(
+                send(&mut rt, class, selector, fmt, &[FoundationValue::Null]),
+                FoundationValue::Null,
+                "{selector} nil"
+            );
+            let word = rt.nsstring("a");
+            assert_eq!(
+                send(
+                    &mut rt,
+                    class,
+                    selector,
+                    fmt,
+                    &[FoundationValue::Object(word)]
+                ),
+                FoundationValue::Null,
+                "{selector} non-array"
+            );
+        }
+        // Copy is distinct, keeps locale and item
+        // formatter, and edits do not leak back.
+        let _ = send(
+            &mut rt,
+            class,
+            "setItemFormatter:",
+            fmt,
+            &[FoundationValue::Object(numbers)],
+        );
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        assert_eq!(
+            send(&mut rt, class, "itemFormatter", copy, &[]),
+            FoundationValue::Object(numbers)
+        );
+        let german = rt.alloc(FoundationObject::Locale {
+            identifier: "de_DE".to_string(),
+        });
+        let _ = send(
+            &mut rt,
+            class,
+            "setLocale:",
+            copy,
+            &[FoundationValue::Object(german)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setItemFormatter:",
+            copy,
+            &[FoundationValue::Null],
+        );
+        assert_eq!(join(&mut rt, &["a", "b", "c"]), "a, b, and c");
+        assert_eq!(
+            send(&mut rt, class, "itemFormatter", fmt, &[]),
+            FoundationValue::Object(numbers)
+        );
+    }
+
+    #[test]
+    fn person_name_formatter_styles_phonetic_locale_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt
+            .alloc_default("NSPersonNameComponentsFormatter")
+            .unwrap();
+        let class = "NSPersonNameComponentsFormatter";
+        let comp_class = "NSPersonNameComponents";
+        let make = |rt: &mut FoundationRuntime| {
+            let person = rt.alloc_default(comp_class).unwrap();
+            for (selector, value) in [
+                ("setNamePrefix:", "Dr."),
+                ("setGivenName:", "John"),
+                ("setMiddleName:", "Quincy"),
+                ("setFamilyName:", "Public"),
+                ("setNameSuffix:", "Jr."),
+                ("setNickname:", "Johnny"),
+            ] {
+                let text = rt.nsstring(value);
+                let _ = send(
+                    rt,
+                    comp_class,
+                    selector,
+                    person,
+                    &[FoundationValue::Object(text)],
+                );
+            }
+            person
+        };
+        let person = make(&mut rt);
+        let format = |rt: &mut FoundationRuntime, style: i64| {
+            let _ = send(rt, class, "setStyle:", fmt, &[FoundationValue::Int(style)]);
+            let v = send(
+                rt,
+                class,
+                "stringFromPersonNameComponents:",
+                fmt,
+                &[FoundationValue::Object(person)],
+            );
+            text(rt, obj(v))
+        };
+        // Defaults: style 0, not phonetic, en_US locale.
+        assert_eq!(send(&mut rt, class, "style", fmt, &[]), FoundationValue::Int(0));
+        assert_eq!(
+            send(&mut rt, class, "isPhonetic", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, class, "phonetic", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        let locale = obj(send(&mut rt, class, "locale", fmt, &[]));
+        let ident = obj(send(&mut rt, "NSLocale", "localeIdentifier", locale, &[]));
+        assert_eq!(text(&rt, ident), "en_US");
+        // Styles: default/medium given family, short
+        // nickname plus family initial, long with prefix,
+        // quoted nickname and suffix, abbreviated initials.
+        assert_eq!(format(&mut rt, 0), "John Public");
+        assert_eq!(format(&mut rt, 2), "John Public");
+        assert_eq!(format(&mut rt, 1), "Johnny P.");
+        assert_eq!(
+            format(&mut rt, 3),
+            "Dr. John \"Johnny\" Quincy Public Jr."
+        );
+        assert_eq!(format(&mut rt, 4), "JQP");
+        // Family-first locales reverse default/medium;
+        // ja joins with no separator, ko with a space.
+        let _ = send(&mut rt, class, "setStyle:", fmt, &[FoundationValue::Int(2)]);
+        for (identifier, want) in [
+            ("ja_JP", "PublicJohn"),
+            ("ko_KR", "Public John"),
+            ("de_DE", "John Public"),
+        ] {
+            let locale = rt.alloc(FoundationObject::Locale {
+                identifier: identifier.to_string(),
+            });
+            let _ = send(
+                &mut rt,
+                class,
+                "setLocale:",
+                fmt,
+                &[FoundationValue::Object(locale)],
+            );
+            let v = send(
+                &mut rt,
+                class,
+                "stringFromPersonNameComponents:",
+                fmt,
+                &[FoundationValue::Object(person)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{identifier}");
+        }
+        let _ = send(&mut rt, class, "setLocale:", fmt, &[FoundationValue::Null]);
+        assert_eq!(format(&mut rt, 2), "John Public");
+        // Phonetic formatting reads the phonetic
+        // representation; without one it falls back.
+        let phonetic = rt.alloc_default(comp_class).unwrap();
+        for (selector, value) in [
+            ("setGivenName:", "Jon"),
+            ("setFamilyName:", "Publik"),
+        ] {
+            let text_id = rt.nsstring(value);
+            let _ = send(
+                &mut rt,
+                comp_class,
+                selector,
+                phonetic,
+                &[FoundationValue::Object(text_id)],
+            );
+        }
+        let _ = send(
+            &mut rt,
+            comp_class,
+            "setPhoneticRepresentation:",
+            person,
+            &[FoundationValue::Object(phonetic)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setPhonetic:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(format(&mut rt, 2), "Jon Publik");
+        // The class one-shot: style argument, phonetic
+        // option bit 2, nil answers nil.
+        let v = send_class(
+            &mut rt,
+            class,
+            "localizedStringFromPersonNameComponents:style:options:",
+            &[
+                FoundationValue::Object(person),
+                FoundationValue::Int(1),
+                FoundationValue::Int(0),
+            ],
+        );
+        assert_eq!(text(&rt, obj(v)), "Johnny P.");
+        let v = send_class(
+            &mut rt,
+            class,
+            "localizedStringFromPersonNameComponents:style:options:",
+            &[
+                FoundationValue::Object(person),
+                FoundationValue::Int(2),
+                FoundationValue::Int(2),
+            ],
+        );
+        assert_eq!(text(&rt, obj(v)), "Jon Publik");
+        assert_eq!(
+            send_class(
+                &mut rt,
+                class,
+                "localizedStringFromPersonNameComponents:style:options:",
+                &[
+                    FoundationValue::Null,
+                    FoundationValue::Int(2),
+                    FoundationValue::Int(0),
+                ],
+            ),
+            FoundationValue::Null
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setPhonetic:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        // Annotated string carries the formatted text.
+        let _ = send(&mut rt, class, "setStyle:", fmt, &[FoundationValue::Int(2)]);
+        let annotated = obj(send(
+            &mut rt,
+            class,
+            "annotatedStringFromPersonNameComponents:",
+            fmt,
+            &[FoundationValue::Object(person)],
+        ));
+        let inner = obj(send(
+            &mut rt,
+            "NSAttributedString",
+            "string",
+            annotated,
+            &[],
+        ));
+        assert_eq!(text(&rt, inner), "John Public");
+        assert_eq!(
+            send(
+                &mut rt,
+                class,
+                "annotatedStringFromPersonNameComponents:",
+                fmt,
+                &[FoundationValue::Null],
+            ),
+            FoundationValue::Null
+        );
+        // Parsing splits prefix, quoted nickname, middle,
+        // family and suffix; empty and nil parse to nil.
+        let source = rt.nsstring("Dr. John \"Johnny\" Quincy Public Jr.");
+        let parsed = obj(send(
+            &mut rt,
+            class,
+            "personNameComponentsFromString:",
+            fmt,
+            &[FoundationValue::Object(source)],
+        ));
+        for (selector, want) in [
+            ("namePrefix", "Dr."),
+            ("givenName", "John"),
+            ("nickname", "Johnny"),
+            ("middleName", "Quincy"),
+            ("familyName", "Public"),
+            ("nameSuffix", "Jr."),
+        ] {
+            let value = obj(send(&mut rt, comp_class, selector, parsed, &[]));
+            assert_eq!(text(&rt, value), want, "{selector}");
+        }
+        let source = rt.nsstring("Madonna");
+        let parsed = obj(send(
+            &mut rt,
+            class,
+            "personNameComponentsFromString:",
+            fmt,
+            &[FoundationValue::Object(source)],
+        ));
+        let given = obj(send(&mut rt, comp_class, "givenName", parsed, &[]));
+        assert_eq!(text(&rt, given), "Madonna");
+        assert_eq!(
+            send(&mut rt, comp_class, "familyName", parsed, &[]),
+            FoundationValue::Null
+        );
+        for value in [FoundationValue::Null] {
+            assert_eq!(
+                send(&mut rt, class, "personNameComponentsFromString:", fmt, &[value]),
+                FoundationValue::Null
+            );
+        }
+        let empty = rt.nsstring("   ");
+        assert_eq!(
+            send(
+                &mut rt,
+                class,
+                "personNameComponentsFromString:",
+                fmt,
+                &[FoundationValue::Object(empty)],
+            ),
+            FoundationValue::Null
+        );
+        // stringForObjectValue: takes components only;
+        // nil and other classes answer nil, as does
+        // stringFromPersonNameComponents: on nil.
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(person)],
+        );
+        assert_eq!(text(&rt, obj(v)), "John Public");
+        for selector in [
+            "stringForObjectValue:",
+            "stringFromPersonNameComponents:",
+        ] {
+            assert_eq!(
+                send(&mut rt, class, selector, fmt, &[FoundationValue::Null]),
+                FoundationValue::Null,
+                "{selector} nil"
+            );
+            let word = rt.nsstring("John");
+            assert_eq!(
+                send(
+                    &mut rt,
+                    class,
+                    selector,
+                    fmt,
+                    &[FoundationValue::Object(word)],
+                ),
+                FoundationValue::Null,
+                "{selector} non-components"
+            );
+        }
+        // Copy is distinct, keeps style and phonetic, and
+        // edits do not leak back. Components copy too.
+        let _ = send(&mut rt, class, "setStyle:", fmt, &[FoundationValue::Int(3)]);
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        assert_eq!(
+            send(&mut rt, class, "style", copy, &[]),
+            FoundationValue::Int(3)
+        );
+        let _ = send(&mut rt, class, "setStyle:", copy, &[FoundationValue::Int(1)]);
+        assert_eq!(
+            send(&mut rt, class, "style", fmt, &[]),
+            FoundationValue::Int(3)
+        );
+        let person_copy = obj(send(&mut rt, comp_class, "copy", person, &[]));
+        assert_ne!(person_copy, person);
+        let changed = rt.nsstring("Jane");
+        let _ = send(
+            &mut rt,
+            comp_class,
+            "setGivenName:",
+            person_copy,
+            &[FoundationValue::Object(changed)],
+        );
+        let given = obj(send(&mut rt, comp_class, "givenName", person, &[]));
+        assert_eq!(text(&rt, given), "John");
+    }
+
 
     #[test]
     fn date_components_formatter_styles_phrases_and_edges() {

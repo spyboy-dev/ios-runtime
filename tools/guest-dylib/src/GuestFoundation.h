@@ -596,6 +596,72 @@ enum {
 - (void)setFormattingContext:(NSInteger)formattingContext;
 @end
 
+// Host Foundation class. English joins with the Oxford
+// comma ("a, b, and c"); other locales reshape the
+// conjunction and drop it. Items read through
+// itemFormatter when set, else by description.
+// stringForObjectValue: takes an NSArray only, nil and
+// other classes answer nil; joining nil strings is "".
+@class NSFormatter;
+@interface NSListFormatter : NSObject
++ (NSString *)localizedStringByJoiningStrings:
+    (NSArray *)strings;
+- (NSString *)stringFromItems:(NSArray *)items;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSFormatter *)itemFormatter;
+- (void)setItemFormatter:(NSFormatter *)itemFormatter;
+- (NSLocale *)locale;
+- (void)setLocale:(NSLocale *)locale;
+@end
+
+// Host Foundation classes. Styles: 0 default and
+// 2 medium read given then family (family first, no
+// space, in ja/zh; family first with a space in
+// ko/vi/hu), 1 short reads nickname or given plus the
+// family initial, 3 long reads prefix, given, quoted
+// nickname, middle, family, suffix, 4 abbreviated
+// reads initials. Phonetic formatting reads the
+// phonetic representation when present. Nil and
+// non-components answers are nil; parsing an empty
+// string is nil.
+@class NSAttributedString;
+@interface NSPersonNameComponents : NSObject
+- (NSString *)givenName;
+- (void)setGivenName:(NSString *)givenName;
+- (NSString *)familyName;
+- (void)setFamilyName:(NSString *)familyName;
+- (NSString *)middleName;
+- (void)setMiddleName:(NSString *)middleName;
+- (NSString *)namePrefix;
+- (void)setNamePrefix:(NSString *)namePrefix;
+- (NSString *)nameSuffix;
+- (void)setNameSuffix:(NSString *)nameSuffix;
+- (NSString *)nickname;
+- (void)setNickname:(NSString *)nickname;
+- (NSPersonNameComponents *)phoneticRepresentation;
+- (void)setPhoneticRepresentation:
+    (NSPersonNameComponents *)phoneticRepresentation;
+@end
+
+@interface NSPersonNameComponentsFormatter : NSObject
++ (NSString *)localizedStringFromPersonNameComponents:
+    (NSPersonNameComponents *)components
+    style:(NSInteger)style options:(NSUInteger)options;
+- (NSString *)stringFromPersonNameComponents:
+    (NSPersonNameComponents *)components;
+- (NSAttributedString *)annotatedStringFromPersonNameComponents:
+    (NSPersonNameComponents *)components;
+- (NSPersonNameComponents *)personNameComponentsFromString:
+    (NSString *)string;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSInteger)style;
+- (void)setStyle:(NSInteger)style;
+- (BOOL)isPhonetic;
+- (void)setPhonetic:(BOOL)phonetic;
+- (NSLocale *)locale;
+- (void)setLocale:(NSLocale *)locale;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

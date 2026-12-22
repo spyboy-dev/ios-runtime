@@ -3572,6 +3572,8 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setNickname:", "v@:@"),
             ("phoneticRepresentation", "@@:"),
             ("setPhoneticRepresentation:", "v@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
         ]),
         cls("NSDateFormatter", &[
             ("localizedStringFromDate:dateStyle:timeStyle:", "@@:@ QQ"),
@@ -3646,6 +3648,7 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSNumberFormatter", &[
             ("localizedStringFromNumber:numberStyle:", "@@:@ Q"),
             ("stringFromNumber:", "@@:@"),
+            ("stringForObjectValue:", "@@:@"),
             ("numberFromString:", "@@:@"),
             ("getObjectValue:forString:range:error:", &format!("c@:^^@@^{R}^@")),
             ("numberStyle", "Q@:"),
@@ -3787,6 +3790,11 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSListFormatter", &[
             ("localizedStringByJoiningStrings:", "@@:@"),
             ("stringFromItems:", "@@:@"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("itemFormatter", "@@:"),
+            ("setItemFormatter:", "v@:@"),
             ("locale", "@@:"),
             ("setLocale:", "v@:@"),
         ]),
@@ -3870,10 +3878,16 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setTimeZone:", "v@:@"),
         ]),
         cls("NSPersonNameComponentsFormatter", &[
+            ("localizedStringFromPersonNameComponents:style:options:", "@@:@ qQ"),
             ("stringFromPersonNameComponents:", "@@:@"),
+            ("annotatedStringFromPersonNameComponents:", "@@:@"),
             ("personNameComponentsFromString:", "@@:@"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("style", "q@:"),
             ("setStyle:", "v@:q"),
+            ("phonetic", "c@:"),
             ("isPhonetic", "c@:"),
             ("setPhonetic:", "v@:c"),
             ("locale", "@@:"),
@@ -20786,7 +20800,11 @@ impl FoundationRuntime {
                 phonetic: None,
             },
             "NSPersonNameComponentsFormatter" => {
-                FoundationObject::PersonNameFormatter { style: 0, phonetic: false }
+                FoundationObject::PersonNameFormatter {
+                    style: 0,
+                    phonetic: false,
+                    locale: None,
+                }
             }
             // Default formatOptions is withInternetDateTime
             // (955) and the default time zone is GMT.
@@ -20844,7 +20862,10 @@ impl FoundationRuntime {
             "NSMeasurementFormatter" => {
                 FoundationObject::MeasurementFormatter(MeasurementFormatterState::default())
             }
-            "NSListFormatter" => FoundationObject::ListFormatter { locale: None },
+            "NSListFormatter" => FoundationObject::ListFormatter {
+                locale: None,
+                item_formatter: None,
+            },
             "NSRelativeDateTimeFormatter" => FoundationObject::RelativeDateTimeFormatter(
                 RelativeDateTimeFormatterState::default(),
             ),
@@ -21481,12 +21502,56 @@ impl FoundationRuntime {
             },
             "NSListFormatter" => match selector {
                 "localizedStringByJoiningStrings:" => {
-                    let items = self.array_items(a_obj(args, 0, selector)?)?;
-                    let mut strings = Vec::new();
-                    for item in items {
-                        strings.push(self.string_of(item, selector)?);
+                    // Nil and empty both join to the empty
+                    // string; non-string elements read by
+                    // description, never an exception.
+                    let Some(list_id) = a_opt_obj(args, 0) else {
+                        return Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(String::new())),
+                        ));
+                    };
+                    let items = match self.array_items(list_id) {
+                        Ok(items) => items,
+                        Err(_) => {
+                            return Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::String(String::new())),
+                            ));
+                        }
+                    };
+                    let strings: Vec<String> = items
+                        .iter()
+                        .map(|item| self.object_description(*item))
+                        .collect();
+                    let text = join_list_locale(&strings, None);
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(text)),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSPersonNameComponentsFormatter" => match selector {
+                "localizedStringFromPersonNameComponents:style:options:" => {
+                    // The class one-shot: style as on an
+                    // instance, option bit 2 (phonetic)
+                    // reads the phonetic representation.
+                    // Nil and other classes answer nil.
+                    let Some(components_id) = a_opt_obj(args, 0) else {
+                        return Ok(FoundationValue::Null);
+                    };
+                    if !matches!(
+                        self.objects.get(&components_id),
+                        Some(FoundationObject::PersonNameComponents { .. })
+                    ) {
+                        return Ok(FoundationValue::Null);
                     }
-                    let text = join_list(&strings);
+                    let style = a_int(args, 1, selector)?;
+                    let options = a_int(args, 2, selector)?;
+                    let text = self.format_person_name(
+                        components_id,
+                        style,
+                        options & 2 != 0,
+                        None,
+                    )?;
                     Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::String(text)),
                     ))
@@ -31973,6 +32038,24 @@ impl FoundationRuntime {
                 let text = format_number_styled(&state, number.as_f64());
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "stringForObjectValue:" => {
+                // NSFormatter contract, and the entry point
+                // NSListFormatter itemFormatter dispatch uses:
+                // numbers format styled, nil and other
+                // classes answer nil.
+                let Some(id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                match self.number_value(id) {
+                    Ok(number) => {
+                        let text = format_number_styled(&state, number.as_f64());
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(text)),
+                        ))
+                    }
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
             "numberFromString:" => {
                 let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
                 match parse_number_styled(&state, &text) {
@@ -33756,6 +33839,135 @@ pub(crate) fn join_list(strings: &[String]) -> String {
     }
 }
 
+/// Locale-aware list join (CLDR standard list patterns for
+/// the locales named here; unknown locales read English).
+/// English keeps the Oxford comma, most other conjunction
+/// locales drop it; Japanese joins with the ideographic
+/// comma and no conjunction, Chinese with the ideographic
+/// comma plus the final conjunction.
+/// Parse a person name string into components: a
+/// quoted nickname, a known title prefix and a known
+/// suffix are split out, the rest reads given, middle,
+/// family. Empty input parses to None.
+pub(crate) fn parse_person_name(text: &str) -> Option<FoundationObject> {
+    let mut rest = text.trim().to_string();
+    if rest.is_empty() {
+        return None;
+    }
+    let mut nickname = None;
+    if let Some(open) = rest.find('"') {
+        if let Some(close_rel) = rest[open + 1..].find('"') {
+            let close = open + 1 + close_rel;
+            let nick = rest[open + 1..close].trim().to_string();
+            if !nick.is_empty() {
+                nickname = Some(nick);
+            }
+            rest = format!("{} {}", &rest[..open], &rest[close + 1..]);
+        }
+    }
+    let mut tokens: Vec<String> = rest
+        .split_whitespace()
+        .map(|token| token.trim_matches(',').to_string())
+        .filter(|token| !token.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let bare = |token: &str| token.trim_end_matches('.').to_ascii_lowercase();
+    let mut name_prefix = None;
+    if tokens.len() > 1
+        && matches!(
+            bare(&tokens[0]).as_str(),
+            "dr" | "mr" | "mrs" | "ms" | "miss" | "prof" | "sir" | "dame"
+                | "rev" | "hon"
+        )
+    {
+        name_prefix = Some(tokens.remove(0));
+    }
+    let mut name_suffix = None;
+    if tokens.len() > 1
+        && matches!(
+            bare(tokens.last().unwrap()).as_str(),
+            "jr" | "sr" | "ii" | "iii" | "iv" | "v" | "phd" | "md" | "esq"
+                | "dds"
+        )
+    {
+        name_suffix = tokens.pop();
+    }
+    let (given_name, middle_name, family_name) = match tokens.len() {
+        0 => (None, None, None),
+        1 => (Some(tokens[0].clone()), None, None),
+        2 => (Some(tokens[0].clone()), None, Some(tokens[1].clone())),
+        _ => (
+            Some(tokens[0].clone()),
+            Some(tokens[1..tokens.len() - 1].join(" ")),
+            Some(tokens[tokens.len() - 1].clone()),
+        ),
+    };
+    Some(FoundationObject::PersonNameComponents {
+        given_name,
+        family_name,
+        middle_name,
+        name_prefix,
+        name_suffix,
+        nickname,
+        phonetic: None,
+    })
+}
+
+pub(crate) fn join_list_locale(strings: &[String], locale: Option<&str>) -> String {
+    let language = locale
+        .unwrap_or("en_US")
+        .split(['_', '-'])
+        .next()
+        .unwrap_or("en")
+        .to_ascii_lowercase();
+    match strings.len() {
+        0 => String::new(),
+        1 => strings[0].clone(),
+        _ => {
+            let (last, rest) = strings.split_last().unwrap();
+            match language.as_str() {
+                "ja" => strings.join("\u{3001}"),
+                "zh" => format!("{}\u{548c}{}", rest.join("\u{3001}"), last),
+                _ => {
+                    let (word, oxford): (&str, bool) = match language.as_str() {
+                        "de" => ("und", false),
+                        "fr" => ("et", false),
+                        "es" => {
+                            // Spanish y becomes e before an
+                            // i sound (hijos e hijas).
+                            let lower = last.to_ascii_lowercase();
+                            if lower.starts_with('i') || lower.starts_with("hi") {
+                                ("e", false)
+                            } else {
+                                ("y", false)
+                            }
+                        }
+                        "it" | "pt" => ("e", false),
+                        "nl" => ("en", false),
+                        "da" | "nb" | "nn" | "no" => ("og", false),
+                        "sv" => ("och", false),
+                        "fi" => ("ja", false),
+                        "pl" => ("i", false),
+                        "cs" | "sk" => ("a", false),
+                        "ru" => ("\u{438}", false),
+                        "uk" => ("\u{456}", false),
+                        _ => ("and", true),
+                    };
+                    if strings.len() == 2 {
+                        format!("{} {} {}", strings[0], word, strings[1])
+                    } else if oxford {
+                        format!("{}, {} {}", rest.join(", "), word, last)
+                    } else {
+                        format!("{} {} {}", rest.join(", "), word, last)
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl FoundationRuntime {
     // ---------------- Remaining formatters ----------------
 
@@ -34077,34 +34289,88 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        let (locale, item_formatter) = match self.objects.get(&receiver) {
+            Some(FoundationObject::ListFormatter {
+                locale,
+                item_formatter,
+            }) => (*locale, *item_formatter),
+            _ => return Err(missing("NSListFormatter")),
+        };
         match selector {
-            "stringFromItems:" => {
-                let items = self.array_items(a_obj(args, 0, selector)?)?;
+            "stringFromItems:" | "stringForObjectValue:" => {
+                // NSFormatter contract: only an array
+                // formats; nil and other classes answer nil.
+                // Each item reads through itemFormatter when
+                // set (a nil answer falls back to the item
+                // description), else by description.
+                let Some(list_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let items = match self.array_items(list_id) {
+                    Ok(items) => items,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
                 let mut strings = Vec::new();
                 for item in items {
-                    strings.push(self.object_description(item));
+                    let mut text = None;
+                    if let Some(formatter) = item_formatter {
+                        if let Ok(FoundationValue::Object(text_id)) = self.send_to(
+                            formatter,
+                            "stringForObjectValue:",
+                            &[FoundationValue::Object(item)],
+                        ) {
+                            text = self.string_of(text_id, selector).ok();
+                        }
+                    }
+                    strings.push(text.unwrap_or_else(|| self.object_description(item)));
                 }
-                let text = join_list(&strings);
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+                let identifier = locale.and_then(|id| match self.objects.get(&id) {
+                    Some(FoundationObject::Locale { identifier }) => {
+                        Some(identifier.clone())
+                    }
+                    _ => None,
+                });
+                let text = join_list_locale(&strings, identifier.as_deref());
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(text)),
+                ))
             }
-            "locale" => match self.objects.get(&receiver) {
-                Some(FoundationObject::ListFormatter { locale }) => Ok(match locale {
-                    Some(id) => FoundationValue::Object(*id),
-                    None => FoundationValue::Object(self.alloc(FoundationObject::Locale {
-                        identifier: "en_US".to_string(),
-                    })),
-                }),
-                _ => Err(missing("NSListFormatter")),
-            },
-            "setLocale:" => {
-                let locale = a_opt_obj(args, 0);
-                if let Some(FoundationObject::ListFormatter { locale: slot }) =
-                    self.objects.get_mut(&receiver)
+            "itemFormatter" => Ok(match item_formatter {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "setItemFormatter:" => {
+                let formatter = a_opt_obj(args, 0);
+                if let Some(FoundationObject::ListFormatter {
+                    item_formatter: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
                 {
-                    *slot = locale;
+                    *slot = formatter;
                 }
                 Ok(FoundationValue::Void)
             }
+            "locale" => Ok(match locale {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Object(self.alloc(FoundationObject::Locale {
+                    identifier: "en_US".to_string(),
+                })),
+            }),
+            "setLocale:" => {
+                let new_locale = a_opt_obj(args, 0);
+                if let Some(FoundationObject::ListFormatter { locale: slot, .. }) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = new_locale;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::ListFormatter {
+                    locale,
+                    item_formatter,
+                },
+            ))),
             _ => Err(no_method("NSListFormatter", selector)),
         }
     }
@@ -34671,62 +34937,201 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
-        let (style, phonetic) = match self.objects.get(&receiver) {
-            Some(FoundationObject::PersonNameFormatter { style, phonetic }) => (*style, *phonetic),
+        let (style, phonetic, locale) = match self.objects.get(&receiver) {
+            Some(FoundationObject::PersonNameFormatter {
+                style,
+                phonetic,
+                locale,
+            }) => (*style, *phonetic, *locale),
             _ => return Err(missing("NSPersonNameComponentsFormatter")),
         };
+        let identifier = self.locale_identifier_of(locale);
         match selector {
-            "stringFromPersonNameComponents:" => {
-                let components_id = a_obj(args, 0, selector)?;
-                let text = self.format_person_name(components_id, style, phonetic)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            "stringFromPersonNameComponents:" | "stringForObjectValue:" => {
+                // NSFormatter contract: only person name
+                // components format; nil and other classes
+                // answer nil, never an error.
+                let Some(components_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                if !matches!(
+                    self.objects.get(&components_id),
+                    Some(FoundationObject::PersonNameComponents { .. })
+                ) {
+                    return Ok(FoundationValue::Null);
+                }
+                let text = self.format_person_name(
+                    components_id,
+                    style,
+                    phonetic,
+                    identifier.as_deref(),
+                )?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(text)),
+                ))
+            }
+            "annotatedStringFromPersonNameComponents:" => {
+                // The formatted text with an
+                // NSPersonNameComponentKey run over each
+                // component that appears in it verbatim;
+                // nil and other classes answer nil.
+                let Some(components_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                if !matches!(
+                    self.objects.get(&components_id),
+                    Some(FoundationObject::PersonNameComponents { .. })
+                ) {
+                    return Ok(FoundationValue::Null);
+                }
+                let text = self.format_person_name(
+                    components_id,
+                    style,
+                    phonetic,
+                    identifier.as_deref(),
+                )?;
+                let fields = self.person_name_fields(components_id);
+                let mut spans: Vec<(usize, usize, &'static str)> = Vec::new();
+                for (key, value) in fields {
+                    let Some(value) = value else { continue };
+                    let value = value.trim();
+                    if value.is_empty() {
+                        continue;
+                    }
+                    if let Some(start) = text.find(value) {
+                        let end = start + value.len();
+                        if !spans.iter().any(|(s, e, _)| start < *e && *s < end) {
+                            spans.push((start, end, key));
+                        }
+                    }
+                }
+                spans.sort();
+                let mut runs = Vec::new();
+                for (start, end, key) in spans {
+                    let attr_key =
+                        self.alloc(FoundationObject::String(
+                            "NSPersonNameComponentKey".to_string(),
+                        ));
+                    let attr_value =
+                        self.alloc(FoundationObject::String(key.to_string()));
+                    let attributes = self.alloc(FoundationObject::Dictionary {
+                        entries: vec![(attr_key, attr_value)],
+                        mutable: false,
+                    });
+                    runs.push(AttrRun {
+                        location: text[..start].encode_utf16().count() as u64,
+                        length: text[start..end].encode_utf16().count() as u64,
+                        attributes,
+                    });
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::AttributedString {
+                        text,
+                        runs,
+                        mutable: false,
+                    },
+                )))
             }
             "personNameComponentsFromString:" => {
-                let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let parts: Vec<&str> = text.split_whitespace().collect();
-                let (given, family) = match parts.len() {
-                    0 => (None, None),
-                    1 => (Some(parts[0].to_string()), None),
-                    _ => (
-                        Some(parts[..parts.len() - 1].join(" ")),
-                        Some(parts[parts.len() - 1].to_string()),
-                    ),
+                // Nil, non-strings and empty strings parse
+                // to nil. A quoted nickname, a known title
+                // prefix and a known suffix are split out;
+                // the rest reads given, middle, family.
+                let Some(text_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
                 };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::PersonNameComponents {
-                    given_name: given,
-                    family_name: family,
-                    middle_name: None,
-                    name_prefix: None,
-                    name_suffix: None,
-                    nickname: None,
-                    phonetic: None,
-                })))
+                let Ok(text) = self.string_of(text_id, selector) else {
+                    return Ok(FoundationValue::Null);
+                };
+                match parse_person_name(&text) {
+                    Some(components) => Ok(FoundationValue::Object(
+                        self.alloc(components),
+                    )),
+                    None => Ok(FoundationValue::Null),
+                }
             }
             "style" => Ok(FoundationValue::Int(style)),
             "setStyle:" => {
                 let v = a_int(args, 0, selector)?;
-                if let Some(FoundationObject::PersonNameFormatter { style: slot, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(FoundationObject::PersonNameFormatter {
+                    style: slot, ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *slot = v;
                 }
                 Ok(FoundationValue::Void)
             }
-            "isPhonetic" => Ok(FoundationValue::Bool(phonetic)),
+            "phonetic" | "isPhonetic" => Ok(FoundationValue::Bool(phonetic)),
             "setPhonetic:" => {
                 let v = a_bool(args, 0, selector)?;
-                if let Some(FoundationObject::PersonNameFormatter { phonetic: slot, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(FoundationObject::PersonNameFormatter {
+                    phonetic: slot, ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *slot = v;
                 }
                 Ok(FoundationValue::Void)
             }
-            "locale" => Ok(FoundationValue::Object(self.alloc(FoundationObject::Locale {
-                identifier: "en_US".to_string(),
-            }))),
-            "setLocale:" => Ok(FoundationValue::Void),
+            "locale" => Ok(match locale {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Object(self.alloc(
+                    FoundationObject::Locale {
+                        identifier: "en_US".to_string(),
+                    },
+                )),
+            }),
+            "setLocale:" => {
+                let new_locale = a_opt_obj(args, 0);
+                if let Some(FoundationObject::PersonNameFormatter {
+                    locale: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = new_locale;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::PersonNameFormatter {
+                    style,
+                    phonetic,
+                    locale,
+                },
+            ))),
             _ => Err(no_method("NSPersonNameComponentsFormatter", selector)),
+        }
+    }
+
+    fn locale_identifier_of(&self, locale: Option<ObjectId>) -> Option<String> {
+        locale.and_then(|id| match self.objects.get(&id) {
+            Some(FoundationObject::Locale { identifier }) => {
+                Some(identifier.clone())
+            }
+            _ => None,
+        })
+    }
+
+    fn person_name_fields(
+        &self,
+        components_id: ObjectId,
+    ) -> Vec<(&'static str, Option<String>)> {
+        match self.objects.get(&components_id) {
+            Some(FoundationObject::PersonNameComponents {
+                given_name,
+                family_name,
+                middle_name,
+                name_prefix,
+                name_suffix,
+                nickname,
+                ..
+            }) => vec![
+                ("namePrefix", name_prefix.clone()),
+                ("givenName", given_name.clone()),
+                ("nickname", nickname.clone()),
+                ("middleName", middle_name.clone()),
+                ("familyName", family_name.clone()),
+                ("nameSuffix", name_suffix.clone()),
+            ],
+            _ => Vec::new(),
         }
     }
 
@@ -34735,6 +35140,7 @@ impl FoundationRuntime {
         components_id: ObjectId,
         style: i64,
         phonetic: bool,
+        locale: Option<&str>,
     ) -> Result<String, FoundationError> {
         let (given, family, middle, prefix, suffix, nickname, phonetic_id) =
             match self.objects.get(&components_id) {
@@ -34757,62 +35163,114 @@ impl FoundationRuntime {
                 ),
                 _ => return Err(missing("NSPersonNameComponents")),
             };
+        // Phonetic formatting reads the phonetic
+        // representation when one is set, else the name
+        // itself.
         if phonetic {
             if let Some(phonetic_id) = phonetic_id {
-                return self.format_person_name(phonetic_id, style, false);
+                return self.format_person_name(phonetic_id, style, false, locale);
             }
         }
-        let _ = nickname;
+        let clean = |name: &Option<String>| -> Option<String> {
+            name.as_ref()
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+        };
+        let given = clean(&given);
+        let family = clean(&family);
+        let middle = clean(&middle);
+        let prefix = clean(&prefix);
+        let suffix = clean(&suffix);
+        let nickname = clean(&nickname);
         let initial = |name: &Option<String>| -> String {
             name.as_ref()
                 .and_then(|n| n.chars().next())
-                .map(|c| format!("{c}."))
+                .map(|c| format!("{}.", c.to_uppercase()))
                 .unwrap_or_default()
         };
         let text = match style {
             1 => {
-                // Short: Given F.
+                // Short: nickname or given, then the
+                // family initial; a lone family name
+                // stands alone.
+                let display = nickname.clone().or_else(|| given.clone());
+                match (display, &family) {
+                    (Some(display), Some(_)) => {
+                        format!("{} {}", display, initial(&family))
+                    }
+                    (Some(display), None) => display,
+                    (None, Some(family)) => family.clone(),
+                    (None, None) => String::new(),
+                }
+            }
+            3 => {
+                // Long: prefix, given, quoted nickname,
+                // middle, family, suffix.
                 let mut parts = Vec::new();
+                if let Some(p) = &prefix {
+                    parts.push(p.clone());
+                }
                 if let Some(g) = &given {
                     parts.push(g.clone());
                 }
-                let f = initial(&family);
-                if !f.is_empty() {
-                    parts.push(f);
+                if let Some(n) = &nickname {
+                    parts.push(format!("\"{n}\""));
                 }
-                parts.join(" ")
-            }
-            3 => {
-                // Long: Prefix Given Middle Family Suffix
-                let mut parts = Vec::new();
-                for part in [&prefix, &given, &middle, &family, &suffix] {
-                    if let Some(p) = part {
-                        parts.push(p.clone());
-                    }
+                if let Some(m) = &middle {
+                    parts.push(m.clone());
+                }
+                if let Some(f) = &family {
+                    parts.push(f.clone());
+                }
+                if let Some(s) = &suffix {
+                    parts.push(s.clone());
                 }
                 parts.join(" ")
             }
             4 => {
-                // Abbreviated: initials
+                // Abbreviated: given, middle and family
+                // initials, no periods.
                 let mut out = String::new();
                 for part in [&given, &middle, &family] {
                     if let Some(p) = part {
                         if let Some(c) = p.chars().next() {
-                            out.push(c);
+                            out.extend(c.to_uppercase());
                         }
                     }
                 }
                 out
             }
             _ => {
-                let mut parts = Vec::new();
-                if let Some(g) = &given {
-                    parts.push(g.clone());
-                }
-                if let Some(f) = &family {
-                    parts.push(f.clone());
-                }
-                parts.join(" ")
+                // Default and medium: given then family,
+                // nickname standing in for a missing
+                // given name. Family-first locales (ja,
+                // zh, ko, vi, hu) reverse the order, with
+                // no separator in ja and zh.
+                let display = given.clone().or_else(|| nickname.clone());
+                let language = locale
+                    .unwrap_or("en_US")
+                    .split(['_', '-'])
+                    .next()
+                    .unwrap_or("en")
+                    .to_ascii_lowercase();
+                let family_first =
+                    matches!(language.as_str(), "ja" | "zh" | "ko" | "vi" | "hu");
+                let separator =
+                    if matches!(language.as_str(), "ja" | "zh") {
+                        ""
+                    } else {
+                        " "
+                    };
+                let parts: Vec<&String> = if family_first {
+                    [&family, &display].into_iter().flatten().collect()
+                } else {
+                    [&display, &family].into_iter().flatten().collect()
+                };
+                parts
+                    .iter()
+                    .map(|p| p.as_str())
+                    .collect::<Vec<_>>()
+                    .join(separator)
             }
         };
         Ok(text)
@@ -39609,6 +40067,32 @@ impl FoundationRuntime {
                     *slot = phonetic;
                 }
                 Ok(FoundationValue::Void)
+            }
+            "copy" | "copyWithZone:" => {
+                // A distinct components object with the
+                // same fields; editing it does not leak
+                // back into the original.
+                let cloned = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PersonNameComponents {
+                        given_name,
+                        family_name,
+                        middle_name,
+                        name_prefix,
+                        name_suffix,
+                        nickname,
+                        phonetic,
+                    }) => FoundationObject::PersonNameComponents {
+                        given_name: given_name.clone(),
+                        family_name: family_name.clone(),
+                        middle_name: middle_name.clone(),
+                        name_prefix: name_prefix.clone(),
+                        name_suffix: name_suffix.clone(),
+                        nickname: nickname.clone(),
+                        phonetic: *phonetic,
+                    },
+                    _ => return Err(missing("NSPersonNameComponents")),
+                };
+                Ok(FoundationValue::Object(self.alloc(cloned)))
             }
             _ => Err(no_method("NSPersonNameComponents", selector)),
         }
