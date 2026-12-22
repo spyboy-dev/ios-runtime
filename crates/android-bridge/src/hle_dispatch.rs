@@ -20429,6 +20429,131 @@ fn patch_guest_swiftui_tagged_deref_sweep(install_name: &str, bytes: &mut [u8]) 
 /// class does; a real superclass replays the epilogue
 /// load and continues at +0x32cc50. This also covers
 /// the conformance impl's own superclass loop at
+/// Tagged dictionary-storage dereference repair for the
+/// pinned guest SwiftUI image. Attribute-dictionary
+/// lookups load the storage pointer into x20
+/// (`ldr x20,[x25]` / `ldr x20,[x20]`) and then read the
+/// count and bucket array through it
+/// (`ldr x8,[x20,#0x10]`, `ldr x8,[x20,#0x38]`). The
+/// storage word can carry enum-box tag bits in 63:62
+/// (v0.216.0 tester crash at SwiftUI+0x821364,
+/// x20=0x4000000f02024000, reached when attributed-string
+/// enumeration started reporting attribute-free gap
+/// segments and Text resolution merged the empty
+/// attribute dictionary). Genuine arm64 tolerates the
+/// tagged load via top-byte-ignore; the emulator's
+/// ndk_translation faults it. The sweep above does not
+/// cover these sites: no tag extract precedes them in
+/// the same function. Every site with this exact
+/// two-load shape in __text (59 sites, including the
+/// 19 lookups in the Text attribute-style function at
+/// 0x821260) branches to a cave in the __TEXT tail zero
+/// padding after the sweep caves that copies x20 into
+/// x8 with the tag bits cleared (`ubfx x8,x20,#0,#62`),
+/// replays the load through x8, and branches back. x20
+/// keeps its tag bits; masking is the identity under
+/// top-byte-ignore. Guarded on the exact instruction
+/// word at every site and all three zero cave words at
+/// every cave; any mismatch refuses the whole patch.
+fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave)
+    const SITES: [(usize, u32, usize); 59] = [
+    (0x1b1b70, 0xf9400a88, 0xafbb6c),
+    (0x389ad0, 0xf9400a88, 0xafbb78),
+    (0x38a4ac, 0xf9400a88, 0xafbb84),
+    (0x3fcdbc, 0xf9400a88, 0xafbb90),
+    (0x3fcdd0, 0xf9401e88, 0xafbb9c),
+    (0x4248ac, 0xf9400a88, 0xafbba8),
+    (0x4248c0, 0xf9401e88, 0xafbbb4),
+    (0x4794e4, 0xf9400a88, 0xafbbc0),
+    (0x4794f8, 0xf9401e88, 0xafbbcc),
+    (0x557d24, 0xf9400a88, 0xafbbd8),
+    (0x5cb0ac, 0xf9400a88, 0xafbbe4),
+    (0x6358ec, 0xf9400a88, 0xafbbf0),
+    (0x635904, 0xf9401e88, 0xafbbfc),
+    (0x679dc0, 0xf9400a88, 0xafbc08),
+    (0x679dd4, 0xf9401e88, 0xafbc14),
+    (0x679f30, 0xf9400a88, 0xafbc20),
+    (0x6e83c4, 0xf9400a88, 0xafbc2c),
+    (0x6e83e0, 0xf9401e88, 0xafbc38),
+    (0x7993b8, 0xf9400a88, 0xafbc44),
+    (0x821364, 0xf9400a88, 0xafbc50),
+    (0x821378, 0xf9401e88, 0xafbc5c),
+    (0x821408, 0xf9400a88, 0xafbc68),
+    (0x82141c, 0xf9401e88, 0xafbc74),
+    (0x8214a0, 0xf9400a88, 0xafbc80),
+    (0x8214b4, 0xf9401e88, 0xafbc8c),
+    (0x821540, 0xf9400a88, 0xafbc98),
+    (0x821558, 0xf9401e88, 0xafbca4),
+    (0x8215e4, 0xf9400a88, 0xafbcb0),
+    (0x821604, 0xf9401e88, 0xafbcbc),
+    (0x8216c8, 0xf9400a88, 0xafbcc8),
+    (0x8216dc, 0xf9401e88, 0xafbcd4),
+    (0x821770, 0xf9400a88, 0xafbce0),
+    (0x82178c, 0xf9401e88, 0xafbcec),
+    (0x821858, 0xf9400a88, 0xafbcf8),
+    (0x82186c, 0xf9401e88, 0xafbd04),
+    (0x821934, 0xf9400a88, 0xafbd10),
+    (0x821948, 0xf9401e88, 0xafbd1c),
+    (0x8219c8, 0xf9400a88, 0xafbd28),
+    (0x8219dc, 0xf9401e88, 0xafbd34),
+    (0x821a64, 0xf9400a88, 0xafbd40),
+    (0x821a7c, 0xf9401e88, 0xafbd4c),
+    (0x821b04, 0xf9400a88, 0xafbd58),
+    (0x821b18, 0xf9401e88, 0xafbd64),
+    (0x821c04, 0xf9400a88, 0xafbd70),
+    (0x821c1c, 0xf9401e88, 0xafbd7c),
+    (0x821c9c, 0xf9400a88, 0xafbd88),
+    (0x821cb4, 0xf9401e88, 0xafbd94),
+    (0x821d40, 0xf9400a88, 0xafbda0),
+    (0x821d58, 0xf9401e88, 0xafbdac),
+    (0x821de8, 0xf9400a88, 0xafbdb8),
+    (0x821e00, 0xf9401e88, 0xafbdc4),
+    (0x821e7c, 0xf9400a88, 0xafbdd0),
+    (0x821ea0, 0xf9401e88, 0xafbddc),
+    (0x821fb0, 0xf9400a88, 0xafbde8),
+    (0x821fcc, 0xf9401e88, 0xafbdf4),
+    (0x8220b4, 0xf9400a88, 0xafbe00),
+    (0x8220c8, 0xf9401e88, 0xafbe0c),
+    (0x90c604, 0xf9400a88, 0xafbe18),
+    (0x90c618, 0xf9401e88, 0xafbe24),
+    ];
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..3 {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave) in SITES {
+        // ubfx x8, x20, #0, #62; replay with x8 as base.
+        let ubfx = 0xd340_f400 | (20 << 5) | 8;
+        let replay = (site_word & !(0x1f << 5)) | (8 << 5);
+        let cave_words = [ubfx, replay, branch(cave + 8, site + 4)];
+        for (i, w) in cave_words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
 /// +0x32dabc, which null-checks the same return.
 fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave)
@@ -25060,6 +25185,7 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftui_box_deref_x4x23(&shipped.install_name, &mut patched);
         patch_guest_swiftui_box_deref_x21(&shipped.install_name, &mut patched);
         patch_guest_swiftui_tagged_deref_sweep(&shipped.install_name, &mut patched);
+        patch_guest_swiftui_tagged_dict_storage(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_small_metadata_guard(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
@@ -29276,6 +29402,93 @@ mod tests {
         // Second application refuses: sites no longer hold the
         // original words.
         assert!(!patch_guest_swiftui_box_deref_x21(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+    }
+    #[test]
+    fn guest_swiftui_tagged_dict_storage_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0xafc000];
+        let sites: [(usize, u32, usize); 59] = [
+    (0x1b1b70, 0xf9400a88, 0xafbb6c),
+    (0x389ad0, 0xf9400a88, 0xafbb78),
+    (0x38a4ac, 0xf9400a88, 0xafbb84),
+    (0x3fcdbc, 0xf9400a88, 0xafbb90),
+    (0x3fcdd0, 0xf9401e88, 0xafbb9c),
+    (0x4248ac, 0xf9400a88, 0xafbba8),
+    (0x4248c0, 0xf9401e88, 0xafbbb4),
+    (0x4794e4, 0xf9400a88, 0xafbbc0),
+    (0x4794f8, 0xf9401e88, 0xafbbcc),
+    (0x557d24, 0xf9400a88, 0xafbbd8),
+    (0x5cb0ac, 0xf9400a88, 0xafbbe4),
+    (0x6358ec, 0xf9400a88, 0xafbbf0),
+    (0x635904, 0xf9401e88, 0xafbbfc),
+    (0x679dc0, 0xf9400a88, 0xafbc08),
+    (0x679dd4, 0xf9401e88, 0xafbc14),
+    (0x679f30, 0xf9400a88, 0xafbc20),
+    (0x6e83c4, 0xf9400a88, 0xafbc2c),
+    (0x6e83e0, 0xf9401e88, 0xafbc38),
+    (0x7993b8, 0xf9400a88, 0xafbc44),
+    (0x821364, 0xf9400a88, 0xafbc50),
+    (0x821378, 0xf9401e88, 0xafbc5c),
+    (0x821408, 0xf9400a88, 0xafbc68),
+    (0x82141c, 0xf9401e88, 0xafbc74),
+    (0x8214a0, 0xf9400a88, 0xafbc80),
+    (0x8214b4, 0xf9401e88, 0xafbc8c),
+    (0x821540, 0xf9400a88, 0xafbc98),
+    (0x821558, 0xf9401e88, 0xafbca4),
+    (0x8215e4, 0xf9400a88, 0xafbcb0),
+    (0x821604, 0xf9401e88, 0xafbcbc),
+    (0x8216c8, 0xf9400a88, 0xafbcc8),
+    (0x8216dc, 0xf9401e88, 0xafbcd4),
+    (0x821770, 0xf9400a88, 0xafbce0),
+    (0x82178c, 0xf9401e88, 0xafbcec),
+    (0x821858, 0xf9400a88, 0xafbcf8),
+    (0x82186c, 0xf9401e88, 0xafbd04),
+    (0x821934, 0xf9400a88, 0xafbd10),
+    (0x821948, 0xf9401e88, 0xafbd1c),
+    (0x8219c8, 0xf9400a88, 0xafbd28),
+    (0x8219dc, 0xf9401e88, 0xafbd34),
+    (0x821a64, 0xf9400a88, 0xafbd40),
+    (0x821a7c, 0xf9401e88, 0xafbd4c),
+    (0x821b04, 0xf9400a88, 0xafbd58),
+    (0x821b18, 0xf9401e88, 0xafbd64),
+    (0x821c04, 0xf9400a88, 0xafbd70),
+    (0x821c1c, 0xf9401e88, 0xafbd7c),
+    (0x821c9c, 0xf9400a88, 0xafbd88),
+    (0x821cb4, 0xf9401e88, 0xafbd94),
+    (0x821d40, 0xf9400a88, 0xafbda0),
+    (0x821d58, 0xf9401e88, 0xafbdac),
+    (0x821de8, 0xf9400a88, 0xafbdb8),
+    (0x821e00, 0xf9401e88, 0xafbdc4),
+    (0x821e7c, 0xf9400a88, 0xafbdd0),
+    (0x821ea0, 0xf9401e88, 0xafbddc),
+    (0x821fb0, 0xf9400a88, 0xafbde8),
+    (0x821fcc, 0xf9401e88, 0xafbdf4),
+    (0x8220b4, 0xf9400a88, 0xafbe00),
+    (0x8220c8, 0xf9401e88, 0xafbe0c),
+    (0x90c604, 0xf9400a88, 0xafbe18),
+    (0x90c618, 0xf9401e88, 0xafbe24),
+        ];
+        for (site, site_word, _) in sites {
+            bytes[site..site + 4].copy_from_slice(&site_word.to_le_bytes());
+        }
+        assert!(!patch_guest_swiftui_tagged_dict_storage(
+            "/System/Library/Frameworks/UIKit.framework/UIKit",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftui_tagged_dict_storage(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        let at = |bytes: &[u8], off: usize| {
+            u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+        };
+        assert_eq!(at(&bytes, 0x821364), 0x140b_6a3b);
+        assert_eq!(at(&bytes, 0xafbc50), 0xd340_f688);
+        assert_eq!(at(&bytes, 0xafbc54), 0xf9400908);
+        assert_eq!(at(&bytes, 0xafbc58), 0x17f4_95c4);
+        assert!(!patch_guest_swiftui_tagged_dict_storage(
             "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
             &mut bytes
         ));
