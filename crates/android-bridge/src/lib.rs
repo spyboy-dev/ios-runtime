@@ -630,6 +630,7 @@ impl LaunchWatchdog {
                 .map(|e| e.seq)
                 .unwrap_or(0);
             let mut next_sample = std::time::Duration::from_secs(10);
+            let mut ring_dumped = false;
             while !flag.load(std::sync::atomic::Ordering::Acquire) {
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 if started.elapsed() >= next_sample {
@@ -641,6 +642,32 @@ impl LaunchWatchdog {
                     );
                     eprintln!("IosRuntime {line}");
                     crate::startup_trail::append_line(&line);
+                    // Frozen seq: the guest is spinning or
+                    // blocked inside one entry and the last
+                    // pc alone does not name the call chain
+                    // that got there (v0.225.0 SwiftUI hang:
+                    // last entry was a Lazy init callback
+                    // that only zeroes its cache). Dump the
+                    // recorder ring once so the trail carries
+                    // the last guest entries with x0/x1/lr.
+                    if !ring_dumped {
+                        if let Some(e) = entry {
+                            if e.seq == prev_seq && e.depth > 0 {
+                                ring_dumped = true;
+                                for rec in
+                                    native_executor::guest_pc_recorder::recorded_entries()
+                                {
+                                    let ring = format!(
+                                        "LAUNCHRING seq={} pc={:#x} depth={} x0={:#x} x1={:#x} lr={:#x} sp={:#x} fp={:#x}",
+                                        rec.seq, rec.pc, rec.depth, rec.x0, rec.x1,
+                                        rec.lr, rec.sp, rec.fp
+                                    );
+                                    eprintln!("IosRuntime {ring}");
+                                    crate::startup_trail::append_line(&ring);
+                                }
+                            }
+                        }
+                    }
                     if let Some(e) = entry {
                         prev_seq = e.seq;
                     }

@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.226.0 (2026-12-23)
+
+SwiftUI launch hang fix: the v0.224.0 enum-box mask at the _swift_isUniquelyReferenced native entries masked x0 in place, so callers continuing with x0 lost the enum-box tag in bits 63:62 and could write the untagged storage back into the box, corrupting the attribute graph the SwiftUI launch walks (v0.224.0/v0.225.0 tester launch froze before setBody, earlier than v0.223.0). The cave is now a wrapper that saves x0/x30, masks x0, calls the original body, and restores x0 tag-intact with only w0 carrying the result. The launch watchdog also dumps the last guest entries (LAUNCHRING) once when the entry sequence freezes. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.225.0 (2026-12-23)
 
 Gate widening 71 fold: NSXMLParser real with strict XML 1.0 SAX (namespaces, DTD declarations and defaults, internal and parameter entities, external entities under delegate or policy, encodings, well-formedness errors with line and column), delegate delivery in the bridge, guest header, and its gate-xmlparser fixture row in the app-gate probe. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
