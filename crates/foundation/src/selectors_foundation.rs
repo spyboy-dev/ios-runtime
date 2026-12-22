@@ -2113,16 +2113,12 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSPositionalSpecifier", "objectSpecifier"),
     ("NSPositionalSpecifier", "position"),
     ("NSPositionalSpecifier", "setInsertionClassDescription:"),
-    ("NSPredicate", "allowEvaluation"),
     ("NSPredicate", "allowEvaluationValidator:"),
     ("NSPredicate", "evaluateWith:"),
     ("NSPredicate", "evaluateWith:substitutionVariables:"),
-    ("NSPredicate", "initWithBlock:"),
     ("NSPredicate", "initWithFormat::"),
-    ("NSPredicate", "initWithFormat:argumentArray:"),
     ("NSPredicate", "initWithFormat:arguments:"),
     ("NSPredicate", "initWithFromMetadataQueryString:"),
-    ("NSPredicate", "initWithValue:"),
     ("NSPredicate", "predicateFromMetadataQueryString:"),
     ("NSPredicate", "reserved"),
     ("NSPredicate", "withSubstitutionVariables:"),
@@ -2371,13 +2367,10 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSSocketPortNameServer", "registerPort:name:nameServerPortNumber:"),
     ("NSSocketPortNameServer", "removePortForName:"),
     ("NSSocketPortNameServer", "sharedInstance"),
-    ("NSSortDescriptor", "allowEvaluation"),
     ("NSSortDescriptor", "comparator"),
     ("NSSortDescriptor", "compare:to:"),
     ("NSSortDescriptor", "initWithKey:ascending:comparator:"),
-    ("NSSortDescriptor", "initWithKeyPath:ascending:"),
     ("NSSortDescriptor", "initWithKeyPath:ascending:comparator:"),
-    ("NSSortDescriptor", "keyPath"),
     ("NSSortDescriptor", "sortDescriptorWithKey:ascending:comparator:"),
     ("NSSortOptions", "concurrent"),
     ("NSSortOptions", "initWithRawValue:"),
@@ -3355,6 +3348,20 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> Option<FResult> {
+        // NSCharacterSet and NSByteCountFormatter have real
+        // wave1 implementations,
+        // including its Swift-name aliases; the batch stub
+        // must not shadow it (initWithContentsOfFile: on a
+        // missing file is nil, not the receiver).
+        if matches!(
+            class,
+            "NSCharacterSet"
+            | "NSMutableCharacterSet"
+            | "NSISO8601DateFormatter"
+            | "NSByteCountFormatter"
+        ) {
+            return None;
+        }
         if !batch_contains(class, selector) {
             return None;
         }
@@ -3368,6 +3375,15 @@ impl FoundationRuntime {
         selector: &str,
         args: &[FoundationValue],
     ) -> Option<FResult> {
+        if matches!(
+            class,
+            "NSCharacterSet"
+            | "NSMutableCharacterSet"
+            | "NSISO8601DateFormatter"
+            | "NSByteCountFormatter"
+        ) {
+            return None;
+        }
         if !batch_contains(class, selector) {
             return None;
         }

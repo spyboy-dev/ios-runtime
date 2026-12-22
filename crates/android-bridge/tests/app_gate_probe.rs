@@ -3607,6 +3607,532 @@ fn app_gate() {
         }
     }
 
+    // Predicate: NSPredicate/NSCompoundPredicate/
+    // NSComparisonPredicate and NSSortDescriptor. Ready
+    // checks format predicates (%@ argument array through
+    // initWithFormat:argumentArray:, %K, [cd] options in
+    // predicateFormat and description, IN/BETWEEN/ANY,
+    // SELF, initWithValue: and comparison introspection).
+    // Sort checks nil-key descriptors, keyPath init,
+    // multi-key custom-selector sorting, value equality
+    // and hash, missing key values first, mutable sort.
+    // Filter checks compound type/subpredicates, $variable
+    // substitution both ways, mutable filter and set
+    // filter/sort. Swatch at 20,180,350,120 is red ready,
+    // green sort, blue filter.
+    {
+        let path = fixture("gate-predicate-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-predicate SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-predicate", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("predicate render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Predicate Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Sort") {
+                    return Err("tap Sort not delivered".into());
+                }
+                expect(s, "Sort Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Filter") {
+                    return Err("tap Filter not delivered".into());
+                }
+                expect(s, "Filter Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+    // Attributed: NSAttributedString and
+    // NSMutableAttributedString with NSParagraphStyle.
+    // Ready checks class factories, empty-attributes
+    // equality/hash, runs with an attribute-free gap
+    // (effective range covers the gap, nil lookup),
+    // substring clipping and copy/mutableCopy. Style
+    // checks paragraph defaults, setParagraphStyle:
+    // copying every field, value equality/hash, style as
+    // an attribute value and NSTextTab. Edit checks
+    // enumeration over gaps (empty dict / nil, longest
+    // coalescing, reverse, stop), add/remove/set
+    // attributes, text edits and the mutableString
+    // backing. Swatch at 20,180,350,120 is red ready,
+    // green style, blue edit.
+    {
+        let path = fixture("gate-attributed-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-attributed SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-attributed", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("attributed render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Attributed Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Style") {
+                    return Err("tap Style not delivered".into());
+                }
+                expect(s, "Style Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edit") {
+                    return Err("tap Edit not delivered".into());
+                }
+                expect(s, "Edit Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+    // Measurement: NSMeasurement with NSUnit dimension
+    // subclasses and NSMeasurementFormatter. Ready checks
+    // symbols, base units, unit value equality/hash, the
+    // linear converter, conversions (temperature constant
+    // included), canBeConvertedToUnit: across dimensions,
+    // mixed-unit add/subtract, cross-unit equality/hash
+    // (1 km == 1000 m), description and copy. Format checks
+    // medium default style, providedUnit at short/medium/
+    // long (long singularizes), naturalScale 1500 m to
+    // 1.5 km, temperatureWithoutUnit dropping only
+    // temperature, and a custom number formatter. Custom
+    // checks a converter-built dimension and a plain
+    // symbol-only NSUnit. Swatch at 20,180,350,120 is red
+    // ready, green format, blue custom.
+    {
+        let path = fixture("gate-measurement-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-measurement SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-measurement", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("measurement render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Measurement Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Format") {
+                    return Err("tap Format not delivered".into());
+                }
+                expect(s, "Format Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Custom") {
+                    return Err("tap Custom not delivered".into());
+                }
+                expect(s, "Custom Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+    // IndexPath: NSIndexPath as table and collection
+    // apps use it. Ready checks row/item in section,
+    // equality and hash across constructors, empty and
+    // single paths, adding/removing without mutating the
+    // original, copy-is-self, and the iOS description
+    // shape at every length. Compare checks ordering
+    // (prefix first), NSNotFound row round-trip and the
+    // NSUIntegerMax index. Extract checks getIndexes:
+    // and getIndexes:range: clipping, plus dictionary
+    // key and set member lookup by an equal path.
+    // Swatch at 20,180,350,120 is red ready, green
+    // compare, blue extract.
+    {
+        let path = fixture("gate-indexpath-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-indexpath SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-indexpath", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("indexpath render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "IndexPath Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Compare") {
+                    return Err("tap Compare not delivered".into());
+                }
+                expect(s, "Compare Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Extract") {
+                    return Err("tap Extract not delivered".into());
+                }
+                expect(s, "Extract Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+    // NSCache: the image/data cache shape. Ready checks
+    // defaults, name copy and nil, evicts flag, equal-key
+    // lookup, value identity, NSNull values, replacement,
+    // removal and independent caches. Evict checks
+    // count-limit LRU eviction (a hit refreshes recency),
+    // delegate cache:willEvictObject: for limit eviction
+    // only, and shrinking the limit. Cost checks
+    // cost-limit eviction, replacement refreshing recency,
+    // and zero meaning no limit. Swatch at 20,180,350,120
+    // is red ready, green evict, blue cost.
+    {
+        let path = fixture("gate-cache-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-cache SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-cache", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("cache render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Cache Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Evict") {
+                    return Err("tap Evict not delivered".into());
+                }
+                expect(s, "Evict Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Cost") {
+                    return Err("tap Cost not delivered".into());
+                }
+                expect(s, "Cost Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+    // NSCharacterSet: predefined membership, URL allowed
+    // sets (percent never a member, path vs query on ?),
+    // string/range/init construction, equality and hash,
+    // inverted/superset, immutable copy identity, bitmap
+    // round-trip with a plane-1 member. Mutate checks
+    // mutable algebra and copy independence. Encode checks
+    // percent-encoding, trimming, splitting and range
+    // search driven by a set. Swatch at 20,180,350,120 is
+    // red ready, green mutate, blue encode.
+    {
+        let path = fixture("gate-charset-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-charset SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-charset", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("charset render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Charset Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Mutate") {
+                    return Err("tap Mutate not delivered".into());
+                }
+                expect(s, "Mutate Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Encode") {
+                    return Err("tap Encode not delivered".into());
+                }
+                expect(s, "Encode Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+    // NSISO8601DateFormatter: default internet date-time
+    // in GMT, option shapes (full date, space, empty,
+    // week, fractional rounding). Zone checks a set zone
+    // shifting wall time with signed offset suffixes,
+    // basic form, class one-shot, copy independence, nil
+    // zone reset. Parse checks offset round-trips and
+    // strict option-matched shapes. Swatch at
+    // 20,180,350,120 is red ready, green zone, blue parse.
+    {
+        let path = fixture("gate-iso8601-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-iso8601 SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-iso8601", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("iso8601 render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Iso8601 Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Zone") {
+                    return Err("tap Zone not delivered".into());
+                }
+                expect(s, "Zone Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Parse") {
+                    return Err("tap Parse not delivered".into());
+                }
+                expect(s, "Parse Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+    // NSByteCountFormatter: file-style defaults with
+    // nonnumeric zero and rounding promotion. Styles
+    // checks memory/binary scaling with KiB labels and
+    // allowed-units caps with grouped counts. Edges
+    // checks actual byte count, zero pads, inclusion
+    // switches, nil answers, copy independence. Swatch
+    // at 20,180,350,120 is red ready, green styles,
+    // blue edges.
+    {
+        let path = fixture("gate-bytecount-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-bytecount SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-bytecount", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("bytecount render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "ByteCount Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Styles") {
+                    return Err("tap Styles not delivered".into());
+                }
+                expect(s, "Styles Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") {
+                    return Err("tap Edges not delivered".into());
+                }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
     // All rows are hard now. audit was soft for a fixture
     // All rows are hard now. audit was soft for a fixture
     // built with offset-0 synthesized accessors (isa

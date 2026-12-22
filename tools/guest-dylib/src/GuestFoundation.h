@@ -250,8 +250,11 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 + (NSIndexPath *)indexPathForRow:(NSInteger)row inSection:(NSInteger)section;
 + (NSIndexPath *)indexPathForItem:(NSInteger)item inSection:(NSInteger)section;
 - (id)initWithIndexes:(const NSUInteger *)indexes length:(NSUInteger)length;
+- (id)initWithIndex:(NSUInteger)index;
 - (NSUInteger)length;
 - (NSUInteger)indexAtPosition:(NSUInteger)position;
+- (void)getIndexes:(NSUInteger *)indexes;
+- (void)getIndexes:(NSUInteger *)indexes range:(NSRange)range;
 - (NSInteger)section;
 - (NSInteger)row;
 - (NSInteger)item;
@@ -260,6 +263,170 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 - (NSInteger)compare:(NSIndexPath *)other;
 - (BOOL)isEqual:(id)object;
 - (NSUInteger)hash;
+@end
+
+@protocol NSCacheDelegate
+- (void)cache:(id)cache willEvictObject:(id)object;
+@end
+
+@interface NSCache : NSObject
+- (id)objectForKey:(id)key;
+- (void)setObject:(id)object forKey:(id)key;
+- (void)setObject:(id)object forKey:(id)key cost:(NSUInteger)cost;
+- (void)removeObjectForKey:(id)key;
+- (void)removeAllObjects;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (NSUInteger)countLimit;
+- (void)setCountLimit:(NSUInteger)limit;
+- (NSUInteger)totalCostLimit;
+- (void)setTotalCostLimit:(NSUInteger)limit;
+- (BOOL)evictsObjectsWithDiscardedContent;
+- (void)setEvictsObjectsWithDiscardedContent:(BOOL)flag;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+@end
+
+@interface NSCharacterSet : NSObject
++ (NSCharacterSet *)alphanumericCharacterSet;
++ (NSCharacterSet *)capitalizedLetterCharacterSet;
++ (NSCharacterSet *)controlCharacterSet;
++ (NSCharacterSet *)decimalDigitCharacterSet;
++ (NSCharacterSet *)decomposableCharacterSet;
++ (NSCharacterSet *)illegalCharacterSet;
++ (NSCharacterSet *)letterCharacterSet;
++ (NSCharacterSet *)lowercaseLetterCharacterSet;
++ (NSCharacterSet *)newlineCharacterSet;
++ (NSCharacterSet *)nonBaseCharacterSet;
++ (NSCharacterSet *)punctuationCharacterSet;
++ (NSCharacterSet *)symbolCharacterSet;
++ (NSCharacterSet *)uppercaseLetterCharacterSet;
++ (NSCharacterSet *)whitespaceAndNewlineCharacterSet;
++ (NSCharacterSet *)whitespaceCharacterSet;
++ (NSCharacterSet *)URLFragmentAllowedCharacterSet;
++ (NSCharacterSet *)URLHostAllowedCharacterSet;
++ (NSCharacterSet *)URLPasswordAllowedCharacterSet;
++ (NSCharacterSet *)URLPathAllowedCharacterSet;
++ (NSCharacterSet *)URLQueryAllowedCharacterSet;
++ (NSCharacterSet *)URLUserAllowedCharacterSet;
++ (NSCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data;
++ (NSCharacterSet *)characterSetWithCharactersInString:(NSString *)string;
++ (NSCharacterSet *)characterSetWithContentsOfFile:(NSString *)path;
++ (NSCharacterSet *)characterSetWithRange:(NSRange)range;
+- (id)initWithBitmapRepresentation:(NSData *)data;
+- (id)initWithCharactersInString:(NSString *)string;
+- (id)initWithContentsOfFile:(NSString *)path;
+- (id)initWithRange:(NSRange)range;
+- (NSData *)bitmapRepresentation;
+- (BOOL)characterIsMember:(unichar)character;
+- (BOOL)hasMemberInPlane:(unsigned char)plane;
+- (NSCharacterSet *)invertedSet;
+- (BOOL)isSupersetOfSet:(NSCharacterSet *)set;
+- (BOOL)longCharacterIsMember:(unsigned int)character;
+- (BOOL)isEqual:(id)object;
+- (NSUInteger)hash;
+- (id)copy;
+- (id)mutableCopy;
+@end
+
+@interface NSMutableCharacterSet : NSCharacterSet
+- (void)addCharactersInRange:(NSRange)range;
+- (void)addCharactersInString:(NSString *)string;
+- (void)formIntersectionWithCharacterSet:(NSCharacterSet *)set;
+- (void)formUnionWithCharacterSet:(NSCharacterSet *)set;
+- (void)invert;
+- (void)removeCharactersInRange:(NSRange)range;
+- (void)removeCharactersInString:(NSString *)string;
+@end
+
+@class NSDate;
+@class NSTimeZone;
+
+// NSISO8601DateFormatOptions bits. withFullDate is
+// year|month|day|dash (139), withFullTime is
+// time|timeZone|colon|colonInTimeZone (816), and
+// withInternetDateTime is both (955), the default.
+typedef NSUInteger NSISO8601DateFormatOptions;
+enum {
+    NSISO8601DateFormatWithYear = 1,
+    NSISO8601DateFormatWithMonth = 2,
+    NSISO8601DateFormatWithWeekOfYear = 4,
+    NSISO8601DateFormatWithDay = 8,
+    NSISO8601DateFormatWithTime = 16,
+    NSISO8601DateFormatWithTimeZone = 32,
+    NSISO8601DateFormatWithSpaceBetweenDateAndTime = 64,
+    NSISO8601DateFormatWithDashSeparatorInDate = 128,
+    NSISO8601DateFormatWithColonSeparatorInTime = 256,
+    NSISO8601DateFormatWithColonSeparatorInTimeZone = 512,
+    NSISO8601DateFormatWithFractionalSeconds = 1024,
+    NSISO8601DateFormatWithFullDate = 139,
+    NSISO8601DateFormatWithFullTime = 816,
+    NSISO8601DateFormatWithInternetDateTime = 955,
+};
+
+// Host Foundation class; the default time zone is GMT,
+// not the system zone.
+@interface NSISO8601DateFormatter : NSObject
++ (NSString *)stringFromDate:(NSDate *)date
+                    timeZone:(NSTimeZone *)timeZone
+               formatOptions:(NSISO8601DateFormatOptions)options;
+- (NSString *)stringFromDate:(NSDate *)date;
+- (NSDate *)dateFromString:(NSString *)string;
+- (NSISO8601DateFormatOptions)formatOptions;
+- (void)setFormatOptions:(NSISO8601DateFormatOptions)options;
+- (NSTimeZone *)timeZone;
+- (void)setTimeZone:(NSTimeZone *)timeZone;
+@end
+
+// NSByteCountFormatterCountStyle: file and decimal scale
+// by 1000 with KB labels, memory by 1024 with KB labels,
+// binary by 1024 with KiB labels.
+typedef NSInteger NSByteCountFormatterCountStyle;
+enum {
+    NSByteCountFormatterCountStyleFile = 0,
+    NSByteCountFormatterCountStyleMemory = 1,
+    NSByteCountFormatterCountStyleDecimal = 2,
+    NSByteCountFormatterCountStyleBinary = 3,
+};
+
+// NSByteCountFormatterUnits bits; UseDefault allows all.
+typedef NSUInteger NSByteCountFormatterUnits;
+enum {
+    NSByteCountFormatterUseDefault = 0,
+    NSByteCountFormatterUseBytes = 1 << 0,
+    NSByteCountFormatterUseKB = 1 << 1,
+    NSByteCountFormatterUseMB = 1 << 2,
+    NSByteCountFormatterUseGB = 1 << 3,
+    NSByteCountFormatterUseTB = 1 << 4,
+    NSByteCountFormatterUsePB = 1 << 5,
+    NSByteCountFormatterUseEB = 1 << 6,
+    NSByteCountFormatterUseZB = 1 << 7,
+    NSByteCountFormatterUseYBOrHigher = 1 << 8,
+    NSByteCountFormatterUseAll = 0xFFFF,
+};
+
+// Host Foundation class.
+@interface NSByteCountFormatter : NSObject
++ (NSString *)stringFromByteCount:(long long)byteCount
+                       countStyle:(NSByteCountFormatterCountStyle)countStyle;
+- (NSString *)stringFromByteCount:(long long)byteCount;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSByteCountFormatterCountStyle)countStyle;
+- (void)setCountStyle:(NSByteCountFormatterCountStyle)countStyle;
+- (NSByteCountFormatterUnits)allowedUnits;
+- (void)setAllowedUnits:(NSByteCountFormatterUnits)allowedUnits;
+- (BOOL)includesUnit;
+- (void)setIncludesUnit:(BOOL)includesUnit;
+- (BOOL)includesCount;
+- (void)setIncludesCount:(BOOL)includesCount;
+- (BOOL)includesActualByteCount;
+- (void)setIncludesActualByteCount:(BOOL)includesActualByteCount;
+- (BOOL)isAdaptive;
+- (void)setAdaptive:(BOOL)adaptive;
+- (BOOL)zeroPadsFractionDigits;
+- (void)setZeroPadsFractionDigits:(BOOL)zeroPadsFractionDigits;
+- (BOOL)allowsNonnumericFormatting;
+- (void)setAllowsNonnumericFormatting:(BOOL)allowsNonnumericFormatting;
 @end
 
 @interface NSValue : NSObject

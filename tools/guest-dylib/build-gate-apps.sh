@@ -50,6 +50,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSTextCheckingResult, _OBJC_METACLASS_$_NSTextCheckingResult, "
          "_OBJC_CLASS_$_NSScanner, _OBJC_METACLASS_$_NSScanner, "
          "_OBJC_CLASS_$_NSCharacterSet, _OBJC_METACLASS_$_NSCharacterSet, "
+         "_OBJC_CLASS_$_NSISO8601DateFormatter, _OBJC_METACLASS_$_NSISO8601DateFormatter, "
+         "_OBJC_CLASS_$_NSByteCountFormatter, _OBJC_METACLASS_$_NSByteCountFormatter, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -60,13 +62,34 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSMutableSet, _OBJC_METACLASS_$_NSMutableSet, "
          "_OBJC_CLASS_$_NSEnumerator, _OBJC_METACLASS_$_NSEnumerator, "
          "_OBJC_CLASS_$_NSPredicate, _OBJC_METACLASS_$_NSPredicate, "
+         "_OBJC_CLASS_$_NSCompoundPredicate, _OBJC_METACLASS_$_NSCompoundPredicate, "
+         "_OBJC_CLASS_$_NSComparisonPredicate, _OBJC_METACLASS_$_NSComparisonPredicate, "
+         "_OBJC_CLASS_$_NSExpression, _OBJC_METACLASS_$_NSExpression, "
+         "_OBJC_CLASS_$_NSSortDescriptor, _OBJC_METACLASS_$_NSSortDescriptor, "
          "_OBJC_CLASS_$_NSKeyedArchiver, _OBJC_METACLASS_$_NSKeyedArchiver, "
          "_OBJC_CLASS_$_NSKeyedUnarchiver, _OBJC_METACLASS_$_NSKeyedUnarchiver, "
          "_OBJC_CLASS_$_NSPropertyListSerialization, "
          "_OBJC_METACLASS_$_NSPropertyListSerialization, "
+         "_OBJC_CLASS_$_NSAttributedString, _OBJC_METACLASS_$_NSAttributedString, "
+         "_OBJC_CLASS_$_NSMutableAttributedString, _OBJC_METACLASS_$_NSMutableAttributedString, "
+         "_OBJC_CLASS_$_NSParagraphStyle, _OBJC_METACLASS_$_NSParagraphStyle, "
+         "_OBJC_CLASS_$_NSMutableParagraphStyle, _OBJC_METACLASS_$_NSMutableParagraphStyle, "
+         "_OBJC_CLASS_$_NSTextTab, _OBJC_METACLASS_$_NSTextTab, "
+         "_OBJC_CLASS_$_NSMeasurement, _OBJC_METACLASS_$_NSMeasurement, "
+         "_OBJC_CLASS_$_NSUnit, _OBJC_METACLASS_$_NSUnit, "
+         "_OBJC_CLASS_$_NSDimension, _OBJC_METACLASS_$_NSDimension, "
+         "_OBJC_CLASS_$_NSUnitLength, _OBJC_METACLASS_$_NSUnitLength, "
+         "_OBJC_CLASS_$_NSUnitMass, _OBJC_METACLASS_$_NSUnitMass, "
+         "_OBJC_CLASS_$_NSUnitDuration, _OBJC_METACLASS_$_NSUnitDuration, "
+         "_OBJC_CLASS_$_NSUnitTemperature, _OBJC_METACLASS_$_NSUnitTemperature, "
+         "_OBJC_CLASS_$_NSUnitConverter, _OBJC_METACLASS_$_NSUnitConverter, "
+         "_OBJC_CLASS_$_NSUnitConverterLinear, _OBJC_METACLASS_$_NSUnitConverterLinear, "
+         "_OBJC_CLASS_$_NSMeasurementFormatter, _OBJC_METACLASS_$_NSMeasurementFormatter, "
+         "_OBJC_CLASS_$_NSNumberFormatter, _OBJC_METACLASS_$_NSNumberFormatter, "
          "_OBJC_CLASS_$_NSURL, _OBJC_METACLASS_$_NSURL, "
          "_OBJC_CLASS_$_NSDate, _OBJC_METACLASS_$_NSDate, "
-         "_OBJC_CLASS_$_NSMutableData, _OBJC_METACLASS_$_NSMutableData, ")
+         "_OBJC_CLASS_$_NSMutableData, _OBJC_METACLASS_$_NSMutableData, "
+         "_OBJC_CLASS_$_NSCache, _OBJC_METACLASS_$_NSCache, ")
 text = text.replace("symbols: [ ", "symbols: [ " + extra, 1)
 path.write_text(text)
 PYEOF
@@ -145,3 +168,11 @@ build_one orderedset GateOrderedSetApp com.example.gate.orderedset
 build_one indexset GateIndexSetApp com.example.gate.indexset
 build_one filemanager GateFileManagerApp com.example.gate.filemanager
 build_one archive GateArchiveApp com.example.gate.archive
+build_one predicate GatePredicateApp com.example.gate.predicate
+build_one attributed GateAttributedApp com.example.gate.attributed
+build_one measurement GateMeasurementApp com.example.gate.measurement
+build_one indexpath GateIndexPathApp com.example.gate.indexpath
+build_one cache GateCacheApp com.example.gate.cache
+build_one charset GateCharsetApp com.example.gate.charset
+build_one iso8601 GateIso8601App com.example.gate.iso8601
+build_one bytecount GateByteCountApp com.example.gate.bytecount

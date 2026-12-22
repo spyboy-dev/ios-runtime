@@ -305,7 +305,8 @@ impl Default for ByteCountFormatterState {
     fn default() -> Self {
         Self {
             count_style: 0,
-            allowed_units: 0xFFFF,
+            // NSByteCountFormatterUnitsUseDefault.
+            allowed_units: 0,
             includes_unit: true,
             includes_count: true,
             includes_actual_byte_count: false,
@@ -317,12 +318,24 @@ impl Default for ByteCountFormatterState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MeasurementFormatterState {
     pub unit_style: i64,
     pub unit_options: i64,
     pub number_formatter: Option<ObjectId>,
     pub locale: Option<ObjectId>,
+}
+
+impl Default for MeasurementFormatterState {
+    fn default() -> Self {
+        // NSFormattingUnitStyleMedium; no unit options.
+        MeasurementFormatterState {
+            unit_style: 2,
+            unit_options: 0,
+            number_formatter: None,
+            locale: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1408,6 +1421,17 @@ pub struct PendingKvo {
     pub context: u64,
 }
 
+/// An NSCache limit eviction waiting for the bridge to
+/// deliver cache:willEvictObject: to the delegate. Explicit
+/// removal (removeObjectForKey:/removeAllObjects:) and
+/// same-key replacement never queue one, matching iOS.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingCacheEviction {
+    pub delegate: ObjectId,
+    pub cache: ObjectId,
+    pub object: ObjectId,
+}
+
 /// A performSelector request waiting for the bridge to
 /// deliver it (on-thread/main-thread/background variants).
 #[derive(Debug, Clone, PartialEq)]
@@ -2468,9 +2492,13 @@ fn value_classes() -> Vec<ObjCClass> {
             ("initWithString:", "@@:@"),
             ("initWithString:attributes:", "@@:@ @"),
             ("initWithAttributedString:", "@@:@"),
+            ("attributedStringWithString:", "@@:@"),
+            ("attributedStringWithString:attributes:", "@@:@ @"),
         ]),
         cls("NSMutableAttributedString", &[
             ("mutableString", "@@:"),
+            ("appendString:", "v@:@"),
+            ("setString:", "v@:@"),
             ("setAttributedString:", "v@:@"),
             ("replaceCharactersInRange:withString:", &format!("v@:{R}@")),
             ("replaceCharactersInRange:withAttributedString:", &format!("v@:{R}@")),
@@ -2621,6 +2649,10 @@ fn value_classes() -> Vec<ObjCClass> {
             ("characterSetWithCharactersInString:", "@@:@"),
             ("characterSetWithBitmapRepresentation:", "@@:@"),
             ("characterSetWithContentsOfFile:", "@@:@"),
+            ("initWithCharactersInString:", "@@:@"),
+            ("initWithRange:", &format!("@@:{R}")),
+            ("initWithBitmapRepresentation:", "@@:@"),
+            ("initWithContentsOfFile:", "@@:@"),
         ]),
         cls("NSMutableCharacterSet", &[
             ("addCharactersInRange:", &format!("v@:{R}")),
@@ -2635,6 +2667,7 @@ fn value_classes() -> Vec<ObjCClass> {
         cls("NSIndexPath", &[
             ("length", "Q@:"),
             ("indexAtPosition:", "Q@:Q"),
+            ("getIndexes:", "v@:^{Q}"),
             ("getIndexes:range:", &format!("v@:^{{Q}}{R}")),
             ("indexPathByAddingIndex:", "@@:Q"),
             ("indexPathByRemovingLastIndex", "@@:"),
@@ -3369,11 +3402,17 @@ fn service_classes() -> Vec<ObjCClass> {
             ("sortDescriptorWithKey:ascending:selector:", "@@:@ c:"),
             ("initWithKey:ascending:", "@@:@ c"),
             ("initWithKey:ascending:selector:", "@@:@ c:"),
+            ("initWithKeyPath:ascending:", "@@:@ c"),
             ("key", "@@:"),
+            ("keyPath", "@@:"),
             ("ascending", "c@:"),
             ("selector", ":@:"),
             ("reversedSortDescriptor", "@@:"),
             ("compareObject:toObject:", "q@:@ @"),
+            ("allowEvaluation", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSFormatter", &[
             ("stringForObjectValue:", "@@:@"),
@@ -3705,6 +3744,11 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setAllowsNonnumericFormatting:", "v@:c"),
             ("formattingContext", "q@:"),
             ("setFormattingContext:", "v@:q"),
+            ("adaptive", "c@:"),
+            ("stringForObjectValue:", "@@:@"),
+            ("stringFromMeasurement:", "@@:@"),
+            ("stringFromMeasurement:countStyle:", "@@:@Q"),
+            ("getObjectValue:forString:range:error:", &format!("c@:^^@@^{R}^@")),
         ]),
         cls("NSMeasurementFormatter", &[
             ("stringFromMeasurement:", "@@:@"),
@@ -3778,6 +3822,7 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setCalendar:", "v@:@"),
         ]),
         cls("NSISO8601DateFormatter", &[
+            ("stringFromDate:timeZone:formatOptions:", "@@:@@Q"),
             ("stringFromDate:", "@@:@"),
             ("dateFromString:", "@@:@"),
             ("formatOptions", "Q@:"),
@@ -4024,6 +4069,8 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSUnitConverterLinear", &[
             ("initWithCoefficient:constant:", "@@:dd"),
+            ("coefficient", "d@:"),
+            ("constant", "d@:"),
         ]),
         cls("NSMeasurement", &[
             ("initWithValue:unit:", "@@:d@"),
@@ -4209,6 +4256,11 @@ fn service_classes() -> Vec<ObjCClass> {
             ("evaluateWithObject:substitutionVariables:", "c@:@ @"),
             ("predicateFormat", "@@:"),
             ("predicateWithSubstitutionVariables:", "@@:@"),
+            ("initWithFormat:argumentArray:", "@@:@ @"),
+            ("initWithValue:", "@@:c"),
+            ("initWithBlock:", "@@:@?"),
+            ("allowEvaluation", "v@:"),
+            ("description", "@@:"),
         ]),
         cls("NSCompoundPredicate", &[
             ("andPredicateWithSubpredicates:", "@@:@"),
@@ -5930,8 +5982,9 @@ impl FoundationRuntime {
                 entries: Vec::new(),
                 count_limit: 0,
                 total_cost_limit: 0,
-                name: String::new(),
+                name: Some(String::new()),
                 delegate: None,
+                evicts_discarded: true,
             },
             "NSTextTab" => FoundationObject::TextTab {
                 alignment: 0,
@@ -6185,6 +6238,7 @@ impl FoundationRuntime {
             "NSTextBlock" => self.nstextblock_class(selector, args),
             "NSTextList" => self.nstextlist_class(selector, args),
             "NSCache" => self.nscache_class(selector, args),
+            "NSISO8601DateFormatter" => self.iso8601_class(selector, args),
             "NSCharacterSet" => self.nscharset_class(selector, args),
             "NSMutableCharacterSet" => self.nsmutablecharset_class(selector, args),
             "NSIndexPath" => self.nsindexpath_class(selector, args),
@@ -9887,12 +9941,29 @@ impl FoundationRuntime {
                 }
                 _ => continue,
             };
-            let va = self.value_for_key_path(a, &key)?;
-            let vb = self.value_for_key_path(b, &key)?;
-            let (oa, ob) = (self.box_value(va), self.box_value(vb));
-            let order = match &selector {
-                Some(sel) => self.compare_by_selector(oa, ob, sel)?,
-                None => self.compare_by_selector(oa, ob, "compare:")?,
+            let va = if key.is_empty() {
+                FoundationValue::Object(a)
+            } else {
+                self.value_for_key_path(a, &key)?
+            };
+            let vb = if key.is_empty() {
+                FoundationValue::Object(b)
+            } else {
+                self.value_for_key_path(b, &key)?
+            };
+            // A missing key value sorts before a present one
+            // ascending, as nil does in compareObject:toObject:.
+            let order = match (&va, &vb) {
+                (FoundationValue::Null, FoundationValue::Null) => 0,
+                (FoundationValue::Null, _) => -1,
+                (_, FoundationValue::Null) => 1,
+                _ => {
+                    let (oa, ob) = (self.box_value(va), self.box_value(vb));
+                    match &selector {
+                        Some(sel) => self.compare_by_selector(oa, ob, sel)?,
+                        None => self.compare_by_selector(oa, ob, "compare:")?,
+                    }
+                }
             };
             if order != 0 {
                 return Ok(if ascending { order } else { -order });
@@ -14121,7 +14192,14 @@ impl FoundationRuntime {
     fn normalize_runs(&self, runs: Vec<AttrRun>, text_length: u64) -> Vec<AttrRun> {
         let mut runs: Vec<AttrRun> = runs
             .into_iter()
-            .filter(|r| r.length > 0 && r.location < text_length)
+            .filter(|r| {
+                r.length > 0
+                    && r.location < text_length
+                    && !self
+                        .dict_entries(r.attributes)
+                        .map(|entries| entries.is_empty())
+                        .unwrap_or(false)
+            })
             .map(|mut r| {
                 if r.location + r.length > text_length {
                     r.length = text_length - r.location;
@@ -14156,12 +14234,80 @@ impl FoundationRuntime {
         let (_, runs) = self.attributed_parts(id).ok()?;
         for run in &runs {
             if index >= run.location && index < run.location + run.length {
-                let start = run.location.max(limit.0);
-                let end = (run.location + run.length).min(limit.0 + limit.1);
+                // Longest range spans adjacent runs whose
+                // attributes are equal.
+                let mut start = run.location;
+                let mut end = run.location + run.length;
+                for other in &runs {
+                    if other.location + other.length == start
+                        && self.objects_equal(other.attributes, run.attributes)
+                    {
+                        start = other.location;
+                    }
+                    if other.location == end
+                        && self.objects_equal(other.attributes, run.attributes)
+                    {
+                        end = other.location + other.length;
+                    }
+                }
+                let start = start.max(limit.0);
+                let end = end.min(limit.0 + limit.1);
                 return Some((run.attributes, start, end - start));
             }
         }
         None
+    }
+
+    /// Every segment of a range in order, including gaps with
+    /// no attributes (None), clipped to `limit`. Enumeration
+    /// and effective-range queries walk these so a gap does
+    /// not hide the runs after it.
+    pub fn attributed_segments(
+        &self,
+        id: ObjectId,
+        limit: (u64, u64),
+    ) -> Vec<(Option<ObjectId>, u64, u64)> {
+        let Ok((_, runs)) = self.attributed_parts(id) else {
+            return Vec::new();
+        };
+        let limit_end = limit.0 + limit.1;
+        let mut segments = Vec::new();
+        let mut cursor = limit.0;
+        for run in &runs {
+            let start = run.location.max(limit.0);
+            let end = (run.location + run.length).min(limit_end);
+            if end <= start {
+                continue;
+            }
+            if start > cursor {
+                segments.push((None, cursor, start - cursor));
+            }
+            // Adjacent runs with equal attributes are one
+            // segment, as after filling a gap with the same
+            // attributes the neighbours already carry.
+            let coalesce = match segments.last() {
+                Some((Some(prev), prev_start, prev_len))
+                    if *prev_start + *prev_len == start
+                        && self.objects_equal(*prev, run.attributes) =>
+                {
+                    Some(end - *prev_start)
+                }
+                _ => None,
+            };
+            match coalesce {
+                Some(new_len) => {
+                    if let Some(last) = segments.last_mut() {
+                        last.2 = new_len;
+                    }
+                }
+                None => segments.push((Some(run.attributes), start, end - start)),
+            }
+            cursor = end;
+        }
+        if cursor < limit_end {
+            segments.push((None, cursor, limit_end - cursor));
+        }
+        segments
     }
 
     fn empty_attributes(&mut self) -> ObjectId {
@@ -14182,6 +14328,19 @@ impl FoundationRuntime {
                 let string_id = self.alloc(FoundationObject::MutableString(text.clone()));
                 self.attr_string_backing.insert(string_id, receiver);
                 Ok(FoundationValue::Object(string_id))
+            }
+            // The mutableString backing object can resolve
+            // back to this receiver in the bridge; an append
+            // addressed here rewrites the attributed text.
+            "appendString:" if mutable => {
+                let other = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                self.set_attributed(receiver, format!("{text}{other}"), runs);
+                Ok(FoundationValue::Void)
+            }
+            "setString:" if mutable => {
+                let other = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                self.set_attributed(receiver, other, runs);
+                Ok(FoundationValue::Void)
             }
             "fixAttributesInRange:" => Ok(FoundationValue::Void),
             "string" => Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text)))),
@@ -14608,7 +14767,7 @@ impl FoundationRuntime {
         let mut sorted = pieces;
         sorted.sort_by_key(|r| r.location);
         for run in sorted {
-            if run.location > covered && run.location < end && covered < end {
+            if run.location > covered && covered < end {
                 with_gaps.push(AttrRun {
                     location: covered,
                     length: run.location.min(end) - covered,
@@ -14659,6 +14818,31 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::AttributedString {
                     text: value,
                     runs: Vec::new(),
+                    mutable,
+                })))
+            }
+            "attributedStringWithString:attributes:" => {
+                let value = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let length = units(&value).len() as u64;
+                let runs = match a_opt_obj(args, 1) {
+                    Some(dict)
+                        if length > 0
+                            && !self
+                                .dict_entries(dict)
+                                .map(|entries| entries.is_empty())
+                                .unwrap_or(false) =>
+                    {
+                        vec![AttrRun {
+                            location: 0,
+                            length,
+                            attributes: dict,
+                        }]
+                    }
+                    _ => Vec::new(),
+                };
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::AttributedString {
+                    text: value,
+                    runs,
                     mutable,
                 })))
             }
@@ -14803,8 +14987,12 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::ParagraphStyle { fields: other_fields, .. }) =
                     self.objects.get(&other)
                 {
-                    let other_fields = other_fields.clone();
-                    set_field!(alignment, other_fields.alignment);
+                    fields = other_fields.clone();
+                    if let Some(slot) = self.objects.get_mut(&receiver) {
+                        if let FoundationObject::ParagraphStyle { fields: f, .. } = slot {
+                            *f = fields.clone();
+                        }
+                    }
                 }
                 Ok(FoundationValue::Void)
             }
@@ -15120,6 +15308,77 @@ impl FoundationRuntime {
     }
 
     // --- NSCache ---
+    //
+    // Entries stay in least-to-most recently used order:
+    // objectForKey: and same-key replacement both refresh
+    // recency, and count/cost limit eviction takes from the
+    // front. Limit eviction queues cache:willEvictObject:
+    // for the delegate; explicit removal and replacement do
+    // not, matching iOS. Keys match by isEqual: and are not
+    // copied. A zero limit means no limit.
+
+    fn cache_nil_error(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("*** -[NSCache {selector}]: {what} cannot be nil"),
+        }
+    }
+
+    /// Evict from the front until both limits hold, queueing
+    /// a delegate eviction notice per evicted object.
+    fn cache_trim(&mut self, cache: ObjectId) {
+        loop {
+            let (over, delegate) = match self.objects.get(&cache) {
+                Some(FoundationObject::Cache {
+                    entries,
+                    count_limit,
+                    total_cost_limit,
+                    delegate,
+                    ..
+                }) => {
+                    let total: usize = entries.iter().map(|(_, _, c)| *c).sum();
+                    let over = (*count_limit > 0 && entries.len() > *count_limit)
+                        || (*total_cost_limit > 0 && total > *total_cost_limit);
+                    (over && !entries.is_empty(), *delegate)
+                }
+                _ => return,
+            };
+            if !over {
+                return;
+            }
+            let evicted = match self.objects.get_mut(&cache) {
+                Some(FoundationObject::Cache { entries, .. }) => entries.remove(0).1,
+                _ => return,
+            };
+            if let Some(delegate) = delegate {
+                self.pending_cache_evictions.push(PendingCacheEviction {
+                    delegate,
+                    cache,
+                    object: evicted,
+                });
+            }
+        }
+    }
+
+    fn cache_set(&mut self, cache: ObjectId, object: ObjectId, key: ObjectId, cost: usize) {
+        let entries = match self.objects.get(&cache) {
+            Some(FoundationObject::Cache { entries, .. }) => entries.clone(),
+            _ => return,
+        };
+        // Replacement refreshes recency and never notifies
+        // the delegate: the old value is replaced, not
+        // evicted.
+        let mut entries: Vec<(ObjectId, ObjectId, usize)> = entries
+            .into_iter()
+            .filter(|(k, _, _)| !self.objects_equal(*k, key))
+            .collect();
+        entries.push((key, object, cost));
+        if let Some(FoundationObject::Cache { entries: e, .. }) = self.objects.get_mut(&cache) {
+            *e = entries;
+        }
+        self.cache_trim(cache);
+    }
 
     fn nscache_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
         match selector {
@@ -15141,31 +15400,57 @@ impl FoundationRuntime {
             }
             "objectForKey:" => {
                 let key = a_obj(args, 0, selector)?;
-                match self.objects.get(&receiver) {
-                    Some(FoundationObject::Cache { entries, .. }) => {
-                        Ok(match entries.iter().find(|(k, _, _)| self.objects_equal(*k, key)) {
-                            Some((_, value, _)) => FoundationValue::Object(*value),
-                            None => FoundationValue::Null,
-                        })
+                if key.0 == 0 {
+                    return Err(Self::cache_nil_error(selector, "key"));
+                }
+                let entries = match self.objects.get(&receiver) {
+                    Some(FoundationObject::Cache { entries, .. }) => entries.clone(),
+                    _ => return Err(missing("NSCache")),
+                };
+                let found = entries
+                    .iter()
+                    .position(|(k, _, _)| self.objects_equal(*k, key));
+                match found {
+                    Some(index) => {
+                        // A hit is a use: move the entry to
+                        // the most-recent end so limit
+                        // eviction spares it.
+                        let mut entries = entries;
+                        let entry = entries.remove(index);
+                        let value = entry.1;
+                        entries.push(entry);
+                        if let Some(FoundationObject::Cache { entries: e, .. }) =
+                            self.objects.get_mut(&receiver)
+                        {
+                            *e = entries;
+                        }
+                        Ok(FoundationValue::Object(value))
                     }
-                    _ => Err(missing("NSCache")),
+                    None => Ok(FoundationValue::Null),
                 }
             }
-            "setObject:forKey:" => {
+            "setObject:forKey:" | "setObject:forKey:cost:" => {
                 let object = a_obj(args, 0, selector)?;
+                if object.0 == 0 {
+                    return Err(Self::cache_nil_error(selector, "object"));
+                }
                 let key = a_obj(args, 1, selector)?;
-                self.cache_set(receiver, object, key, 0);
-                Ok(FoundationValue::Void)
-            }
-            "setObject:forKey:cost:" => {
-                let object = a_obj(args, 0, selector)?;
-                let key = a_obj(args, 1, selector)?;
-                let cost = a_int(args, 2, selector)?.max(0) as usize;
+                if key.0 == 0 {
+                    return Err(Self::cache_nil_error(selector, "key"));
+                }
+                let cost = if selector == "setObject:forKey:cost:" {
+                    a_int(args, 2, selector)?.max(0) as usize
+                } else {
+                    0
+                };
                 self.cache_set(receiver, object, key, cost);
                 Ok(FoundationValue::Void)
             }
             "removeObjectForKey:" => {
                 let key = a_obj(args, 0, selector)?;
+                if key.0 == 0 {
+                    return Err(Self::cache_nil_error(selector, "key"));
+                }
                 let entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::Cache { entries, .. }) => entries.clone(),
                     _ => return Err(missing("NSCache")),
@@ -15186,13 +15471,20 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "name" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Cache { name, .. }) => {
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::String(name.clone()))))
-                }
+                Some(FoundationObject::Cache { name, .. }) => Ok(match name {
+                    Some(name) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::String(name.clone())))
+                    }
+                    None => FoundationValue::Null,
+                }),
                 _ => Err(missing("NSCache")),
             },
             "setName:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                // The name is copied; nil clears it.
+                let name = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector)?),
+                    None => None,
+                };
                 if let Some(FoundationObject::Cache { name: n, .. }) = self.objects.get_mut(&receiver) {
                     *n = name;
                 }
@@ -15206,16 +15498,12 @@ impl FoundationRuntime {
             },
             "setCountLimit:" => {
                 let limit = a_int(args, 0, selector)?.max(0) as usize;
-                if let Some(FoundationObject::Cache { count_limit, entries, .. }) =
+                if let Some(FoundationObject::Cache { count_limit, .. }) =
                     self.objects.get_mut(&receiver)
                 {
                     *count_limit = limit;
-                    if limit > 0 {
-                        while entries.len() > limit {
-                            entries.remove(0);
-                        }
-                    }
                 }
+                self.cache_trim(receiver);
                 Ok(FoundationValue::Void)
             }
             "totalCostLimit" => match self.objects.get(&receiver) {
@@ -15226,54 +15514,36 @@ impl FoundationRuntime {
             },
             "setTotalCostLimit:" => {
                 let limit = a_int(args, 0, selector)?.max(0) as usize;
-                if let Some(FoundationObject::Cache { total_cost_limit, entries, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(FoundationObject::Cache {
+                    total_cost_limit, ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *total_cost_limit = limit;
-                    if limit > 0 {
-                        while entries.iter().map(|(_, _, c)| *c).sum::<usize>() > limit
-                            && !entries.is_empty()
-                        {
-                            entries.remove(0);
-                        }
-                    }
+                }
+                self.cache_trim(receiver);
+                Ok(FoundationValue::Void)
+            }
+            "evictsObjectsWithDiscardedContent" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Cache {
+                    evicts_discarded, ..
+                }) => Ok(FoundationValue::Bool(*evicts_discarded)),
+                _ => Err(missing("NSCache")),
+            },
+            "setEvictsObjectsWithDiscardedContent:" => {
+                let flag = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => return Err(missing(selector)),
+                };
+                if let Some(FoundationObject::Cache {
+                    evicts_discarded, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *evicts_discarded = flag;
                 }
                 Ok(FoundationValue::Void)
             }
-            "evictsObjectsWithDiscardedContent" => Ok(FoundationValue::Bool(true)),
-            "setEvictsObjectsWithDiscardedContent:" => Ok(FoundationValue::Void),
             _ => Err(no_method("NSCache", selector)),
-        }
-    }
-
-    fn cache_set(&mut self, cache: ObjectId, object: ObjectId, key: ObjectId, cost: usize) {
-        let (mut entries, count_limit, total_cost_limit) = match self.objects.get(&cache) {
-            Some(FoundationObject::Cache { entries, count_limit, total_cost_limit, .. }) => {
-                (entries.clone(), *count_limit, *total_cost_limit)
-            }
-            _ => return,
-        };
-        match entries.iter_mut().find(|(k, _, _)| self.objects_equal(*k, key)) {
-            Some(slot) => {
-                slot.1 = object;
-                slot.2 = cost;
-            }
-            None => entries.push((key, object, cost)),
-        }
-        if count_limit > 0 {
-            while entries.len() > count_limit {
-                entries.remove(0);
-            }
-        }
-        if total_cost_limit > 0 {
-            while entries.iter().map(|(_, _, c)| *c).sum::<usize>() > total_cost_limit
-                && !entries.is_empty()
-            {
-                entries.remove(0);
-            }
-        }
-        if let Some(FoundationObject::Cache { entries: e, .. }) = self.objects.get_mut(&cache) {
-            *e = entries;
         }
     }
 
@@ -15315,7 +15585,37 @@ impl FoundationRuntime {
         }
     }
 
+    fn charset_nil_error(selector: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!(
+                "*** -[NSCharacterSet {selector}]: argument cannot be nil"
+            ),
+        }
+    }
+
+    fn charset_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        a_opt_obj(args, 0).ok_or_else(|| Self::charset_nil_error(selector))
+    }
+
     fn nscharset_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue], mutable: bool) -> FResult {
+        // Swift-bridged names answer the same as the ObjC
+        // selectors they bridge.
+        let selector = match selector {
+            "inverted" => "invertedSet",
+            "isSupersetOf:" => "isSupersetOfSet:",
+            "initWithCharactersIn:" => "initWithCharactersInString:",
+            "addCharactersIn:" => "addCharactersInString:",
+            "removeCharactersIn:" => "removeCharactersInString:",
+            "formUnionWith:" => "formUnionWithCharacterSet:",
+            "formIntersectionWith:" => "formIntersectionWithCharacterSet:",
+            other => other,
+        };
         let ranges = self.charset_ranges(receiver)?;
         match selector {
             "hasMemberInPlane:" => {
@@ -15349,20 +15649,20 @@ impl FoundationRuntime {
                 })))
             }
             "isSupersetOfSet:" => {
-                let other = self.charset_ranges(a_obj(args, 0, selector)?)?;
+                let other = self.charset_ranges(self.charset_arg(args, selector)?)?;
                 Ok(FoundationValue::Bool(
                     other.iter().all(|(lo, hi)| range_covered(&ranges, *lo, *hi)),
                 ))
             }
             "initWithBitmapRepresentation:" => {
-                let data_id = a_obj(args, 0, selector)?;
+                let data_id = self.charset_arg(args, selector)?;
                 let bytes = self.data_value(data_id).ok_or_else(|| missing(selector))?;
                 let ranges = charset_ranges_from_bitmap(&bytes);
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithCharactersInString:" => {
-                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let s = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 let ranges: Vec<(u32, u32)> = s.chars().map(|c| (c as u32, c as u32)).collect();
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Object(receiver))
@@ -15373,8 +15673,22 @@ impl FoundationRuntime {
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Object(receiver))
             }
+            "initWithContentsOfFile:" => {
+                let path = self.string_of(self.charset_arg(args, selector)?, selector)?;
+                let full = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                let bytes = match std::fs::read(&full) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                let ranges = charset_ranges_from_bitmap(&bytes);
+                self.set_charset_ranges(receiver, ranges);
+                Ok(FoundationValue::Object(receiver))
+            }
             "addCharactersInString:" if mutable => {
-                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let s = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 let mut ranges = ranges;
                 for ch in s.chars() {
                     ranges.push((ch as u32, ch as u32));
@@ -15392,7 +15706,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "removeCharactersInString:" if mutable => {
-                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let s = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 let mut ranges = ranges;
                 for ch in s.chars() {
                     ranges = subtract_range(&ranges, ch as u32, ch as u32);
@@ -15409,14 +15723,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "formUnionWithCharacterSet:" if mutable => {
-                let other = self.charset_ranges(a_obj(args, 0, selector)?)?;
+                let other = self.charset_ranges(self.charset_arg(args, selector)?)?;
                 let mut ranges = ranges;
                 ranges.extend(other);
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Void)
             }
             "formIntersectionWithCharacterSet:" if mutable => {
-                let other = self.charset_ranges(a_obj(args, 0, selector)?)?;
+                let other = self.charset_ranges(self.charset_arg(args, selector)?)?;
                 let ranges = intersect_ranges(&ranges, &other);
                 self.set_charset_ranges(receiver, ranges);
                 Ok(FoundationValue::Void)
@@ -15434,6 +15748,40 @@ impl FoundationRuntime {
     }
 
     fn nscharset_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
+        let selector = match selector {
+            "alphanumerics" | "alphanumeric" => "alphanumericCharacterSet",
+            "capitalizedLetters" | "capitalizedLetter" => {
+                "capitalizedLetterCharacterSet"
+            }
+            "controlCharacters" | "control" => "controlCharacterSet",
+            "decimalDigits" | "decimalDigit" => "decimalDigitCharacterSet",
+            "decomposables" | "decomposable" => "decomposableCharacterSet",
+            "illegalCharacters" | "illegal" => "illegalCharacterSet",
+            "letters" | "letter" => "letterCharacterSet",
+            "lowercaseLetters" | "lowercaseLetter" => {
+                "lowercaseLetterCharacterSet"
+            }
+            "newlines" | "newline" => "newlineCharacterSet",
+            "nonBaseCharacters" | "nonBase" => "nonBaseCharacterSet",
+            "punctuationCharacters" | "punctuation" => {
+                "punctuationCharacterSet"
+            }
+            "symbols" | "symbol" => "symbolCharacterSet",
+            "uppercaseLetters" | "uppercaseLetter" => {
+                "uppercaseLetterCharacterSet"
+            }
+            "whitespaces" | "whitespace" => "whitespaceCharacterSet",
+            "whitespacesAndNewlines" | "whitespaceAndNewline" => {
+                "whitespaceAndNewlineCharacterSet"
+            }
+            "urlFragmentAllowed" => "URLFragmentAllowedCharacterSet",
+            "urlHostAllowed" => "URLHostAllowedCharacterSet",
+            "urlPasswordAllowed" => "URLPasswordAllowedCharacterSet",
+            "urlPathAllowed" => "URLPathAllowedCharacterSet",
+            "urlQueryAllowed" => "URLQueryAllowedCharacterSet",
+            "urlUserAllowed" => "URLUserAllowedCharacterSet",
+            other => other,
+        };
         let ranges = match selector {
             "decomposableCharacterSet" => {
                 let mut ranges: Vec<(u32, u32)> = Vec::new();
@@ -15457,14 +15805,14 @@ impl FoundationRuntime {
             "illegalCharacterSet" => vec![(0xD800, 0xDFFF), (0xFFFE, 0xFFFF)],
             "punctuationCharacterSet" => vec![(0x21, 0x23), (0x25, 0x2A), (0x2C, 0x2F), (0x3A, 0x3B), (0x3F, 0x40), (0x5B, 0x5D), (0x5F, 0x5F), (0x7B, 0x7D), (0xA1, 0xA1), (0xA7, 0xA7), (0xAB, 0xAB), (0xB7, 0xB7), (0xBB, 0xBB), (0xBF, 0xBF), (0x2010, 0x2027), (0x2030, 0x205E), (0x3001, 0x3003), (0x3008, 0x3011), (0x3014, 0x301F), (0xFE10, 0xFE19), (0xFE30, 0xFE52), (0xFE54, 0xFE61), (0xFE68, 0xFE68), (0xFF01, 0xFF03), (0xFF05, 0xFF0A), (0xFF0C, 0xFF0F), (0xFF1A, 0xFF1B), (0xFF1F, 0xFF20), (0xFF3B, 0xFF3D), (0xFF3F, 0xFF3F), (0xFF5B, 0xFF5D), (0xFF5F, 0xFF65)],
             "symbolCharacterSet" => vec![(0x24, 0x24), (0x2B, 0x2B), (0x3C, 0x3E), (0x5E, 0x5E), (0x60, 0x60), (0x7C, 0x7C), (0x7E, 0x7E), (0xA2, 0xA6), (0xA9, 0xA9), (0xAC, 0xAE), (0xB0, 0xB6), (0xB8, 0xBA), (0xBC, 0xBE), (0xD7, 0xD7), (0xF7, 0xF7), (0x2000, 0x2BFF), (0xFF04, 0xFF04), (0xFF0B, 0xFF0B), (0xFF1C, 0xFF1E), (0xFF3E, 0xFF3E), (0xFF40, 0xFF40), (0xFF5C, 0xFF5C), (0xFF5E, 0xFF5E), (0xFFE0, 0xFFEF)],
-            "URLUserAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:%"),
-            "URLPasswordAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:%"),
-            "URLHostAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:%[]"),
-            "URLPathAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/%"),
-            "URLQueryAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/?%"),
-            "URLFragmentAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/?%"),
+            "URLUserAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:"),
+            "URLPasswordAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:"),
+            "URLHostAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:[]"),
+            "URLPathAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/"),
+            "URLQueryAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/?"),
+            "URLFragmentAllowedCharacterSet" => url_allowed_ranges("-._~!$&'()*+,;=:@/?"),
             "characterSetWithCharactersInString:" => {
-                let s = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let s = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 s.chars().map(|c| (c as u32, c as u32)).collect()
             }
             "characterSetWithRange:" => {
@@ -15472,13 +15820,13 @@ impl FoundationRuntime {
                 charset_codepoint_range(loc, len).into_iter().collect()
             }
             "characterSetWithBitmapRepresentation:" => {
-                let data_id = a_obj(args, 0, selector)?;
+                let data_id = self.charset_arg(args, selector)?;
                 let bytes = self.data_value(data_id).ok_or_else(|| missing(selector))?;
                 let ranges = charset_ranges_from_bitmap(&bytes);
                 ranges
             }
             "characterSetWithContentsOfFile:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let path = self.string_of(self.charset_arg(args, selector)?, selector)?;
                 let full = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
                 let bytes = match std::fs::read(&full) {
                     Ok(bytes) => bytes,
@@ -16070,8 +16418,11 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Int(values[position as usize] as i64))
             }
+            // The bridge writes the indexes to guest memory;
+            // a direct foundation call has nowhere to write.
+            "getIndexes:" | "getIndexes:range:" => Ok(FoundationValue::Void),
             "indexPathByAddingIndex:" => {
-                let index = a_int(args, 0, selector)?.max(0) as u64;
+                let index = a_int(args, 0, selector)? as u64;
                 let mut out = values;
                 out.push(index);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::IndexPath(out.iter().map(|v| *v as i64).collect()))))
@@ -16096,7 +16447,7 @@ impl FoundationRuntime {
             "item" => Ok(FoundationValue::Int(values.get(1).copied().unwrap_or(0) as i64)),
             "row" => Ok(FoundationValue::Int(values.get(1).copied().unwrap_or(0) as i64)),
             "initWithIndex:" => {
-                let index = a_int(args, 0, selector)?.max(0) as u64;
+                let index = a_int(args, 0, selector)? as u64;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::IndexPath(vec![index as i64]);
                 }
@@ -16122,7 +16473,7 @@ impl FoundationRuntime {
     fn nsindexpath_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "indexPathWithIndex:" => {
-                let index = a_int(args, 0, selector)?.max(0) as u64;
+                let index = a_int(args, 0, selector)? as u64;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::IndexPath(vec![index as i64]))))
             }
             "indexPathWithIndexes:length:" => {
@@ -16135,15 +16486,15 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::IndexPath(out.iter().map(|v| *v as i64).collect()))))
             }
             "indexPathForItem:inSection:" => {
-                let item = a_int(args, 0, selector)?.max(0) as u64;
-                let section = a_int(args, 1, selector)?.max(0) as u64;
+                let item = a_int(args, 0, selector)? as u64;
+                let section = a_int(args, 1, selector)? as u64;
                 Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::IndexPath(vec![section as i64, item as i64])),
                 ))
             }
             "indexPathForRow:inSection:" => {
-                let row = a_int(args, 0, selector)?.max(0) as u64;
-                let section = a_int(args, 1, selector)?.max(0) as u64;
+                let row = a_int(args, 0, selector)? as u64;
+                let section = a_int(args, 1, selector)? as u64;
                 Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::IndexPath(vec![section as i64, row as i64])),
                 ))
@@ -20383,9 +20734,12 @@ impl FoundationRuntime {
             "NSPersonNameComponentsFormatter" => {
                 FoundationObject::PersonNameFormatter { style: 0, phonetic: false }
             }
-            "NSISO8601DateFormatter" => {
-                FoundationObject::Iso8601Formatter { options: 0, time_zone: None }
-            }
+            // Default formatOptions is withInternetDateTime
+            // (955) and the default time zone is GMT.
+            "NSISO8601DateFormatter" => FoundationObject::Iso8601Formatter {
+                options: ISO8601_INTERNET_DATE_TIME,
+                time_zone: None,
+            },
             "NSEnergyFormatter" => FoundationObject::EnergyFormatter {
                 number_formatter: None,
                 for_food: false,
@@ -21012,6 +21366,30 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSByteCountFormatter" => match selector {
+                "stringFromMeasurement:countStyle:" => {
+                    let Some(id) = a_opt_obj(args, 0) else {
+                        return Ok(FoundationValue::Null);
+                    };
+                    let style = a_int(args, 1, selector)?;
+                    let bytes = match self.objects.get(&id) {
+                        Some(FoundationObject::Measurement { value, unit }) => {
+                            let (value, unit) = (*value, *unit);
+                            self.measurement_base(value, unit).map(|(_, base)| base)
+                        }
+                        _ => None,
+                    };
+                    match bytes {
+                        Some(bytes) => {
+                            let mut state = ByteCountFormatterState::default();
+                            state.count_style = style;
+                            let text = format_byte_count(&state, bytes.round() as i64);
+                            Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::String(text)),
+                            ))
+                        }
+                        None => Ok(FoundationValue::Null),
+                    }
+                }
                 "stringFromByteCount:countStyle:" => {
                     let count = a_int(args, 0, selector)?;
                     let style = a_int(args, 1, selector)?;
@@ -21074,11 +21452,18 @@ impl FoundationRuntime {
             "NSSortDescriptor" => match selector {
                 "sortDescriptorWithKey:ascending:"
                 | "sortDescriptorWithKey:ascending:selector:" => {
-                    let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                    // A nil key compares the objects themselves.
+                    let key = match a_opt_obj(args, 0) {
+                        Some(id) => self.string_of(id, selector)?,
+                        None => String::new(),
+                    };
                     let ascending = a_bool(args, 1, selector)?;
-                    let sel = a_opt_obj(args, 2)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?;
+                    let sel = if selector.ends_with("selector:") {
+                        let name = self.selector_arg(args, 2, selector)?;
+                        if name.is_empty() { None } else { Some(name) }
+                    } else {
+                        None
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::SortDescriptor {
                         key,
                         ascending,
@@ -33050,48 +33435,111 @@ pub(crate) fn parse_number_styled(state: &NumberFormatterState, text: &str) -> O
     Some(value)
 }
 
+fn group_thousands(number_text: &str) -> String {
+    let (sign, rest) = match number_text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", number_text),
+    };
+    let (int_part, frac_part) = match rest.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (rest, None),
+    };
+    let mut grouped = String::new();
+    for (i, c) in int_part.chars().enumerate() {
+        if i > 0 && (int_part.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    match frac_part {
+        Some(f) => format!("{sign}{grouped}.{f}"),
+        None => format!("{sign}{grouped}"),
+    }
+}
+
 pub(crate) fn format_byte_count(state: &ByteCountFormatterState, count: i64) -> String {
+    // Count styles: file 0 and decimal 2 scale by 1000 with
+    // KB labels, memory 1 scales by 1024 with KB labels,
+    // binary 3 scales by 1024 with KiB labels.
+    let binary_labels = state.count_style == 3;
     let base: f64 = match state.count_style {
         1 | 3 => 1024.0,
         _ => 1000.0,
     };
-    let units = ["bytes", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"];
-    let allowed = if state.allowed_units == 0 { 0xffff } else { state.allowed_units };
-    let mut value = count as f64;
-    let mut unit_index = 0usize;
-    while value.abs() >= base && unit_index < units.len() - 1 {
-        let next_bit = 1i64 << (unit_index + 1);
-        if allowed & next_bit == 0 && unit_index > 0 {
-            break;
-        }
-        value /= base;
-        unit_index += 1;
-    }
-    if state.nonnumeric && count == 0 {
-        return "Zero bytes".to_string();
-    }
-    let fraction_digits = if state.adaptive {
-        if value >= 100.0 {
-            0
-        } else if value >= 10.0 {
-            1
-        } else {
-            2
-        }
-    } else if unit_index == 0 {
-        0
+    let units: [&str; 9] = if binary_labels {
+        ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"]
     } else {
-        1
+        ["bytes", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
     };
-    let mut number_text = format!("{value:.fraction_digits$}");
-    if !state.zero_pads_fraction_digits && number_text.contains('.') {
-        while number_text.ends_with('0') {
-            number_text.pop();
-        }
-        if number_text.ends_with('.') {
-            number_text.pop();
+    if state.nonnumeric && count == 0 {
+        return match (state.includes_count, state.includes_unit) {
+            (true, true) => "Zero bytes".to_string(),
+            (true, false) => "Zero".to_string(),
+            (false, true) => "bytes".to_string(),
+            (false, false) => String::new(),
+        };
+    }
+    // Allowed-unit bits: bytes 1<<0 .. YB-or-higher 1<<8;
+    // UseDefault (0) allows every unit. The chosen unit is
+    // the largest allowed one the count reaches, or the
+    // smallest allowed one when it reaches none, so an
+    // allowedUnits cap holds at any magnitude.
+    let allowed = if state.allowed_units == 0 {
+        0x1ff
+    } else {
+        state.allowed_units
+    };
+    let mut unit_index = (0..units.len())
+        .find(|i| allowed & (1i64 << i) != 0)
+        .unwrap_or(0);
+    for i in 0..units.len() {
+        if allowed & (1i64 << i) != 0 && (count as f64).abs() >= base.powi(i as i32) {
+            unit_index = i;
         }
     }
+    let mut value = count as f64 / base.powi(unit_index as i32);
+    // Adaptive fraction digits follow magnitude, sign aside.
+    // A value that rounds up to the base promotes into the
+    // next allowed unit (999,950 file bytes is "1 MB", never
+    // "1,000 KB").
+    let number_text = loop {
+        let fraction_digits = if state.adaptive {
+            if value.abs() >= 100.0 {
+                0
+            } else if value.abs() >= 10.0 {
+                1
+            } else if unit_index == 0 {
+                0
+            } else {
+                2
+            }
+        } else if unit_index == 0 {
+            0
+        } else {
+            1
+        };
+        let rounded: f64 = format!("{value:.fraction_digits$}")
+            .parse()
+            .unwrap_or(value);
+        if rounded.abs() >= base
+            && unit_index + 1 < units.len()
+            && allowed & (1i64 << (unit_index + 1)) != 0
+        {
+            unit_index += 1;
+            value /= base;
+            continue;
+        }
+        let mut text = format!("{value:.fraction_digits$}");
+        if !state.zero_pads_fraction_digits && text.contains('.') {
+            while text.ends_with('0') {
+                text.pop();
+            }
+            if text.ends_with('.') {
+                text.pop();
+            }
+        }
+        break group_thousands(&text);
+    };
     let mut out = String::new();
     if state.includes_count {
         out.push_str(&number_text);
@@ -33100,13 +33548,62 @@ pub(crate) fn format_byte_count(state: &ByteCountFormatterState, count: i64) -> 
         if !out.is_empty() {
             out.push(' ');
         }
-        let unit = if unit_index == 0 && count == 1 { "byte" } else { units[unit_index] };
+        let unit = if unit_index == 0 && count == 1 {
+            "byte"
+        } else {
+            units[unit_index]
+        };
         out.push_str(unit);
     }
     if state.includes_actual_byte_count && unit_index > 0 {
-        out.push_str(&format!(" ({count} bytes)"));
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&format!("({} bytes)", group_thousands(&count.to_string())));
     }
     out
+}
+
+/// Parse a byte-count string back to bytes for
+/// getObjectValue:forString:range:error:. KiB-family
+/// suffixes always scale by 1024; KB-family suffixes
+/// follow the formatter count style. "Zero bytes" is 0.
+pub(crate) fn parse_byte_count(text: &str, count_style: i64) -> Option<i64> {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("zero bytes") || trimmed.eq_ignore_ascii_case("zero") {
+        return Some(0);
+    }
+    let split = trimmed
+        .find(|c: char| c.is_ascii_alphabetic())
+        .unwrap_or(trimmed.len());
+    let (number_part, unit_part) = trimmed.split_at(split);
+    let number: f64 = number_part.trim().replace(',', "").parse().ok()?;
+    let unit = unit_part.trim().to_ascii_lowercase();
+    let decimal_base: f64 = match count_style {
+        1 | 3 => 1024.0,
+        _ => 1000.0,
+    };
+    let (base, index): (f64, i32) = match unit.as_str() {
+        "" | "b" | "byte" | "bytes" => (decimal_base, 0),
+        "kb" => (decimal_base, 1),
+        "mb" => (decimal_base, 2),
+        "gb" => (decimal_base, 3),
+        "tb" => (decimal_base, 4),
+        "pb" => (decimal_base, 5),
+        "eb" => (decimal_base, 6),
+        "zb" => (decimal_base, 7),
+        "yb" => (decimal_base, 8),
+        "kib" => (1024.0, 1),
+        "mib" => (1024.0, 2),
+        "gib" => (1024.0, 3),
+        "tib" => (1024.0, 4),
+        "pib" => (1024.0, 5),
+        "eib" => (1024.0, 6),
+        "zib" => (1024.0, 7),
+        "yib" => (1024.0, 8),
+        _ => return None,
+    };
+    Some((number * base.powi(index)).round() as i64)
 }
 
 pub(crate) fn join_list(strings: &[String]) -> String {
@@ -33141,10 +33638,49 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "stringForObjectValue:" => {
-                let number = self.number_value(a_obj(args, 0, selector)?)?;
-                let text = format_byte_count(&state, number.as_i64());
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+                // NSFormatter contract: nil and non-number
+                // values answer nil, never an exception.
+                let Some(id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                match self.number_value(id) {
+                    Ok(number) => {
+                        let text = format_byte_count(&state, number.as_i64());
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(text)),
+                        ))
+                    }
+                    Err(_) => Ok(FoundationValue::Null),
+                }
             }
+            "stringFromMeasurement:" => {
+                let Some(id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let bytes = match self.objects.get(&id) {
+                    Some(FoundationObject::Measurement { value, unit }) => {
+                        let (value, unit) = (*value, *unit);
+                        self.measurement_base(value, unit).map(|(_, base)| base)
+                    }
+                    _ => None,
+                };
+                match bytes {
+                    Some(bytes) => {
+                        let text = format_byte_count(&state, bytes.round() as i64);
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::String(text)),
+                        ))
+                    }
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "getObjectValue:forString:range:error:" => {
+                let text = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                Ok(FoundationValue::Bool(
+                    parse_byte_count(&text, state.count_style).is_some(),
+                ))
+            }
+            "adaptive" => Ok(FoundationValue::Bool(state.adaptive)),
             "countStyle" => Ok(FoundationValue::Int(state.count_style)),
             "setCountStyle:" => {
                 let v = a_int(args, 0, selector)?;
@@ -33258,9 +33794,17 @@ impl FoundationRuntime {
             }
             "numberFormatter" => Ok(match state.number_formatter {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::NumberFormatter(
-                    NumberFormatterState::default(),
-                ))),
+                None => {
+                    let id = self.alloc(FoundationObject::NumberFormatter(
+                        NumberFormatterState::default(),
+                    ));
+                    if let Some(FoundationObject::MeasurementFormatter(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.number_formatter = Some(id);
+                    }
+                    FoundationValue::Object(id)
+                }
             }),
             "setNumberFormatter:" => {
                 let formatter = a_opt_obj(args, 0);
@@ -33273,9 +33817,17 @@ impl FoundationRuntime {
             }
             "locale" => Ok(match state.locale {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::Locale {
-                    identifier: "en_US".to_string(),
-                })),
+                None => {
+                    let id = self.alloc(FoundationObject::Locale {
+                        identifier: "en_US".to_string(),
+                    });
+                    if let Some(FoundationObject::MeasurementFormatter(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.locale = Some(id);
+                    }
+                    FoundationValue::Object(id)
+                }
             }),
             "setLocale:" => {
                 let locale = a_opt_obj(args, 0);
@@ -33310,7 +33862,7 @@ impl FoundationRuntime {
                 s
             }
         };
-        let natural = state.unit_options & 2 != 0;
+        let natural = state.unit_options & 2 != 0 && state.unit_options & 1 == 0;
         let (display_value, display_unit) = if natural {
             self.natural_scale_measurement(value, unit)
         } else {
@@ -33318,14 +33870,26 @@ impl FoundationRuntime {
         };
         let number_text = format_decimal(&number_state, display_value, false);
         if state.unit_options & 4 != 0 {
-            return Ok(number_text);
+            // temperatureWithoutUnit drops only temperature
+            // units, never e.g. kilometers.
+            let is_temperature = matches!(
+                self.objects.get(&display_unit),
+                Some(FoundationObject::Unit { dimension, .. })
+                    if dimension == "NSUnitTemperature"
+            );
+            if is_temperature {
+                return Ok(number_text);
+            }
         }
         let mut unit_text = self.unit_display_name(display_unit, state.unit_style);
-        if state.unit_style == 2 && display_value.abs() == 1.0 {
+        if state.unit_style == 3 && display_value.abs() == 1.0 {
             unit_text = singularize_unit_name(&unit_text);
         }
         if unit_text.is_empty() {
             Ok(number_text)
+        } else if state.unit_style == 1 {
+            // Short style joins number and symbol: 1.5km.
+            Ok(format!("{number_text}{unit_text}"))
         } else {
             Ok(format!("{number_text} {unit_text}"))
         }
@@ -33731,27 +34295,61 @@ impl FoundationRuntime {
         }
     }
 
+    fn iso8601_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
+        match selector {
+            // +stringFromDate:timeZone:formatOptions: is the
+            // one-shot form; a nil zone means GMT.
+            "stringFromDate:timeZone:formatOptions:" => {
+                let Some(date_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let date = self.date_value(date_id)?;
+                let zone_name = match a_opt_obj(args, 1) {
+                    Some(id) => self.time_zone_name_of(id),
+                    None => "UTC".to_string(),
+                };
+                let options = a_int(args, 2, selector)?;
+                let offset = zone_offset_seconds(&zone_name, date);
+                let text = format_iso8601(date, options, offset);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            _ => Err(no_method("NSISO8601DateFormatter", selector)),
+        }
+    }
+
     fn iso8601_formatter_send(
         &mut self,
         selector: &str,
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
-        let (options, _tz) = match self.objects.get(&receiver) {
+        let (options, tz) = match self.objects.get(&receiver) {
             Some(FoundationObject::Iso8601Formatter { options, time_zone }) => {
                 (*options, *time_zone)
             }
             _ => return Err(missing("NSISO8601DateFormatter")),
         };
+        // Unset (or nil-set) zone is GMT, never the system zone.
+        let zone_name = match tz {
+            Some(id) => self.time_zone_name_of(id),
+            None => "UTC".to_string(),
+        };
         match selector {
             "stringFromDate:" => {
-                let date = self.date_value(a_obj(args, 0, selector)?)?;
-                let text = format_iso8601(date, options);
+                let Some(date_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let date = self.date_value(date_id)?;
+                let offset = zone_offset_seconds(&zone_name, date);
+                let text = format_iso8601(date, options, offset);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "dateFromString:" => {
-                let text = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                match parse_iso8601(&text) {
+                let Some(text_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let text = self.string_of(text_id, selector)?;
+                match parse_iso8601_options(&text, options, &zone_name) {
                     Some(date) => Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::Date(date)),
                     )),
@@ -33772,7 +34370,7 @@ impl FoundationRuntime {
             // set with setTimeZone: is the one reported.
             "timeZone" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::TimeZone {
-                    name: match _tz {
+                    name: match tz {
                         Some(id) => self.time_zone_name_of(id),
                         None => "UTC".to_string(),
                     },
@@ -34521,14 +35119,19 @@ pub(crate) fn format_date_interval(state: &DateIntervalFormatterState, from: f64
     format!("{start} – {end}")
 }
 
-pub(crate) fn format_iso8601(date: f64, options: i64) -> String {
-    let options = if options == 0 {
-        // withInternetDateTime
-        1 | 2 | 8 | 16 | 32 | 128 | 256 | 512
-    } else {
-        options
-    };
-    let local = date + REFERENCE_DATE_EPOCH;
+/// NSISO8601DateFormatOptions.withInternetDateTime: full
+/// date, full time, dash/colon separators, time zone.
+pub(crate) const ISO8601_INTERNET_DATE_TIME: i64 = 1 | 2 | 8 | 16 | 32 | 128 | 256 | 512;
+
+pub(crate) fn format_iso8601(date: f64, options: i64, offset_seconds: i64) -> String {
+    // Wall time in the formatter zone; the zone suffix is
+    // Z only at zero offset, else a signed hh:mm (colon
+    // only with withColonSeparatorInTimeZone, 512).
+    let mut local = date + REFERENCE_DATE_EPOCH + offset_seconds as f64;
+    if options & 1024 != 0 {
+        // Fractional seconds print three digits, rounded.
+        local = (local * 1000.0).round() / 1000.0;
+    }
     let whole = local.floor() as i64;
     let days = whole.div_euclid(86_400);
     let secs = whole.rem_euclid(86_400);
@@ -34561,7 +35164,9 @@ pub(crate) fn format_iso8601(date: f64, options: i64) -> String {
         }
     }
     if options & 16 != 0 {
-        out.push(if options & 64 != 0 { ' ' } else { 'T' });
+        if !out.is_empty() {
+            out.push(if options & 64 != 0 { ' ' } else { 'T' });
+        }
         out.push_str(&format!("{hour:02}"));
         if options & 256 != 0 {
             out.push(':');
@@ -34573,21 +35178,77 @@ pub(crate) fn format_iso8601(date: f64, options: i64) -> String {
         out.push_str(&format!("{second:02}"));
         if options & 1024 != 0 {
             let fraction = local - local.floor();
-            out.push_str(&format!(".{:03}", (fraction * 1000.0) as i64));
+            out.push_str(&format!(".{:03}", (fraction * 1000.0).round() as i64));
         }
         if options & 32 != 0 {
-            out.push('Z');
+            if offset_seconds == 0 {
+                out.push('Z');
+            } else {
+                let sign = if offset_seconds < 0 { '-' } else { '+' };
+                let abs = offset_seconds.abs();
+                let colon = if options & 512 != 0 { ":" } else { "" };
+                out.push_str(&format!(
+                    "{sign}{:02}{colon}{:02}",
+                    abs / 3600,
+                    (abs % 3600) / 60
+                ));
+                if abs % 60 != 0 {
+                    out.push_str(&format!("{colon}{:02}", abs % 60));
+                }
+            }
         }
     }
     out
 }
 
 pub(crate) fn parse_iso8601(text: &str) -> Option<f64> {
+    parse_iso8601_inner(text, None, "UTC")
+}
+
+/// Option-aware parse: the string shape must match
+/// formatOptions. Fractional seconds need
+/// withFractionalSeconds, a date-only string needs no
+/// withTime (and a full date-time is rejected without it),
+/// and a zone suffix needs withTimeZone. A zone-less
+/// string reads as wall time in the formatter zone.
+pub(crate) fn parse_iso8601_options(text: &str, options: i64, zone_name: &str) -> Option<f64> {
+    parse_iso8601_inner(text, Some(options), zone_name)
+}
+
+fn parse_iso8601_inner(text: &str, options: Option<i64>, zone_name: &str) -> Option<f64> {
     let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let has_time = trimmed.contains('T')
+        || (trimmed.contains(' ') && trimmed.contains(':'));
+    let has_fraction = trimmed
+        .split(['T', ' '])
+        .nth(1)
+        .is_some_and(|time| time.contains('.'));
+    let has_zone = has_time
+        && (trimmed.ends_with('Z')
+            || trimmed.ends_with('z')
+            || trimmed
+                .rsplit(['T', ' '])
+                .next()
+                .is_some_and(|time| time.contains('+') || time[1..].contains('-')));
+    if let Some(options) = options {
+        if has_fraction && options & 1024 == 0 {
+            return None;
+        }
+        if has_time != (options & 16 != 0) {
+            return None;
+        }
+        if has_zone && options & 32 == 0 {
+            return None;
+        }
+    }
     // Try the common internet date-time forms.
     for pattern in [
         "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX",
         "yyyy-MM-dd'T'HH:mm:ssXXXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS",
         "yyyy-MM-dd'T'HH:mm:ss",
         "yyyy-MM-dd HH:mm:ss",
         "yyyy-MM-dd",
@@ -34595,6 +35256,12 @@ pub(crate) fn parse_iso8601(text: &str) -> Option<f64> {
         "yyyyMMdd",
     ] {
         if let Some(date) = parse_date_pattern(pattern, trimmed) {
+            // Zone-less strings are wall time in the
+            // formatter zone (GMT unless one was set).
+            if options.is_some() && !has_zone {
+                let offset = zone_offset_seconds(zone_name, date);
+                return Some(date - offset as f64);
+            }
             return Some(date);
         }
     }
@@ -34615,18 +35282,18 @@ pub(crate) fn energy_to_joules(value: f64, unit: i64) -> f64 {
 pub(crate) fn energy_unit_name(unit: i64, for_food: bool, style: i64) -> String {
     match (unit, for_food, style) {
         (0, _, 0) => "J".to_string(),
-        (0, _, 1) => "J".to_string(),
+        (0, _, 1 | 2) => "J".to_string(),
         (0, _, _) => "joules".to_string(),
         (1, _, 0) => "kJ".to_string(),
-        (1, _, 1) => "kJ".to_string(),
+        (1, _, 1 | 2) => "kJ".to_string(),
         (1, _, _) => "kilojoules".to_string(),
-        (2, true, 0) => "cal".to_string(),
+        (2, true, 0 | 1 | 2) => "cal".to_string(),
         (2, true, _) => "calories".to_string(),
-        (2, false, 0) => "cal".to_string(),
+        (2, false, 0 | 1 | 2) => "cal".to_string(),
         (2, false, _) => "calories".to_string(),
-        (3, true, 0) => "Cal".to_string(),
+        (3, true, 0 | 1 | 2) => "Cal".to_string(),
         (3, true, _) => "Calories".to_string(),
-        (3, false, 0) => "kcal".to_string(),
+        (3, false, 0 | 1 | 2) => "kcal".to_string(),
         (3, false, _) => "kilocalories".to_string(),
         _ => "J".to_string(),
     }
@@ -34666,16 +35333,16 @@ pub(crate) fn mass_to_kg(value: f64, unit: i64) -> f64 {
 pub(crate) fn mass_unit_name(unit: i64, style: i64) -> String {
     match (unit, style) {
         (0, 0) => "g".to_string(),
-        (0, 1) => "g".to_string(),
+        (0, 1 | 2) => "g".to_string(),
         (0, _) => "grams".to_string(),
         (1, 0) => "kg".to_string(),
-        (1, 1) => "kg".to_string(),
+        (1, 1 | 2) => "kg".to_string(),
         (1, _) => "kilograms".to_string(),
         (2, 0) => "oz".to_string(),
-        (2, 1) => "oz".to_string(),
+        (2, 1 | 2) => "oz".to_string(),
         (2, _) => "ounces".to_string(),
         (3, 0) => "lb".to_string(),
-        (3, 1) => "lb".to_string(),
+        (3, 1 | 2) => "lb".to_string(),
         (3, _) => "pounds".to_string(),
         (4, 0) => "st".to_string(),
         (4, _) => "stones".to_string(),
@@ -34720,28 +35387,28 @@ pub(crate) fn length_to_meters(value: f64, unit: i64) -> f64 {
 pub(crate) fn length_unit_name(unit: i64, style: i64) -> String {
     match (unit, style) {
         (0, 0) => "mm".to_string(),
-        (0, 1) => "mm".to_string(),
+        (0, 1 | 2) => "mm".to_string(),
         (0, _) => "millimeters".to_string(),
         (1, 0) => "cm".to_string(),
-        (1, 1) => "cm".to_string(),
+        (1, 1 | 2) => "cm".to_string(),
         (1, _) => "centimeters".to_string(),
         (2, 0) => "m".to_string(),
-        (2, 1) => "m".to_string(),
+        (2, 1 | 2) => "m".to_string(),
         (2, _) => "meters".to_string(),
         (3, 0) => "km".to_string(),
-        (3, 1) => "km".to_string(),
+        (3, 1 | 2) => "km".to_string(),
         (3, _) => "kilometers".to_string(),
         (4, 0) => "in".to_string(),
-        (4, 1) => "in".to_string(),
+        (4, 1 | 2) => "in".to_string(),
         (4, _) => "inches".to_string(),
         (5, 0) => "ft".to_string(),
-        (5, 1) => "ft".to_string(),
+        (5, 1 | 2) => "ft".to_string(),
         (5, _) => "feet".to_string(),
         (6, 0) => "yd".to_string(),
-        (6, 1) => "yd".to_string(),
+        (6, 1 | 2) => "yd".to_string(),
         (6, _) => "yards".to_string(),
         (7, 0) => "mi".to_string(),
-        (7, 1) => "mi".to_string(),
+        (7, 1 | 2) => "mi".to_string(),
         (7, _) => "miles".to_string(),
         _ => "m".to_string(),
     }
@@ -35451,6 +36118,40 @@ impl FoundationRuntime {
                 }
                 _ => Err(expression_kind_error(selector)),
             },
+            "allowEvaluation" => Ok(FoundationValue::Void),
+            "description" => {
+                let text = self.predicate_format(receiver);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "initWithFormat:argumentArray:" => {
+                let format = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let arguments = self.array_items(a_obj(args, 1, selector)?)?;
+                let parsed = self.parse_predicate_format(&format, &arguments)?;
+                if let Some(slot) = self.objects.get(&parsed).cloned() {
+                    if let Some(target) = self.objects.get_mut(&receiver) {
+                        *target = slot;
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithValue:" => {
+                let value = a_bool(args, 0, selector)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Predicate(PredicateState {
+                        kind: PredicateKind::Value(value),
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithBlock:" => {
+                let block = a_addr(args, 0);
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Predicate(PredicateState {
+                        kind: PredicateKind::Block { block },
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "initWithType:subpredicates:" => {
                 let compound_type = a_int(args, 0, selector)?;
                 let subpredicates = self.array_items(a_obj(args, 1, selector)?)?;
@@ -35528,9 +36229,13 @@ impl FoundationRuntime {
                         _ => "",
                     };
                     let options_text = match options {
-                        1 => "[c] ",
-                        2 => "[d] ",
-                        3 => "[cd] ",
+                        1 => "[c]",
+                        2 => "[d]",
+                        3 => "[cd]",
+                        4 => "[n]",
+                        5 => "[cn]",
+                        6 => "[dn]",
+                        7 => "[cdn]",
                         _ => "",
                     };
                     let op_text = match op {
@@ -35550,7 +36255,7 @@ impl FoundationRuntime {
                         13 => "BETWEEN",
                         _ => "==",
                     };
-                    format!("{modifier_text}{left_text} {op_text} {options_text}{right_text}")
+                    format!("{modifier_text}{left_text} {op_text}{options_text} {right_text}")
                 }
                 PredicateKind::Block { .. } => "BLOCKPREDICATE".to_string(),
             },
@@ -35983,8 +36688,13 @@ impl FoundationRuntime {
             _ => return Err(missing("NSSortDescriptor")),
         };
         match selector {
-            "initWithKey:ascending:" | "initWithKey:ascending:selector:" => {
-                let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
+            "initWithKey:ascending:"
+            | "initWithKey:ascending:selector:"
+            | "initWithKeyPath:ascending:" => {
+                let key = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector)?,
+                    None => String::new(),
+                };
                 let ascending = a_bool(args, 1, selector)?;
                 let sel = if selector == "initWithKey:ascending:selector:" {
                     Some(self.selector_arg(args, 2, selector)?)
@@ -35996,7 +36706,24 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "key" => Ok(FoundationValue::Object(self.alloc(FoundationObject::String(key)))),
+            "key" | "keyPath" => Ok(if key.is_empty() {
+                FoundationValue::Null
+            } else {
+                FoundationValue::Object(self.alloc(FoundationObject::String(key)))
+            }),
+            "allowEvaluation" => Ok(FoundationValue::Void),
+            "isEqual:" => Ok(FoundationValue::Bool(match a_opt_obj(args, 0) {
+                Some(other) => self.objects_equal(receiver, other),
+                None => false,
+            })),
+            "hash" => Ok(FoundationValue::Int(self.object_hash(receiver) as i64)),
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(format!(
+                    "({key}, {}, {})",
+                    if ascending { "ascending" } else { "descending" },
+                    sel.as_deref().unwrap_or("compare:")
+                )),
+            ))),
             "ascending" => Ok(FoundationValue::Bool(ascending)),
             "selector" => Ok(match sel {
                 Some(s) => FoundationValue::String(s),
@@ -36031,8 +36758,16 @@ impl FoundationRuntime {
             }
             _ => return Err(missing("NSSortDescriptor")),
         };
-        let value_a = self.value_for_key_path(a, &key)?;
-        let value_b = self.value_for_key_path(b, &key)?;
+        let value_a = if key.is_empty() {
+            FoundationValue::Object(a)
+        } else {
+            self.value_for_key_path(a, &key)?
+        };
+        let value_b = if key.is_empty() {
+            FoundationValue::Object(b)
+        } else {
+            self.value_for_key_path(b, &key)?
+        };
         let id_a = match value_a {
             FoundationValue::Object(id) => Some(id),
             FoundationValue::Null => None,
@@ -37130,6 +37865,7 @@ impl<'a> PredicateParser<'a> {
     fn parse_expr(&mut self) -> Result<ObjectId, FoundationError> {
         if !self.in_trial {
             let mark = self.pos;
+            let argument_mark = self.next_argument;
             self.in_trial = true;
             let trial = self.parse_or();
             self.in_trial = false;
@@ -37151,6 +37887,9 @@ impl<'a> PredicateParser<'a> {
                 }
             }
             self.pos = mark;
+            // The trial parse may have consumed %@/%K
+            // arguments; rewinding must give them back.
+            self.next_argument = argument_mark;
         }
         self.parse_additive()
     }
@@ -37762,7 +38501,9 @@ pub(crate) fn unit_display(
     style: i64,
 ) -> String {
     match style {
-        2 => unit_entries(dimension)
+        // NSFormattingUnitStyle: short 1, medium 2 (both the
+        // symbol), long 3 (spelled out).
+        3 => unit_entries(dimension)
             .iter()
             .find(|e| e.symbol == symbol)
             .map(|e| e.long.to_string())
@@ -38101,6 +38842,8 @@ impl FoundationRuntime {
                 let value = a_dbl(args, 0, selector)?;
                 Ok(FoundationValue::Double(unit_from_base(&symbol, coefficient, constant, value)))
             }
+            "coefficient" => Ok(FoundationValue::Double(coefficient)),
+            "constant" => Ok(FoundationValue::Double(constant)),
             "initWithCoefficient:constant:" => {
                 let coefficient = a_dbl(args, 0, selector)?;
                 let constant = a_dbl(args, 1, selector)?;
@@ -38141,9 +38884,16 @@ impl FoundationRuntime {
             "unit" => Ok(FoundationValue::Object(unit)),
             "canBeConvertedToUnit:" => {
                 let other = a_obj(args, 0, selector)?;
-                let (_, dimension, _, _) = self.unit_fields(unit)?;
-                let (_, other_dimension, _, _) = self.unit_fields(other)?;
-                Ok(FoundationValue::Bool(dimension == other_dimension))
+                let (symbol, dimension, _, _) = self.unit_fields(unit)?;
+                let (other_symbol, other_dimension, _, _) = self.unit_fields(other)?;
+                // A plain NSUnit converts only to its own
+                // symbol; dimensions convert within the class.
+                let ok = if dimension == "NSUnit" || other_dimension == "NSUnit" {
+                    dimension == other_dimension && symbol == other_symbol
+                } else {
+                    dimension == other_dimension
+                };
+                Ok(FoundationValue::Bool(ok))
             }
             "measurementByConvertingToUnit:" => {
                 let other = a_obj(args, 0, selector)?;
@@ -41734,6 +42484,10 @@ impl FoundationRuntime {
         std::mem::take(&mut self.pending_blocks)
     }
 
+    pub fn take_pending_cache_evictions(&mut self) -> Vec<PendingCacheEviction> {
+        std::mem::take(&mut self.pending_cache_evictions)
+    }
+
     /// Fires due timers and scheduled performs up to `limit`
     /// (seconds since the reference date). Returns whether any
     /// work ran.
@@ -42189,7 +42943,14 @@ impl FoundationRuntime {
                 let (tz_name, _, _, _) = self.formatter_zone_and_week(state);
                 parse_date_with_state(state, text, &tz_name)
             }
-            Some(FoundationObject::Iso8601Formatter { .. }) => parse_iso8601(text),
+            Some(FoundationObject::Iso8601Formatter { options, time_zone }) => {
+                let (options, time_zone) = (*options, *time_zone);
+                let zone_name = match time_zone {
+                    Some(id) => self.time_zone_name_of(id),
+                    None => "UTC".to_string(),
+                };
+                parse_iso8601_options(text, options, &zone_name)
+            }
             _ => None,
         }
     }
@@ -42698,6 +43459,12 @@ impl FoundationRuntime {
 
     pub fn alloc_array(&mut self, items: Vec<ObjectId>) -> ObjectId {
         self.alloc(FoundationObject::Array(items))
+    }
+
+    pub fn make_index_path(&mut self, indexes: &[u64]) -> ObjectId {
+        self.alloc(FoundationObject::IndexPath(
+            indexes.iter().map(|v| *v as i64).collect(),
+        ))
     }
 
     pub fn make_index_set(&mut self, indexes: &[u64]) -> ObjectId {
