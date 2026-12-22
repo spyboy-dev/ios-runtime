@@ -894,7 +894,26 @@ pub enum FileHandleKind {
     StandardOutput,
     StandardError,
     Descriptor { fd: i64 },
+    PipeRead { pipe: ObjectId, fd: i64 },
+    PipeWrite { pipe: ObjectId, fd: i64 },
 }
+
+/// Shared NSPipe buffer: bytes written to the write
+/// handle queue here for the read handle. Closing the
+/// write end gives EOF after the queue drains; closing
+/// the read end makes later writes fail. One read and
+/// one write handle instance per pipe.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PipeState {
+    pub queue: Vec<u8>,
+    pub read_handle: Option<ObjectId>,
+    pub write_handle: Option<ObjectId>,
+    pub read_closed: bool,
+    pub write_closed: bool,
+}
+
+static NEXT_PIPE_FD: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(64);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileHandleState {
@@ -1451,6 +1470,12 @@ pub struct MapTableState {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HashTableState {
     pub items: Vec<ObjectId>,
+    pub options: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PointerArrayState {
+    pub items: Vec<Option<ObjectId>>,
     pub options: i64,
 }
 
@@ -2956,13 +2981,15 @@ fn value_classes() -> Vec<ObjCClass> {
             ("localizedScannerWithString:", "@@:@"),
         ]),
         cls("NSValueTransformer", &[
+            ("init", "@@:"),
             ("transformedValue:", "@@:@"),
             ("reverseTransformedValue:", "@@:@"),
-            ("allowsReverseTransformation", "c@:"),
+            ("allowsReverseTransformation", "B@:"),
             ("transformedValueClass", "#@:"),
-            ("setValueTransformer:forName:", "v@:@ @"),
+            ("setValueTransformer:forName:", "v@:@@"),
             ("valueTransformerForName:", "@@:@"),
             ("valueTransformerNames", "@@:"),
+            ("description", "@@:"),
         ]),
     ]
 }
@@ -3262,6 +3289,27 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setReadabilityHandler:", "v@:@"),
             ("writeabilityHandler", "@@:"),
             ("setWriteabilityHandler:", "v@:@"),
+            ("readDataUpToLength:error:", "@@:Q^@"),
+            ("readDataToEndOfFileAndReturnError:", "@@:^@"),
+            ("writeData:error:", "B@:@^@"),
+            ("closeAndReturnError:", "B@:^@"),
+            ("getOffset:error:", "B@:^Q^@"),
+            ("seekToOffset:error:", "B@:Q^@"),
+            ("seekToEndReturningOffset:error:", "B@:^Q^@"),
+            ("truncateAtOffset:error:", "B@:Q^@"),
+            ("synchronizeAndReturnError:", "B@:^@"),
+            ("readInBackgroundAndNotifyForModes:", "v@:@"),
+            ("readToEndOfFileInBackgroundAndNotifyForModes:", "v@:@"),
+            ("waitForDataInBackgroundAndNotify", "v@:"),
+            ("waitForDataInBackgroundAndNotifyForModes:", "v@:@"),
+            ("acceptConnectionInBackgroundAndNotify", "v@:"),
+            ("acceptConnectionInBackgroundAndNotifyForModes:", "v@:@"),
+        ]),
+        cls("NSPipe", &[
+            ("pipe", "@@:"),
+            ("init", "@@:"),
+            ("fileHandleForReading", "@@:"),
+            ("fileHandleForWriting", "@@:"),
         ]),
         cls("NSFileManager", &[
             ("defaultManager", "@@:"),
@@ -3453,19 +3501,27 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setEstimatedTimeRemaining:", "v@:@"),
             ("performAsCurrentWithPendingUnitCount:usingBlock:", "v@:q@?"),
         ]),
+        // Lock family: BOOL answers encode B; the Swift
+        // names (try, lockBefore:, waitUntil:,
+        // lockWhenCondition:before:) are real aliases
+        // here, not batch stubs.
         cls("NSLock", &[
             ("lock", "v@:"),
             ("unlock", "v@:"),
-            ("tryLock", "c@:"),
-            ("lockBeforeDate:", "c@:@"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
         cls("NSRecursiveLock", &[
             ("lock", "v@:"),
             ("unlock", "v@:"),
-            ("tryLock", "c@:"),
-            ("lockBeforeDate:", "c@:@"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
@@ -3473,7 +3529,8 @@ fn service_classes() -> Vec<ObjCClass> {
             ("lock", "v@:"),
             ("unlock", "v@:"),
             ("wait", "v@:"),
-            ("waitUntilDate:", "c@:@"),
+            ("waitUntilDate:", "B@:@"),
+            ("waitUntil:", "B@:@"),
             ("signal", "v@:"),
             ("broadcast", "v@:"),
             ("name", "@@:"),
@@ -3484,12 +3541,15 @@ fn service_classes() -> Vec<ObjCClass> {
             ("condition", "q@:"),
             ("lock", "v@:"),
             ("lockWhenCondition:", "v@:q"),
-            ("tryLock", "c@:"),
-            ("tryLockWhenCondition:", "c@:q"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("tryLockWhenCondition:", "B@:q"),
             ("unlock", "v@:"),
             ("unlockWithCondition:", "v@:q"),
-            ("lockBeforeDate:", "c@:@"),
-            ("lockWhenCondition:beforeDate:", "c@:q@"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
+            ("lockWhenCondition:beforeDate:", "B@:q@"),
+            ("lockWhenCondition:before:", "B@:q@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
@@ -3573,10 +3633,10 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setMemoryType:", "v@:Q"),
             ("personality", "Q@:"),
             ("setPersonality:", "v@:Q"),
-            ("usesWeakReadAndWriteBarriers", "c@:"),
-            ("setUsesWeakReadAndWriteBarriers:", "v@:c"),
-            ("usesStrongWriteBarrier", "c@:"),
-            ("setUsesStrongWriteBarrier:", "v@:c"),
+            ("usesWeakReadAndWriteBarriers", "B@:"),
+            ("setUsesWeakReadAndWriteBarriers:", "v@:B"),
+            ("usesStrongWriteBarrier", "B@:"),
+            ("setUsesStrongWriteBarrier:", "v@:B"),
         ]),
         cls("NSPort", &[
             ("port", "@@:"),
@@ -4935,13 +4995,29 @@ fn network_classes() -> Vec<ObjCClass> {
 
 fn misc_classes() -> Vec<ObjCClass> {
     vec![
+        // Pointer-table family: BOOL answers encode B;
+        // the Swift names (add:, contains:, union:,
+        // weakObjects, strongToStrongObjects,
+        // pointerAt:, insertPointer:at:, ...) are real
+        // aliases here, not batch stubs. Pointer
+        // arguments encode ^v.
         cls("NSMapTable", &[
             ("strongToStrongObjectsMapTable", "@@:"),
             ("weakToStrongObjectsMapTable", "@@:"),
             ("strongToWeakObjectsMapTable", "@@:"),
             ("weakToWeakObjectsMapTable", "@@:"),
+            ("mapTableWithStrongToStrongObjects", "@@:"),
+            ("mapTableWithWeakToStrongObjects", "@@:"),
+            ("mapTableWithStrongToWeakObjects", "@@:"),
+            ("mapTableWithWeakToWeakObjects", "@@:"),
+            ("strongToStrongObjects", "@@:"),
+            ("weakToStrongObjects", "@@:"),
+            ("strongToWeakObjects", "@@:"),
+            ("weakToWeakObjects", "@@:"),
             ("mapTableWithKeyOptions:valueOptions:", "@@:QQ"),
+            ("initWithKeyOptions:valueOptions:", "@@:QQ"),
             ("initWithKeyOptions:valueOptions:capacity:", "@@:QQQ"),
+            ("initWithKeyPointerFunctions:valuePointerFunctions:capacity:", "@@:@ @ Q"),
             ("objectForKey:", "@@:@"),
             ("setObject:forKey:", "v@:@ @"),
             ("removeObjectForKey:", "v@:@"),
@@ -4955,39 +5031,68 @@ fn misc_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSHashTable", &[
             ("weakObjectsHashTable", "@@:"),
+            ("strongObjectsHashTable", "@@:"),
+            ("hashTableWithWeakObjects", "@@:"),
+            ("hashTableWithStrongObjects", "@@:"),
+            ("weakObjects", "@@:"),
+            ("strongObjects", "@@:"),
             ("hashTableWithOptions:", "@@:Q"),
+            ("initWithOptions:", "@@:Q"),
             ("initWithOptions:capacity:", "@@:QQ"),
+            ("initWithPointerFunctions:capacity:", "@@:@ Q"),
             ("addObject:", "v@:@"),
+            ("add:", "v@:@"),
             ("removeObject:", "v@:@"),
+            ("remove:", "v@:@"),
             ("removeAllObjects", "v@:"),
             ("count", "Q@:"),
-            ("containsObject:", "c@:@"),
+            ("containsObject:", "B@:@"),
+            ("contains:", "B@:@"),
             ("member:", "@@:@"),
+            ("anyObject", "@@:"),
             ("allObjects", "@@:"),
             ("objectEnumerator", "@@:"),
             ("setRepresentation", "@@:"),
-            ("isSubsetOfHashTable:", "c@:@"),
-            ("isEqualToHashTable:", "c@:@"),
-            ("intersectsHashTable:", "c@:@"),
+            ("pointerFunctions", "@@:"),
+            ("isSubsetOfHashTable:", "B@:@"),
+            ("isSubsetOf:", "B@:@"),
+            ("isEqualToHashTable:", "B@:@"),
+            ("isEqualTo:", "B@:@"),
+            ("intersectsHashTable:", "B@:@"),
+            ("intersects:", "B@:@"),
             ("unionHashTable:", "v@:@"),
+            ("union:", "v@:@"),
             ("minusHashTable:", "v@:@"),
+            ("minus:", "v@:@"),
             ("intersectHashTable:", "v@:@"),
+            ("intersect:", "v@:@"),
         ]),
         cls("NSPointerArray", &[
             ("strongObjectsPointerArray", "@@:"),
             ("weakObjectsPointerArray", "@@:"),
+            ("pointerArrayWithStrongObjects", "@@:"),
+            ("pointerArrayWithWeakObjects", "@@:"),
+            ("strongObjects", "@@:"),
+            ("weakObjects", "@@:"),
             ("pointerArrayWithOptions:", "@@:Q"),
+            ("pointerArrayWithPointerFunctions:", "@@:@"),
             ("initWithOptions:", "@@:Q"),
+            ("initWithPointerFunctions:", "@@:@"),
             ("initWithPointerFunctions:capacity:", "@@:@ Q"),
             ("count", "Q@:"),
             ("setCount:", "v@:Q"),
             ("pointerAtIndex:", "^v@:Q"),
-            ("addPointer:", "v@:v^"),
-            ("insertPointer:atIndex:", "v@:v^Q"),
+            ("pointerAt:", "^v@:Q"),
+            ("addPointer:", "v@:^v"),
+            ("insertPointer:atIndex:", "v@:^vQ"),
+            ("insertPointer:at:", "v@:^vQ"),
             ("removePointerAtIndex:", "v@:Q"),
-            ("replacePointerAtIndex:withPointer:", "v@:Qv^"),
+            ("removePointerAt:", "v@:Q"),
+            ("replacePointerAtIndex:withPointer:", "v@:Q^v"),
+            ("replacePointerAt:withPointer:", "v@:Q^v"),
             ("compact", "v@:"),
             ("allObjects", "@@:"),
+            ("pointerFunctions", "@@:"),
         ]),
         cls("NSXMLParser", &[
             ("initWithData:", "@@:@"),
@@ -17934,41 +18039,133 @@ impl FoundationRuntime {
 
     // --- NSValueTransformer ---
 
+    /// The transformers Foundation registers itself, by
+    /// name. A custom registration under one of these
+    /// names shadows the builtin until it is removed.
+    const VALUE_TRANSFORMER_BUILTINS: [&str; 6] = [
+        "NSNegateBooleanTransformer",
+        "NSIsNilTransformer",
+        "NSIsNotNilTransformer",
+        "NSUnarchiveFromDataTransformer",
+        "NSKeyedUnarchiveFromDataTransformer",
+        "NSSecureUnarchiveFromDataTransformer",
+    ];
+
+    fn value_transformer_allows_reverse(name: Option<&str>) -> bool {
+        matches!(
+            name,
+            Some("NSNegateBooleanTransformer")
+                | Some("NSUnarchiveFromDataTransformer")
+                | Some("NSKeyedUnarchiveFromDataTransformer")
+                | Some("NSSecureUnarchiveFromDataTransformer")
+        )
+    }
+
+    fn value_transformer_invalid(value: String) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: value,
+        }
+    }
+
     fn nsvaluetransformer_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
+        // A guest subclass instance reaching the superclass
+        // step is an External stand-in with no builtin
+        // name: it answers as the plain base class, whose
+        // transformedValue: raises like Apple's.
         let name = match self.objects.get(&receiver) {
             Some(FoundationObject::ValueTransformer { name }) => name.clone(),
+            Some(FoundationObject::External { .. }) => None,
             _ => return Err(missing("NSValueTransformer")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(format!(
+                    "<{}: {:#x}>",
+                    name.as_deref().unwrap_or("NSValueTransformer"),
+                    receiver.0
+                )),
+            ))),
             "transformedValue:" => {
                 let value = a_opt_obj(args, 0);
-                Ok(self.transform_value(name.as_deref(), value, false))
+                self.transform_value(name.as_deref(), value, false)
             }
             "reverseTransformedValue:" => {
+                // The default reverse path raises when the
+                // transformer does not allow reverse
+                // transformation, as on Apple platforms.
+                if !Self::value_transformer_allows_reverse(name.as_deref()) {
+                    return Err(Self::value_transformer_invalid(format!(
+                        "{} does not allow reverse transformation",
+                        name.as_deref().unwrap_or("NSValueTransformer")
+                    )));
+                }
                 let value = a_opt_obj(args, 0);
-                Ok(self.transform_value(name.as_deref(), value, true))
+                self.transform_value(name.as_deref(), value, true)
             }
-            "allowsReverseTransformation" => Ok(FoundationValue::Bool(matches!(
-                name.as_deref(),
-                Some("NSNegateBooleanTransformer")
-                    | Some("NSUnarchiveFromDataTransformer")
-                    | Some("NSKeyedUnarchiveFromDataTransformer")
-            ))),
-            "transformedValueClass" => Ok(FoundationValue::Object(self.alloc(
-                FoundationObject::External {
-                    addr: 0,
-                    class: "NSObject".to_string(),
-                },
-            ))),
+            // Class methods on Apple platforms, answered
+            // here too: the builtins share the host class,
+            // so the per-builtin answer rides the instance
+            // the registry hands out. The class receiver
+            // answers the base values (NO, NSObject).
+            "allowsReverseTransformation" => Ok(FoundationValue::Bool(
+                Self::value_transformer_allows_reverse(name.as_deref()),
+            )),
+            "transformedValueClass" => {
+                let class = match name.as_deref() {
+                    Some("NSNegateBooleanTransformer")
+                    | Some("NSIsNilTransformer")
+                    | Some("NSIsNotNilTransformer") => "NSNumber",
+                    _ => "NSObject",
+                };
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::External {
+                        addr: 0,
+                        class: class.to_string(),
+                    },
+                )))
+            }
             _ => Err(no_method("NSValueTransformer", selector)),
         }
     }
 
     fn nsvaluetransformer_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
+            "allowsReverseTransformation" => Ok(FoundationValue::Bool(false)),
+            "transformedValueClass" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::External {
+                    addr: 0,
+                    class: "NSObject".to_string(),
+                },
+            ))),
             "setValueTransformer:forName:" => {
-                let transformer = a_obj(args, 0, selector)?;
-                let name = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                let name_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::value_transformer_invalid(
+                        "setValueTransformer:forName: name is nil".to_string(),
+                    )
+                })?;
+                let name = self.string_of(name_id, selector)?;
+                // A nil transformer removes the registration;
+                // a shadowed builtin resurfaces.
+                let Some(transformer) = a_opt_obj(args, 0) else {
+                    self.value_transformers.retain(|(n, _)| *n != name);
+                    return Ok(FoundationValue::Void);
+                };
+                // Host objects of another class are rejected;
+                // a guest subclass instance arrives as an
+                // External stand-in and is accepted.
+                match self.objects.get(&transformer) {
+                    Some(FoundationObject::ValueTransformer { .. })
+                    | Some(FoundationObject::External { .. }) => {}
+                    _ => {
+                        return Err(Self::value_transformer_invalid(format!(
+                            "setValueTransformer:forName: {} is not an NSValueTransformer",
+                            self.class_name_of(transformer).unwrap_or_default()
+                        )));
+                    }
+                }
                 match self.value_transformers.iter_mut().find(|(n, _)| *n == name) {
                     Some(slot) => slot.1 = transformer,
                     None => self.value_transformers.push((name, transformer)),
@@ -17976,87 +18173,132 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "valueTransformerForName:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let Some(name_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let name = self.string_of(name_id, selector)?;
                 if let Some((_, id)) = self.value_transformers.iter().find(|(n, _)| *n == name) {
                     return Ok(FoundationValue::Object(*id));
                 }
-                match name.as_str() {
-                    "NSNegateBooleanTransformer"
-                    | "NSIsNilTransformer"
-                    | "NSIsNotNilTransformer"
-                    | "NSUnarchiveFromDataTransformer"
-                    | "NSKeyedUnarchiveFromDataTransformer" => {
-                        let id = self.alloc(FoundationObject::ValueTransformer { name: Some(name.clone()) });
-                        self.value_transformers.push((name, id));
-                        Ok(FoundationValue::Object(id))
-                    }
-                    _ => Ok(FoundationValue::Null),
+                if Self::VALUE_TRANSFORMER_BUILTINS.contains(&name.as_str()) {
+                    // One shared instance per builtin name,
+                    // cached in the registry like Apple's.
+                    let id = self.alloc(FoundationObject::ValueTransformer {
+                        name: Some(name.clone()),
+                    });
+                    self.value_transformers.push((name, id));
+                    return Ok(FoundationValue::Object(id));
                 }
+                if name == "NSValueTransformer" {
+                    // A name matching a transformer class is
+                    // instantiated and registered.
+                    let id = self.alloc(FoundationObject::ValueTransformer { name: None });
+                    self.value_transformers.push((name, id));
+                    return Ok(FoundationValue::Object(id));
+                }
+                Ok(FoundationValue::Null)
             }
             "valueTransformerNames" => {
-                let registered: Vec<String> =
-                    self.value_transformers.iter().map(|(n, _)| n.clone()).collect();
-                let mut names: Vec<ObjectId> = registered
+                // Registered names plus every builtin, no
+                // duplicates: a shadowed builtin still
+                // appears once. The array is a snapshot.
+                let mut seen: Vec<String> = Vec::new();
+                for (name, _) in &self.value_transformers {
+                    if !seen.contains(name) {
+                        seen.push(name.clone());
+                    }
+                }
+                for builtin in Self::VALUE_TRANSFORMER_BUILTINS {
+                    if !seen.iter().any(|n| n == builtin) {
+                        seen.push(builtin.to_string());
+                    }
+                }
+                let names: Vec<ObjectId> = seen
                     .iter()
                     .map(|n| self.alloc(FoundationObject::String(n.clone())))
                     .collect();
-                for builtin in [
-                    "NSNegateBooleanTransformer",
-                    "NSIsNilTransformer",
-                    "NSIsNotNilTransformer",
-                    "NSUnarchiveFromDataTransformer",
-                    "NSKeyedUnarchiveFromDataTransformer",
-                ] {
-                    if !self.value_transformers.iter().any(|(n, _)| n == builtin) {
-                        names.push(self.alloc(FoundationObject::String(builtin.to_string())));
-                    }
-                }
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(names))))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(names)),
+                ))
             }
             _ => Err(no_method("NSValueTransformer", selector)),
         }
     }
 
-    fn transform_value(&mut self, name: Option<&str>, value: Option<ObjectId>, reverse: bool) -> FoundationValue {
+    fn transform_value(
+        &mut self,
+        name: Option<&str>,
+        value: Option<ObjectId>,
+        reverse: bool,
+    ) -> FResult {
         match name {
             Some("NSNegateBooleanTransformer") => {
-                let flag = value
-                    .and_then(|id| self.number_value(id).ok())
-                    .map(|n| n.as_bool())
-                    .unwrap_or(false);
-                FoundationValue::Object(
+                // [value boolValue] negated, forward and
+                // reverse alike: nil reads NO, so nil
+                // negates to YES. Numbers and strings
+                // answer boolValue; anything else raises,
+                // as messaging boolValue to it would.
+                let flag = match value {
+                    None => false,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(_))
+                        | Some(FoundationObject::DecimalNumber(_)) => {
+                            self.number_value(id).map(|n| n.as_bool())?
+                        }
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => {
+                            parse_bool_value(s)
+                        }
+                        _ => {
+                            return Err(Self::value_transformer_invalid(format!(
+                                "NSNegateBooleanTransformer cannot negate {}",
+                                self.class_name_of(id).unwrap_or_default()
+                            )));
+                        }
+                    },
+                };
+                Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::Number(NumberValue::Bool(!flag))),
-                )
+                ))
             }
-            Some("NSIsNilTransformer") => FoundationValue::Object(
+            Some("NSIsNilTransformer") => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::Number(NumberValue::Bool(value.is_none()))),
-            ),
-            Some("NSIsNotNilTransformer") => FoundationValue::Object(
+            )),
+            Some("NSIsNotNilTransformer") => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::Number(NumberValue::Bool(value.is_some()))),
-            ),
-            Some("NSUnarchiveFromDataTransformer") | Some("NSKeyedUnarchiveFromDataTransformer") => {
+            )),
+            Some("NSUnarchiveFromDataTransformer")
+            | Some("NSKeyedUnarchiveFromDataTransformer")
+            | Some("NSSecureUnarchiveFromDataTransformer") => {
+                // All three ride the keyed archiver here;
+                // the secure form's allowed-classes check
+                // has no guest class list to check against.
+                // Nil stays nil both ways; non-data and
+                // corrupt data read nil, not a crash.
                 if reverse {
                     match value {
                         Some(id) => match self.archive_object_data(id) {
-                            Ok(data) => FoundationValue::Object(self.alloc(FoundationObject::Data(data))),
-                            Err(_) => FoundationValue::Null,
+                            Ok(data) => Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::Data(data)),
+                            )),
+                            Err(_) => Ok(FoundationValue::Null),
                         },
-                        None => FoundationValue::Null,
+                        None => Ok(FoundationValue::Null),
                     }
                 } else {
                     match value.and_then(|id| self.data_value(id)) {
                         Some(bytes) => match self.unarchive_object_data(&bytes) {
-                            Ok(id) => FoundationValue::Object(id),
-                            Err(_) => FoundationValue::Null,
+                            Ok(id) => Ok(FoundationValue::Object(id)),
+                            Err(_) => Ok(FoundationValue::Null),
                         },
-                        None => FoundationValue::Null,
+                        None => Ok(FoundationValue::Null),
                     }
                 }
             }
-            _ => match value {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
-            },
+            _ => Err(Self::value_transformer_invalid(
+                "NSValueTransformer transformedValue: must be overridden by a subclass"
+                    .to_string(),
+            )),
         }
     }
 
@@ -20774,6 +21016,7 @@ impl FoundationRuntime {
             }
             "NSCoder" => FoundationObject::Coder(CoderState::default()),
             "NSFileHandle" => FoundationObject::FileHandle(FileHandleState::default()),
+            "NSPipe" => FoundationObject::Pipe(PipeState::default()),
             "NSFileManager" => FoundationObject::FileManager,
             "NSBundle" => FoundationObject::Bundle(BundleState::default()),
             "NSProcessInfo" => FoundationObject::ProcessInfo,
@@ -20896,7 +21139,7 @@ impl FoundationRuntime {
             },
             "NSMapTable" => FoundationObject::MapTable(MapTableState::default()),
             "NSHashTable" => FoundationObject::HashTable(HashTableState::default()),
-            "NSPointerArray" => FoundationObject::PointerArray(Vec::new()),
+            "NSPointerArray" => FoundationObject::PointerArray(PointerArrayState::default()),
             "NSXMLParser" => FoundationObject::XmlParser(XmlParserState::default()),
             "NSUserDefaults" => FoundationObject::UserDefaults { suite: String::new() },
             "NSAutoreleasePool" => FoundationObject::AutoreleasePool { depth: 1 },
@@ -21145,6 +21388,7 @@ impl FoundationRuntime {
             "NSBundle" => self.bundle_send(selector, receiver, args),
             "NSProcessInfo" => self.process_info_send(selector, receiver, args),
             "NSFileHandle" => self.file_handle_send(selector, receiver, args),
+            "NSPipe" => self.pipe_send(selector, receiver, args),
             "NSProgress" => self.progress_send(selector, receiver, args),
             "NSUserActivity" => self.user_activity_send(selector, receiver, args),
             "NSItemProvider" => self.item_provider_send(selector, receiver, args),
@@ -21434,14 +21678,9 @@ impl FoundationRuntime {
             "NSPointerFunctions" => match selector {
                 "pointerFunctionsWithOptions:" => {
                     let options = a_int(args, 0, selector)?;
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::PointerFunctions {
-                        options,
-                        functions: Vec::new(),
-                        uses_weak_barriers: false,
-                        uses_strong_barrier: false,
-                        personality: (options >> 8) & 0xff,
-                        memory_type: options & 0xff,
-                    })))
+                    Ok(FoundationValue::Object(
+                        self.pointer_functions_object(options),
+                    ))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -21540,6 +21779,14 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSFileHandle" => self.file_handle_class(selector, args),
+            "NSPipe" => match selector {
+                "pipe" => {
+                    let pipe = self.alloc(FoundationObject::Pipe(PipeState::default()));
+                    self.pipe_handles(pipe);
+                    Ok(FoundationValue::Object(pipe))
+                }
+                _ => Err(no_method(class, selector)),
+            },
             "NSProgress" => match selector {
                 "progressWithTotalUnitCount:" => {
                     // Implicit child of the current progress,
@@ -21622,42 +21869,84 @@ impl FoundationRuntime {
                 "strongToStrongObjectsMapTable"
                 | "weakToStrongObjectsMapTable"
                 | "strongToWeakObjectsMapTable"
-                | "weakToWeakObjectsMapTable" => {
-                    let mut state = MapTableState::default();
-                    state.key_options = if selector.starts_with("weakTo") { 1 } else { 0 };
-                    state.value_options = if selector.contains("WeakObjects") { 1 } else { 0 };
+                | "weakToWeakObjectsMapTable"
+                | "mapTableWithStrongToStrongObjects"
+                | "mapTableWithWeakToStrongObjects"
+                | "mapTableWithStrongToWeakObjects"
+                | "mapTableWithWeakToWeakObjects"
+                | "strongToStrongObjects"
+                | "weakToStrongObjects"
+                | "strongToWeakObjects"
+                | "weakToWeakObjects" => {
+                    // Weak memory is option 1 (zeroing
+                    // weak), strong is 0, per side.
+                    let weak_key = selector.contains("weakTo")
+                        || selector.contains("WeakTo");
+                    let weak_value = selector.contains("ToWeak")
+                        || selector.contains("toWeak");
+                    let state = MapTableState {
+                        entries: Vec::new(),
+                        key_options: if weak_key { 1 } else { 0 },
+                        value_options: if weak_value { 1 } else { 0 },
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::MapTable(state))))
                 }
                 "mapTableWithKeyOptions:valueOptions:" => {
-                    let mut state = MapTableState::default();
-                    state.key_options = a_int(args, 0, selector)?;
-                    state.value_options = a_int(args, 1, selector)?;
+                    let state = MapTableState {
+                        entries: Vec::new(),
+                        key_options: a_int(args, 0, selector)?,
+                        value_options: a_int(args, 1, selector)?,
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::MapTable(state))))
                 }
                 _ => Err(no_method(class, selector)),
             },
             "NSHashTable" => match selector {
-                "weakObjectsHashTable" | "strongObjectsHashTable" => {
-                    let mut state = HashTableState::default();
-                    state.options = if selector.starts_with("weak") { 1 } else { 0 };
+                "weakObjectsHashTable" | "hashTableWithWeakObjects" | "weakObjects" => {
+                    let state = HashTableState { items: Vec::new(), options: 1 };
+                    Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
+                }
+                "strongObjectsHashTable" | "hashTableWithStrongObjects" | "strongObjects" => {
+                    let state = HashTableState { items: Vec::new(), options: 0 };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
                 }
                 "hashTableWithOptions:" => {
-                    let mut state = HashTableState::default();
-                    state.options = a_int(args, 0, selector)?;
+                    let state = HashTableState {
+                        items: Vec::new(),
+                        options: a_int(args, 0, selector)?,
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
                 }
                 _ => Err(no_method(class, selector)),
             },
             "NSPointerArray" => match selector {
-                "strongObjectsPointerArray" | "weakObjectsPointerArray" => {
+                "strongObjectsPointerArray" | "pointerArrayWithStrongObjects"
+                | "strongObjects" => Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::PointerArray(PointerArrayState::default())),
+                )),
+                "weakObjectsPointerArray" | "pointerArrayWithWeakObjects"
+                | "weakObjects" => {
+                    let state = PointerArrayState { items: Vec::new(), options: 1 };
                     Ok(FoundationValue::Object(
-                        self.alloc(FoundationObject::PointerArray(Vec::new())),
+                        self.alloc(FoundationObject::PointerArray(state)),
                     ))
                 }
-                "pointerArrayWithOptions:" => Ok(FoundationValue::Object(
-                    self.alloc(FoundationObject::PointerArray(Vec::new())),
-                )),
+                "pointerArrayWithOptions:" => {
+                    let state = PointerArrayState {
+                        items: Vec::new(),
+                        options: a_int(args, 0, selector)?,
+                    };
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::PointerArray(state)),
+                    ))
+                }
+                "pointerArrayWithPointerFunctions:" => {
+                    let options = self.pointer_options_arg(args, 0, selector)?;
+                    let state = PointerArrayState { items: Vec::new(), options };
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::PointerArray(state)),
+                    ))
+                }
                 _ => Err(no_method(class, selector)),
             },
             "NSCalendar" => self.calendar_class(selector, args),
@@ -23822,6 +24111,26 @@ impl FoundationRuntime {
 impl FoundationRuntime {
     // ---------------- Locks, conditions, exceptions, threads, ports ----------------
 
+    /// A lock/condition deadline argument: nil or a
+    /// non-date raises NSInvalidArgumentException
+    /// instead of silently acquiring.
+    fn lock_date_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<f64, FoundationError> {
+        let id = a_obj(args, i, selector)?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::Date(seconds)) => Ok(*seconds),
+            _ => Err(FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException".to_string(),
+                code: 0,
+                description: format!("{selector} requires an NSDate"),
+            }),
+        }
+    }
+
     fn lock_send(
         &mut self,
         selector: &str,
@@ -23859,7 +24168,7 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "tryLock" => {
+            "tryLock" | "try" => {
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::Lock { count, recursive, .. }) => {
                         if *count == 0 || *recursive {
@@ -23872,8 +24181,11 @@ impl FoundationRuntime {
                     _ => Err(missing("NSLock")),
                 }
             }
-            "lockBeforeDate:" => {
-                let _ = a_obj(args, 0, selector)?;
+            // A free lock acquires even past the
+            // deadline; a held non-recursive lock times
+            // out (single-thread model: no waiter runs).
+            "lockBeforeDate:" | "lockBefore:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::Lock { count, recursive, .. }) => {
                         if *count == 0 || *recursive {
@@ -23928,10 +24240,37 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "wait" => Ok(FoundationValue::Void),
-            "waitUntilDate:" => {
-                let _ = a_obj(args, 0, selector)?;
-                Ok(FoundationValue::Bool(false))
+            // Waiting requires holding the lock. No
+            // other thread can signal inside one send,
+            // so wait returns with the lock retained
+            // and waitUntilDate: times out (NO), lock
+            // still held, instead of deadlocking.
+            "wait" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Condition { lock_count, .. }) if *lock_count > 0 => {
+                    Ok(FoundationValue::Void)
+                }
+                Some(FoundationObject::Condition { .. }) => Err(FoundationError::Cocoa {
+                    domain: "NSLockException".to_string(),
+                    code: 0,
+                    description: "wait without lock".to_string(),
+                }),
+                _ => Err(missing("NSCondition")),
+            },
+            "waitUntilDate:" | "waitUntil:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::Condition { lock_count, .. })
+                        if *lock_count > 0 =>
+                    {
+                        Ok(FoundationValue::Bool(false))
+                    }
+                    Some(FoundationObject::Condition { .. }) => Err(FoundationError::Cocoa {
+                        domain: "NSLockException".to_string(),
+                        code: 0,
+                        description: "wait without lock".to_string(),
+                    }),
+                    _ => Err(missing("NSCondition")),
+                }
             }
             "signal" | "broadcast" => Ok(FoundationValue::Void),
             "name" => match self.objects.get(&receiver) {
@@ -23964,11 +24303,15 @@ impl FoundationRuntime {
         match selector {
             "initWithCondition:" => {
                 let condition = a_int(args, 0, selector)? as i32;
+                let name = match self.objects.get(&receiver) {
+                    Some(FoundationObject::ConditionLock { name, .. }) => name.clone(),
+                    _ => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::ConditionLock {
                         condition,
                         locked: false,
-                        name: None,
+                        name,
                     };
                 }
                 Ok(FoundationValue::Object(receiver))
@@ -24005,7 +24348,7 @@ impl FoundationRuntime {
                     _ => Err(missing("NSConditionLock")),
                 }
             }
-            "tryLock" => match self.objects.get_mut(&receiver) {
+            "tryLock" | "try" => match self.objects.get_mut(&receiver) {
                 Some(FoundationObject::ConditionLock { locked, .. }) => {
                     if *locked {
                         Ok(FoundationValue::Bool(false))
@@ -24048,8 +24391,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "lockBeforeDate:" => {
-                let _ = a_obj(args, 0, selector)?;
+            "lockBeforeDate:" | "lockBefore:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::ConditionLock { locked, .. }) => {
                         if *locked {
@@ -24062,9 +24405,9 @@ impl FoundationRuntime {
                     _ => Err(missing("NSConditionLock")),
                 }
             }
-            "lockWhenCondition:beforeDate:" => {
+            "lockWhenCondition:beforeDate:" | "lockWhenCondition:before:" => {
                 let wanted = a_int(args, 0, selector)? as i32;
-                let _ = a_obj(args, 1, selector)?;
+                let _ = self.lock_date_arg(args, 1, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::ConditionLock { condition, locked, .. }) => {
                         if *condition == wanted && !*locked {
@@ -24527,10 +24870,18 @@ impl FoundationRuntime {
                 let options = a_int(args, 0, selector)?;
                 if let Some(FoundationObject::PointerFunctions {
                     options: slot,
+                    uses_weak_barriers,
+                    uses_strong_barrier,
+                    personality,
+                    memory_type,
                     ..
                 }) = self.objects.get_mut(&receiver)
                 {
                     *slot = options;
+                    *memory_type = options & 0xff;
+                    *personality = (options >> 8) & 0xff;
+                    *uses_weak_barriers = *memory_type == 1 || *memory_type == 5;
+                    *uses_strong_barrier = *memory_type == 0;
                 }
                 Ok(FoundationValue::Object(receiver))
             }
@@ -27392,6 +27743,62 @@ pub(crate) fn search_path_for(directory: i64) -> &'static str {
 impl FoundationRuntime {
     // ---------------- File handles ----------------
 
+    fn pipe_handles(&mut self, pipe: ObjectId) -> (ObjectId, ObjectId) {
+        let existing = match self.objects.get(&pipe) {
+            Some(FoundationObject::Pipe(state)) => (state.read_handle, state.write_handle),
+            _ => (None, None),
+        };
+        let read = existing.0.unwrap_or_else(|| {
+            let fd = NEXT_PIPE_FD.fetch_add(2, std::sync::atomic::Ordering::Relaxed);
+            self.alloc(FoundationObject::FileHandle(FileHandleState {
+                kind: FileHandleKind::PipeRead { pipe, fd },
+                ..FileHandleState::default()
+            }))
+        });
+        let write = existing.1.unwrap_or_else(|| {
+            let fd = match self.objects.get(&read) {
+                Some(FoundationObject::FileHandle(state)) => match state.kind {
+                    FileHandleKind::PipeRead { fd, .. } => fd + 1,
+                    _ => NEXT_PIPE_FD.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                },
+                _ => NEXT_PIPE_FD.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            };
+            self.alloc(FoundationObject::FileHandle(FileHandleState {
+                kind: FileHandleKind::PipeWrite { pipe, fd },
+                ..FileHandleState::default()
+            }))
+        });
+        if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&pipe) {
+            state.read_handle = Some(read);
+            state.write_handle = Some(write);
+        }
+        (read, write)
+    }
+
+    fn pipe_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        _args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                // Re-init is a fresh pipe: queue and end
+                // state reset, new handle instances.
+                if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&receiver) {
+                    *state = PipeState::default();
+                } else {
+                    return Err(missing("NSPipe"));
+                }
+                self.pipe_handles(receiver);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "fileHandleForReading" => Ok(FoundationValue::Object(self.pipe_handles(receiver).0)),
+            "fileHandleForWriting" => Ok(FoundationValue::Object(self.pipe_handles(receiver).1)),
+            _ => Err(no_method("NSPipe", selector)),
+        }
+    }
+
     fn file_handle_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "fileHandleForReadingAtPath:" => {
@@ -27551,6 +27958,8 @@ impl FoundationRuntime {
                         FileHandleKind::StandardInput => 0,
                         FileHandleKind::StandardOutput => 1,
                         FileHandleKind::StandardError => 2,
+                        FileHandleKind::PipeRead { fd, .. }
+                        | FileHandleKind::PipeWrite { fd, .. } => *fd,
                         _ => -1,
                     },
                 )),
@@ -27570,18 +27979,50 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Data(bytes))))
             }
             "writeData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
+                let bytes = self.write_bytes_arg(args, selector)?;
                 self.file_handle_write(receiver, &bytes)?;
                 Ok(FoundationValue::Void)
             }
-            "offsetInFile" => match self.objects.get(&receiver) {
-                Some(FoundationObject::FileHandle(state)) => {
-                    Ok(FoundationValue::Int(state.offset as i64))
+            "writeData:error:" => {
+                let bytes = match self.write_bytes_arg(args, selector) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Ok(FoundationValue::Bool(false)),
+                };
+                Ok(FoundationValue::Bool(
+                    self.file_handle_write(receiver, &bytes).is_ok(),
+                ))
+            }
+            "readDataUpToLength:error:" => {
+                let length = a_int(args, 0, selector)?.max(0) as usize;
+                match self.file_handle_read(receiver, length) {
+                    Ok(bytes) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::Data(bytes)),
+                    )),
+                    Err(_) => Ok(FoundationValue::Null),
                 }
-                _ => Err(missing("NSFileHandle")),
-            },
+            }
+            "readDataToEndOfFileAndReturnError:" => {
+                match self.file_handle_read(receiver, usize::MAX) {
+                    Ok(bytes) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::Data(bytes)),
+                    )),
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
+            "offsetInFile" => {
+                self.file_handle_seekable(receiver)?;
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileHandle(state)) => {
+                        Ok(FoundationValue::Int(state.offset as i64))
+                    }
+                    _ => Err(missing("NSFileHandle")),
+                }
+            }
+            "getOffset:error:" => Ok(FoundationValue::Bool(
+                self.file_handle_seekable(receiver).is_ok(),
+            )),
             "seekToFileOffset:" => {
+                self.file_handle_seekable(receiver)?;
                 let offset = a_int(args, 0, selector)?.max(0) as u64;
                 if let Some(FoundationObject::FileHandle(state)) =
                     self.objects.get_mut(&receiver)
@@ -27590,7 +28031,20 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
+            "seekToOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                let offset = a_int(args, 0, selector)?.max(0) as u64;
+                if let Some(FoundationObject::FileHandle(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.offset = offset;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
             "seekToEndOfFile" => {
+                self.file_handle_seekable(receiver)?;
                 let length = self.file_handle_length(receiver);
                 if let Some(FoundationObject::FileHandle(state)) =
                     self.objects.get_mut(&receiver)
@@ -27599,7 +28053,20 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Int(length as i64))
             }
+            "seekToEndReturningOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                let length = self.file_handle_length(receiver);
+                if let Some(FoundationObject::FileHandle(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.offset = length;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
             "truncateFileAtOffset:" => {
+                self.file_handle_seekable(receiver)?;
                 let offset = a_int(args, 0, selector)?.max(0) as u64;
                 let kind = match self.objects.get(&receiver) {
                     Some(FoundationObject::FileHandle(state)) => state.kind.clone(),
@@ -27631,16 +28098,41 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "closeFile" => {
-                if let Some(FoundationObject::FileHandle(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.closed = true;
+            "truncateAtOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
                 }
+                let offset = a_int(args, 0, selector)?.max(0) as u64;
+                match self.file_handle_send("truncateFileAtOffset:", receiver, &[FoundationValue::Int(offset as i64)]) {
+                    Ok(_) => Ok(FoundationValue::Bool(true)),
+                    Err(_) => Ok(FoundationValue::Bool(false)),
+                }
+            }
+            "closeFile" => {
+                self.file_handle_close(receiver);
                 Ok(FoundationValue::Void)
             }
+            "closeAndReturnError:" => {
+                let already = matches!(
+                    self.objects.get(&receiver),
+                    Some(FoundationObject::FileHandle(state)) if state.closed
+                );
+                self.file_handle_close(receiver);
+                Ok(FoundationValue::Bool(!already))
+            }
             "synchronizeFile" => Ok(FoundationValue::Void),
-            "readInBackgroundAndNotify" | "readToEndOfFileInBackgroundAndNotify" => {
+            "synchronizeAndReturnError:" => Ok(FoundationValue::Bool(true)),
+            "acceptConnectionInBackgroundAndNotify"
+            | "acceptConnectionInBackgroundAndNotifyForModes:" => Err(FoundationError::Cocoa {
+                domain: "NSFileHandleOperationException".to_string(),
+                code: 0,
+                description: "acceptConnection on a non-socket file handle".to_string(),
+            }),
+            "readInBackgroundAndNotify" | "readToEndOfFileInBackgroundAndNotify"
+            | "readInBackgroundAndNotifyForModes:"
+            | "readToEndOfFileInBackgroundAndNotifyForModes:"
+            | "waitForDataInBackgroundAndNotify"
+            | "waitForDataInBackgroundAndNotifyForModes:" => {
                 let bytes = self.file_handle_read(receiver, usize::MAX)?;
                 let data_id = self.alloc(FoundationObject::Data(bytes));
                 let key_id = self.alloc(FoundationObject::String(
@@ -27693,6 +28185,63 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             },
             _ => Err(no_method("NSFileHandle", selector)),
+        }
+    }
+
+    fn write_bytes_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Vec<u8>, FoundationError> {
+        let data = a_obj(args, 0, selector).map_err(|_| FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} requires non-nil NSData"),
+        })?;
+        self.data_value(data).ok_or_else(|| FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} requires NSData"),
+        })
+    }
+
+    /// Pipes and standard streams are not seekable:
+    /// offset/seek/truncate raise
+    /// NSFileHandleOperationException.
+    fn file_handle_seekable(&self, handle: ObjectId) -> Result<(), FoundationError> {
+        match self.objects.get(&handle) {
+            Some(FoundationObject::FileHandle(state)) => match state.kind {
+                FileHandleKind::File { .. } | FileHandleKind::Memory { .. } => Ok(()),
+                _ => Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "file handle is not seekable".to_string(),
+                }),
+            },
+            _ => Err(missing("NSFileHandle")),
+        }
+    }
+
+    fn file_handle_close(&mut self, handle: ObjectId) {
+        let pipe_end = match self.objects.get_mut(&handle) {
+            Some(FoundationObject::FileHandle(state)) => {
+                state.closed = true;
+                match state.kind {
+                    FileHandleKind::PipeRead { pipe, .. } => Some((pipe, true)),
+                    FileHandleKind::PipeWrite { pipe, .. } => Some((pipe, false)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some((pipe, is_read)) = pipe_end {
+            if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&pipe) {
+                if is_read {
+                    state.read_closed = true;
+                } else {
+                    state.write_closed = true;
+                }
+            }
         }
     }
 
@@ -27772,6 +28321,28 @@ impl FoundationRuntime {
                 };
                 data[start..end].to_vec()
             }
+            FileHandleKind::PipeWrite { .. } => {
+                return Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "read from the write end of a pipe".to_string(),
+                });
+            }
+            FileHandleKind::PipeRead { pipe, .. } => {
+                // Drain what is queued. An empty queue
+                // with the writer still open would block
+                // on Apple; this runtime answers empty
+                // instead of blocking the guest. After
+                // the writer closes, the drained queue
+                // is EOF (empty).
+                match self.objects.get_mut(pipe) {
+                    Some(FoundationObject::Pipe(pipe_state)) => {
+                        let take = length.min(pipe_state.queue.len());
+                        pipe_state.queue.drain(..take).collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
             _ => Vec::new(),
         };
         if let Some(FoundationObject::FileHandle(state)) = self.objects.get_mut(&handle) {
@@ -27820,6 +28391,28 @@ impl FoundationRuntime {
             }
             FileHandleKind::StandardOutput | FileHandleKind::StandardError => {
                 eprint!("{}", String::from_utf8_lossy(bytes));
+            }
+            FileHandleKind::PipeRead { .. } => {
+                return Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "write to the read end of a pipe".to_string(),
+                });
+            }
+            FileHandleKind::PipeWrite { pipe, .. } => {
+                match self.objects.get_mut(pipe) {
+                    Some(FoundationObject::Pipe(pipe_state)) => {
+                        if pipe_state.read_closed {
+                            return Err(FoundationError::Cocoa {
+                                domain: "NSFileHandleOperationException".to_string(),
+                                code: 0,
+                                description: "write to a pipe with no readers".to_string(),
+                            });
+                        }
+                        pipe_state.queue.extend_from_slice(bytes);
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -29507,6 +30100,82 @@ impl FoundationRuntime {
 
     // ---------------- Map table, hash table, pointer array ----------------
 
+    fn table_invalid(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} {what}"),
+        }
+    }
+
+    fn table_range(selector: &str, index: i64, count: usize) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSRangeException".to_string(),
+            code: 0,
+            description: format!("{selector} index {index} out of range {count}"),
+        }
+    }
+
+    /// A required object argument: nil raises
+    /// NSInvalidArgumentException instead of becoming
+    /// ObjectId 0.
+    fn table_required(
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        a_opt_obj(args, i)
+            .ok_or_else(|| Self::table_invalid(selector, "requires a non-nil object"))
+    }
+
+    /// Options carried by an NSPointerFunctions
+    /// argument; nil or another class raises.
+    fn pointer_options_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<i64, FoundationError> {
+        let id = Self::table_required(args, i, selector)?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::PointerFunctions { options, .. }) => Ok(*options),
+            _ => Err(Self::table_invalid(
+                selector,
+                "requires NSPointerFunctions",
+            )),
+        }
+    }
+
+    /// A fresh NSPointerFunctions describing `options`:
+    /// memory type is the low byte, personality the
+    /// next, weak barriers follow weak memory (1 or 5),
+    /// the strong barrier follows strong memory (0).
+    fn pointer_functions_object(&mut self, options: i64) -> ObjectId {
+        let memory_type = options & 0xff;
+        self.alloc(FoundationObject::PointerFunctions {
+            options,
+            functions: Vec::new(),
+            uses_weak_barriers: memory_type == 1 || memory_type == 5,
+            uses_strong_barrier: memory_type == 0,
+            personality: (options >> 8) & 0xff,
+            memory_type,
+        })
+    }
+
+    /// Items of another NSHashTable argument; nil or
+    /// another class raises NSInvalidArgumentException.
+    fn hash_items_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Vec<ObjectId>, FoundationError> {
+        let other = Self::table_required(args, 0, selector)?;
+        match self.objects.get(&other) {
+            Some(FoundationObject::HashTable(state)) => Ok(state.items.clone()),
+            _ => Err(Self::table_invalid(selector, "requires an NSHashTable")),
+        }
+    }
+
     fn map_table_send(
         &mut self,
         selector: &str,
@@ -29514,19 +30183,48 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
-            "initWithKeyOptions:valueOptions:capacity:" => {
+            // Swift-name factories sent to an instance
+            // answer a fresh table, as on the class.
+            "strongToStrongObjects" | "weakToStrongObjects" | "strongToWeakObjects"
+            | "weakToWeakObjects" => {
+                let state = MapTableState {
+                    entries: Vec::new(),
+                    key_options: if selector.starts_with("weakTo") { 1 } else { 0 },
+                    value_options: if selector.contains("ToWeak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::MapTable(state)),
+                ))
+            }
+            "initWithKeyOptions:valueOptions:"
+            | "initWithKeyOptions:valueOptions:capacity:" => {
                 let key_options = a_int(args, 0, selector)?;
                 let value_options = a_int(args, 1, selector)?;
-                if let Some(FoundationObject::MapTable(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.key_options = key_options;
-                    state.value_options = value_options;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        state.entries.clear();
+                        state.key_options = key_options;
+                        state.value_options = value_options;
+                    }
+                    _ => return Err(missing("NSMapTable")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithKeyPointerFunctions:valuePointerFunctions:capacity:" => {
+                let key_options = self.pointer_options_arg(args, 0, selector)?;
+                let value_options = self.pointer_options_arg(args, 1, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        state.entries.clear();
+                        state.key_options = key_options;
+                        state.value_options = value_options;
+                    }
+                    _ => return Err(missing("NSMapTable")),
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "objectForKey:" => {
-                let key = a_obj(args, 0, selector)?;
+                let key = Self::table_required(args, 0, selector)?;
                 let entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
@@ -29539,13 +30237,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Null)
             }
             "setObject:forKey:" => {
+                // A nil object removes the entry; a nil
+                // key raises.
                 let object = a_opt_obj(args, 0);
-                let key = a_obj(args, 1, selector)?;
-                let entries = match self.objects.get(&receiver) {
+                let key = Self::table_required(args, 1, selector)?;
+                let mut entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
                 };
-                let mut entries = entries;
                 match object {
                     Some(value) => {
                         match entries.iter_mut().find(|(k, _)| self.objects_equal(*k, key)) {
@@ -29563,7 +30262,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "removeObjectForKey:" => {
-                let key = a_obj(args, 0, selector)?;
+                let key = Self::table_required(args, 0, selector)?;
                 let entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
@@ -29628,14 +30327,19 @@ impl FoundationRuntime {
                 })))
             }
             "keyPointerFunctions" | "valuePointerFunctions" => {
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::PointerFunctions {
-                    options: 0,
-                    functions: Vec::new(),
-                    uses_weak_barriers: false,
-                    uses_strong_barrier: false,
-                    personality: 0,
-                    memory_type: 0,
-                })))
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        if selector == "keyPointerFunctions" {
+                            state.key_options
+                        } else {
+                            state.value_options
+                        }
+                    }
+                    _ => return Err(missing("NSMapTable")),
+                };
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
             }
             _ => Err(no_method("NSMapTable", selector)),
         }
@@ -29648,21 +30352,45 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
-            "initWithOptions:capacity:" => {
+            "weakObjects" | "strongObjects" => {
+                let state = HashTableState {
+                    items: Vec::new(),
+                    options: if selector.starts_with("weak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::HashTable(state)),
+                ))
+            }
+            "initWithOptions:" | "initWithOptions:capacity:" => {
                 let options = a_int(args, 0, selector)?;
-                if let Some(FoundationObject::HashTable(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.options = options;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSHashTable")),
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "addObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            "initWithPointerFunctions:capacity:" => {
+                let options = self.pointer_options_arg(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSHashTable")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "addObject:" | "add:" => {
+                let object = Self::table_required(args, 0, selector)?;
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => return Err(missing("NSHashTable")),
                 };
+                // An equal member already present stays;
+                // the first inserted instance is kept.
                 if !items.iter().any(|i| self.objects_equal(*i, object)) {
                     if let Some(FoundationObject::HashTable(state)) =
                         self.objects.get_mut(&receiver)
@@ -29672,8 +30400,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "removeObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            "removeObject:" | "remove:" => {
+                let object = Self::table_required(args, 0, selector)?;
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => return Err(missing("NSHashTable")),
@@ -29703,8 +30431,11 @@ impl FoundationRuntime {
                 }
                 _ => Err(missing("NSHashTable")),
             },
-            "containsObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            // contains/member of nil answer NO/nil.
+            "containsObject:" | "contains:" => {
+                let Some(object) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Bool(false));
+                };
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29714,7 +30445,9 @@ impl FoundationRuntime {
                 ))
             }
             "member:" => {
-                let object = a_obj(args, 0, selector)?;
+                let Some(object) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29725,6 +30458,16 @@ impl FoundationRuntime {
                     }
                 }
                 Ok(FoundationValue::Null)
+            }
+            "anyObject" => {
+                let items = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
+                    _ => Vec::new(),
+                };
+                match items.first() {
+                    Some(item) => Ok(FoundationValue::Object(*item)),
+                    None => Ok(FoundationValue::Null),
+                }
             }
             "allObjects" => {
                 let items = match self.objects.get(&receiver) {
@@ -29750,13 +30493,18 @@ impl FoundationRuntime {
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Set(items))))
             }
-            "isSubsetOfHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
+            "pointerFunctions" => {
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => state.options,
+                    _ => return Err(missing("NSHashTable")),
                 };
-                let theirs = match self.objects.get(&other) {
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
+            }
+            "isSubsetOfHashTable:" | "isSubsetOf:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
+                let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29764,13 +30512,16 @@ impl FoundationRuntime {
                     theirs.iter().any(|t| self.objects_equal(*t, *item))
                 })))
             }
-            "isEqualToHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
+            // Equality with nil or another class is NO.
+            "isEqualToHashTable:" | "isEqualTo:" => {
+                let Some(other) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Bool(false));
                 };
                 let theirs = match self.objects.get(&other) {
+                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
+                    _ => return Ok(FoundationValue::Bool(false)),
+                };
+                let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29781,13 +30532,9 @@ impl FoundationRuntime {
                         }),
                 ))
             }
-            "intersectsHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
+            "intersectsHashTable:" | "intersects:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
-                let theirs = match self.objects.get(&other) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29795,12 +30542,8 @@ impl FoundationRuntime {
                     theirs.iter().any(|t| self.objects_equal(*t, *item))
                 })))
             }
-            "unionHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "unionHashTable:" | "union:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mut mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29817,12 +30560,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "minusHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "minusHashTable:" | "minus:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29838,12 +30577,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "intersectHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "intersectHashTable:" | "intersect:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29869,126 +30604,181 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // A raw pointer argument: NULL stays None, any
+        // other address wraps as an external object so
+        // allObjects can hand it back.
+        let wrap = |rt: &mut Self, addr: u64| -> Option<ObjectId> {
+            if addr == 0 {
+                None
+            } else {
+                Some(rt.alloc(FoundationObject::External {
+                    addr,
+                    class: "NSObject".to_string(),
+                }))
+            }
+        };
         match selector {
-            "initWithOptions:" => Ok(FoundationValue::Object(receiver)),
-            "initWithPointerFunctions:capacity:" => Ok(FoundationValue::Object(receiver)),
+            "weakObjects" | "strongObjects" => {
+                let state = PointerArrayState {
+                    items: Vec::new(),
+                    options: if selector.starts_with("weak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::PointerArray(state)),
+                ))
+            }
+            "initWithOptions:" => {
+                let options = a_int(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSPointerArray")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPointerFunctions:" | "initWithPointerFunctions:capacity:" => {
+                let options = self.pointer_options_arg(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSPointerArray")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "count" => match self.objects.get(&receiver) {
-                Some(FoundationObject::PointerArray(items)) => {
-                    Ok(FoundationValue::Int(items.len() as i64))
+                Some(FoundationObject::PointerArray(state)) => {
+                    Ok(FoundationValue::Int(state.items.len() as i64))
                 }
                 _ => Err(missing("NSPointerArray")),
             },
             "setCount:" => {
-                let count = a_int(args, 0, selector)?.max(0) as usize;
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.resize(count, None);
+                let count = a_int(args, 0, selector)?;
+                if count < 0 {
+                    return Err(Self::table_invalid(selector, "requires a count"));
+                }
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        // Growing pads with NULL pointers,
+                        // shrinking drops the tail.
+                        state.items.resize(count as usize, None);
+                    }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "pointerAtIndex:" => {
-                let index = a_int(args, 0, selector)? as usize;
+            "pointerAtIndex:" | "pointerAt:" => {
+                let index = a_int(args, 0, selector)?;
                 match self.objects.get(&receiver) {
-                    Some(FoundationObject::PointerArray(items)) => {
-                        match items.get(index) {
-                            Some(Some(id)) => Ok(FoundationValue::GuestAddr(
-                                self.external_addr(*id).unwrap_or(id.0),
+                    Some(FoundationObject::PointerArray(state)) => {
+                        if index < 0 || index as usize >= state.items.len() {
+                            return Err(Self::table_range(
+                                selector,
+                                index,
+                                state.items.len(),
+                            ));
+                        }
+                        match state.items[index as usize] {
+                            Some(id) => Ok(FoundationValue::GuestAddr(
+                                self.external_addr(id).unwrap_or(id.0),
                             )),
-                            Some(None) => Ok(FoundationValue::GuestAddr(0)),
-                            None => Err(FoundationError::Cocoa {
-                                domain: "NSRangeException".to_string(),
-                                code: 0,
-                                description: format!("index {index} out of range"),
-                            }),
+                            None => Ok(FoundationValue::GuestAddr(0)),
                         }
                     }
                     _ => Err(missing("NSPointerArray")),
                 }
             }
             "addPointer:" => {
-                let addr = a_addr(args, 0);
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
-                };
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.push(id);
+                let id = wrap(self, a_addr(args, 0));
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.push(id),
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "insertPointer:atIndex:" => {
-                let addr = a_addr(args, 0);
-                let index = a_int(args, 1, selector)? as usize;
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
+            "insertPointer:atIndex:" | "insertPointer:at:" => {
+                let index = a_int(args, 1, selector)?;
+                let count = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.len(),
+                    _ => return Err(missing("NSPointerArray")),
                 };
-                if let Some(FoundationObject::PointerArray(items)) =
+                // Inserting at count appends; past it
+                // raises NSRangeException.
+                if index < 0 || index as usize > count {
+                    return Err(Self::table_range(selector, index, count));
+                }
+                let id = wrap(self, a_addr(args, 0));
+                if let Some(FoundationObject::PointerArray(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    let at = index.min(items.len());
-                    items.insert(at, id);
+                    state.items.insert(index as usize, id);
                 }
                 Ok(FoundationValue::Void)
             }
-            "removePointerAtIndex:" => {
-                let index = a_int(args, 0, selector)? as usize;
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    if index < items.len() {
-                        items.remove(index);
+            "removePointerAtIndex:" | "removePointerAt:" => {
+                let index = a_int(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        if index < 0 || index as usize >= state.items.len() {
+                            return Err(Self::table_range(
+                                selector,
+                                index,
+                                state.items.len(),
+                            ));
+                        }
+                        state.items.remove(index as usize);
                     }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "replacePointerAtIndex:withPointer:" => {
-                let index = a_int(args, 0, selector)? as usize;
-                let addr = a_addr(args, 1);
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
+            "replacePointerAtIndex:withPointer:"
+            | "replacePointerAt:withPointer:" => {
+                let index = a_int(args, 0, selector)?;
+                let count = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.len(),
+                    _ => return Err(missing("NSPointerArray")),
                 };
-                if let Some(FoundationObject::PointerArray(items)) =
+                if index < 0 || index as usize >= count {
+                    return Err(Self::table_range(selector, index, count));
+                }
+                let id = wrap(self, a_addr(args, 1));
+                if let Some(FoundationObject::PointerArray(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    if index < items.len() {
-                        items[index] = id;
-                    }
+                    state.items[index as usize] = id;
                 }
                 Ok(FoundationValue::Void)
             }
             "compact" => {
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.retain(|item| item.is_some());
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.retain(|item| item.is_some());
+                    }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
             "allObjects" => {
                 let items = match self.objects.get(&receiver) {
-                    Some(FoundationObject::PointerArray(items)) => {
-                        items.iter().flatten().copied().collect::<Vec<_>>()
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.iter().flatten().copied().collect::<Vec<_>>()
                     }
                     _ => Vec::new(),
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(items))))
+            }
+            "pointerFunctions" => {
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.options,
+                    _ => return Err(missing("NSPointerArray")),
+                };
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
             }
             _ => Err(no_method("NSPointerArray", selector)),
         }
