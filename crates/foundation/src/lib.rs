@@ -620,6 +620,7 @@ enum FoundationObject {
         options: i64,
         string: Option<String>,
         orthography: Option<ObjectId>,
+        orthography_range: Option<(u64, u64)>,
     },
     Orthography {
         dominant_script: String,
@@ -947,6 +948,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSPipe" => "NSObject",
         "NSFileHandle" => "NSObject",
         "NSDataDetector" => "NSRegularExpression",
+        "NSOrthography" => "NSObject",
+        "NSLinguisticTagger" => "NSObject",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -2689,6 +2692,29 @@ impl FoundationRuntime {
                     && r.options == t.options
                     && r.checking_types == t.checking_types
             }
+            (
+                O::Orthography {
+                    dominant_script: script,
+                    language_map: map,
+                },
+                O::Orthography {
+                    dominant_script: other_script,
+                    language_map: other_map,
+                },
+            ) => {
+                // The language map is a dictionary: script
+                // order does not matter, language order
+                // within a script does.
+                script == other_script
+                    && map.len() == other_map.len()
+                    && map.iter().all(|(name, languages)| {
+                        other_map
+                            .iter()
+                            .any(|(other_name, other_languages)| {
+                                name == other_name && languages == other_languages
+                            })
+                    })
+            }
             (O::Value(p), O::Value(q)) => p == q,
             (O::Null, O::Null) => true,
             (O::IndexPath(v), O::IndexPath(w)) => v == w,
@@ -2907,6 +2933,24 @@ impl FoundationRuntime {
                 bytes.extend_from_slice(&r.options.to_le_bytes());
                 bytes.extend_from_slice(&r.checking_types.unwrap_or(-1).to_le_bytes());
                 fnv(&bytes)
+            }
+            Some(O::Orthography {
+                dominant_script,
+                language_map,
+            }) => {
+                // Order-insensitive over scripts so equal
+                // orthographies hash equal; language order
+                // within a script counts.
+                let mut hash = fnv(dominant_script.as_bytes());
+                for (script, languages) in language_map {
+                    let mut bytes = script.as_bytes().to_vec();
+                    for language in languages {
+                        bytes.push(0);
+                        bytes.extend_from_slice(language.as_bytes());
+                    }
+                    hash ^= fnv(&bytes);
+                }
+                hash
             }
             Some(O::IndexPath(v)) => {
                 let mut bytes = Vec::new();
@@ -3137,6 +3181,29 @@ impl FoundationRuntime {
                 Some(types) => format!("<NSDataDetector: types {types}>"),
                 None => r.pattern.clone(),
             },
+            O::Orthography {
+                dominant_script,
+                language_map,
+            } => {
+                let mut scripts: Vec<&(String, Vec<String>)> =
+                    language_map.iter().collect();
+                scripts.sort_by(|a, b| {
+                    let rank = |script: &String| script != dominant_script;
+                    rank(&a.0).cmp(&rank(&b.0)).then_with(|| a.0.cmp(&b.0))
+                });
+                let parts: Vec<String> = scripts
+                    .iter()
+                    .map(|(script, languages)| {
+                        format!("{script} = ({})", languages.join(", "))
+                    })
+                    .collect();
+                format!(
+                    "<NSOrthography: 0x{:x}> {{dominantScript = {}; languageMap = {{{}}}}}",
+                    id.0,
+                    dominant_script,
+                    parts.join("; ")
+                )
+            }
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
                 format!("Error Domain={domain} Code={code}")
@@ -3312,6 +3379,13 @@ impl FoundationRuntime {
                 self.alloc(O::DateInterval { start, duration })
             }
             O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
+            O::Orthography {
+                dominant_script,
+                language_map,
+            } => self.alloc(O::Orthography {
+                dominant_script,
+                language_map,
+            }),
             O::Number(_) | O::DecimalNumber(_) | O::Date(_) | O::Url(_) | O::Uuid(_)
             | O::Value(_) | O::Null | O::IndexPath(_) | O::Error { .. } => id,
             _ => id,
@@ -9043,6 +9117,740 @@ mod tests {
             ],
         ));
         assert!(!rt.objects_equal(detector, regex));
+    }
+
+    #[test]
+    fn orthography_default_map_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let objv = |id: ObjectId| FoundationValue::Object(id);
+        let strings = |rt: &mut FoundationRuntime, values: &[&str]| {
+            let ids: Vec<ObjectId> = values.iter().map(|v| rt.nsstring(v)).collect();
+            rt.nsarray(&ids)
+        };
+        let texts = |rt: &FoundationRuntime, id: ObjectId| -> Vec<String> {
+            rt.bridge_array_items(id)
+                .iter()
+                .map(|item| text(rt, *item))
+                .collect()
+        };
+        let make = |rt: &mut FoundationRuntime,
+                    script: &str,
+                    entries: &[(&str, &[&str])]| {
+            let script_id = rt.nsstring(script);
+            let mut pairs = Vec::new();
+            for (name, languages) in entries {
+                let key = rt.nsstring(name);
+                let ids: Vec<ObjectId> =
+                    languages.iter().map(|v| rt.nsstring(v)).collect();
+                let value = rt.nsarray(&ids);
+                pairs.push((key, value));
+            }
+            let map = rt.nsdictionary(&pairs).unwrap();
+            obj(send_class(
+                rt,
+                "NSOrthography",
+                "orthographyWithDominantScript:languageMap:",
+                &[objv(script_id), objv(map)],
+            ))
+        };
+        let field = |rt: &mut FoundationRuntime, ortho: ObjectId, selector: &str| {
+            obj(send(rt, "NSOrthography", selector, ortho, &[]))
+        };
+
+        // Custom map: script codes canonicalize, dominant
+        // script leads allScripts/allLanguages, duplicate
+        // languages keep first position.
+        let ortho = make(
+            &mut rt,
+            "latn",
+            &[
+                ("Cyrl", &["ru", "uk"][..]),
+                ("Latn", &["en", "fr", "en"][..]),
+                ("Grek", &["el"][..]),
+            ],
+        );
+        assert_eq!(rt.class_name_of(ortho).unwrap(), "NSOrthography");
+        assert_eq!(foundation_superclass("NSOrthography"), Some("NSObject"));
+        assert_eq!({ let id = field(&mut rt, ortho, "dominantScript"); text(&rt, id) }, "Latn");
+        assert_eq!({ let id = field(&mut rt, ortho, "dominantLanguage"); text(&rt, id) }, "en");
+        assert_eq!(
+            { let id = field(&mut rt, ortho, "allScripts"); texts(&rt, id) },
+            vec!["Latn", "Cyrl", "Grek"]
+        );
+        assert_eq!(
+            { let id = field(&mut rt, ortho, "allLanguages"); texts(&rt, id) },
+            vec!["en", "fr", "ru", "uk", "el"]
+        );
+        let cyrl = rt.nsstring("CYRL");
+        let cyrl_languages = obj(send(
+            &mut rt,
+            "NSOrthography",
+            "languagesForScript:",
+            ortho,
+            &[objv(cyrl)],
+        ));
+        assert_eq!(texts(&rt, cyrl_languages), vec!["ru", "uk"]);
+        let grek = rt.nsstring("Grek");
+        let grek_language = obj(send(
+            &mut rt,
+            "NSOrthography",
+            "dominantLanguageForScript:",
+            ortho,
+            &[objv(grek)],
+        ));
+        assert_eq!(text(&rt, grek_language), "el");
+        // Unknown script answers nil, not an empty array.
+        let arab = rt.nsstring("Arab");
+        assert_eq!(
+            send(&mut rt, "NSOrthography", "languagesForScript:", ortho, &[objv(arab)]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSOrthography",
+                "dominantLanguageForScript:",
+                ortho,
+                &[objv(arab)],
+            ),
+            FoundationValue::Null
+        );
+        // languageMap is a fresh snapshot each call.
+        let map1 = field(&mut rt, ortho, "languageMap");
+        let map2 = field(&mut rt, ortho, "languageMap");
+        assert_ne!(map1, map2);
+        assert!(rt.objects_equal(map1, map2));
+
+        // Equality ignores script order, hash agrees, copy
+        // is a distinct equal object, description names
+        // the dominant script.
+        let twin = make(
+            &mut rt,
+            "Latn",
+            &[
+                ("Grek", &["el"][..]),
+                ("Latn", &["en", "fr"][..]),
+                ("Cyrl", &["ru", "uk"][..]),
+            ],
+        );
+        assert!(rt.objects_equal(ortho, twin));
+        assert_eq!(rt.object_hash(ortho), rt.object_hash(twin));
+        assert_eq!(
+            send(&mut rt, "NSOrthography", "isEqual:", ortho, &[objv(twin)]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSOrthography", "isEqual:", ortho, &[FoundationValue::Null]),
+            FoundationValue::Bool(false)
+        );
+        let copied = field(&mut rt, ortho, "copy");
+        assert_ne!(copied, ortho);
+        assert!(rt.objects_equal(ortho, copied));
+        assert!(rt
+            .object_description(ortho)
+            .contains("dominantScript = Latn"));
+
+        // Default orthographies by language tag: region
+        // and script subtags, non-Latin scripts, unknown
+        // language falls back to Latn.
+        for (language, script, dominant) in [
+            ("en", "Latn", "en"),
+            ("en-US", "Latn", "en"),
+            ("fr", "Latn", "fr"),
+            ("ru", "Cyrl", "ru"),
+            ("el", "Grek", "el"),
+            ("ar", "Arab", "ar"),
+            ("he", "Hebr", "he"),
+            ("hi", "Deva", "hi"),
+            ("zh", "Hans", "zh"),
+            ("zh-Hant", "Hant", "zh"),
+            ("zh-TW", "Hant", "zh"),
+            ("ja", "Jpan", "ja"),
+            ("ko", "Kore", "ko"),
+            ("sr-Latn", "Latn", "sr"),
+            ("xx", "Latn", "xx"),
+        ] {
+            let language_id = rt.nsstring(language);
+            let ortho = obj(send_class(
+                &mut rt,
+                "NSOrthography",
+                "defaultOrthographyForLanguage:",
+                &[objv(language_id)],
+            ));
+            assert_eq!(
+                { let id = field(&mut rt, ortho, "dominantScript"); text(&rt, id) },
+                script,
+                "{language}"
+            );
+            assert_eq!(
+                { let id = field(&mut rt, ortho, "dominantLanguage"); text(&rt, id) },
+                dominant,
+                "{language}"
+            );
+            assert_eq!(
+                { let id = field(&mut rt, ortho, "allScripts"); texts(&rt, id) },
+                vec![script],
+                "{language}"
+            );
+        }
+        assert_eq!(
+            send_class(&mut rt, "NSOrthography", "supportsSecureCoding", &[]),
+            FoundationValue::Bool(true)
+        );
+
+        // Plain init is the English Latin orthography;
+        // re-init replaces script and map, and a dominant
+        // script outside the map has no dominant language.
+        let plain = rt.alloc_default("NSOrthography").unwrap();
+        let plain = obj(send(&mut rt, "NSOrthography", "init", plain, &[]));
+        assert_eq!({ let id = field(&mut rt, plain, "dominantScript"); text(&rt, id) }, "Latn");
+        assert_eq!({ let id = field(&mut rt, plain, "dominantLanguage"); text(&rt, id) }, "en");
+        let arab_id = rt.nsstring("Arab");
+        let cyrl_key = rt.nsstring("Cyrl");
+        let ru = strings(&mut rt, &["ru"]);
+        let map = rt.nsdictionary(&[(cyrl_key, ru)]).unwrap();
+        let plain = obj(send(
+            &mut rt,
+            "NSOrthography",
+            "initWithDominantScript:languageMap:",
+            plain,
+            &[objv(arab_id), objv(map)],
+        ));
+        assert_eq!({ let id = field(&mut rt, plain, "dominantScript"); text(&rt, id) }, "Arab");
+        assert_eq!(
+            send(&mut rt, "NSOrthography", "dominantLanguage", plain, &[]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            { let id = field(&mut rt, plain, "allScripts"); texts(&rt, id) },
+            vec!["Cyrl"]
+        );
+
+        // Nil or wrong-type arguments raise
+        // NSInvalidArgumentException, including a map
+        // whose values are not string arrays.
+        let latn = rt.nsstring("Latn");
+        let empty_map = rt.nsdictionary(&[]).unwrap();
+        for args in [
+            vec![FoundationValue::Null, objv(empty_map)],
+            vec![objv(latn), FoundationValue::Null],
+        ] {
+            let e = rt
+                .send_class_message(
+                    "NSOrthography",
+                    "orthographyWithDominantScript:languageMap:",
+                    &args,
+                )
+                .unwrap_err();
+            assert_eq!(domain(&e), "NSInvalidArgumentException");
+        }
+        let number = rt.nsnumber_int(3);
+        let e = rt
+            .send_class_message(
+                "NSOrthography",
+                "defaultOrthographyForLanguage:",
+                &[objv(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt
+            .send_class_message(
+                "NSOrthography",
+                "defaultOrthographyForLanguage:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let bad_value = rt.nsstring("en");
+        let bad_map = rt.nsdictionary(&[(latn, bad_value)]).unwrap();
+        let e = rt
+            .send_class_message(
+                "NSOrthography",
+                "orthographyWithDominantScript:languageMap:",
+                &[objv(latn), objv(bad_map)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt
+            .send_message(
+                "NSOrthography",
+                "languagesForScript:",
+                ortho,
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+
+        // Keyed archive round-trip keeps script and map.
+        let data = obj(send_class(
+            &mut rt,
+            "NSKeyedArchiver",
+            "archivedDataWithRootObject:",
+            &[objv(ortho)],
+        ));
+        let restored = obj(send_class(
+            &mut rt,
+            "NSKeyedUnarchiver",
+            "unarchiveObjectWithData:",
+            &[objv(data)],
+        ));
+        assert_eq!(rt.class_name_of(restored).unwrap(), "NSOrthography");
+        assert!(rt.objects_equal(ortho, restored));
+        assert_eq!(
+            { let id = field(&mut rt, restored, "dominantLanguage"); text(&rt, id) },
+            "en"
+        );
+    }
+
+    #[test]
+    fn linguistic_tagger_schemes_tags_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let objv = |id: ObjectId| FoundationValue::Object(id);
+        let texts = |rt: &FoundationRuntime, id: ObjectId| -> Vec<String> {
+            rt.bridge_array_items(id)
+                .iter()
+                .map(|item| text(rt, *item))
+                .collect()
+        };
+        let range = |location: u64, length: u64| FoundationValue::Range {
+            location,
+            length,
+        };
+        const SCHEMES: [&str; 7] = [
+            "NSLinguisticTagSchemeTokenType",
+            "NSLinguisticTagSchemeLexicalClass",
+            "NSLinguisticTagSchemeNameType",
+            "NSLinguisticTagSchemeNameTypeOrLexicalClass",
+            "NSLinguisticTagSchemeLemma",
+            "NSLinguisticTagSchemeLanguage",
+            "NSLinguisticTagSchemeScript",
+        ];
+        let scheme_ids: Vec<ObjectId> =
+            SCHEMES.iter().map(|name| rt.nsstring(name)).collect();
+        let schemes = rt.nsarray(&scheme_ids);
+        let make_tagger = |rt: &mut FoundationRuntime, schemes: ObjectId| {
+            let tagger = rt.alloc_default("NSLinguisticTagger").unwrap();
+            obj(send(
+                rt,
+                "NSLinguisticTagger",
+                "initWithTagSchemes:options:",
+                tagger,
+                &[objv(schemes), FoundationValue::Int(0)],
+            ))
+        };
+        let set_text = |rt: &mut FoundationRuntime, tagger: ObjectId, value: &str| {
+            let id = rt.nsstring(value);
+            send(
+                rt,
+                "NSLinguisticTagger",
+                "setString:",
+                tagger,
+                &[objv(id)],
+            );
+        };
+        let tags_in = |rt: &mut FoundationRuntime,
+                       tagger: ObjectId,
+                       scheme: &str,
+                       options: i64,
+                       length: u64| {
+            let scheme_id = rt.nsstring(scheme);
+            let id = obj(send(
+                rt,
+                "NSLinguisticTagger",
+                "tagsInRange:scheme:options:tokenRanges:",
+                tagger,
+                &[
+                    range(0, length),
+                    objv(scheme_id),
+                    FoundationValue::Int(options),
+                    FoundationValue::GuestAddr(0),
+                ],
+            ));
+            texts(rt, id)
+        };
+
+        // Available schemes by unit and language.
+        let en = rt.nsstring("en");
+        let word_en = obj(send_class(
+            &mut rt,
+            "NSLinguisticTagger",
+            "availableTagSchemesForUnit:language:",
+            &[FoundationValue::Int(0), objv(en)],
+        ));
+        assert_eq!(texts(&rt, word_en), SCHEMES);
+        let sentence_en = obj(send_class(
+            &mut rt,
+            "NSLinguisticTagger",
+            "availableTagSchemesForUnit:language:",
+            &[FoundationValue::Int(1), objv(en)],
+        ));
+        assert_eq!(
+            texts(&rt, sentence_en),
+            vec![
+                "NSLinguisticTagSchemeLanguage",
+                "NSLinguisticTagSchemeScript"
+            ]
+        );
+        let zh = rt.nsstring("zh");
+        let word_zh = obj(send_class(
+            &mut rt,
+            "NSLinguisticTagger",
+            "availableTagSchemesForUnit:language:",
+            &[FoundationValue::Int(0), objv(zh)],
+        ));
+        assert_eq!(texts(&rt, word_zh).len(), 4);
+        assert_eq!(foundation_superclass("NSLinguisticTagger"), Some("NSObject"));
+
+        // Lexical, name and lemma tags with omit options.
+        let tagger = make_tagger(&mut rt, schemes);
+        assert_eq!(rt.class_name_of(tagger).unwrap(), "NSLinguisticTagger");
+        let body = "The quick brown fox jumps over 42 lazy dogs. \
+                    Mary Smith lives in New York City!";
+        set_text(&mut rt, tagger, body);
+        let length = body.encode_utf16().count() as u64;
+        assert_eq!(length, 79);
+        assert_eq!(
+            tags_in(&mut rt, tagger, SCHEMES[1], 6, length),
+            vec![
+                "Determiner", "Adjective", "Adjective", "Noun", "Verb",
+                "Preposition", "Number", "Adjective", "Noun", "Noun",
+                "Noun", "Verb", "Preposition", "Adjective", "Noun", "Noun",
+            ]
+        );
+        assert_eq!(
+            tags_in(&mut rt, tagger, SCHEMES[3], 6, length),
+            vec![
+                "Determiner", "Adjective", "Adjective", "Noun", "Verb",
+                "Preposition", "Number", "Adjective", "Noun",
+                "PersonalName", "PersonalName", "Verb", "Preposition",
+                "Adjective", "PersonalName", "PlaceName",
+            ]
+        );
+        assert_eq!(
+            tags_in(&mut rt, tagger, SCHEMES[2], 0, length),
+            vec!["PersonalName", "PersonalName", "PersonalName", "PlaceName"]
+        );
+        // JoinNames merges consecutive names into one entry.
+        assert_eq!(
+            tags_in(&mut rt, tagger, SCHEMES[2], 16, length).len(),
+            2
+        );
+        let entries = rt
+            .tagger_tags(tagger, (0, length), 0, SCHEMES[2], 16)
+            .unwrap();
+        assert_eq!(entries[0].range, (45, 10));
+        assert_eq!(entries[1].range, (69, 9));
+        assert_eq!(entries[0].sentence_range, (45, 34));
+
+        // Tag at index and possible tags through the
+        // bridge helpers, with exact ranges.
+        let (tag, token, sentence) = rt
+            .tagger_tag_at(tagger, 16, 0, SCHEMES[1])
+            .unwrap()
+            .unwrap();
+        assert_eq!(tag, "Noun");
+        assert_eq!(token, (16, 3));
+        assert_eq!(sentence, (0, 45));
+        let (possible, token, _) = rt
+            .tagger_possible_tags(tagger, 20, SCHEMES[1])
+            .unwrap()
+            .unwrap();
+        assert_eq!(possible[0].0, "Verb");
+        assert!(possible[0].1 > 0.5);
+        assert_eq!(token, (20, 5));
+        // Name type on a non-name answers nil.
+        assert!(rt
+            .tagger_tag_at(tagger, 16, 0, SCHEMES[2])
+            .unwrap()
+            .is_none());
+
+        // Sentence/token ranges and dominant language.
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSLinguisticTagger",
+                "sentenceRangeForRange:",
+                tagger,
+                &[range(50, 5)],
+            ),
+            range(45, 34)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSLinguisticTagger",
+                "tokenRangeAtIndex:unit:",
+                tagger,
+                &[FoundationValue::Int(46), FoundationValue::Int(1)],
+            ),
+            range(45, 34)
+        );
+        let dominant = obj(send(
+            &mut rt,
+            "NSLinguisticTagger",
+            "dominantLanguage",
+            tagger,
+            &[],
+        ));
+        assert_eq!(text(&rt, dominant), "en");
+        let orthography = obj(send(
+            &mut rt,
+            "NSLinguisticTagger",
+            "orthography",
+            tagger,
+            &[],
+        ));
+        let script = obj(send(
+            &mut rt,
+            "NSOrthography",
+            "dominantScript",
+            orthography,
+            &[],
+        ));
+        assert_eq!(text(&rt, script), "Latn");
+
+        // Class spellings: lemma tags, tag at index,
+        // dominant language by script and stopwords.
+        let lemma_text = rt.nsstring("The children went running.");
+        let lemma_scheme = rt.nsstring(SCHEMES[4]);
+        let lemmas = obj(send_class(
+            &mut rt,
+            "NSLinguisticTagger",
+            "tagsForString:range:unit:scheme:options:orthography:tokenRanges:",
+            &[
+                objv(lemma_text),
+                range(0, 26),
+                FoundationValue::Int(0),
+                objv(lemma_scheme),
+                FoundationValue::Int(6),
+                FoundationValue::Null,
+                FoundationValue::GuestAddr(0),
+            ],
+        ));
+        assert_eq!(texts(&rt, lemmas), vec!["the", "child", "go", "run"]);
+        for (value, language) in [
+            ("Le chat est dans la maison et le chien est dans le jardin", "fr"),
+            ("El perro y el gato estan en la casa con los ninos", "es"),
+            ("Привет мир", "ru"),
+            ("こんにちは世界", "ja"),
+            ("你好世界", "zh"),
+            ("안녕하세요", "ko"),
+            ("Γειά σου κόσμε", "el"),
+        ] {
+            let id = rt.nsstring(value);
+            let found = obj(send_class(
+                &mut rt,
+                "NSLinguisticTagger",
+                "dominantLanguageForString:",
+                &[objv(id)],
+            ));
+            assert_eq!(text(&rt, found), language, "{value}");
+        }
+        for value in ["", "12345", "  "] {
+            let id = rt.nsstring(value);
+            assert_eq!(
+                send_class(
+                    &mut rt,
+                    "NSLinguisticTagger",
+                    "dominantLanguageForString:",
+                    &[objv(id)],
+                ),
+                FoundationValue::Null,
+                "{value:?}"
+            );
+        }
+
+        // Orthography ranged set and at-index answers.
+        let fr = rt.nsstring("fr");
+        let french = obj(send_class(
+            &mut rt,
+            "NSOrthography",
+            "defaultOrthographyForLanguage:",
+            &[objv(fr)],
+        ));
+        send(
+            &mut rt,
+            "NSLinguisticTagger",
+            "setOrthography:range:",
+            tagger,
+            &[objv(french), range(45, 34)],
+        );
+        let (at, effective) = rt
+            .tagger_orthography_at(tagger, 50, "orthographyAtIndex:effectiveRange:")
+            .unwrap();
+        assert_eq!(effective, (45, 34));
+        let at_language = obj(send(
+            &mut rt,
+            "NSOrthography",
+            "dominantLanguage",
+            at,
+            &[],
+        ));
+        assert_eq!(text(&rt, at_language), "fr");
+        let (at, effective) = rt
+            .tagger_orthography_at(tagger, 0, "orthographyAtIndex:effectiveRange:")
+            .unwrap();
+        assert_eq!(effective, (0, 79));
+        let at_language = obj(send(
+            &mut rt,
+            "NSOrthography",
+            "dominantLanguage",
+            at,
+            &[],
+        ));
+        assert_eq!(text(&rt, at_language), "en");
+
+        // Plain init, re-init, nil string clears.
+        let plain = rt.alloc_default("NSLinguisticTagger").unwrap();
+        let plain = obj(send(&mut rt, "NSLinguisticTagger", "init", plain, &[]));
+        assert_eq!(
+            send(&mut rt, "NSLinguisticTagger", "string", plain, &[]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            send(&mut rt, "NSLinguisticTagger", "dominantLanguage", plain, &[]),
+            FoundationValue::Null
+        );
+        set_text(&mut rt, plain, "Dogs");
+        send(
+            &mut rt,
+            "NSLinguisticTagger",
+            "setString:",
+            plain,
+            &[FoundationValue::Null],
+        );
+        assert_eq!(
+            send(&mut rt, "NSLinguisticTagger", "string", plain, &[]),
+            FoundationValue::Null
+        );
+
+        // Exceptions: nil/wrong-type/unknown scheme and a
+        // scheme not specified at initialization raise
+        // NSInvalidArgumentException; index/range past the
+        // end raise NSRangeException.
+        let e = rt
+            .send_class_message(
+                "NSLinguisticTagger",
+                "dominantLanguageForString:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let number = rt.nsnumber_int(3);
+        let e = rt
+            .send_class_message(
+                "NSLinguisticTagger",
+                "availableTagSchemesForUnit:language:",
+                &[FoundationValue::Int(0), objv(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt
+            .send_class_message(
+                "NSLinguisticTagger",
+                "availableTagSchemesForUnit:language:",
+                &[FoundationValue::Int(9), objv(en)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let bogus = rt.nsstring("NSLinguisticTagSchemeBogus");
+        let bogus_schemes = {
+            let ids = [bogus];
+            rt.nsarray(&ids)
+        };
+        let fresh = rt.alloc_default("NSLinguisticTagger").unwrap();
+        let e = rt
+            .send_message(
+                "NSLinguisticTagger",
+                "initWithTagSchemes:options:",
+                fresh,
+                &[objv(bogus_schemes), FoundationValue::Int(0)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let lemma_only = {
+            let id = rt.nsstring(SCHEMES[4]);
+            rt.nsarray(&[id])
+        };
+        let narrow = make_tagger(&mut rt, lemma_only);
+        set_text(&mut rt, narrow, "Hello world");
+        let lexical = rt.nsstring(SCHEMES[1]);
+        let e = rt
+            .send_message(
+                "NSLinguisticTagger",
+                "tagAtIndex:scheme:tokenRange:",
+                narrow,
+                &[
+                    FoundationValue::Int(0),
+                    objv(lexical),
+                    FoundationValue::GuestAddr(0),
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt
+            .send_message(
+                "NSLinguisticTagger",
+                "setString:",
+                narrow,
+                &[objv(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt
+            .send_message(
+                "NSLinguisticTagger",
+                "setOrthography:",
+                narrow,
+                &[objv(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let lemma = rt.nsstring(SCHEMES[4]);
+        let e = rt
+            .send_message(
+                "NSLinguisticTagger",
+                "tagAtIndex:scheme:tokenRange:",
+                narrow,
+                &[
+                    FoundationValue::Int(99),
+                    objv(lemma),
+                    FoundationValue::GuestAddr(0),
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSRangeException");
+        let e = rt
+            .send_message(
+                "NSLinguisticTagger",
+                "tagsInRange:scheme:options:tokenRanges:",
+                narrow,
+                &[
+                    range(0, 99),
+                    objv(lemma),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSRangeException");
+        let e = rt
+            .send_message(
+                "NSLinguisticTagger",
+                "sentenceRangeForRange:",
+                narrow,
+                &[range(0, 99)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSRangeException");
     }
 
     #[test]
