@@ -105,3 +105,21 @@ so post-load guest code actually lands RX. Then:
 
 Until the mapping-owner prerequisite lands, trap-time rewrite
 stays unwired and load-time rewrite remains the only path.
+
+## Update (2026-12-22, verify/guest-mapping-lifecycle)
+
+Blocker 2's table and blocker 1's `RealMapping` hooks landed:
+`guest_memory::rx_ranges` is a fixed 1024-slot atomic RX range
+table (register/forget in normal context under a writer spinlock,
+signal-safe lock-free `contains` with per-slot sequence counters,
+every race and a full table fail closed). It lives in
+`guest-memory`, not `native-executor`, because `RealMapping` is
+the registrant and `native-executor` already depends on
+`guest-memory`. `RealMapping` registers on exec construction and
+whole-mapping protect to exec, forgets on protect away from
+exec, on any subrange protect (whole-mapping registration would
+be inexact), and on drop before `munmap`. Still missing before
+trap-time wiring: HLE guest `mmap`/`mprotect` honouring
+protections with real mappings (post-load guest code still never
+lands RX), the handler extension itself, and the on-device
+SELinux toggle proof (blockers 1 in part, 3, 4).

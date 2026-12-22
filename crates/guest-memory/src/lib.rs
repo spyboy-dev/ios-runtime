@@ -14,6 +14,7 @@ use std::fmt;
 use std::rc::Rc;
 
 pub mod cache;
+pub mod rx_ranges;
 pub mod isa;
 pub mod pac;
 pub mod svc;
@@ -1593,7 +1594,8 @@ impl RealMapping {
             len,
             granule,
             prot: final_prot,
-        })
+        }
+        .registered_if_exec())
     }
 
     /// Map `bytes` at the fixed host address `addr` (page aligned),
@@ -1693,7 +1695,8 @@ impl RealMapping {
             len,
             granule,
             prot: final_prot,
-        })
+        }
+        .registered_if_exec())
     }
 
     /// Map guest code: RW, copy, flush the instruction cache, then RX.
@@ -1837,7 +1840,8 @@ impl RealMapping {
             len: mapped_len,
             granule,
             prot,
-        })
+        }
+        .registered_if_exec())
     }
 
     /// Change the whole mapping to `prot` (guest PROT_* bits).
@@ -1882,6 +1886,16 @@ impl RealMapping {
             });
         }
         self.prot = prot;
+        // Keep the RX range registration in step with the new
+        // protections: register on becoming executable, forget
+        // on protect away from exec, so a reused or repurposed
+        // range is never rewritten as stale guest code.
+        if prot & PROT_EXEC != 0 {
+            let (start, end) = self.rx_bounds();
+            rx_ranges::register_rx_range(start, end);
+        } else {
+            self.forget_rx();
+        }
         Ok(())
     }
 
@@ -1900,6 +1914,14 @@ impl RealMapping {
     /// guest model (`GuestMemory`) still tracks protections
     /// per model page; only the host enforcement is coarser,
     /// exactly as on a 16 KB-page device under a 4 KB model.
+    ///
+    /// RX registration: a subrange change makes the
+    /// whole-mapping registration inexact (part may no longer
+    /// be executable, or only part may have become so), so the
+    /// registration is forgotten and not re-added. Coverage
+    /// fails closed until the next whole-mapping
+    /// [`Self::protect`] to an executable protection
+    /// re-registers the full range.
     pub fn protect_range(&mut self, offset: usize, len: usize, prot: u32) -> Result<(), MemoryError> {
         if prot & PROT_WRITE != 0 && prot & PROT_EXEC != 0 {
             return Err(MemoryError::WritableExecutable {
@@ -1951,6 +1973,11 @@ impl RealMapping {
                 errno: std::io::Error::last_os_error().raw_os_error().unwrap_or(-1),
             });
         }
+        // Subrange protections are not tracked per page here,
+        // so the whole-mapping RX registration would over- or
+        // under-state the executable part. Forget it; see the
+        // doc comment above.
+        self.forget_rx();
         Ok(())
     }
 
@@ -1987,6 +2014,36 @@ impl RealMapping {
 
     pub fn prot(&self) -> u32 {
         self.prot
+    }
+
+    /// The exposed range `[ptr, ptr + len)` as table bounds.
+    /// The granule padding past `len` is host slack, never
+    /// guest code, so it is not part of the registered range.
+    fn rx_bounds(&self) -> (usize, usize) {
+        let start = self.ptr as usize;
+        (start, start.saturating_add(self.len))
+    }
+
+    /// Register this mapping in the guest RX range table
+    /// ([`rx_ranges`]) when it is executable. This mapping is
+    /// the table's only registrant: construction, whole-mapping
+    /// [`Self::protect`], and drop keep the registration in
+    /// step with the host protections, so a future trap-time
+    /// handler can trust `rx_range_contains` to name exactly
+    /// the live private RX mappings. A full table only loses
+    /// coverage for this range; the mapping works regardless.
+    fn registered_if_exec(self) -> Self {
+        if self.prot & PROT_EXEC != 0 {
+            let (start, end) = self.rx_bounds();
+            rx_ranges::register_rx_range(start, end);
+        }
+        self
+    }
+
+    /// Forget this mapping's RX range registration, if any.
+    fn forget_rx(&self) {
+        let (start, end) = self.rx_bounds();
+        rx_ranges::forget_rx_range(start, end);
     }
 
     pub fn as_slice(&self) -> &[u8] {
@@ -2068,6 +2125,14 @@ impl RealMapping {
 
 impl Drop for RealMapping {
     fn drop(&mut self) {
+        // Forget the RX registration before unmapping, so the
+        // address can never be reused under a stale entry.
+        // Only an executable whole mapping can hold one
+        // (protect-away and subrange protect already forget),
+        // so non-exec drops skip the table scan.
+        if self.prot & PROT_EXEC != 0 {
+            self.forget_rx();
+        }
         if !self.base.is_null() && self.host_len > 0 {
             // Unmap exactly the host mapping: the seam rounds
             // to the granule and clamps to [base, base +
@@ -2161,6 +2226,47 @@ mod tests {
             Err(MemoryError::WritableExecutable { .. })
         ));
         drop(mapping);
+    }
+
+    #[test]
+    fn real_mapping_rx_registration_follows_lifecycle() {
+        // Fixed unique address: the global table is shared with
+        // parallel tests, so assertions key on an address no
+        // other test maps.
+        let addr: u64 = 0x0000_7000_1000_0000;
+        let bytes = [0x40, 0x05, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6];
+        let mut mapping =
+            RealMapping::new_fixed(&bytes, addr, PROT_READ | PROT_EXEC).unwrap();
+        assert!(rx_ranges::rx_range_contains(addr as usize));
+        assert!(rx_ranges::rx_range_contains(
+            addr as usize + mapping.len() - 1
+        ));
+        assert!(!rx_ranges::rx_range_contains(addr as usize + mapping.len()));
+
+        // Protect away from exec forgets; back to exec
+        // re-registers.
+        mapping.protect(PROT_READ | PROT_WRITE).unwrap();
+        assert!(!rx_ranges::rx_range_contains(addr as usize));
+        mapping.protect(PROT_READ | PROT_EXEC).unwrap();
+        assert!(rx_ranges::rx_range_contains(addr as usize));
+
+        // A subrange protect makes the whole-mapping
+        // registration inexact, so it is forgotten.
+        mapping
+            .protect_range(0, PAGE_SIZE as usize, PROT_READ)
+            .unwrap();
+        assert!(!rx_ranges::rx_range_contains(addr as usize));
+        mapping.protect(PROT_READ | PROT_EXEC).unwrap();
+        assert!(rx_ranges::rx_range_contains(addr as usize));
+
+        // Drop forgets before unmap: no stale registration for
+        // a future mapping reusing the address.
+        drop(mapping);
+        assert!(!rx_ranges::rx_range_contains(addr as usize));
+
+        // A non-exec mapping never registers.
+        let rw = RealMapping::new_with_prot(&bytes, PROT_READ | PROT_WRITE).unwrap();
+        assert!(!rx_ranges::rx_range_contains(rw.as_ptr() as usize));
     }
 
     #[test]
