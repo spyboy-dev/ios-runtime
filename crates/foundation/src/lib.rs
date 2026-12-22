@@ -6627,6 +6627,117 @@ mod tests {
     }
 
     #[test]
+    fn relative_date_formatter_styles_interval_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSRelativeDateTimeFormatter").unwrap();
+        let class = "NSRelativeDateTimeFormatter";
+        // Apple defaults are numeric style and full units.
+        assert_eq!(
+            send(&mut rt, class, "dateTimeStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, class, "unitsStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        let relative = |rt: &mut FoundationRuntime, delta: f64| {
+            let a = rt.alloc(FoundationObject::Date(delta));
+            let b = rt.alloc(FoundationObject::Date(0.0));
+            let v = send(
+                rt,
+                class,
+                "localizedStringForDate:relativeToDate:",
+                fmt,
+                &[FoundationValue::Object(a), FoundationValue::Object(b)],
+            );
+            text(rt, obj(v))
+        };
+        // Past reads "ago", future "in", zero is future.
+        assert_eq!(relative(&mut rt, -3_600.0), "1 hour ago");
+        assert_eq!(relative(&mut rt, 7_200.0), "in 2 hours");
+        assert_eq!(relative(&mut rt, 0.0), "in 0 seconds");
+        assert_eq!(relative(&mut rt, -86_400.0), "1 day ago");
+        assert_eq!(relative(&mut rt, 604_800.0), "in 1 week");
+        assert_eq!(relative(&mut rt, -31_557_600.0), "1 year ago");
+        // Rounding promotes at the cap.
+        assert_eq!(relative(&mut rt, -59.6), "1 minute ago");
+        assert_eq!(relative(&mut rt, 3_599.6), "in 1 hour");
+        assert_eq!(relative(&mut rt, -86_399.0), "1 day ago");
+        // Units styles reshape the same delta.
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(relative(&mut rt, -172_800.0), "2d ago");
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(2)]);
+        assert_eq!(relative(&mut rt, 7_200.0), "in 2 hr");
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(relative(&mut rt, -7_200.0), "two hours ago");
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(0)]);
+        // Named landmarks with numeric fallback.
+        let _ = send(&mut rt, class, "setDateTimeStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(relative(&mut rt, 0.0), "now");
+        assert_eq!(relative(&mut rt, -86_400.0), "yesterday");
+        assert_eq!(relative(&mut rt, 86_400.0), "tomorrow");
+        assert_eq!(relative(&mut rt, -604_800.0), "last week");
+        assert_eq!(relative(&mut rt, 604_800.0), "next week");
+        assert_eq!(relative(&mut rt, -172_800.0), "2 days ago");
+        let _ = send(&mut rt, class, "setDateTimeStyle:", fmt, &[FoundationValue::Int(0)]);
+        // The time-interval form agrees with the date pair.
+        for (interval, want) in [
+            (-3_600.0, "1 hour ago"),
+            (3_600.0, "in 1 hour"),
+            (0.0, "in 0 seconds"),
+        ] {
+            let v = send(
+                &mut rt,
+                class,
+                "localizedStringFromTimeInterval:",
+                fmt,
+                &[FoundationValue::Double(interval)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{interval}");
+        }
+        // stringForObjectValue: date relative to now only;
+        // nil and other classes answer nil. Nil dates too.
+        let epoch = rt.alloc(FoundationObject::Date(0.0));
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(epoch)],
+        );
+        assert!(text(&rt, obj(v)).ends_with("years ago"));
+        let word = rt.nsstring("1 hour ago");
+        for arg in [FoundationValue::Null, FoundationValue::Object(word)] {
+            let v = send(&mut rt, class, "stringForObjectValue:", fmt, &[arg]);
+            assert!(matches!(v, FoundationValue::Null));
+        }
+        let v = send(
+            &mut rt,
+            class,
+            "localizedStringForDate:relativeToDate:",
+            fmt,
+            &[FoundationValue::Null, FoundationValue::Object(epoch)],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        let v = send(
+            &mut rt,
+            class,
+            "localizedStringFromDateComponents:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        // Copy is distinct and independent.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        let _ = send(&mut rt, class, "setUnitsStyle:", copy, &[FoundationValue::Int(1)]);
+        assert_eq!(
+            send(&mut rt, class, "unitsStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+    }
+
+    #[test]
     fn cache_lru_eviction_and_delegate_queue() {
         let mut rt = FoundationRuntime::new();
         let cache = rt.alloc_default("NSCache").unwrap();

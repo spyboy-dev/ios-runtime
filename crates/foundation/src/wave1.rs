@@ -3784,6 +3784,10 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSRelativeDateTimeFormatter", &[
             ("localizedStringForDate:relativeToDate:", "@@:@ @"),
             ("localizedStringFromDateComponents:", "@@:@"),
+            ("localizedStringFromTimeInterval:", "@@:d"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("dateTimeStyle", "q@:"),
             ("setDateTimeStyle:", "v@:q"),
             ("unitsStyle", "q@:"),
@@ -34002,18 +34006,50 @@ impl FoundationRuntime {
         };
         match selector {
             "localizedStringForDate:relativeToDate:" => {
-                let date = self.date_value(a_obj(args, 0, selector)?)?;
-                let reference = self.date_value(a_obj(args, 1, selector)?)?;
+                // Nil dates format to nil, not an error.
+                let (Some(date_id), Some(reference_id)) =
+                    (a_opt_obj(args, 0), a_opt_obj(args, 1))
+                else {
+                    return Ok(FoundationValue::Null);
+                };
+                let date = self.date_value(date_id)?;
+                let reference = self.date_value(reference_id)?;
                 let text = format_relative_time(date - reference, state.date_time_style, state.units_style);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "localizedStringFromDateComponents:" => {
-                let components_id = a_obj(args, 0, selector)?;
+                let Some(components_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
                 let components = self.date_components_state(components_id);
                 let seconds = components_duration_seconds(&components);
                 let text = format_relative_time(seconds, state.date_time_style, state.units_style);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "localizedStringFromTimeInterval:" => {
+                // Positive intervals are future, negative past,
+                // exactly as the date pair form reads.
+                let interval = a_dbl(args, 0, selector)?;
+                let text = format_relative_time(interval, state.date_time_style, state.units_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: only an NSDate formats,
+                // relative to now; nil and other classes are nil.
+                let Some(date_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let date = match self.objects.get(&date_id) {
+                    Some(FoundationObject::Date(seconds)) => *seconds,
+                    _ => return Ok(FoundationValue::Null),
+                };
+                let now = self.now() - REFERENCE_DATE_EPOCH;
+                let text = format_relative_time(date - now, state.date_time_style, state.units_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::RelativeDateTimeFormatter(state.clone()),
+            ))),
             "dateTimeStyle" => Ok(FoundationValue::Int(state.date_time_style)),
             "setDateTimeStyle:" => {
                 let v = a_int(args, 0, selector)?;
@@ -34852,7 +34888,8 @@ pub(crate) fn components_duration_seconds(components: &DateComponentsState) -> f
 }
 
 pub(crate) fn format_relative_time(delta: f64, date_time_style: i64, units_style: i64) -> String {
-    let future = delta > 0.0;
+    // Zero reads future: "in 0 seconds", never "1 second ago".
+    let future = delta >= 0.0;
     let magnitude = delta.abs();
     // Named style special cases.
     if date_time_style == 1 {
@@ -34888,7 +34925,16 @@ pub(crate) fn format_relative_time(delta: f64, date_time_style: i64, units_style
     } else {
         ((magnitude / (365.25 * 86_400.0)).round() as i64, "year")
     };
-    let value = value.max(1);
+    // Rounding promotes at the unit cap: 59.6 seconds is
+    // "1 minute", never "60 seconds"; same for minutes and
+    // hours. Zero seconds stays zero.
+    let (value, unit) = match (value, unit) {
+        (60, "second") => (1, "minute"),
+        (60, "minute") => (1, "hour"),
+        (24, "hour") => (1, "day"),
+        other => other,
+    };
+    let value = if unit == "second" { value } else { value.max(1) };
     let unit_text = match units_style {
         1 => {
             // Short: "2d ago"
