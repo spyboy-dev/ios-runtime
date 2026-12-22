@@ -13262,6 +13262,22 @@ impl CFnHandler for HleCFns {
         let Some(index) = c_fn_for_symbol(&symbol) else {
             return (78, true);
         };
+        // mach_port_insert_right's trap shape is (task,
+        // name, poly, right); the libSystem symbol handler
+        // takes (task, name, right). Names are ports in
+        // this model, so poly must name the same port;
+        // shuffle the right into the handler's slot or the
+        // poly value would be read as the right.
+        let mut args = *args;
+        if name == "mach_port_insert_right" {
+            if args[1] != args[2] {
+                // KERN_INVALID_ARGUMENT as a kern_return,
+                // not an errno: carry stays clear.
+                return (4, false);
+            }
+            args[2] = args[3];
+            args[3] = 0;
+        }
         let mut gate = DirectGate {
             kind: kind::C_FN,
             index: index as u64,

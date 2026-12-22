@@ -534,6 +534,49 @@ impl SemaphoreTable {
         Ok(())
     }
 
+    /// Non-blocking `semaphore_wait` for the guest
+    /// surface, whose one guest thread must not park
+    /// inside the trap handler waiting for a signal only
+    /// it could send (the same rule `mach_msg` receive
+    /// follows). A zero count answers
+    /// `KERN_OPERATION_TIMED_OUT` and consumes nothing;
+    /// a positive count is consumed.
+    pub fn try_wait(
+        &self,
+        name: u32,
+        ports: &MachPortRegistry,
+    ) -> Result<(), SemaphoreError> {
+        if self.lookup(name, ports)?.try_wait() {
+            Ok(())
+        } else {
+            Err(SemaphoreError {
+                kern_return: KERN_OPERATION_TIMED_OUT,
+            })
+        }
+    }
+
+    /// Non-blocking `semaphore_wait_signal`: both names
+    /// are classified before either operation runs, then
+    /// the signal lands and the wait tries once (see
+    /// `try_wait` for why the guest surface does not park).
+    pub fn wait_signal_try(
+        &self,
+        wait_name: u32,
+        signal_name: u32,
+        ports: &MachPortRegistry,
+    ) -> Result<(), SemaphoreError> {
+        let wait_sem = self.lookup(wait_name, ports)?.clone();
+        let signal_sem = self.lookup(signal_name, ports)?.clone();
+        signal_sem.signal();
+        if wait_sem.try_wait() {
+            Ok(())
+        } else {
+            Err(SemaphoreError {
+                kern_return: KERN_OPERATION_TIMED_OUT,
+            })
+        }
+    }
+
     /// `semaphore_destroy`: drop the semaphore. A name
     /// holding no semaphore is classified as for
     /// signal/wait.

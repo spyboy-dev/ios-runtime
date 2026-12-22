@@ -609,7 +609,24 @@ pub mod libsys_fn {
     pub const CF_RUNLOOP_REMOVE_OBSERVER: u32 = 1194;
     pub const CF_RUNLOOP_OBSERVER_INVALIDATE: u32 = 1195;
     pub const SWIFT_IS_ESCAPING_CLOSURE: u32 = 1196;
-    pub const LAST: u32 = 1196;
+    // Mach trap aliases past the escaping-closure index so
+    // no existing index moves: the svc route names traps
+    // mach_vm_*/semaphore_*_trap/mach_port_get_attributes/
+    // mach_port_request_notification, which had no symbol
+    // alias and answered ENOSYS despite real handlers
+    // existing host-side.
+    pub const MACH_PORT_GET_ATTRIBUTES: u32 = 1197;
+    pub const MACH_PORT_REQUEST_NOTIFICATION: u32 = 1198;
+    pub const SEMAPHORE_CREATE: u32 = 1199;
+    pub const SEMAPHORE_DESTROY: u32 = 1200;
+    pub const SEMAPHORE_SIGNAL: u32 = 1201;
+    pub const SEMAPHORE_SIGNAL_ALL: u32 = 1202;
+    pub const SEMAPHORE_SIGNAL_THREAD: u32 = 1203;
+    pub const SEMAPHORE_WAIT: u32 = 1204;
+    pub const SEMAPHORE_WAIT_SIGNAL: u32 = 1205;
+    pub const SEMAPHORE_TIMEDWAIT: u32 = 1206;
+    pub const SEMAPHORE_TIMEDWAIT_TRAP: u32 = 1207;
+    pub const LAST: u32 = 1207;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1021,6 +1038,31 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_port_construct" => f::MACH_PORT_CONSTRUCT,
         "_mach_port_destruct" => f::MACH_PORT_DESTRUCT,
         "_mach_reply_port" => f::MACH_REPLY_PORT,
+        "_mach_port_get_attributes" => f::MACH_PORT_GET_ATTRIBUTES,
+        "_mach_port_request_notification" => f::MACH_PORT_REQUEST_NOTIFICATION,
+        // semaphore_create(task, &semaphore, policy, value)
+        // and semaphore_destroy(task, semaphore) are MIG
+        // routines; the rest are traps whose svc names carry
+        // the _trap suffix. Both spellings land here.
+        "_semaphore_create" => f::SEMAPHORE_CREATE,
+        "_semaphore_destroy" => f::SEMAPHORE_DESTROY,
+        "_semaphore_signal" | "_semaphore_signal_trap" => f::SEMAPHORE_SIGNAL,
+        "_semaphore_signal_all" | "_semaphore_signal_all_trap" => {
+            f::SEMAPHORE_SIGNAL_ALL
+        }
+        "_semaphore_signal_thread" | "_semaphore_signal_thread_trap" => {
+            f::SEMAPHORE_SIGNAL_THREAD
+        }
+        "_semaphore_wait" | "_semaphore_wait_trap" => f::SEMAPHORE_WAIT,
+        "_semaphore_wait_signal" | "_semaphore_wait_signal_trap" => {
+            f::SEMAPHORE_WAIT_SIGNAL
+        }
+        // The symbol takes mach_timespec_t by value (sec and
+        // nsec packed in one register); the trap takes sec
+        // and nsec as separate arguments. Separate indices
+        // so the handler never guesses which shape arrived.
+        "_semaphore_timedwait" => f::SEMAPHORE_TIMEDWAIT,
+        "_semaphore_timedwait_trap" => f::SEMAPHORE_TIMEDWAIT_TRAP,
         // The svc trap route names these mach_msg_trap /
         // mach_msg_overwrite_trap; same handler, the
         // overwrite buffer arguments are ignored (receive
@@ -1028,9 +1070,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_msg" | "_mach_msg_trap" | "_mach_msg_overwrite_trap" => f::MACH_MSG,
         "_mach_msg_send" => f::MACH_MSG_SEND,
         "_mach_msg_receive" => f::MACH_MSG_RECEIVE,
-        "_vm_allocate" => f::VM_ALLOCATE,
-        "_vm_deallocate" => f::VM_DEALLOCATE,
-        "_vm_protect" => f::VM_PROTECT,
+        // mach_vm_* share the vm_* argument shapes
+        // (task, &addr, size, flags / task, addr, size /
+        // task, addr, size, set_max, prot), so the svc
+        // traps alias the same handlers. mach_vm_map takes
+        // eleven arguments, five of them stack-passed past
+        // the svc gate's six, so it stays ENOSYS rather
+        // than guessing the missing half.
+        "_vm_allocate" | "_mach_vm_allocate" => f::VM_ALLOCATE,
+        "_vm_deallocate" | "_mach_vm_deallocate" => f::VM_DEALLOCATE,
+        "_vm_protect" | "_mach_vm_protect" => f::VM_PROTECT,
         "_os_log" | "_os_log_error" | "_os_log_debug" | "_os_log_info" | "_os_log_fault" => {
             f::OS_LOG
         }
@@ -9715,6 +9764,112 @@ fn call_libsys_fn_tail(
                 Err(kr) => ret(gate, kr as u64),
             }
         }
+        // mach_port_get_attributes(task, name, flavor, info,
+        // &count): write the flavor's words and their count.
+        f::MACH_PORT_GET_ATTRIBUTES => {
+            let state = cell.borrow();
+            match state.libsys.mach_ipc.get_attributes(x[1] as u32, x[2] as u32) {
+                Ok(words) => {
+                    let mut bytes = Vec::with_capacity(words.len() * 4);
+                    for w in &words {
+                        bytes.extend_from_slice(&w.to_le_bytes());
+                    }
+                    put_bytes(core, x[3], &bytes);
+                    put_bytes(core, x[4], &(words.len() as u32).to_le_bytes());
+                    ret(gate, 0);
+                }
+                Err(kr) => ret(gate, kr as u64),
+            }
+        }
+        // mach_port_request_notification(task, name, msgid,
+        // sync, notify, notify_type, &previous): the svc
+        // gate carries six arguments, so *previous (stack
+        // argument seven) cannot be written on the trap
+        // route; arming/cancelling is exact. On the symbol
+        // route the same handler runs and previous is
+        // likewise left to the caller.
+        f::MACH_PORT_REQUEST_NOTIFICATION => {
+            let mut state = cell.borrow_mut();
+            let kr = state
+                .libsys
+                .mach_ipc
+                .request_notification(x[1] as u32, x[2] as u32, x[3] as u32, x[4] as u32)
+                .err()
+                .unwrap_or(0);
+            ret(gate, kr as u64);
+        }
+        // semaphore_create(task, &semaphore, policy, value)
+        f::SEMAPHORE_CREATE => {
+            let mut state = cell.borrow_mut();
+            match state
+                .libsys
+                .mach_ipc
+                .semaphore_create(x[3] as i32, x[2] as i32)
+            {
+                Ok(name) => {
+                    put_bytes(core, x[1], &name.to_le_bytes());
+                    ret(gate, 0);
+                }
+                Err(kr) => ret(gate, kr as u64),
+            }
+        }
+        // semaphore_destroy(task, semaphore)
+        f::SEMAPHORE_DESTROY => {
+            let mut state = cell.borrow_mut();
+            let kr = state
+                .libsys
+                .mach_ipc
+                .semaphore_destroy(x[1] as u32)
+                .err()
+                .unwrap_or(0);
+            ret(gate, kr as u64);
+        }
+        // semaphore_signal/all/wait(semaphore),
+        // signal_thread(semaphore, thread),
+        // wait_signal(wait_semaphore, signal_semaphore).
+        // Wait is non-blocking on this surface (see
+        // mach_ipc): a zero count answers
+        // KERN_OPERATION_TIMED_OUT instead of parking the
+        // one guest thread inside the handler.
+        f::SEMAPHORE_SIGNAL
+        | f::SEMAPHORE_SIGNAL_ALL
+        | f::SEMAPHORE_SIGNAL_THREAD
+        | f::SEMAPHORE_WAIT
+        | f::SEMAPHORE_WAIT_SIGNAL => {
+            let state = cell.borrow();
+            let ipc = &state.libsys.mach_ipc;
+            let result = match index {
+                f::SEMAPHORE_SIGNAL => ipc.semaphore_signal(x[0] as u32),
+                f::SEMAPHORE_SIGNAL_ALL => ipc.semaphore_signal_all(x[0] as u32),
+                f::SEMAPHORE_SIGNAL_THREAD => {
+                    ipc.semaphore_signal_thread(x[0] as u32)
+                }
+                f::SEMAPHORE_WAIT => ipc.semaphore_wait(x[0] as u32),
+                _ => ipc.semaphore_wait_signal(x[0] as u32, x[1] as u32),
+            };
+            ret(gate, result.err().unwrap_or(0) as u64);
+        }
+        // semaphore_timedwait(semaphore, mach_timespec_t)
+        // packs sec/nsec in x1; the trap spelling passes
+        // them as x1/x2. Both wait the bounded interval.
+        f::SEMAPHORE_TIMEDWAIT | f::SEMAPHORE_TIMEDWAIT_TRAP => {
+            let (sec, nsec) = if index == f::SEMAPHORE_TIMEDWAIT_TRAP {
+                (x[1], x[2] as u32)
+            } else {
+                (x[1] & 0xffff_ffff, (x[1] >> 32) as u32)
+            };
+            let state = cell.borrow();
+            let kr = state
+                .libsys
+                .mach_ipc
+                .semaphore_timedwait(
+                    x[0] as u32,
+                    std::time::Duration::new(sec, nsec),
+                )
+                .err()
+                .unwrap_or(0);
+            ret(gate, kr as u64);
+        }
         // mach_msg(msg, option, send_size, rcv_size, rcv_name,
         // timeout, notify). Send and receive halves run in
         // order, as the kernel does; a failed send skips the
@@ -13944,5 +14099,49 @@ mod tests {
             (libsys_fn::FIRST..=libsys_fn::LAST).contains(&libsys_fn::MACH_HOST_SELF),
             "mach ipc indices inside the libSystem range"
         );
+        // Trap-route names that used to answer ENOSYS.
+        for (symbol, index) in [
+            ("_mach_vm_allocate", libsys_fn::VM_ALLOCATE),
+            ("_mach_vm_deallocate", libsys_fn::VM_DEALLOCATE),
+            ("_mach_vm_protect", libsys_fn::VM_PROTECT),
+            (
+                "_mach_port_get_attributes",
+                libsys_fn::MACH_PORT_GET_ATTRIBUTES,
+            ),
+            (
+                "_mach_port_request_notification",
+                libsys_fn::MACH_PORT_REQUEST_NOTIFICATION,
+            ),
+            ("_semaphore_create", libsys_fn::SEMAPHORE_CREATE),
+            ("_semaphore_destroy", libsys_fn::SEMAPHORE_DESTROY),
+            ("_semaphore_signal_trap", libsys_fn::SEMAPHORE_SIGNAL),
+            (
+                "_semaphore_signal_all_trap",
+                libsys_fn::SEMAPHORE_SIGNAL_ALL,
+            ),
+            (
+                "_semaphore_signal_thread_trap",
+                libsys_fn::SEMAPHORE_SIGNAL_THREAD,
+            ),
+            ("_semaphore_wait_trap", libsys_fn::SEMAPHORE_WAIT),
+            (
+                "_semaphore_wait_signal_trap",
+                libsys_fn::SEMAPHORE_WAIT_SIGNAL,
+            ),
+            ("_semaphore_timedwait", libsys_fn::SEMAPHORE_TIMEDWAIT),
+            (
+                "_semaphore_timedwait_trap",
+                libsys_fn::SEMAPHORE_TIMEDWAIT_TRAP,
+            ),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // mach_vm_map needs eleven arguments, past the svc
+        // gate's six: still unmapped, never guessed.
+        assert_eq!(libsys_fn_for_symbol("_mach_vm_map"), None);
     }
 }

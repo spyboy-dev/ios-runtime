@@ -31,13 +31,23 @@
 //! limit and no blocking receive: an empty queue answers
 //! `MACH_RCV_TIMED_OUT` instead of parking the one guest
 //! thread, which could never be woken by a sender on that
-//! same thread.
+//! same thread. Semaphore waits follow the same rule: a
+//! zero-count `semaphore_wait` answers
+//! `KERN_OPERATION_TIMED_OUT` instead of parking the guest
+//! thread (`semaphore_timedwait` still waits its bounded
+//! interval). Notifications are armed in the rights
+//! registry; delivery stays registry-logged, not a queued
+//! message, as in `DarwinLayer`.
 
 use std::collections::{HashMap, VecDeque};
 
 use crate::mach_ports::{
-    MachPortError, MachPortRegistry, MachRight, MACH_PORT_DEAD, MACH_PORT_NULL,
+    MachPortError, MachPortRegistry, MachRight, KERN_INVALID_ARGUMENT, MACH_NOTIFY_DEAD_NAME,
+    MACH_NOTIFY_NO_SENDERS, MACH_NOTIFY_PORT_DELETED, MACH_NOTIFY_PORT_DESTROYED,
+    MACH_NOTIFY_SEND_ONCE, MACH_NOTIFY_SEND_POSSIBLE, MACH_PORT_DEAD, MACH_PORT_LIMITS_INFO,
+    MACH_PORT_NULL, MACH_PORT_RECEIVE_STATUS,
 };
+use crate::sync::SemaphoreTable;
 
 /// `mach_msg_return_t` values (`mach/message.h`).
 pub const MACH_MSG_SUCCESS: u32 = 0;
@@ -72,6 +82,7 @@ fn header_u32(bytes: &[u8], offset: usize) -> u32 {
 pub struct MachIpc {
     rights: MachPortRegistry,
     queues: HashMap<u32, VecDeque<Vec<u8>>>,
+    semaphores: SemaphoreTable,
 }
 
 impl Default for MachIpc {
@@ -93,6 +104,7 @@ impl MachIpc {
         Self {
             rights,
             queues: HashMap::new(),
+            semaphores: SemaphoreTable::new(),
         }
     }
 
@@ -177,6 +189,127 @@ impl MachIpc {
         self.rights
             .get_refs(port, right)
             .map_err(|e| e.kern_return())
+    }
+
+    /// `mach_port_get_attributes(task, name, flavor, info,
+    /// &count)`: the flavor's words for the bridge to write
+    /// out. `msgcount` is this namespace's real queue depth
+    /// and `sorights` the send-once references held, not the
+    /// registry's stored zeros; `qlimit` is the registry
+    /// attribute (the queue itself is unlimited, see the
+    /// module doc). An unknown flavor is
+    /// `KERN_INVALID_ARGUMENT`, never a guessed layout.
+    pub fn get_attributes(&self, port: u32, flavor: u32) -> Result<Vec<u32>, u32> {
+        let attrs = self
+            .rights
+            .get_attributes(port)
+            .map_err(|e: MachPortError| e.kern_return())?;
+        match flavor {
+            MACH_PORT_LIMITS_INFO => Ok(vec![attrs.qlimit]),
+            MACH_PORT_RECEIVE_STATUS => Ok(vec![
+                attrs.qlimit,
+                self.queued(port) as u32,
+                self.rights.get_refs(port, MachRight::SendOnce).unwrap_or(0),
+            ]),
+            _ => Err(KERN_INVALID_ARGUMENT),
+        }
+    }
+
+    /// `mach_port_request_notification(task, name, msgid,
+    /// sync, notify, notify_type, &previous)`: arm (or, with
+    /// a null notify port, cancel) a notification request in
+    /// the rights registry and answer the replaced request's
+    /// notify port. Known `MACH_NOTIFY_*` kinds take the
+    /// sync-aware registry path; any other msgid is the
+    /// legacy generic request. The svc gate carries only six
+    /// arguments, so the bridge cannot write `*previous`
+    /// (the seventh, stack-passed argument) on the trap
+    /// route; the arming itself is exact.
+    pub fn request_notification(
+        &mut self,
+        port: u32,
+        msgid: u32,
+        sync: u32,
+        notify: u32,
+    ) -> Result<u32, u32> {
+        if matches!(
+            msgid,
+            MACH_NOTIFY_PORT_DELETED
+                | MACH_NOTIFY_SEND_POSSIBLE
+                | MACH_NOTIFY_PORT_DESTROYED
+                | MACH_NOTIFY_NO_SENDERS
+                | MACH_NOTIFY_SEND_ONCE
+                | MACH_NOTIFY_DEAD_NAME
+        ) {
+            self.rights
+                .request_notification_sync(port, msgid, sync, notify)
+                .map_err(|e: MachPortError| e.kern_return())
+        } else {
+            self.rights
+                .request_notification(port, msgid as i32, notify, msgid)
+                .map_err(|e: MachPortError| e.kern_return())?;
+            Ok(MACH_PORT_NULL)
+        }
+    }
+
+    /// `semaphore_create(task, &semaphore, policy, value)`:
+    /// the guest-visible semaphore table, sharing the port
+    /// namespace's classification for names that hold no
+    /// semaphore. Names come from the table's high range so
+    /// they never collide with an allocated port name.
+    pub fn semaphore_create(&mut self, value: i32, policy: i32) -> Result<u32, u32> {
+        self.semaphores
+            .create(value, policy)
+            .map_err(|e| e.kern_return)
+    }
+
+    pub fn semaphore_destroy(&mut self, sem: u32) -> Result<(), u32> {
+        self.semaphores
+            .destroy(sem, &self.rights)
+            .map_err(|e| e.kern_return)
+    }
+
+    pub fn semaphore_signal(&self, sem: u32) -> Result<(), u32> {
+        self.semaphores
+            .signal(sem, &self.rights)
+            .map_err(|e| e.kern_return)
+    }
+
+    pub fn semaphore_signal_all(&self, sem: u32) -> Result<(), u32> {
+        self.semaphores
+            .signal_all(sem, &self.rights)
+            .map_err(|e| e.kern_return)
+    }
+
+    /// `semaphore_signal_thread`: the thread argument names
+    /// the waiter to wake; this model wakes one waiter, as
+    /// signal does.
+    pub fn semaphore_signal_thread(&self, sem: u32) -> Result<(), u32> {
+        self.semaphore_signal(sem)
+    }
+
+    /// Non-blocking `semaphore_wait` (module doc): a
+    /// positive count is consumed, a zero count answers
+    /// `KERN_OPERATION_TIMED_OUT` instead of parking the
+    /// one guest thread.
+    pub fn semaphore_wait(&self, sem: u32) -> Result<(), u32> {
+        self.semaphores
+            .try_wait(sem, &self.rights)
+            .map_err(|e| e.kern_return)
+    }
+
+    pub fn semaphore_wait_signal(&self, wait_sem: u32, signal_sem: u32) -> Result<(), u32> {
+        self.semaphores
+            .wait_signal_try(wait_sem, signal_sem, &self.rights)
+            .map_err(|e| e.kern_return)
+    }
+
+    /// `semaphore_timedwait`: waits the bounded interval
+    /// for real, then answers `KERN_OPERATION_TIMED_OUT`.
+    pub fn semaphore_timedwait(&self, sem: u32, timeout: std::time::Duration) -> Result<(), u32> {
+        self.semaphores
+            .timedwait(sem, timeout, &self.rights)
+            .map_err(|e| e.kern_return)
     }
 
     /// `mach_msg` send half. `bytes` is the whole message;
@@ -452,5 +585,79 @@ mod tests {
         assert_eq!(ipc.queued(port), 1);
         assert!(ipc.receive(port, 24, true).is_ok());
         assert_eq!(ipc.receive(9999, 256, false), Err(MACH_RCV_INVALID_NAME));
+    }
+
+    #[test]
+    fn attributes_notification_and_semaphore_surface() {
+        use crate::mach_ports::{
+            KERN_INVALID_ARGUMENT, KERN_INVALID_NAME, KERN_OPERATION_TIMED_OUT,
+            MACH_NOTIFY_DEAD_NAME, MACH_PORT_LIMITS_INFO, MACH_PORT_RECEIVE_STATUS,
+        };
+        let mut ipc = MachIpc::new();
+        let port = ipc.allocate(MachRight::Receive as u32).unwrap();
+        let notify = ipc.reply_port();
+        ipc.insert_right(port, MachRight::Send as u32).unwrap();
+        ipc.insert_right(port, MachRight::SendOnce as u32).unwrap();
+        ipc.send(&message(port, 0, 1, b"queued")).unwrap();
+
+        // Receive status reports the real queue depth and
+        // send-once references; limits is the qlimit alone;
+        // an unknown flavor and an unknown port refuse.
+        assert_eq!(
+            ipc.get_attributes(port, MACH_PORT_RECEIVE_STATUS),
+            Ok(vec![5, 1, 1])
+        );
+        assert_eq!(ipc.get_attributes(port, MACH_PORT_LIMITS_INFO), Ok(vec![5]));
+        assert_eq!(ipc.get_attributes(port, 99), Err(KERN_INVALID_ARGUMENT));
+        assert!(ipc.get_attributes(9999, MACH_PORT_LIMITS_INFO).is_err());
+
+        // Arm, replace (previous is the first notify port),
+        // then cancel with a null notify port.
+        assert_eq!(
+            ipc.request_notification(port, MACH_NOTIFY_DEAD_NAME, 0, notify),
+            Ok(MACH_PORT_NULL)
+        );
+        let notify2 = ipc.reply_port();
+        assert_eq!(
+            ipc.request_notification(port, MACH_NOTIFY_DEAD_NAME, 0, notify2),
+            Ok(notify)
+        );
+        assert_eq!(
+            ipc.request_notification(port, MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL),
+            Ok(notify2)
+        );
+        assert!(ipc
+            .request_notification(9999, MACH_NOTIFY_DEAD_NAME, 0, notify)
+            .is_err());
+
+        // Semaphores: create validation, non-blocking wait,
+        // signal/wait_signal consumption, timedwait timeout,
+        // destroy, and classification of a non-semaphore name.
+        assert_eq!(ipc.semaphore_create(-1, 0), Err(KERN_INVALID_ARGUMENT));
+        assert_eq!(ipc.semaphore_create(0, 99), Err(KERN_INVALID_ARGUMENT));
+        let sem = ipc.semaphore_create(1, 0).unwrap();
+        assert_eq!(ipc.semaphore_wait(sem), Ok(()));
+        assert_eq!(ipc.semaphore_wait(sem), Err(KERN_OPERATION_TIMED_OUT));
+        ipc.semaphore_signal(sem).unwrap();
+        assert_eq!(ipc.semaphore_wait(sem), Ok(()));
+        let other = ipc.semaphore_create(0, 0).unwrap();
+        assert_eq!(
+            ipc.semaphore_wait_signal(other, sem),
+            Err(KERN_OPERATION_TIMED_OUT)
+        );
+        // The signal half still landed before the wait timed
+        // out, so sem now holds one unit.
+        assert_eq!(ipc.semaphore_wait(sem), Ok(()));
+        assert_eq!(ipc.semaphore_wait_signal(sem, sem), Ok(()));
+        assert_eq!(
+            ipc.semaphore_timedwait(other, std::time::Duration::from_millis(1)),
+            Err(KERN_OPERATION_TIMED_OUT)
+        );
+        ipc.semaphore_signal_all(other).unwrap();
+        ipc.semaphore_signal_thread(other).unwrap();
+        assert_eq!(ipc.semaphore_wait(other), Ok(()));
+        assert_eq!(ipc.semaphore_signal(9999), Err(KERN_INVALID_NAME));
+        assert_eq!(ipc.semaphore_destroy(other), Ok(()));
+        assert_eq!(ipc.semaphore_signal(other), Err(KERN_INVALID_NAME));
     }
 }
