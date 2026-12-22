@@ -3370,6 +3370,9 @@ impl FoundationRuntime {
             | "NSLengthFormatter"
             | "NSUndoManager"
             | "NSProgress"
+            | "NSOperation"
+            | "NSBlockOperation"
+            | "NSOperationQueue"
         ) {
             return None;
         }
@@ -3402,6 +3405,9 @@ impl FoundationRuntime {
             | "NSLengthFormatter"
             | "NSUndoManager"
             | "NSProgress"
+            | "NSOperation"
+            | "NSBlockOperation"
+            | "NSOperationQueue"
         ) {
             return None;
         }

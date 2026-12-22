@@ -1089,6 +1089,10 @@ pub struct FoundationRuntime {
     /// NSProgress performAsCurrent receivers to resign
     /// after their blocks are delivered.
     pub(crate) progress_perform_resign: Vec<ObjectId>,
+    /// Queue whose operation blocks are awaiting bridge
+    /// delivery; +currentQueue answers it until the
+    /// bridge finishes the outermost drain.
+    pub(crate) current_operation_queue: Option<ObjectId>,
     /// Next NSURLSessionTask identifier.
     pub(crate) next_task_id: u64,
     pub(crate) default_archiver_class_names: Vec<(String, String)>,
@@ -1159,6 +1163,7 @@ impl FoundationRuntime {
             pending_unarchives: Vec::new(),
             progress_stack: Vec::new(),
             progress_perform_resign: Vec::new(),
+            current_operation_queue: None,
             next_task_id: 1,
             default_archiver_class_names: Vec::new(),
             default_unarchiver_class_map: Vec::new(),
@@ -5645,6 +5650,153 @@ mod tests {
         // behavior for selector-registered actions).
         assert!(matches!(send(&mut rt, "NSUndoManager", "canRedo", undo, &[]), FoundationValue::Bool(false)));
         assert!(matches!(send(&mut rt, "NSUndoManager", "canUndo", undo, &[]), FoundationValue::Bool(false)));
+    }
+
+    #[test]
+    fn operation_queue_priority_barrier_suspended_cancel_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let bool_of = |v: FoundationValue| match v {
+            FoundationValue::Bool(b) => b,
+            other => panic!("expected bool, got {other:?}"),
+        };
+        let int_of = |v: FoundationValue| match v {
+            FoundationValue::Int(i) => i,
+            other => panic!("expected int, got {other:?}"),
+        };
+        let block_op = |rt: &mut FoundationRuntime, addr: u64, priority: i64| {
+            let op = obj(send_class(
+                rt,
+                "NSBlockOperation",
+                "blockOperationWithBlock:",
+                &[FoundationValue::GuestAddr(addr)],
+            ));
+            let _ = send(rt, "NSBlockOperation", "setQueuePriority:", op,
+                &[FoundationValue::Int(priority)]);
+            op
+        };
+
+        // Defaults and main/current queue shape.
+        let queue = rt.alloc_default("NSOperationQueue").unwrap();
+        assert_eq!(int_of(send(&mut rt, "NSOperationQueue",
+            "maxConcurrentOperationCount", queue, &[])), -1);
+        assert!(!bool_of(send(&mut rt, "NSOperationQueue", "suspended", queue, &[])));
+        assert!(matches!(
+            send_class(&mut rt, "NSOperationQueue", "currentQueue", &[]),
+            FoundationValue::Null));
+        let main = obj(send_class(&mut rt, "NSOperationQueue", "mainQueue", &[]));
+        assert_eq!(int_of(send(&mut rt, "NSOperationQueue",
+            "maxConcurrentOperationCount", main, &[])), 1);
+        assert_eq!(main, obj(send_class(&mut rt, "NSOperationQueue", "mainQueue", &[])));
+
+        // Suspended queue holds; priority orders the drain;
+        // barrier waits for earlier, later waits for barrier.
+        let _ = send(&mut rt, "NSOperationQueue", "setSuspended:", queue,
+            &[FoundationValue::Bool(true)]);
+        let low = block_op(&mut rt, 11, -8);
+        let high = block_op(&mut rt, 12, 8);
+        let normal = block_op(&mut rt, 13, 0);
+        for op in [low, high, normal] {
+            let _ = send(&mut rt, "NSOperationQueue", "addOperation:", queue,
+                &[FoundationValue::Object(op)]);
+        }
+        // Duplicate add is ignored.
+        let _ = send(&mut rt, "NSOperationQueue", "addOperation:", queue,
+            &[FoundationValue::Object(low)]);
+        let _ = send(&mut rt, "NSOperationQueue", "addBarrierBlock:", queue,
+            &[FoundationValue::GuestAddr(14)]);
+        let after = block_op(&mut rt, 15, 8);
+        let _ = send(&mut rt, "NSOperationQueue", "addOperation:", queue,
+            &[FoundationValue::Object(after)]);
+        assert_eq!(int_of(send(&mut rt, "NSOperationQueue",
+            "operationCount", queue, &[])), 5);
+        assert!(rt.take_pending_blocks().is_empty());
+        let _ = send(&mut rt, "NSOperationQueue", "setSuspended:", queue,
+            &[FoundationValue::Bool(false)]);
+        let order: Vec<u64> = rt.take_pending_blocks().iter().map(|b| b.block).collect();
+        assert_eq!(order, vec![12, 13, 11, 14, 15]);
+        assert_eq!(int_of(send(&mut rt, "NSOperationQueue",
+            "operationCount", queue, &[])), 0);
+        let ops = obj(send(&mut rt, "NSOperationQueue", "operations", queue, &[]));
+        assert_eq!(int_of(send(&mut rt, "NSArray", "count", ops, &[])), 0);
+        // currentQueue is the queue until the bridge finishes.
+        assert_eq!(obj(send_class(&mut rt, "NSOperationQueue", "currentQueue", &[])), queue);
+        rt.finish_current_operation_queue();
+        assert!(matches!(
+            send_class(&mut rt, "NSOperationQueue", "currentQueue", &[]),
+            FoundationValue::Null));
+        // Progress counted lifetime added/finished.
+        let progress = obj(send(&mut rt, "NSOperationQueue", "progress", queue, &[]));
+        assert_eq!(int_of(send(&mut rt, "NSProgress", "totalUnitCount", progress, &[])), 5);
+        assert_eq!(int_of(send(&mut rt, "NSProgress", "completedUnitCount", progress, &[])), 5);
+        // Cancel after finish does nothing.
+        let _ = send(&mut rt, "NSBlockOperation", "cancel", high, &[]);
+        assert!(!bool_of(send(&mut rt, "NSBlockOperation", "cancelled", high, &[])));
+        assert!(bool_of(send(&mut rt, "NSBlockOperation", "finished", high, &[])));
+        assert!(!bool_of(send(&mut rt, "NSBlockOperation", "ready", high, &[])));
+
+        // Dependencies gate readiness; cancelled operations
+        // finish without blocks but completion still runs.
+        let queue2 = rt.alloc_default("NSOperationQueue").unwrap();
+        let _ = send(&mut rt, "NSOperationQueue", "setQualityOfService:", queue2,
+            &[FoundationValue::Int(25)]);
+        let _ = send(&mut rt, "NSOperationQueue", "setSuspended:", queue2,
+            &[FoundationValue::Bool(true)]);
+        let dep = block_op(&mut rt, 21, 0);
+        let dependent = block_op(&mut rt, 22, 8);
+        let _ = send(&mut rt, "NSBlockOperation", "addDependency:", dependent,
+            &[FoundationValue::Object(dep)]);
+        let _ = send(&mut rt, "NSBlockOperation", "addDependency:", dependent,
+            &[FoundationValue::Object(dependent)]);
+        let deps = obj(send(&mut rt, "NSBlockOperation", "dependencies", dependent, &[]));
+        assert_eq!(int_of(send(&mut rt, "NSArray", "count", deps, &[])), 1);
+        assert!(!bool_of(send(&mut rt, "NSBlockOperation", "isReady", dependent, &[])));
+        let cancelled = block_op(&mut rt, 23, 0);
+        let _ = send(&mut rt, "NSBlockOperation", "setCompletionBlock:", cancelled,
+            &[FoundationValue::GuestAddr(24)]);
+        let _ = send(&mut rt, "NSBlockOperation", "cancel", cancelled, &[]);
+        for op in [dependent, dep, cancelled] {
+            let _ = send(&mut rt, "NSOperationQueue", "addOperation:", queue2,
+                &[FoundationValue::Object(op)]);
+        }
+        // Queue QoS inherited by operations without their own.
+        assert_eq!(int_of(send(&mut rt, "NSBlockOperation",
+            "qualityOfService", dep, &[])), 25);
+        let _ = send(&mut rt, "NSOperationQueue", "setSuspended:", queue2,
+            &[FoundationValue::Bool(false)]);
+        let order: Vec<u64> = rt.take_pending_blocks().iter().map(|b| b.block).collect();
+        assert_eq!(order, vec![21, 22, 24]);
+        assert!(bool_of(send(&mut rt, "NSBlockOperation", "isFinished", cancelled, &[])));
+        rt.finish_current_operation_queue();
+
+        // maxConcurrentOperationCount 0 holds; cancelAll on a
+        // suspended queue leaves operations unfinished until
+        // unsuspended, then they finish without blocks.
+        let queue3 = rt.alloc_default("NSOperationQueue").unwrap();
+        let _ = send(&mut rt, "NSOperationQueue", "setMaxConcurrentOperationCount:",
+            queue3, &[FoundationValue::Int(0)]);
+        let held = block_op(&mut rt, 31, 0);
+        let _ = send(&mut rt, "NSOperationQueue", "addOperation:", queue3,
+            &[FoundationValue::Object(held)]);
+        assert!(!bool_of(send(&mut rt, "NSBlockOperation", "isFinished", held, &[])));
+        let _ = send(&mut rt, "NSOperationQueue", "setMaxConcurrentOperationCount:",
+            queue3, &[FoundationValue::Int(-1)]);
+        assert!(bool_of(send(&mut rt, "NSBlockOperation", "isFinished", held, &[])));
+        assert_eq!(rt.take_pending_blocks().len(), 1);
+        rt.finish_current_operation_queue();
+
+        // threadPriority clamps; blocks added after finish drop.
+        let solo = block_op(&mut rt, 41, 0);
+        let _ = send(&mut rt, "NSBlockOperation", "setThreadPriority:", solo,
+            &[FoundationValue::Double(2.5)]);
+        assert!(matches!(
+            send(&mut rt, "NSBlockOperation", "threadPriority", solo, &[]),
+            FoundationValue::Double(v) if v == 1.0));
+        let _ = send(&mut rt, "NSBlockOperation", "start", solo, &[]);
+        let _ = send(&mut rt, "NSBlockOperation", "addExecutionBlock:", solo,
+            &[FoundationValue::GuestAddr(42)]);
+        let blocks = obj(send(&mut rt, "NSBlockOperation", "executionBlocks", solo, &[]));
+        assert_eq!(int_of(send(&mut rt, "NSArray", "count", blocks, &[])), 1);
+        assert_eq!(rt.take_pending_blocks().len(), 1);
     }
 
     #[test]

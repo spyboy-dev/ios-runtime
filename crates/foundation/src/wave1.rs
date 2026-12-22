@@ -667,6 +667,12 @@ pub struct OperationState {
     pub quality_of_service: i64,
     pub name: Option<String>,
     pub thread_priority: f64,
+    /// addBarrierBlock: operation: waits for every
+    /// earlier operation, later ones wait for it.
+    pub barrier: bool,
+    /// Queue the operation was added to, if any. An
+    /// operation belongs to at most one queue.
+    pub enqueued_queue: Option<ObjectId>,
 }
 
 impl Default for OperationState {
@@ -681,6 +687,8 @@ impl Default for OperationState {
             quality_of_service: -1,
             name: None,
             thread_priority: 0.5,
+            barrier: false,
+            enqueued_queue: None,
         }
     }
 }
@@ -700,6 +708,9 @@ pub struct OperationQueueState {
     pub quality_of_service: i64,
     pub underlying_queue: u64,
     pub progress: Option<ObjectId>,
+    /// Lifetime added/finished counts backing -progress.
+    pub progress_total: i64,
+    pub progress_completed: i64,
 }
 
 impl Default for OperationQueueState {
@@ -712,6 +723,8 @@ impl Default for OperationQueueState {
             quality_of_service: -1,
             underlying_queue: 0,
             progress: None,
+            progress_total: 0,
+            progress_completed: 0,
         }
     }
 }
@@ -3010,6 +3023,12 @@ fn service_classes() -> Vec<ObjCClass> {
             ("threadPriority", "d@:"),
             ("setThreadPriority:", "v@:d"),
             ("waitUntilFinished", "v@:"),
+            ("cancelled", "c@:"),
+            ("executing", "c@:"),
+            ("finished", "c@:"),
+            ("ready", "c@:"),
+            ("concurrent", "c@:"),
+            ("asynchronous", "c@:"),
         ]),
         cls("NSBlockOperation", &[
             ("blockOperationWithBlock:", "@@:@"),
@@ -3028,6 +3047,7 @@ fn service_classes() -> Vec<ObjCClass> {
             ("maxConcurrentOperationCount", "q@:"),
             ("setMaxConcurrentOperationCount:", "v@:q"),
             ("isSuspended", "c@:"),
+            ("suspended", "c@:"),
             ("setSuspended:", "v@:c"),
             ("cancelAllOperations", "v@:"),
             ("waitUntilAllOperationsAreFinished", "v@:"),
@@ -21297,14 +21317,13 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSOperationQueue" => match selector {
-                "mainQueue" => Ok(FoundationValue::Object(self.get_or_make_singleton(
-                    "operationQueue.main",
-                    FoundationObject::OperationQueue(OperationQueueState::default()),
-                ))),
-                "currentQueue" => Ok(FoundationValue::Object(self.get_or_make_singleton(
-                    "operationQueue.main",
-                    FoundationObject::OperationQueue(OperationQueueState::default()),
-                ))),
+                "mainQueue" => Ok(FoundationValue::Object(self.main_operation_queue())),
+                // Nil outside an operation block; the queue
+                // whose blocks await bridge delivery inside.
+                "currentQueue" => Ok(match self.current_operation_queue {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                }),
                 _ => Err(no_method(class, selector)),
             },
             "NSBlockOperation" => match selector {
@@ -22475,33 +22494,48 @@ impl FoundationRuntime {
             }
             "main" => Ok(FoundationValue::Void),
             "cancel" => {
+                // Cancelling a finished operation does
+                // nothing; isCancelled stays NO.
                 if let Some(mut state) = self.operation_state(receiver) {
-                    state.cancelled = true;
-                    self.set_operation_state(receiver, state);
+                    if !state.finished {
+                        state.cancelled = true;
+                        self.set_operation_state(receiver, state);
+                    }
                 }
                 Ok(FoundationValue::Void)
             }
-            "isCancelled" => Ok(FoundationValue::Bool(
+            "isCancelled" | "cancelled" => Ok(FoundationValue::Bool(
                 self.operation_state(receiver).map(|s| s.cancelled).unwrap_or(false),
             )),
-            "isExecuting" => Ok(FoundationValue::Bool(
+            "isExecuting" | "executing" => Ok(FoundationValue::Bool(
                 self.operation_state(receiver).map(|s| s.executing).unwrap_or(false),
             )),
-            "isFinished" => Ok(FoundationValue::Bool(
+            "isFinished" | "finished" => Ok(FoundationValue::Bool(
                 self.operation_state(receiver).map(|s| s.finished).unwrap_or(false),
             )),
-            "isReady" => {
+            "isReady" | "ready" => {
                 let state = self.operation_state(receiver).unwrap_or_default();
                 let ready = state.dependencies.iter().all(|dep| {
                     self.operation_state(*dep).map(|s| s.finished).unwrap_or(true)
                 });
-                Ok(FoundationValue::Bool(ready && !state.finished))
+                Ok(FoundationValue::Bool(
+                    ready && !state.finished && !state.executing,
+                ))
             }
-            "isConcurrent" | "isAsynchronous" => Ok(FoundationValue::Bool(false)),
+            "isConcurrent" | "isAsynchronous" | "concurrent" | "asynchronous" => {
+                Ok(FoundationValue::Bool(false))
+            }
             "addDependency:" => {
                 let dep = a_obj(args, 0, selector)?;
                 if let Some(mut state) = self.operation_state(receiver) {
-                    if !state.dependencies.contains(&dep) {
+                    // Self-dependencies and dependencies
+                    // added after execution starts are
+                    // ignored, as are duplicates.
+                    if dep != receiver
+                        && !state.finished
+                        && !state.executing
+                        && !state.dependencies.contains(&dep)
+                    {
                         state.dependencies.push(dep);
                     }
                     self.set_operation_state(receiver, state);
@@ -22576,7 +22610,7 @@ impl FoundationRuntime {
             "setThreadPriority:" => {
                 let priority = a_dbl(args, 0, selector)?;
                 if let Some(mut state) = self.operation_state(receiver) {
-                    state.thread_priority = priority;
+                    state.thread_priority = priority.clamp(0.0, 1.0);
                     self.set_operation_state(receiver, state);
                 }
                 Ok(FoundationValue::Void)
@@ -22600,10 +22634,20 @@ impl FoundationRuntime {
         let mut state = state;
         state.executing = true;
         self.set_operation_state(operation, state.clone());
-        // Block operations run their blocks through the bridge.
-        let blocks = match self.objects.get(&operation) {
-            Some(FoundationObject::BlockOperation(block_state)) => block_state.blocks.clone(),
-            _ => Vec::new(),
+        if let Some(queue) = state.enqueued_queue {
+            self.current_operation_queue = Some(queue);
+        }
+        // A cancelled operation finishes without running
+        // its blocks; its completion block still runs.
+        let blocks = if state.cancelled {
+            Vec::new()
+        } else {
+            match self.objects.get(&operation) {
+                Some(FoundationObject::BlockOperation(block_state)) => {
+                    block_state.blocks.clone()
+                }
+                _ => Vec::new(),
+            }
         };
         for block in blocks {
             if block != 0 {
@@ -22617,6 +22661,9 @@ impl FoundationRuntime {
         state.executing = false;
         state.finished = true;
         self.set_operation_state(operation, state.clone());
+        if let Some(queue) = state.enqueued_queue {
+            self.note_queue_operation_finished(queue);
+        }
         if state.completion_block != 0 {
             self.pending_blocks.push(PendingBlock {
                 block: state.completion_block,
@@ -22638,7 +22685,11 @@ impl FoundationRuntime {
                 if let Some(FoundationObject::BlockOperation(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    state.blocks.push(block);
+                    // Blocks added after execution starts
+                    // (or finishes) never run; drop them.
+                    if !state.op.executing && !state.op.finished {
+                        state.blocks.push(block);
+                    }
                 }
                 Ok(FoundationValue::Void)
             }
@@ -22662,6 +22713,80 @@ impl FoundationRuntime {
         }
     }
 
+    fn main_operation_queue(&mut self) -> ObjectId {
+        // The main queue is serial and named; operations
+        // added to it run as currentQueue == mainQueue.
+        self.get_or_make_singleton(
+            "operationQueue.main",
+            FoundationObject::OperationQueue(OperationQueueState {
+                max_concurrent: 1,
+                name: Some("NSOperationQueue Main Queue".to_string()),
+                ..OperationQueueState::default()
+            }),
+        )
+    }
+
+    /// Bridge hook: operation blocks delivered, so
+    /// +currentQueue answers nil again.
+    pub fn finish_current_operation_queue(&mut self) {
+        self.current_operation_queue = None;
+    }
+
+    fn sync_queue_progress(&mut self, queue: ObjectId) {
+        let (progress, total, completed) = match self.objects.get(&queue) {
+            Some(FoundationObject::OperationQueue(state)) => {
+                (state.progress, state.progress_total, state.progress_completed)
+            }
+            _ => return,
+        };
+        if let Some(progress) = progress {
+            if let Some(FoundationObject::Progress(state)) =
+                self.objects.get_mut(&progress)
+            {
+                state.total = total;
+                state.completed = completed;
+            }
+        }
+    }
+
+    fn note_queue_operation_finished(&mut self, queue: ObjectId) {
+        if let Some(FoundationObject::OperationQueue(state)) =
+            self.objects.get_mut(&queue)
+        {
+            state.progress_completed += 1;
+        }
+        self.sync_queue_progress(queue);
+    }
+
+    /// Add an operation to a queue once: duplicates,
+    /// finished operations, and operations already in
+    /// another queue are ignored. Queue QoS is inherited
+    /// by operations that never set their own.
+    fn enqueue_operation(&mut self, queue: ObjectId, operation: ObjectId) {
+        let Some(mut op_state) = self.operation_state(operation) else {
+            return;
+        };
+        if op_state.finished || op_state.enqueued_queue.is_some() {
+            return;
+        }
+        let queue_qos = match self.objects.get(&queue) {
+            Some(FoundationObject::OperationQueue(state)) => state.quality_of_service,
+            _ => return,
+        };
+        op_state.enqueued_queue = Some(queue);
+        if op_state.quality_of_service < 0 && queue_qos >= 0 {
+            op_state.quality_of_service = queue_qos;
+        }
+        self.set_operation_state(operation, op_state);
+        if let Some(FoundationObject::OperationQueue(state)) =
+            self.objects.get_mut(&queue)
+        {
+            state.operations.push(operation);
+            state.progress_total += 1;
+        }
+        self.sync_queue_progress(queue);
+    }
+
     fn operation_queue_send(
         &mut self,
         selector: &str,
@@ -22671,27 +22796,17 @@ impl FoundationRuntime {
         match selector {
             "addOperation:" => {
                 let operation = a_obj(args, 0, selector)?;
-                if let Some(FoundationObject::OperationQueue(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.operations.push(operation);
-                }
+                self.enqueue_operation(receiver, operation);
                 self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
             "addOperations:waitUntilFinished:" => {
                 let operations = self.array_items(a_obj(args, 0, selector)?)?;
-                let wait = a_bool(args, 1, selector)?;
-                if let Some(FoundationObject::OperationQueue(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.operations.extend(operations);
+                let _wait = a_bool(args, 1, selector)?;
+                for operation in operations {
+                    self.enqueue_operation(receiver, operation);
                 }
-                if wait {
-                    self.drain_operation_queue(receiver);
-                } else {
-                    self.drain_operation_queue(receiver);
-                }
+                self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
             "addOperationWithBlock:" => {
@@ -22699,11 +22814,7 @@ impl FoundationRuntime {
                 let mut state = BlockOperationState::default();
                 state.blocks.push(block);
                 let operation = self.alloc(FoundationObject::BlockOperation(state));
-                if let Some(FoundationObject::OperationQueue(queue)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    queue.operations.push(operation);
-                }
+                self.enqueue_operation(receiver, operation);
                 self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
@@ -22711,18 +22822,23 @@ impl FoundationRuntime {
                 let block = a_addr(args, 0);
                 let mut state = BlockOperationState::default();
                 state.blocks.push(block);
+                state.op.barrier = true;
                 let operation = self.alloc(FoundationObject::BlockOperation(state));
-                if let Some(FoundationObject::OperationQueue(queue)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    queue.operations.push(operation);
-                }
+                self.enqueue_operation(receiver, operation);
                 self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
             "operations" => {
+                // Finished operations leave the queue.
                 let operations = match self.objects.get(&receiver) {
-                    Some(FoundationObject::OperationQueue(state)) => state.operations.clone(),
+                    Some(FoundationObject::OperationQueue(state)) => state
+                        .operations
+                        .iter()
+                        .copied()
+                        .filter(|op| {
+                            !self.operation_state(*op).map(|s| s.finished).unwrap_or(true)
+                        })
+                        .collect(),
                     _ => Vec::new(),
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(operations))))
@@ -22754,7 +22870,7 @@ impl FoundationRuntime {
                 self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
-            "isSuspended" => match self.objects.get(&receiver) {
+            "isSuspended" | "suspended" => match self.objects.get(&receiver) {
                 Some(FoundationObject::OperationQueue(state)) => {
                     Ok(FoundationValue::Bool(state.suspended))
                 }
@@ -22779,10 +22895,15 @@ impl FoundationRuntime {
                 };
                 for operation in operations {
                     if let Some(mut state) = self.operation_state(operation) {
-                        state.cancelled = true;
-                        self.set_operation_state(operation, state);
+                        if !state.finished {
+                            state.cancelled = true;
+                            self.set_operation_state(operation, state);
+                        }
                     }
                 }
+                // Cancelled operations finish promptly
+                // unless the queue is suspended.
+                self.drain_operation_queue(receiver);
                 Ok(FoundationValue::Void)
             }
             "waitUntilAllOperationsAreFinished" => {
@@ -22851,6 +22972,7 @@ impl FoundationRuntime {
                         {
                             state.progress = Some(id);
                         }
+                        self.sync_queue_progress(receiver);
                         Ok(FoundationValue::Object(id))
                     }
                 }
@@ -22861,34 +22983,80 @@ impl FoundationRuntime {
 
     fn drain_operation_queue(&mut self, queue: ObjectId) {
         loop {
-            let (suspended, operations) = match self.objects.get(&queue) {
+            let (suspended, max_concurrent, operations) = match self.objects.get(&queue) {
                 Some(FoundationObject::OperationQueue(state)) => {
-                    (state.suspended, state.operations.clone())
+                    (state.suspended, state.max_concurrent, state.operations.clone())
                 }
                 _ => return,
             };
-            if suspended {
+            // Suspended queues and a zero concurrency cap
+            // hold every operation.
+            if suspended || max_concurrent == 0 {
                 return;
             }
-            let mut progressed = false;
-            for operation in operations {
-                let state = match self.operation_state(operation) {
-                    Some(state) => state,
-                    None => continue,
+            // Ready operations run highest queuePriority
+            // first, insertion order breaking ties. A
+            // barrier waits for every earlier operation;
+            // operations after a barrier wait for it.
+            let mut ready: Vec<(usize, ObjectId)> = Vec::new();
+            for (index, operation) in operations.iter().enumerate() {
+                let Some(state) = self.operation_state(*operation) else {
+                    continue;
                 };
-                if state.finished {
+                if state.finished || state.executing {
                     continue;
                 }
-                let ready = state.dependencies.iter().all(|dep| {
+                let deps_done = state.dependencies.iter().all(|dep| {
                     self.operation_state(*dep).map(|s| s.finished).unwrap_or(true)
                 });
-                if ready {
-                    self.start_operation(operation);
-                    progressed = true;
+                if !deps_done {
+                    continue;
+                }
+                let barrier_blocked = operations[..index].iter().any(|earlier| {
+                    match self.operation_state(*earlier) {
+                        Some(earlier_state) => {
+                            !earlier_state.finished
+                                && (state.barrier || earlier_state.barrier)
+                        }
+                        None => false,
+                    }
+                });
+                if !barrier_blocked {
+                    ready.push((index, *operation));
                 }
             }
-            if !progressed {
+            if ready.is_empty() {
                 break;
+            }
+            ready.sort_by_key(|(index, operation)| {
+                let priority = self
+                    .operation_state(*operation)
+                    .map(|s| s.queue_priority)
+                    .unwrap_or(0);
+                (std::cmp::Reverse(priority), *index)
+            });
+            // Synchronous drain: run the single best ready
+            // operation, then re-evaluate (its completion
+            // may unblock dependents or a barrier).
+            self.start_operation(ready[0].1);
+        }
+        // Prune finished operations from the queue list.
+        let finished: Vec<ObjectId> = match self.objects.get(&queue) {
+            Some(FoundationObject::OperationQueue(state)) => state
+                .operations
+                .iter()
+                .copied()
+                .filter(|op| {
+                    self.operation_state(*op).map(|s| s.finished).unwrap_or(true)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if !finished.is_empty() {
+            if let Some(FoundationObject::OperationQueue(state)) =
+                self.objects.get_mut(&queue)
+            {
+                state.operations.retain(|op| !finished.contains(op));
             }
         }
     }
