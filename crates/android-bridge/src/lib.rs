@@ -583,6 +583,87 @@ fn import_report(report: &crate::hle_dispatch::RealLaunchReport) -> String {
     out
 }
 
+/// One launch-watchdog trail line. `seq_delta` is the guest
+/// entry sequence advance since the previous sample: zero
+/// with depth above zero means the guest is blocked inside
+/// one entry (the pc names it); a large delta means it is
+/// spinning through dispatches.
+fn launch_watch_line(
+    elapsed_s: u64,
+    prev_seq: u64,
+    entry: Option<native_executor::guest_pc_recorder::GuestEntryRecord>,
+) -> String {
+    match entry {
+        Some(e) => format!(
+            "LAUNCHWATCH elapsed_s={elapsed_s} guest_pc={:#x} depth={} seq={} seq_delta={}",
+            e.pc,
+            e.depth,
+            e.seq,
+            e.seq.saturating_sub(prev_seq)
+        ),
+        None => format!(
+            "LAUNCHWATCH elapsed_s={elapsed_s} guest_pc=none depth=0 seq=0 seq_delta=0"
+        ),
+    }
+}
+
+/// Watchdog for a guest launch that does not return. The
+/// real launch runs the guest synchronously on the launcher
+/// worker; when the guest blocks inside launch (v0.221.0
+/// SwiftUI tile tap: GD trail stopped mid view-graph, no
+/// LAUNCHDIAG, home stayed up) nothing named where it was
+/// stuck. This thread samples the guest-PC recorder into
+/// the startup trail from 10 s, every 5 s, until the load
+/// returns. It never touches guest state.
+struct LaunchWatchdog {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl LaunchWatchdog {
+    fn start() -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let handle = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let mut prev_seq = native_executor::guest_pc_recorder::last_entry()
+                .map(|e| e.seq)
+                .unwrap_or(0);
+            let mut next_sample = std::time::Duration::from_secs(10);
+            while !flag.load(std::sync::atomic::Ordering::Acquire) {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                if started.elapsed() >= next_sample {
+                    let entry = native_executor::guest_pc_recorder::last_entry();
+                    let line = launch_watch_line(
+                        started.elapsed().as_secs(),
+                        prev_seq,
+                        entry,
+                    );
+                    eprintln!("IosRuntime {line}");
+                    crate::startup_trail::append_line(&line);
+                    if let Some(e) = entry {
+                        prev_seq = e.seq;
+                    }
+                    next_sample += std::time::Duration::from_secs(5);
+                }
+            }
+        });
+        Self {
+            stop,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for LaunchWatchdog {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Load an .ipa from its bytes: run the real launch (bind,
 /// guest main, guest delegate, guest window) and keep the
 /// session so the frame calls render the app's own window.
@@ -622,6 +703,9 @@ fn load_ipa_bytes_inner(bytes: &[u8]) -> c_int {
     // device exactly as in the probes. Without an installed
     // image the launch stays host-only.
     let system_root = crate::guest_image::installed_root_path();
+    // Names the guest pc in the trail if this launch blocks
+    // past 10 s; dropped (and joined) on every return path.
+    let _launch_watchdog = LaunchWatchdog::start();
     let failure = match crate::hle_dispatch::launch_real_ipa_session_with_system(
         bytes,
         system_root.as_deref(),
@@ -1935,6 +2019,37 @@ mod tests {
     /// one test's shutdown can land between another test's init
     /// and launch. The lock serializes the stateful tests.
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn launch_watch_line_names_blocked_guest_entry() {
+        // v0.221.0 SwiftUI tile tap: guest launch blocked
+        // inside one entry, sequence not advancing. The
+        // watchdog line must name that pc and depth so the
+        // next tester trail identifies the hang site.
+        let entry = native_executor::guest_pc_recorder::GuestEntryRecord {
+            seq: 42,
+            pc: 0x580_321f_0c,
+            depth: 8,
+            ..Default::default()
+        };
+        assert_eq!(
+            launch_watch_line(15, 42, Some(entry)),
+            "LAUNCHWATCH elapsed_s=15 guest_pc=0x580321f0c depth=8 seq=42 seq_delta=0"
+        );
+        assert_eq!(
+            launch_watch_line(20, 42, Some(entry)),
+            "LAUNCHWATCH elapsed_s=20 guest_pc=0x580321f0c depth=8 seq=42 seq_delta=0"
+        );
+        let spinning = native_executor::guest_pc_recorder::GuestEntryRecord {
+            seq: 10042,
+            ..entry
+        };
+        assert!(launch_watch_line(15, 42, Some(spinning)).ends_with("seq_delta=10000"));
+        assert_eq!(
+            launch_watch_line(10, 0, None),
+            "LAUNCHWATCH elapsed_s=10 guest_pc=none depth=0 seq=0 seq_delta=0"
+        );
+    }
 
     #[test]
     fn init_then_load_then_shutdown() {
