@@ -538,6 +538,7 @@ enum FoundationObject {
     KeyedUnarchiver(crate::wave1::UnarchiverState),
     Coder(crate::wave1::CoderState),
     FileHandle(crate::wave1::FileHandleState),
+    Pipe(crate::wave1::PipeState),
     FileManager,
     Bundle(crate::wave1::BundleState),
     ProcessInfo,
@@ -574,7 +575,7 @@ enum FoundationObject {
     },
     MapTable(crate::wave1::MapTableState),
     HashTable(crate::wave1::HashTableState),
-    PointerArray(Vec<Option<ObjectId>>),
+    PointerArray(crate::wave1::PointerArrayState),
     XmlParser(crate::wave1::XmlParserState),
     UserDefaults {
         suite: String,
@@ -935,7 +936,17 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSComparisonPredicate" => "NSPredicate",
         "NSBlockOperation" => "NSOperation",
         "NSInvocationOperation" => "NSOperation",
+        "NSLock" => "NSObject",
         "NSRecursiveLock" => "NSObject",
+        "NSCondition" => "NSObject",
+        "NSConditionLock" => "NSObject",
+        "NSHashTable" => "NSObject",
+        "NSMapTable" => "NSObject",
+        "NSPointerArray" => "NSObject",
+        "NSPointerFunctions" => "NSObject",
+        "NSPipe" => "NSObject",
+        "NSFileHandle" => "NSObject",
+        "NSDataDetector" => "NSRegularExpression",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -1376,7 +1387,13 @@ impl FoundationRuntime {
             FoundationObject::DateInterval { .. } => "NSDateInterval".to_string(),
             FoundationObject::DecimalNumber(_) => "NSDecimalNumber".to_string(),
             FoundationObject::DecimalNumberHandler(_) => "NSDecimalNumberHandler".to_string(),
-            FoundationObject::Regex(_) => "NSRegularExpression".to_string(),
+            FoundationObject::Regex(state) => {
+                if state.checking_types.is_some() {
+                    "NSDataDetector".to_string()
+                } else {
+                    "NSRegularExpression".to_string()
+                }
+            }
             FoundationObject::TextCheckingResult(_) => "NSTextCheckingResult".to_string(),
             FoundationObject::Predicate(state) => state.class_name().to_string(),
             FoundationObject::Expression(_) => "NSExpression".to_string(),
@@ -1407,6 +1424,7 @@ impl FoundationRuntime {
             FoundationObject::KeyedUnarchiver(_) => "NSKeyedUnarchiver".to_string(),
             FoundationObject::Coder(_) => "NSCoder".to_string(),
             FoundationObject::FileHandle(_) => "NSFileHandle".to_string(),
+            FoundationObject::Pipe(_) => "NSPipe".to_string(),
             FoundationObject::FileManager => "NSFileManager".to_string(),
             FoundationObject::Bundle(_) => "NSBundle".to_string(),
             FoundationObject::ProcessInfo => "NSProcessInfo".to_string(),
@@ -2667,7 +2685,9 @@ impl FoundationRuntime {
             ) => n == m && v == w,
             (O::UrlComponents(s), O::UrlComponents(u)) => s == u,
             (O::Regex(r), O::Regex(t)) => {
-                r.pattern == t.pattern && r.options == t.options
+                r.pattern == t.pattern
+                    && r.options == t.options
+                    && r.checking_types == t.checking_types
             }
             (O::Value(p), O::Value(q)) => p == q,
             (O::Null, O::Null) => true,
@@ -2885,6 +2905,7 @@ impl FoundationRuntime {
             Some(O::Regex(r)) => {
                 let mut bytes = r.pattern.as_bytes().to_vec();
                 bytes.extend_from_slice(&r.options.to_le_bytes());
+                bytes.extend_from_slice(&r.checking_types.unwrap_or(-1).to_le_bytes());
                 fnv(&bytes)
             }
             Some(O::IndexPath(v)) => {
@@ -3112,7 +3133,10 @@ impl FoundationRuntime {
                 None => name.clone(),
             },
             O::UrlComponents(s) => crate::wave1::components_description(s),
-            O::Regex(r) => r.pattern.clone(),
+            O::Regex(r) => match r.checking_types {
+                Some(types) => format!("<NSDataDetector: types {types}>"),
+                None => r.pattern.clone(),
+            },
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
                 format!("Error Domain={domain} Code={code}")
@@ -3599,7 +3623,19 @@ impl FoundationRuntime {
         // Foundation hierarchy. A variant-collapsed
         // receiver (actual is the caller's superclass) is
         // valid when the caller class answers the method.
-        let receiver_ok = is_subclass_of(&actual, class)
+        // A guest subclass instance arrives as an External
+        // stand-in whose class the registry does not know
+        // (GateUpperTransformer under NSValueTransformer):
+        // the bridge chain walk already resolved the
+        // defining superclass, so trust the caller class
+        // instead of reading the unknown name as an
+        // NSObject subclass and rejecting init.
+        let guest_subclass = matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::External { .. })
+        ) && self.objc.class_id(&actual).is_none();
+        let receiver_ok = guest_subclass
+            || is_subclass_of(&actual, class)
             || (is_subclass_of(caller_class, class) && is_subclass_of(caller_class, &actual));
         if !receiver_ok {
             return Err(FoundationError::TypeMismatch {
@@ -3757,7 +3793,11 @@ impl FoundationRuntime {
                 let count = self.nsarray_count(receiver)?;
                 let mut found = false;
                 for i in 0..count {
-                    if self.nsarray_object_at(receiver, i)? == other {
+                    // isEqual: semantics, not identity: a
+                    // guest literal equal to a host string
+                    // element is contained (gate-transformer
+                    // valueTransformerNames).
+                    if self.objects_equal(self.nsarray_object_at(receiver, i)?, other) {
                         found = true;
                         break;
                     }
@@ -4921,6 +4961,16 @@ mod tests {
         let two = rt.nsnumber_int(2);
         let contains = send(&mut rt, "NSSet", "containsObject:", set, &[FoundationValue::Object(two)]);
         assert!(matches!(contains, FoundationValue::Bool(true)));
+        // NSArray containsObject: is isEqual:, not
+        // identity: a distinct equal string is contained.
+        let name = rt.nsstring("NSNegateBooleanTransformer");
+        let names = rt.nsarray(&[name]);
+        let probe = rt.nsstring("NSNegateBooleanTransformer");
+        let contains = send(&mut rt, "NSArray", "containsObject:", names, &[FoundationValue::Object(probe)]);
+        assert!(matches!(contains, FoundationValue::Bool(true)));
+        let missing = rt.nsstring("GateNoSuchTransformer");
+        let contains = send(&mut rt, "NSArray", "containsObject:", names, &[FoundationValue::Object(missing)]);
+        assert!(matches!(contains, FoundationValue::Bool(false)));
     }
 
     #[test]
@@ -8497,6 +8547,1219 @@ mod tests {
         assert_eq!(matrix(&mut rt, inv), [2.0, 0.0, 0.0, 4.0, 10.0, 20.0]);
         let _ = send(&mut rt, class, "init", inv, &[]);
         assert_eq!(matrix(&mut rt, inv), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn pipe_file_handle_edges() {
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let objv = |id: ObjectId| FoundationValue::Object(id);
+        // NSPipe: one read and one write handle instance,
+        // distinct non-negative descriptors, bytes queue
+        // in order and drain in pieces.
+        let pipe = obj(send_class(&mut rt, "NSPipe", "pipe", &[]));
+        let read = obj(send(&mut rt, "NSPipe", "fileHandleForReading", pipe, &[]));
+        let write = obj(send(&mut rt, "NSPipe", "fileHandleForWriting", pipe, &[]));
+        assert_eq!(obj(send(&mut rt, "NSPipe", "fileHandleForReading", pipe, &[])), read);
+        assert_eq!(obj(send(&mut rt, "NSPipe", "fileHandleForWriting", pipe, &[])), write);
+        assert_ne!(read, write);
+        let read_fd = int(send(&mut rt, "NSFileHandle", "fileDescriptor", read, &[]));
+        let write_fd = int(send(&mut rt, "NSFileHandle", "fileDescriptor", write, &[]));
+        assert!(read_fd >= 0 && write_fd >= 0 && read_fd != write_fd);
+        let hello = rt.nsdata(b"hello");
+        let world = rt.nsdata(b" world");
+        send(&mut rt, "NSFileHandle", "writeData:", write, &[objv(hello)]);
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "writeData:error:", write, &[objv(world)]),
+            FoundationValue::Bool(true)
+        );
+        let piece = obj(send(&mut rt, "NSFileHandle", "readDataOfLength:", read, &[FoundationValue::Int(5)]));
+        assert_eq!(rt.nsdata_bytes(piece).unwrap(), b"hello");
+        let rest = obj(send(&mut rt, "NSFileHandle", "availableData", read, &[]));
+        assert_eq!(rt.nsdata_bytes(rest).unwrap(), b" world");
+        // Empty queue, writer open: empty, no block.
+        let empty = obj(send(&mut rt, "NSFileHandle", "availableData", read, &[]));
+        assert_eq!(rt.nsdata_bytes(empty).unwrap(), b"");
+        // Wrong direction raises; modern spellings
+        // answer NO/nil instead of raising.
+        let e = rt.send_message("NSFileHandle", "writeData:", read, &[objv(hello)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        let e = rt.send_message("NSFileHandle", "readDataToEndOfFile", write, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "readDataUpToLength:error:", write, &[FoundationValue::Int(1)]),
+            FoundationValue::Null
+        );
+        // nil / non-data write raises invalid argument,
+        // modern spelling answers NO.
+        let e = rt.send_message("NSFileHandle", "writeData:", write, &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let not_data = rt.nsstring("nope");
+        let e = rt.send_message("NSFileHandle", "writeData:", write, &[objv(not_data)]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "writeData:error:", write, &[FoundationValue::Null]),
+            FoundationValue::Bool(false)
+        );
+        // Pipes are not seekable.
+        for selector in ["offsetInFile", "seekToEndOfFile"] {
+            let e = rt.send_message("NSFileHandle", selector, read, &[]).unwrap_err();
+            assert_eq!(domain(&e), "NSFileHandleOperationException", "{selector}");
+        }
+        let e = rt.send_message("NSFileHandle", "seekToFileOffset:", read, &[FoundationValue::Int(0)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        let e = rt.send_message("NSFileHandle", "truncateFileAtOffset:", write, &[FoundationValue::Int(0)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "seekToOffset:error:", read, &[FoundationValue::Int(0)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "truncateAtOffset:error:", write, &[FoundationValue::Int(0)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "getOffset:error:", read, &[]),
+            FoundationValue::Bool(false)
+        );
+        // Closing the writer: queued bytes drain, then
+        // EOF empty; writes after close raise, modern
+        // close answers YES once then NO.
+        send(&mut rt, "NSFileHandle", "writeData:", write, &[objv(hello)]);
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "closeAndReturnError:", write, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "closeAndReturnError:", write, &[]),
+            FoundationValue::Bool(false)
+        );
+        let e = rt.send_message("NSFileHandle", "writeData:", write, &[objv(hello)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        let tail = obj(send(&mut rt, "NSFileHandle", "readDataToEndOfFileAndReturnError:", read, &[]));
+        assert_eq!(rt.nsdata_bytes(tail).unwrap(), b"hello");
+        let eof = obj(send(&mut rt, "NSFileHandle", "readDataToEndOfFile", read, &[]));
+        assert_eq!(rt.nsdata_bytes(eof).unwrap(), b"");
+        // Closing the reader makes writes fail.
+        let pipe2 = obj(send_class(&mut rt, "NSPipe", "pipe", &[]));
+        let read2 = obj(send(&mut rt, "NSPipe", "fileHandleForReading", pipe2, &[]));
+        let write2 = obj(send(&mut rt, "NSPipe", "fileHandleForWriting", pipe2, &[]));
+        send(&mut rt, "NSFileHandle", "closeFile", read2, &[]);
+        let e = rt.send_message("NSFileHandle", "writeData:", write2, &[objv(hello)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        assert_eq!(
+            send(&mut rt, "NSFileHandle", "writeData:error:", write2, &[objv(hello)]),
+            FoundationValue::Bool(false)
+        );
+        let e = rt.send_message("NSFileHandle", "readDataOfLength:", read2, &[FoundationValue::Int(1)]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        // Re-init is a fresh pipe with new handles.
+        let pipe3 = obj(send(&mut rt, "NSPipe", "init", pipe2, &[]));
+        assert_eq!(pipe3, pipe2);
+        let read3 = obj(send(&mut rt, "NSPipe", "fileHandleForReading", pipe3, &[]));
+        let write3 = obj(send(&mut rt, "NSPipe", "fileHandleForWriting", pipe3, &[]));
+        assert_ne!(read3, read2);
+        send(&mut rt, "NSFileHandle", "writeData:", write3, &[objv(world)]);
+        let again = obj(send(&mut rt, "NSFileHandle", "availableData", read3, &[]));
+        assert_eq!(rt.nsdata_bytes(again).unwrap(), b" world");
+        // Standard handles keep 0/1/2, null device reads
+        // empty, accept on a non-socket raises.
+        for (selector, fd) in [
+            ("fileHandleWithStandardInput", 0),
+            ("fileHandleWithStandardOutput", 1),
+            ("fileHandleWithStandardError", 2),
+        ] {
+            let handle = obj(send_class(&mut rt, "NSFileHandle", selector, &[]));
+            assert_eq!(int(send(&mut rt, "NSFileHandle", "fileDescriptor", handle, &[])), fd);
+        }
+        let null = obj(send_class(&mut rt, "NSFileHandle", "fileHandleWithNullDevice", &[]));
+        let nothing = obj(send(&mut rt, "NSFileHandle", "readDataToEndOfFile", null, &[]));
+        assert_eq!(rt.nsdata_bytes(nothing).unwrap(), b"");
+        let e = rt.send_message("NSFileHandle", "acceptConnectionInBackgroundAndNotify", null, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSFileHandleOperationException");
+        assert_eq!(foundation_superclass("NSPipe"), Some("NSObject"));
+        assert_eq!(foundation_superclass("NSFileHandle"), Some("NSObject"));
+    }
+
+    #[test]
+    fn data_detector_types_matches_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let objv = |id: ObjectId| FoundationValue::Object(id);
+        let make = |rt: &mut FoundationRuntime, types: i64| {
+            obj(send_class(
+                rt,
+                "NSDataDetector",
+                "dataDetectorWithTypes:error:",
+                &[FoundationValue::Int(types), FoundationValue::GuestAddr(0)],
+            ))
+        };
+        let matches = |rt: &mut FoundationRuntime,
+                       detector: ObjectId,
+                       source: &str,
+                       options: i64,
+                       location: u64,
+                       length: u64| {
+            let source_id = rt.nsstring(source);
+            let array = obj(send(
+                rt,
+                "NSDataDetector",
+                "matchesInString:options:range:",
+                detector,
+                &[
+                    objv(source_id),
+                    FoundationValue::Int(options),
+                    FoundationValue::Range { location, length },
+                ],
+            ));
+            rt.bridge_array_items(array)
+        };
+        let result_type = |rt: &mut FoundationRuntime, result: ObjectId| {
+            int(send(rt, "NSTextCheckingResult", "resultType", result, &[]))
+        };
+        let range_of = |rt: &mut FoundationRuntime, result: ObjectId| {
+            match send(rt, "NSTextCheckingResult", "range", result, &[]) {
+                FoundationValue::Range { location, length } => (location, length),
+                other => panic!("range: {other:?}"),
+            }
+        };
+
+        // Link + phone in one string, in range order, with
+        // exact UTF-16 ranges and payload accessors.
+        let detector = make(&mut rt, 32 | 2048);
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", detector, &[])),
+            32 | 2048
+        );
+        assert_eq!(rt.class_name_of(detector).unwrap(), "NSDataDetector");
+        assert_eq!(
+            foundation_superclass("NSDataDetector"),
+            Some("NSRegularExpression")
+        );
+        assert!(is_subclass_of("NSDataDetector", "NSRegularExpression"));
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSRegularExpression",
+                "numberOfCaptureGroups",
+                detector,
+                &[]
+            )),
+            0
+        );
+        let found = matches(
+            &mut rt,
+            detector,
+            "Call 415-555-0132 or visit https://example.com/path.",
+            0,
+            0,
+            52,
+        );
+        assert_eq!(found.len(), 2);
+        assert_eq!(result_type(&mut rt, found[0]), 2048);
+        assert_eq!(range_of(&mut rt, found[0]), (5, 12));
+        let phone = obj(send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "phoneNumber",
+            found[0],
+            &[],
+        ));
+        assert_eq!(text(&rt, phone), "415-555-0132");
+        assert_eq!(result_type(&mut rt, found[1]), 32);
+        assert_eq!(range_of(&mut rt, found[1]), (27, 24));
+        let url = obj(send(&mut rt, "NSTextCheckingResult", "URL", found[1], &[]));
+        let absolute = send(&mut rt, "NSURL", "absoluteString", url, &[]);
+        assert_eq!(strval(&rt, absolute), "https://example.com/path");
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSTextCheckingResult",
+                "numberOfRanges",
+                found[0],
+                &[]
+            )),
+            1
+        );
+
+        // Date + address + transit, payloads included.
+        let detector = make(&mut rt, 8 | 16 | 4096);
+        let source = "Meet December 31, 2026 at 1 Infinite Loop, Cupertino, CA 95014 then UA 123";
+        let found = matches(&mut rt, detector, source, 0, 0, source.len() as u64);
+        assert_eq!(found.len(), 3);
+        assert_eq!(result_type(&mut rt, found[0]), 8);
+        assert_eq!(range_of(&mut rt, found[0]), (5, 17));
+        let date = obj(send(&mut rt, "NSTextCheckingResult", "date", found[0], &[]));
+        let epoch = send(&mut rt, "NSDate", "timeIntervalSince1970", date, &[]);
+        assert_eq!(epoch, FoundationValue::Double(1_798_675_200.0));
+        assert_eq!(result_type(&mut rt, found[1]), 16);
+        let components = obj(send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "addressComponents",
+            found[1],
+            &[],
+        ));
+        for (key, want) in [
+            ("Street", "1 Infinite Loop"),
+            ("City", "Cupertino"),
+            ("State", "CA"),
+            ("ZIP", "95014"),
+        ] {
+            let key_id = rt.nsstring(key);
+            let value = obj(send(
+                &mut rt,
+                "NSDictionary",
+                "objectForKey:",
+                components,
+                &[objv(key_id)],
+            ));
+            assert_eq!(text(&rt, value), want, "{key}");
+        }
+        assert_eq!(result_type(&mut rt, found[2]), 4096);
+        let components = obj(send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "components",
+            found[2],
+            &[],
+        ));
+        let key_id = rt.nsstring("Flight");
+        let flight = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            components,
+            &[objv(key_id)],
+        ));
+        assert_eq!(text(&rt, flight), "123");
+
+        // Validation: no supported bit fails, unsupported
+        // bits are masked, AllSystemTypes keeps the subset.
+        for types in [0, 2, 1 | 4 | 1024] {
+            let e = rt
+                .send_class_message(
+                    "NSDataDetector",
+                    "dataDetectorWithTypes:error:",
+                    &[FoundationValue::Int(types), FoundationValue::GuestAddr(0)],
+                )
+                .unwrap_err();
+            assert_eq!(domain(&e), "NSCocoaErrorDomain", "{types}");
+        }
+        let masked = make(&mut rt, 32 | 2);
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", masked, &[])),
+            32
+        );
+        let all = make(&mut rt, 0xFFFF_FFFF);
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", all, &[])),
+            8 | 16 | 32 | 2048 | 4096
+        );
+        // The no-error spelling answers nil, not a raise.
+        let plain = rt.alloc_default("NSDataDetector").unwrap();
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSDataDetector",
+                "initWithTypes:",
+                plain,
+                &[FoundationValue::Int(0)]
+            ),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", plain, &[])),
+            0
+        );
+        // Plain init detects nothing; re-init replaces types.
+        let found = matches(&mut rt, plain, "https://example.com", 0, 0, 19);
+        assert!(found.is_empty());
+        let again = obj(send(
+            &mut rt,
+            "NSDataDetector",
+            "initWithTypes:error:",
+            plain,
+            &[FoundationValue::Int(2048), FoundationValue::GuestAddr(0)],
+        ));
+        assert_eq!(again, plain);
+        assert_eq!(
+            int(send(&mut rt, "NSDataDetector", "checkingTypes", plain, &[])),
+            2048
+        );
+
+        // Email and www. links, international phone, ISO
+        // date with time, invalid calendar date rejected.
+        let detector = make(&mut rt, 32 | 2048 | 8);
+        let source = "mail bob@example.com or www.example.com, call +1 (415) 555-0132 on 2026-12-31 at 3:30 PM, not 2026-02-30";
+        let found = matches(&mut rt, detector, source, 0, 0, source.len() as u64);
+        assert_eq!(found.len(), 4);
+        let url = obj(send(&mut rt, "NSTextCheckingResult", "URL", found[0], &[]));
+        let absolute = send(&mut rt, "NSURL", "absoluteString", url, &[]);
+        assert_eq!(strval(&rt, absolute), "mailto:bob@example.com");
+        let url = obj(send(&mut rt, "NSTextCheckingResult", "URL", found[1], &[]));
+        let absolute = send(&mut rt, "NSURL", "absoluteString", url, &[]);
+        assert_eq!(strval(&rt, absolute), "http://www.example.com");
+        assert_eq!(result_type(&mut rt, found[2]), 2048);
+        let phone = obj(send(
+            &mut rt,
+            "NSTextCheckingResult",
+            "phoneNumber",
+            found[2],
+            &[],
+        ));
+        assert_eq!(text(&rt, phone), "+1 (415) 555-0132");
+        assert_eq!(result_type(&mut rt, found[3]), 8);
+        let date = obj(send(&mut rt, "NSTextCheckingResult", "date", found[3], &[]));
+        let epoch = send(&mut rt, "NSDate", "timeIntervalSince1970", date, &[]);
+        assert_eq!(
+            epoch,
+            FoundationValue::Double(1_798_675_200.0 + 15.5 * 3600.0)
+        );
+
+        // Range restriction, anchored option, first/count/
+        // rangeOfFirst, template replacement with $0.
+        let detector = make(&mut rt, 32);
+        let source = "https://a.example.com https://b.example.com";
+        let found = matches(&mut rt, detector, source, 0, 22, 21);
+        assert_eq!(found.len(), 1);
+        assert_eq!(range_of(&mut rt, found[0]), (22, 21));
+        let found = matches(&mut rt, detector, source, 4, 1, 42);
+        assert!(found.is_empty());
+        let source_id = rt.nsstring(source);
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSDataDetector",
+                "numberOfMatchesInString:options:range:",
+                detector,
+                &[
+                    objv(source_id),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 43 },
+                ],
+            )),
+            2
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSDataDetector",
+                "rangeOfFirstMatchInString:options:range:",
+                detector,
+                &[
+                    objv(source_id),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 43 },
+                ],
+            ),
+            FoundationValue::Range { location: 0, length: 21 }
+        );
+        let none = rt.nsstring("nothing here");
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSDataDetector",
+                "firstMatchInString:options:range:",
+                detector,
+                &[
+                    objv(none),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 12 },
+                ],
+            ),
+            FoundationValue::Null
+        );
+        let template = rt.nsstring("[$0]");
+        let replaced = obj(send(
+            &mut rt,
+            "NSDataDetector",
+            "stringByReplacingMatchesInString:options:range:withTemplate:",
+            detector,
+            &[
+                objv(source_id),
+                FoundationValue::Int(0),
+                FoundationValue::Range { location: 0, length: 43 },
+                objv(template),
+            ],
+        ));
+        assert_eq!(
+            text(&rt, replaced),
+            "[https://a.example.com] [https://b.example.com]"
+        );
+
+        // Nil string raises invalid argument, a range past
+        // the end raises NSRangeException.
+        let e = rt
+            .send_message(
+                "NSDataDetector",
+                "matchesInString:options:range:",
+                detector,
+                &[
+                    FoundationValue::Null,
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 0 },
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let short = rt.nsstring("ab");
+        let e = rt
+            .send_message(
+                "NSDataDetector",
+                "matchesInString:options:range:",
+                detector,
+                &[
+                    objv(short),
+                    FoundationValue::Int(0),
+                    FoundationValue::Range { location: 0, length: 3 },
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSRangeException");
+
+        // Equality and hash follow checking types; a plain
+        // empty regex is not a detector.
+        let same = make(&mut rt, 32);
+        let other = make(&mut rt, 2048);
+        assert!(rt.objects_equal(detector, same));
+        assert_eq!(rt.object_hash(detector), rt.object_hash(same));
+        assert!(!rt.objects_equal(detector, other));
+        let pattern = rt.nsstring("");
+        let regex = obj(send_class(
+            &mut rt,
+            "NSRegularExpression",
+            "regularExpressionWithPattern:options:error:",
+            &[
+                objv(pattern),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+            ],
+        ));
+        assert!(!rt.objects_equal(detector, regex));
+    }
+
+    #[test]
+    fn hash_map_pointer_table_edges() {
+        let mut rt = FoundationRuntime::new();
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let a = rt.nsstring("alpha");
+        let a2 = rt.nsstring("alpha");
+        let b = rt.nsstring("beta");
+        let c = rt.nsstring("gamma");
+        let objv = |id: ObjectId| FoundationValue::Object(id);
+        // NSHashTable: duplicate equal add keeps count
+        // and the first instance, Swift aliases add:/
+        // contains:/remove: are real, member: answers
+        // the stored instance, contains/member of nil
+        // answer NO/nil, add/remove of nil raise
+        // NSInvalidArgumentException, anyObject is nil
+        // when empty, allObjects/setRepresentation/
+        // enumerator snapshot the members.
+        let hash = obj(send_class(&mut rt, "NSHashTable", "weakObjects", &[]));
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(0));
+        assert_eq!(send(&mut rt, "NSHashTable", "anyObject", hash, &[]), FoundationValue::Null);
+        send(&mut rt, "NSHashTable", "addObject:", hash, &[objv(a)]);
+        send(&mut rt, "NSHashTable", "add:", hash, &[objv(a2)]);
+        send(&mut rt, "NSHashTable", "addObject:", hash, &[objv(b)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(2));
+        assert_eq!(send(&mut rt, "NSHashTable", "member:", hash, &[objv(a2)]), objv(a));
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "contains:", hash, &[objv(b)]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "containsObject:", hash, &[objv(c)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "containsObject:", hash, &[FoundationValue::Null]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "member:", hash, &[FoundationValue::Null]),
+            FoundationValue::Null
+        );
+        let e = rt.send_message("NSHashTable", "addObject:", hash, &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt.send_message("NSHashTable", "remove:", hash, &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let all = obj(send(&mut rt, "NSHashTable", "allObjects", hash, &[]));
+        assert_eq!(rt.bridge_array_items(all), vec![a, b]);
+        let set = obj(send(&mut rt, "NSHashTable", "setRepresentation", hash, &[]));
+        assert_eq!(rt.bridge_set_items(set).len(), 2);
+        let pf = obj(send(&mut rt, "NSHashTable", "pointerFunctions", hash, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", pf, &[]),
+            FoundationValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "usesWeakReadAndWriteBarriers", pf, &[]),
+            FoundationValue::Bool(true)
+        );
+        // Set algebra through both spellings; nil and
+        // wrong-class operands raise, except equality
+        // which answers NO.
+        let other = obj(send_class(&mut rt, "NSHashTable", "hashTableWithOptions:", &[FoundationValue::Int(0)]));
+        send(&mut rt, "NSHashTable", "addObject:", other, &[objv(b)]);
+        send(&mut rt, "NSHashTable", "addObject:", other, &[objv(c)]);
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "intersects:", hash, &[objv(other)]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "isSubsetOfHashTable:", hash, &[objv(other)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSHashTable", "isEqualTo:", hash, &[FoundationValue::Null]),
+            FoundationValue::Bool(false)
+        );
+        let e = rt.send_message("NSHashTable", "union:", hash, &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt.send_message("NSHashTable", "minusHashTable:", hash, &[objv(a)]).unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        send(&mut rt, "NSHashTable", "unionHashTable:", hash, &[objv(other)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(3));
+        send(&mut rt, "NSHashTable", "minus:", hash, &[objv(other)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(1));
+        assert_eq!(send(&mut rt, "NSHashTable", "anyObject", hash, &[]), objv(a));
+        send(&mut rt, "NSHashTable", "intersect:", hash, &[objv(other)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(0));
+        // initWithOptions: resets members and options;
+        // initWithPointerFunctions:capacity: reads the
+        // functions options, nil raises.
+        send(&mut rt, "NSHashTable", "addObject:", hash, &[objv(a)]);
+        send(&mut rt, "NSHashTable", "initWithOptions:", hash, &[FoundationValue::Int(0)]);
+        assert_eq!(send(&mut rt, "NSHashTable", "count", hash, &[]), FoundationValue::Int(0));
+        let weak_pf = obj(send_class(
+            &mut rt,
+            "NSPointerFunctions",
+            "pointerFunctionsWithOptions:",
+            &[FoundationValue::Int(1 | (2 << 8))],
+        ));
+        send(&mut rt, "NSHashTable", "initWithPointerFunctions:capacity:", hash, &[objv(weak_pf), FoundationValue::Int(4)]);
+        let pf = obj(send(&mut rt, "NSHashTable", "pointerFunctions", hash, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "personality", pf, &[]),
+            FoundationValue::Int(2)
+        );
+        let e = rt
+            .send_message("NSHashTable", "initWithPointerFunctions:capacity:", hash, &[FoundationValue::Null, FoundationValue::Int(0)])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        // NSMapTable: overwrite keeps count, nil object
+        // removes, nil key raises on every keyed
+        // selector, missing key answers nil, removing
+        // a missing key is a no-op, dictionary
+        // representation and enumerators snapshot,
+        // key/value pointer functions follow the
+        // factory sides.
+        let map = obj(send_class(&mut rt, "NSMapTable", "weakToStrongObjects", &[]));
+        let kpf = obj(send(&mut rt, "NSMapTable", "keyPointerFunctions", map, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", kpf, &[]),
+            FoundationValue::Int(1)
+        );
+        let vpf = obj(send(&mut rt, "NSMapTable", "valuePointerFunctions", map, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", vpf, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "usesStrongWriteBarrier", vpf, &[]),
+            FoundationValue::Bool(true)
+        );
+        send(&mut rt, "NSMapTable", "setObject:forKey:", map, &[objv(a), objv(b)]);
+        send(&mut rt, "NSMapTable", "setObject:forKey:", map, &[objv(c), objv(b)]);
+        assert_eq!(send(&mut rt, "NSMapTable", "count", map, &[]), FoundationValue::Int(1));
+        assert_eq!(send(&mut rt, "NSMapTable", "objectForKey:", map, &[objv(b)]), objv(c));
+        assert_eq!(send(&mut rt, "NSMapTable", "objectForKey:", map, &[objv(a)]), FoundationValue::Null);
+        send(&mut rt, "NSMapTable", "setObject:forKey:", map, &[objv(a), objv(c)]);
+        let dict = obj(send(&mut rt, "NSMapTable", "dictionaryRepresentation", map, &[]));
+        assert_eq!(send(&mut rt, "NSDictionary", "count", dict, &[]), FoundationValue::Int(2));
+        let keys = obj(send(&mut rt, "NSMapTable", "keyEnumerator", map, &[]));
+        assert_eq!(send(&mut rt, "NSEnumerator", "nextObject", keys, &[]), objv(b));
+        send(&mut rt, "NSMapTable", "removeObjectForKey:", map, &[objv(a)]);
+        assert_eq!(send(&mut rt, "NSMapTable", "count", map, &[]), FoundationValue::Int(2));
+        send(&mut rt, "NSMapTable", "setObject:forKey:", map, &[FoundationValue::Null, objv(b)]);
+        assert_eq!(send(&mut rt, "NSMapTable", "count", map, &[]), FoundationValue::Int(1));
+        for selector in ["objectForKey:", "removeObjectForKey:"] {
+            let e = rt.send_message("NSMapTable", selector, map, &[FoundationValue::Null]).unwrap_err();
+            assert_eq!(domain(&e), "NSInvalidArgumentException", "{selector}");
+        }
+        let e = rt
+            .send_message("NSMapTable", "setObject:forKey:", map, &[objv(a), FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        // initWithKeyOptions:valueOptions: resets;
+        // pointer-functions init reads both sides.
+        send(&mut rt, "NSMapTable", "initWithKeyOptions:valueOptions:", map, &[FoundationValue::Int(0), FoundationValue::Int(1)]);
+        assert_eq!(send(&mut rt, "NSMapTable", "count", map, &[]), FoundationValue::Int(0));
+        let vpf = obj(send(&mut rt, "NSMapTable", "valuePointerFunctions", map, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", vpf, &[]),
+            FoundationValue::Int(1)
+        );
+        send(
+            &mut rt,
+            "NSMapTable",
+            "initWithKeyPointerFunctions:valuePointerFunctions:capacity:",
+            map,
+            &[objv(weak_pf), objv(weak_pf), FoundationValue::Int(2)],
+        );
+        let kpf = obj(send(&mut rt, "NSMapTable", "keyPointerFunctions", map, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "personality", kpf, &[]),
+            FoundationValue::Int(2)
+        );
+        // NSPointerArray: NULL slots count, allObjects
+        // skips them, compact drops them, setCount:
+        // pads with NULL and truncates, insert at
+        // count appends, out-of-range pointerAt:/
+        // insert/remove/replace raise NSRangeException,
+        // replace with NULL clears the slot, Swift
+        // aliases are real, pointerFunctions follow
+        // the factory.
+        let pa = obj(send_class(&mut rt, "NSPointerArray", "weakObjects", &[]));
+        let pf = obj(send(&mut rt, "NSPointerArray", "pointerFunctions", pa, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "memoryType", pf, &[]),
+            FoundationValue::Int(1)
+        );
+        send(&mut rt, "NSPointerArray", "addPointer:", pa, &[FoundationValue::GuestAddr(0x1000)]);
+        send(&mut rt, "NSPointerArray", "addPointer:", pa, &[FoundationValue::GuestAddr(0)]);
+        send(&mut rt, "NSPointerArray", "insertPointer:at:", pa, &[FoundationValue::GuestAddr(0x2000), FoundationValue::Int(2)]);
+        assert_eq!(send(&mut rt, "NSPointerArray", "count", pa, &[]), FoundationValue::Int(3));
+        assert_eq!(
+            send(&mut rt, "NSPointerArray", "pointerAt:", pa, &[FoundationValue::Int(0)]),
+            FoundationValue::GuestAddr(0x1000)
+        );
+        assert_eq!(
+            send(&mut rt, "NSPointerArray", "pointerAtIndex:", pa, &[FoundationValue::Int(1)]),
+            FoundationValue::GuestAddr(0)
+        );
+        let all = obj(send(&mut rt, "NSPointerArray", "allObjects", pa, &[]));
+        assert_eq!(rt.bridge_array_items(all).len(), 2);
+        send(&mut rt, "NSPointerArray", "compact", pa, &[]);
+        assert_eq!(send(&mut rt, "NSPointerArray", "count", pa, &[]), FoundationValue::Int(2));
+        send(&mut rt, "NSPointerArray", "setCount:", pa, &[FoundationValue::Int(4)]);
+        assert_eq!(
+            send(&mut rt, "NSPointerArray", "pointerAtIndex:", pa, &[FoundationValue::Int(3)]),
+            FoundationValue::GuestAddr(0)
+        );
+        send(&mut rt, "NSPointerArray", "replacePointerAt:withPointer:", pa, &[FoundationValue::Int(0), FoundationValue::GuestAddr(0)]);
+        let all = obj(send(&mut rt, "NSPointerArray", "allObjects", pa, &[]));
+        assert_eq!(rt.bridge_array_items(all).len(), 1);
+        send(&mut rt, "NSPointerArray", "setCount:", pa, &[FoundationValue::Int(1)]);
+        assert_eq!(send(&mut rt, "NSPointerArray", "count", pa, &[]), FoundationValue::Int(1));
+        for (selector, args) in [
+            ("pointerAtIndex:", vec![FoundationValue::Int(1)]),
+            ("pointerAt:", vec![FoundationValue::Int(-1)]),
+            ("removePointerAt:", vec![FoundationValue::Int(5)]),
+            (
+                "insertPointer:atIndex:",
+                vec![FoundationValue::GuestAddr(0x3000), FoundationValue::Int(3)],
+            ),
+            (
+                "replacePointerAtIndex:withPointer:",
+                vec![FoundationValue::Int(2), FoundationValue::GuestAddr(0x3000)],
+            ),
+        ] {
+            let e = rt.send_message("NSPointerArray", selector, pa, &args).unwrap_err();
+            assert_eq!(domain(&e), "NSRangeException", "{selector}");
+        }
+        send(&mut rt, "NSPointerArray", "removePointerAtIndex:", pa, &[FoundationValue::Int(0)]);
+        assert_eq!(send(&mut rt, "NSPointerArray", "count", pa, &[]), FoundationValue::Int(0));
+        // initWithPointerFunctions: resets and reads
+        // options; the options factory stores them.
+        send(&mut rt, "NSPointerArray", "initWithPointerFunctions:", pa, &[objv(weak_pf)]);
+        let pf = obj(send(&mut rt, "NSPointerArray", "pointerFunctions", pa, &[]));
+        assert_eq!(
+            send(&mut rt, "NSPointerFunctions", "personality", pf, &[]),
+            FoundationValue::Int(2)
+        );
+        let e = rt
+            .send_message("NSPointerArray", "initWithPointerFunctions:", pa, &[FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+    }
+
+    #[test]
+    fn lock_condition_family_edges() {
+        let mut rt = FoundationRuntime::new();
+        let date = rt.alloc_default("NSDate").unwrap();
+        let past = FoundationValue::Object(date);
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        // NSLock: tryLock contention, free lockBefore:
+        // alias acquires past the deadline, held lock
+        // times out, nil/non-date deadline raises
+        // NSInvalidArgumentException, double lock and
+        // extra unlock raise NSLockException, name
+        // defaults nil, round-trips, clears on nil.
+        let lock = rt.alloc_default("NSLock").unwrap();
+        assert_eq!(send(&mut rt, "NSLock", "name", lock, &[]), FoundationValue::Null);
+        let name = rt.nsstring("gate-lock");
+        send(&mut rt, "NSLock", "setName:", lock, &[FoundationValue::Object(name)]);
+        let got = send(&mut rt, "NSLock", "name", lock, &[]);
+        assert_eq!(strval(&rt, got), "gate-lock");
+        assert_eq!(send(&mut rt, "NSLock", "try", lock, &[]), FoundationValue::Bool(true));
+        assert_eq!(send(&mut rt, "NSLock", "tryLock", lock, &[]), FoundationValue::Bool(false));
+        assert_eq!(
+            send(&mut rt, "NSLock", "lockBeforeDate:", lock, &[past.clone()]),
+            FoundationValue::Bool(false)
+        );
+        let e = rt.send_message("NSLock", "lock", lock, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        send(&mut rt, "NSLock", "unlock", lock, &[]);
+        assert_eq!(
+            send(&mut rt, "NSLock", "lockBefore:", lock, &[past.clone()]),
+            FoundationValue::Bool(true)
+        );
+        send(&mut rt, "NSLock", "unlock", lock, &[]);
+        let e = rt
+            .send_message("NSLock", "lockBeforeDate:", lock, &[FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let word = rt.nsstring("not-a-date");
+        let e = rt
+            .send_message("NSLock", "lockBefore:", lock, &[FoundationValue::Object(word)])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        let e = rt.send_message("NSLock", "unlock", lock, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        send(&mut rt, "NSLock", "setName:", lock, &[FoundationValue::Null]);
+        assert_eq!(send(&mut rt, "NSLock", "name", lock, &[]), FoundationValue::Null);
+        // NSRecursiveLock counts nested holds, try and
+        // lockBefore: included; extra unlock raises.
+        let rlock = rt.alloc_default("NSRecursiveLock").unwrap();
+        send(&mut rt, "NSRecursiveLock", "lock", rlock, &[]);
+        send(&mut rt, "NSRecursiveLock", "lock", rlock, &[]);
+        assert_eq!(
+            send(&mut rt, "NSRecursiveLock", "try", rlock, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSRecursiveLock", "lockBefore:", rlock, &[past.clone()]),
+            FoundationValue::Bool(true)
+        );
+        for _ in 0..4 {
+            send(&mut rt, "NSRecursiveLock", "unlock", rlock, &[]);
+        }
+        let e = rt.send_message("NSRecursiveLock", "unlock", rlock, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        // NSCondition: wait and waitUntil: without the
+        // lock raise NSLockException; held, waitUntil:
+        // times out NO keeping the lock (one unlock
+        // then frees it), wait returns holding it,
+        // signal/broadcast need no lock, nil deadline
+        // raises NSInvalidArgumentException.
+        let cond = rt.alloc_default("NSCondition").unwrap();
+        let e = rt.send_message("NSCondition", "wait", cond, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        let e = rt
+            .send_message("NSCondition", "waitUntil:", cond, &[past.clone()])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        send(&mut rt, "NSCondition", "signal", cond, &[]);
+        send(&mut rt, "NSCondition", "broadcast", cond, &[]);
+        send(&mut rt, "NSCondition", "lock", cond, &[]);
+        assert_eq!(
+            send(&mut rt, "NSCondition", "waitUntilDate:", cond, &[past.clone()]),
+            FoundationValue::Bool(false)
+        );
+        send(&mut rt, "NSCondition", "wait", cond, &[]);
+        let e = rt
+            .send_message("NSCondition", "waitUntil:", cond, &[FoundationValue::Null])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+        send(&mut rt, "NSCondition", "unlock", cond, &[]);
+        let e = rt.send_message("NSCondition", "wait", cond, &[]).unwrap_err();
+        assert_eq!(domain(&e), "NSLockException");
+        // NSConditionLock: default condition 0, init
+        // sets it and preserves a name set earlier,
+        // mismatch answers NO without locking on try,
+        // tryLockWhenCondition: and both beforeDate:
+        // spellings, unlockWithCondition: hands over,
+        // lockWhenCondition: mismatch raises
+        // NSConditionLockException, nil deadline
+        // raises NSInvalidArgumentException.
+        let clock = rt.alloc_default("NSConditionLock").unwrap();
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "condition", clock, &[]),
+            FoundationValue::Int(0)
+        );
+        let cname = rt.nsstring("gate-clock");
+        send(
+            &mut rt,
+            "NSConditionLock",
+            "setName:",
+            clock,
+            &[FoundationValue::Object(cname)],
+        );
+        send(
+            &mut rt,
+            "NSConditionLock",
+            "initWithCondition:",
+            clock,
+            &[FoundationValue::Int(7)],
+        );
+        let got = send(&mut rt, "NSConditionLock", "name", clock, &[]);
+        assert_eq!(strval(&rt, got), "gate-clock");
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "condition", clock, &[]),
+            FoundationValue::Int(7)
+        );
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "tryLockWhenCondition:", clock, &[
+                FoundationValue::Int(6)
+            ]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSConditionLock",
+                "lockWhenCondition:before:",
+                clock,
+                &[FoundationValue::Int(6), past.clone()]
+            ),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "try", clock, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "lockBefore:", clock, &[past.clone()]),
+            FoundationValue::Bool(false)
+        );
+        send(
+            &mut rt,
+            "NSConditionLock",
+            "unlockWithCondition:",
+            clock,
+            &[FoundationValue::Int(9)],
+        );
+        assert_eq!(
+            send(&mut rt, "NSConditionLock", "condition", clock, &[]),
+            FoundationValue::Int(9)
+        );
+        let e = rt
+            .send_message("NSConditionLock", "lockWhenCondition:", clock, &[
+                FoundationValue::Int(7),
+            ])
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSConditionLockException");
+        send(
+            &mut rt,
+            "NSConditionLock",
+            "lockWhenCondition:",
+            clock,
+            &[FoundationValue::Int(9)],
+        );
+        send(&mut rt, "NSConditionLock", "unlock", clock, &[]);
+        let e = rt
+            .send_message(
+                "NSConditionLock",
+                "lockWhenCondition:beforeDate:",
+                clock,
+                &[FoundationValue::Int(9), FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&e), "NSInvalidArgumentException");
+    }
+
+    #[test]
+    fn value_transformer_registry_builtins_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let class = "NSValueTransformer";
+        let lookup = |rt: &mut FoundationRuntime, name: &str| {
+            let key = rt.nsstring(name);
+            send_class(rt, class, "valueTransformerForName:", &[
+                FoundationValue::Object(key),
+            ])
+        };
+        let names = |rt: &mut FoundationRuntime| {
+            let list = obj(send_class(rt, class, "valueTransformerNames", &[]));
+            rt.bridge_array_items(list)
+                .iter()
+                .map(|id| text(rt, *id))
+                .collect::<Vec<_>>()
+        };
+        let bool_result = |rt: &mut FoundationRuntime,
+                           transformer: ObjectId,
+                           selector: &str,
+                           value: FoundationValue| {
+            let out = obj(send(rt, class, selector, transformer, &[value]));
+            match send(rt, "NSNumber", "boolValue", out, &[]) {
+                FoundationValue::Bool(b) => b,
+                other => panic!("boolValue: {other:?}"),
+            }
+        };
+        let yes = rt.alloc(FoundationObject::Number(NumberValue::Bool(true)));
+        let no = rt.alloc(FoundationObject::Number(NumberValue::Bool(false)));
+        let two = rt.nsnumber_int(2);
+
+        // Names start as the six builtins, no duplicates.
+        let initial = names(&mut rt);
+        assert_eq!(initial.len(), 6, "{initial:?}");
+        for builtin in [
+            "NSNegateBooleanTransformer",
+            "NSIsNilTransformer",
+            "NSIsNotNilTransformer",
+            "NSUnarchiveFromDataTransformer",
+            "NSKeyedUnarchiveFromDataTransformer",
+            "NSSecureUnarchiveFromDataTransformer",
+        ] {
+            assert!(initial.iter().any(|n| n == builtin), "{builtin}");
+        }
+        // Unknown and nil names answer nil.
+        assert_eq!(lookup(&mut rt, "GateNoSuchTransformer"), FoundationValue::Null);
+        assert_eq!(
+            send_class(&mut rt, class, "valueTransformerForName:", &[
+                FoundationValue::Null,
+            ]),
+            FoundationValue::Null
+        );
+        // Base class answers: no reverse, NSObject class.
+        assert_eq!(
+            send_class(&mut rt, class, "allowsReverseTransformation", &[]),
+            FoundationValue::Bool(false)
+        );
+        let base_class = obj(send_class(&mut rt, class, "transformedValueClass", &[]));
+        assert_eq!(rt.class_name_of(base_class).unwrap(), "NSObject");
+
+        // One shared instance per builtin name.
+        let negate = obj(lookup(&mut rt, "NSNegateBooleanTransformer"));
+        assert_eq!(obj(lookup(&mut rt, "NSNegateBooleanTransformer")), negate);
+        let is_nil = obj(lookup(&mut rt, "NSIsNilTransformer"));
+        let is_not_nil = obj(lookup(&mut rt, "NSIsNotNilTransformer"));
+        assert_ne!(negate, is_nil);
+
+        // Negate reads boolValue both ways; nil is NO, so
+        // nil negates to YES; strings parse like NSString.
+        assert!(!bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(yes)));
+        assert!(bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(no)));
+        assert!(!bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(two)));
+        assert!(bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Null));
+        assert!(bool_result(&mut rt, negate, "reverseTransformedValue:",
+            FoundationValue::Object(no)));
+        let true_text = rt.nsstring("true");
+        let zero_text = rt.nsstring("0");
+        assert!(!bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(true_text)));
+        assert!(bool_result(&mut rt, negate, "transformedValue:",
+            FoundationValue::Object(zero_text)));
+        // NSNull has no boolValue: negate raises.
+        let null = rt.nsnull();
+        assert!(matches!(
+            rt.send_message(class, "transformedValue:", negate, &[
+                FoundationValue::Object(null),
+            ]),
+            Err(FoundationError::Cocoa { ref domain, .. })
+                if domain == "NSInvalidArgumentException"));
+        assert_eq!(
+            send(&mut rt, class, "allowsReverseTransformation", negate, &[]),
+            FoundationValue::Bool(true)
+        );
+        let negate_class = obj(send(&mut rt, class, "transformedValueClass", negate, &[]));
+        assert_eq!(rt.class_name_of(negate_class).unwrap(), "NSNumber");
+        let description = obj(send(&mut rt, class, "description", negate, &[]));
+        assert!(text(&rt, description).contains("NSNegateBooleanTransformer"));
+
+        // Is-nil distinguishes nil from NSNull and empty
+        // values; neither allows reverse transformation.
+        assert!(bool_result(&mut rt, is_nil, "transformedValue:",
+            FoundationValue::Null));
+        assert!(!bool_result(&mut rt, is_nil, "transformedValue:",
+            FoundationValue::Object(null)));
+        assert!(!bool_result(&mut rt, is_nil, "transformedValue:",
+            FoundationValue::Object(no)));
+        assert!(!bool_result(&mut rt, is_not_nil, "transformedValue:",
+            FoundationValue::Null));
+        assert!(bool_result(&mut rt, is_not_nil, "transformedValue:",
+            FoundationValue::Object(null)));
+        for transformer in [is_nil, is_not_nil] {
+            assert_eq!(
+                send(&mut rt, class, "allowsReverseTransformation", transformer, &[]),
+                FoundationValue::Bool(false)
+            );
+            assert!(matches!(
+                rt.send_message(class, "reverseTransformedValue:", transformer, &[
+                    FoundationValue::Object(yes),
+                ]),
+                Err(FoundationError::Cocoa { ref domain, .. })
+                    if domain == "NSInvalidArgumentException"));
+        }
+
+        // The unarchive family round-trips through data;
+        // nil stays nil, non-data and corrupt data read nil.
+        for name in [
+            "NSUnarchiveFromDataTransformer",
+            "NSKeyedUnarchiveFromDataTransformer",
+            "NSSecureUnarchiveFromDataTransformer",
+        ] {
+            let transformer = obj(lookup(&mut rt, name));
+            assert_eq!(
+                send(&mut rt, class, "allowsReverseTransformation", transformer, &[]),
+                FoundationValue::Bool(true)
+            );
+            let word = rt.nsstring("gate-transformer");
+            let data = obj(send(&mut rt, class, "reverseTransformedValue:",
+                transformer, &[FoundationValue::Object(word)]));
+            assert_eq!(rt.class_name_of(data).unwrap(), "NSData");
+            let back = obj(send(&mut rt, class, "transformedValue:",
+                transformer, &[FoundationValue::Object(data)]));
+            assert_eq!(text(&rt, back), "gate-transformer");
+            assert_eq!(
+                send(&mut rt, class, "transformedValue:", transformer, &[
+                    FoundationValue::Null,
+                ]),
+                FoundationValue::Null
+            );
+            assert_eq!(
+                send(&mut rt, class, "reverseTransformedValue:", transformer, &[
+                    FoundationValue::Null,
+                ]),
+                FoundationValue::Null
+            );
+            assert_eq!(
+                send(&mut rt, class, "transformedValue:", transformer, &[
+                    FoundationValue::Object(word),
+                ]),
+                FoundationValue::Null
+            );
+            let corrupt = rt.alloc(FoundationObject::Data(vec![1, 2, 3]));
+            assert_eq!(
+                send(&mut rt, class, "transformedValue:", transformer, &[
+                    FoundationValue::Object(corrupt),
+                ]),
+                FoundationValue::Null
+            );
+        }
+
+        // The plain base class raises instead of passing
+        // values through, forward and reverse.
+        let plain = rt.alloc_default(class).unwrap();
+        let _ = send(&mut rt, class, "init", plain, &[]);
+        for selector in ["transformedValue:", "reverseTransformedValue:"] {
+            assert!(matches!(
+                rt.send_message(class, selector, plain, &[
+                    FoundationValue::Object(yes),
+                ]),
+                Err(FoundationError::Cocoa { ref domain, .. })
+                    if domain == "NSInvalidArgumentException"));
+        }
+
+        // Custom registration: exact instance back, names
+        // grow once, re-registering replaces.
+        let custom = rt.alloc_default(class).unwrap();
+        let custom_name = rt.nsstring("GateCustomTransformer");
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Object(custom),
+            FoundationValue::Object(custom_name),
+        ]);
+        assert_eq!(obj(lookup(&mut rt, "GateCustomTransformer")), custom);
+        assert_eq!(names(&mut rt).len(), 7);
+        let replacement = rt.alloc_default(class).unwrap();
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Object(replacement),
+            FoundationValue::Object(custom_name),
+        ]);
+        assert_eq!(obj(lookup(&mut rt, "GateCustomTransformer")), replacement);
+        assert_eq!(names(&mut rt).len(), 7);
+
+        // Shadowing a builtin name serves the custom
+        // instance; removing it resurfaces a builtin.
+        let negate_name = rt.nsstring("NSNegateBooleanTransformer");
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Object(custom),
+            FoundationValue::Object(negate_name),
+        ]);
+        assert_eq!(obj(lookup(&mut rt, "NSNegateBooleanTransformer")), custom);
+        assert_eq!(names(&mut rt).len(), 7);
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Null,
+            FoundationValue::Object(negate_name),
+        ]);
+        let resurfaced = obj(lookup(&mut rt, "NSNegateBooleanTransformer"));
+        assert_ne!(resurfaced, custom);
+        assert!(!bool_result(&mut rt, resurfaced, "transformedValue:",
+            FoundationValue::Object(yes)));
+
+        // Removing the custom name drops it from names and
+        // lookup; nil names and non-transformers raise.
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Null,
+            FoundationValue::Object(custom_name),
+        ]);
+        assert_eq!(lookup(&mut rt, "GateCustomTransformer"), FoundationValue::Null);
+        assert_eq!(names(&mut rt).len(), 6);
+        assert!(matches!(
+            rt.send_class_message(class, "setValueTransformer:forName:", &[
+                FoundationValue::Object(custom),
+                FoundationValue::Null,
+            ]),
+            Err(FoundationError::Cocoa { ref domain, .. })
+                if domain == "NSInvalidArgumentException"));
+        let not_transformer = rt.nsstring("nope");
+        assert!(matches!(
+            rt.send_class_message(class, "setValueTransformer:forName:", &[
+                FoundationValue::Object(not_transformer),
+                FoundationValue::Object(custom_name),
+            ]),
+            Err(FoundationError::Cocoa { ref domain, .. })
+                if domain == "NSInvalidArgumentException"));
+
+        // A guest subclass instance is an External stand-in
+        // whose class the registry does not know: the
+        // inherited init must answer the receiver itself
+        // (the bridge returns the guest object), not a
+        // type mismatch the bridge zeroes to nil, and the
+        // instance registers and looks up by identity.
+        let guest_upper = rt.external_object(0xf04002d40, "GateUpperTransformer");
+        assert_eq!(
+            send(&mut rt, class, "init", guest_upper, &[]),
+            FoundationValue::Object(guest_upper)
+        );
+        let guest_description = obj(send(&mut rt, class, "description", guest_upper, &[]));
+        assert!(text(&rt, guest_description).contains("NSValueTransformer"));
+        let guest_name = rt.nsstring("GateUpperTransformer");
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Object(guest_upper),
+            FoundationValue::Object(guest_name),
+        ]);
+        assert_eq!(obj(lookup(&mut rt, "GateUpperTransformer")), guest_upper);
+        assert_eq!(names(&mut rt).len(), 7);
+        let _ = send_class(&mut rt, class, "setValueTransformer:forName:", &[
+            FoundationValue::Null,
+            FoundationValue::Object(guest_name),
+        ]);
+        assert_eq!(lookup(&mut rt, "GateUpperTransformer"), FoundationValue::Null);
+        assert_eq!(names(&mut rt).len(), 6);
+
+        // A name matching the class itself instantiates
+        // and registers a plain transformer.
+        let by_class_name = obj(lookup(&mut rt, "NSValueTransformer"));
+        assert_eq!(obj(lookup(&mut rt, "NSValueTransformer")), by_class_name);
+        assert_eq!(names(&mut rt).len(), 7);
     }
 
     #[test]

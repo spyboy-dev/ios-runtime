@@ -85,6 +85,26 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSMethodSignature, "
          "_OBJC_CLASS_$_NSAffineTransform, "
          "_OBJC_METACLASS_$_NSAffineTransform, "
+         "_OBJC_CLASS_$_NSValueTransformer, "
+         "_OBJC_METACLASS_$_NSValueTransformer, "
+         "_OBJC_CLASS_$_NSLock, _OBJC_METACLASS_$_NSLock, "
+         "_OBJC_CLASS_$_NSRecursiveLock, "
+         "_OBJC_METACLASS_$_NSRecursiveLock, "
+         "_OBJC_CLASS_$_NSCondition, "
+         "_OBJC_METACLASS_$_NSCondition, "
+         "_OBJC_CLASS_$_NSConditionLock, "
+         "_OBJC_METACLASS_$_NSConditionLock, "
+         "_OBJC_CLASS_$_NSHashTable, _OBJC_METACLASS_$_NSHashTable, "
+         "_OBJC_CLASS_$_NSMapTable, _OBJC_METACLASS_$_NSMapTable, "
+         "_OBJC_CLASS_$_NSPointerArray, "
+         "_OBJC_METACLASS_$_NSPointerArray, "
+         "_OBJC_CLASS_$_NSPointerFunctions, "
+         "_OBJC_METACLASS_$_NSPointerFunctions, "
+         "_OBJC_CLASS_$_NSPipe, _OBJC_METACLASS_$_NSPipe, "
+         "_OBJC_CLASS_$_NSFileHandle, "
+         "_OBJC_METACLASS_$_NSFileHandle, "
+         "_OBJC_CLASS_$_NSDataDetector, "
+         "_OBJC_METACLASS_$_NSDataDetector, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
@@ -223,3 +243,8 @@ build_one nsprogress GateNSProgressApp com.example.gate.nsprogress
 build_one opqueue GateOpQueueApp com.example.gate.opqueue
 build_one invop GateInvOpApp com.example.gate.invop
 build_one affine GateAffineApp com.example.gate.affine
+build_one transformer GateTransformerApp com.example.gate.transformer
+build_one lock GateLockApp com.example.gate.lock
+build_one hashtable GateHashTableApp com.example.gate.hashtable
+build_one pipe GatePipeApp com.example.gate.pipe
+build_one datadetector GateDataDetectorApp com.example.gate.datadetector

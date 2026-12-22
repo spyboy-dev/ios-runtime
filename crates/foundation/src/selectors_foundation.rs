@@ -3375,6 +3375,17 @@ impl FoundationRuntime {
             | "NSInvocationOperation"
             | "NSOperationQueue"
             | "NSAffineTransform"
+            | "NSValueTransformer"
+            | "NSLock"
+            | "NSRecursiveLock"
+            | "NSCondition"
+            | "NSConditionLock"
+            | "NSHashTable"
+            | "NSMapTable"
+            | "NSPointerArray"
+            | "NSPipe"
+            | "NSFileHandle"
+            | "NSDataDetector"
         ) {
             return None;
         }
@@ -3412,6 +3423,17 @@ impl FoundationRuntime {
             | "NSInvocationOperation"
             | "NSOperationQueue"
             | "NSAffineTransform"
+            | "NSValueTransformer"
+            | "NSLock"
+            | "NSRecursiveLock"
+            | "NSCondition"
+            | "NSConditionLock"
+            | "NSHashTable"
+            | "NSMapTable"
+            | "NSPointerArray"
+            | "NSPipe"
+            | "NSFileHandle"
+            | "NSDataDetector"
         ) {
             return None;
         }

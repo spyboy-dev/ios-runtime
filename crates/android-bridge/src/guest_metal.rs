@@ -2519,6 +2519,9 @@ fn execute_compute(
                             Ok(out) => vulkan_out = Some(out),
                             Err(e) => vulkan_failure = Some(format!("{e:?}")),
                         }
+                    } else {
+                        vulkan_failure =
+                            Some("no writable output buffer for dispatch".to_string());
                     }
                 }
                 (Err(e), _) => vulkan_failure = Some(format!("{e:?}")),

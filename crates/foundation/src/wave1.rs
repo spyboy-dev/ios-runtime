@@ -413,6 +413,11 @@ pub struct RegexState {
     pub pattern: String,
     pub options: i64,
     pub compiled: RegexEngine,
+    /// Some(types) for an NSDataDetector (the
+    /// NSRegularExpression subclass): matches come from
+    /// the data-detector scan, not the pattern. None for
+    /// a plain regular expression.
+    pub checking_types: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -894,7 +899,26 @@ pub enum FileHandleKind {
     StandardOutput,
     StandardError,
     Descriptor { fd: i64 },
+    PipeRead { pipe: ObjectId, fd: i64 },
+    PipeWrite { pipe: ObjectId, fd: i64 },
 }
+
+/// Shared NSPipe buffer: bytes written to the write
+/// handle queue here for the read handle. Closing the
+/// write end gives EOF after the queue drains; closing
+/// the read end makes later writes fail. One read and
+/// one write handle instance per pipe.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PipeState {
+    pub queue: Vec<u8>,
+    pub read_handle: Option<ObjectId>,
+    pub write_handle: Option<ObjectId>,
+    pub read_closed: bool,
+    pub write_closed: bool,
+}
+
+static NEXT_PIPE_FD: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(64);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileHandleState {
@@ -903,6 +927,8 @@ pub struct FileHandleState {
     pub closed: bool,
     pub readability_handler: u64,
     pub writeability_handler: u64,
+    /// Registry-declared void property storage.
+    pub void: bool,
 }
 
 impl Default for FileHandleState {
@@ -913,6 +939,7 @@ impl Default for FileHandleState {
             closed: false,
             readability_handler: 0,
             writeability_handler: 0,
+            void: false,
         }
     }
 }
@@ -1451,6 +1478,12 @@ pub struct MapTableState {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HashTableState {
     pub items: Vec<ObjectId>,
+    pub options: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PointerArrayState {
+    pub items: Vec<Option<ObjectId>>,
     pub options: i64,
 }
 
@@ -2956,13 +2989,15 @@ fn value_classes() -> Vec<ObjCClass> {
             ("localizedScannerWithString:", "@@:@"),
         ]),
         cls("NSValueTransformer", &[
+            ("init", "@@:"),
             ("transformedValue:", "@@:@"),
             ("reverseTransformedValue:", "@@:@"),
-            ("allowsReverseTransformation", "c@:"),
+            ("allowsReverseTransformation", "B@:"),
             ("transformedValueClass", "#@:"),
-            ("setValueTransformer:forName:", "v@:@ @"),
+            ("setValueTransformer:forName:", "v@:@@"),
             ("valueTransformerForName:", "@@:@"),
             ("valueTransformerNames", "@@:"),
+            ("description", "@@:"),
         ]),
     ]
 }
@@ -3262,6 +3297,27 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setReadabilityHandler:", "v@:@"),
             ("writeabilityHandler", "@@:"),
             ("setWriteabilityHandler:", "v@:@"),
+            ("readDataUpToLength:error:", "@@:Q^@"),
+            ("readDataToEndOfFileAndReturnError:", "@@:^@"),
+            ("writeData:error:", "B@:@^@"),
+            ("closeAndReturnError:", "B@:^@"),
+            ("getOffset:error:", "B@:^Q^@"),
+            ("seekToOffset:error:", "B@:Q^@"),
+            ("seekToEndReturningOffset:error:", "B@:^Q^@"),
+            ("truncateAtOffset:error:", "B@:Q^@"),
+            ("synchronizeAndReturnError:", "B@:^@"),
+            ("readInBackgroundAndNotifyForModes:", "v@:@"),
+            ("readToEndOfFileInBackgroundAndNotifyForModes:", "v@:@"),
+            ("waitForDataInBackgroundAndNotify", "v@:"),
+            ("waitForDataInBackgroundAndNotifyForModes:", "v@:@"),
+            ("acceptConnectionInBackgroundAndNotify", "v@:"),
+            ("acceptConnectionInBackgroundAndNotifyForModes:", "v@:@"),
+        ]),
+        cls("NSPipe", &[
+            ("pipe", "@@:"),
+            ("init", "@@:"),
+            ("fileHandleForReading", "@@:"),
+            ("fileHandleForWriting", "@@:"),
         ]),
         cls("NSFileManager", &[
             ("defaultManager", "@@:"),
@@ -3453,19 +3509,27 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setEstimatedTimeRemaining:", "v@:@"),
             ("performAsCurrentWithPendingUnitCount:usingBlock:", "v@:q@?"),
         ]),
+        // Lock family: BOOL answers encode B; the Swift
+        // names (try, lockBefore:, waitUntil:,
+        // lockWhenCondition:before:) are real aliases
+        // here, not batch stubs.
         cls("NSLock", &[
             ("lock", "v@:"),
             ("unlock", "v@:"),
-            ("tryLock", "c@:"),
-            ("lockBeforeDate:", "c@:@"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
         cls("NSRecursiveLock", &[
             ("lock", "v@:"),
             ("unlock", "v@:"),
-            ("tryLock", "c@:"),
-            ("lockBeforeDate:", "c@:@"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
@@ -3473,7 +3537,8 @@ fn service_classes() -> Vec<ObjCClass> {
             ("lock", "v@:"),
             ("unlock", "v@:"),
             ("wait", "v@:"),
-            ("waitUntilDate:", "c@:@"),
+            ("waitUntilDate:", "B@:@"),
+            ("waitUntil:", "B@:@"),
             ("signal", "v@:"),
             ("broadcast", "v@:"),
             ("name", "@@:"),
@@ -3484,12 +3549,15 @@ fn service_classes() -> Vec<ObjCClass> {
             ("condition", "q@:"),
             ("lock", "v@:"),
             ("lockWhenCondition:", "v@:q"),
-            ("tryLock", "c@:"),
-            ("tryLockWhenCondition:", "c@:q"),
+            ("tryLock", "B@:"),
+            ("try", "B@:"),
+            ("tryLockWhenCondition:", "B@:q"),
             ("unlock", "v@:"),
             ("unlockWithCondition:", "v@:q"),
-            ("lockBeforeDate:", "c@:@"),
-            ("lockWhenCondition:beforeDate:", "c@:q@"),
+            ("lockBeforeDate:", "B@:@"),
+            ("lockBefore:", "B@:@"),
+            ("lockWhenCondition:beforeDate:", "B@:q@"),
+            ("lockWhenCondition:before:", "B@:q@"),
             ("name", "@@:"),
             ("setName:", "v@:@"),
         ]),
@@ -3573,10 +3641,10 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setMemoryType:", "v@:Q"),
             ("personality", "Q@:"),
             ("setPersonality:", "v@:Q"),
-            ("usesWeakReadAndWriteBarriers", "c@:"),
-            ("setUsesWeakReadAndWriteBarriers:", "v@:c"),
-            ("usesStrongWriteBarrier", "c@:"),
-            ("setUsesStrongWriteBarrier:", "v@:c"),
+            ("usesWeakReadAndWriteBarriers", "B@:"),
+            ("setUsesWeakReadAndWriteBarriers:", "v@:B"),
+            ("usesStrongWriteBarrier", "B@:"),
+            ("setUsesStrongWriteBarrier:", "v@:B"),
         ]),
         cls("NSPort", &[
             ("port", "@@:"),
@@ -4441,6 +4509,13 @@ fn service_classes() -> Vec<ObjCClass> {
             ("enumerateMatchesInString:options:range:usingBlock:", &format!("v@:@Q{R}@?")),
             ("replacementStringForResult:inString:offset:template:", "@@:@ @q@"),
         ]),
+        cls("NSDataDetector", &[
+            ("dataDetectorWithTypes:error:", "@@:Q^@"),
+            ("init", "@@:"),
+            ("initWithTypes:", "@@:Q"),
+            ("initWithTypes:error:", "@@:Q^@"),
+            ("checkingTypes", "Q@:"),
+        ]),
         cls("NSTextCheckingResult", &[
             ("regularExpressionCheckingResultWithRanges:count:regularExpression:", &format!("@ @:^{R}Q@")),
             ("spellCheckingResultWithRange:", &format!("@@:{R}")),
@@ -4935,13 +5010,29 @@ fn network_classes() -> Vec<ObjCClass> {
 
 fn misc_classes() -> Vec<ObjCClass> {
     vec![
+        // Pointer-table family: BOOL answers encode B;
+        // the Swift names (add:, contains:, union:,
+        // weakObjects, strongToStrongObjects,
+        // pointerAt:, insertPointer:at:, ...) are real
+        // aliases here, not batch stubs. Pointer
+        // arguments encode ^v.
         cls("NSMapTable", &[
             ("strongToStrongObjectsMapTable", "@@:"),
             ("weakToStrongObjectsMapTable", "@@:"),
             ("strongToWeakObjectsMapTable", "@@:"),
             ("weakToWeakObjectsMapTable", "@@:"),
+            ("mapTableWithStrongToStrongObjects", "@@:"),
+            ("mapTableWithWeakToStrongObjects", "@@:"),
+            ("mapTableWithStrongToWeakObjects", "@@:"),
+            ("mapTableWithWeakToWeakObjects", "@@:"),
+            ("strongToStrongObjects", "@@:"),
+            ("weakToStrongObjects", "@@:"),
+            ("strongToWeakObjects", "@@:"),
+            ("weakToWeakObjects", "@@:"),
             ("mapTableWithKeyOptions:valueOptions:", "@@:QQ"),
+            ("initWithKeyOptions:valueOptions:", "@@:QQ"),
             ("initWithKeyOptions:valueOptions:capacity:", "@@:QQQ"),
+            ("initWithKeyPointerFunctions:valuePointerFunctions:capacity:", "@@:@ @ Q"),
             ("objectForKey:", "@@:@"),
             ("setObject:forKey:", "v@:@ @"),
             ("removeObjectForKey:", "v@:@"),
@@ -4955,39 +5046,68 @@ fn misc_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSHashTable", &[
             ("weakObjectsHashTable", "@@:"),
+            ("strongObjectsHashTable", "@@:"),
+            ("hashTableWithWeakObjects", "@@:"),
+            ("hashTableWithStrongObjects", "@@:"),
+            ("weakObjects", "@@:"),
+            ("strongObjects", "@@:"),
             ("hashTableWithOptions:", "@@:Q"),
+            ("initWithOptions:", "@@:Q"),
             ("initWithOptions:capacity:", "@@:QQ"),
+            ("initWithPointerFunctions:capacity:", "@@:@ Q"),
             ("addObject:", "v@:@"),
+            ("add:", "v@:@"),
             ("removeObject:", "v@:@"),
+            ("remove:", "v@:@"),
             ("removeAllObjects", "v@:"),
             ("count", "Q@:"),
-            ("containsObject:", "c@:@"),
+            ("containsObject:", "B@:@"),
+            ("contains:", "B@:@"),
             ("member:", "@@:@"),
+            ("anyObject", "@@:"),
             ("allObjects", "@@:"),
             ("objectEnumerator", "@@:"),
             ("setRepresentation", "@@:"),
-            ("isSubsetOfHashTable:", "c@:@"),
-            ("isEqualToHashTable:", "c@:@"),
-            ("intersectsHashTable:", "c@:@"),
+            ("pointerFunctions", "@@:"),
+            ("isSubsetOfHashTable:", "B@:@"),
+            ("isSubsetOf:", "B@:@"),
+            ("isEqualToHashTable:", "B@:@"),
+            ("isEqualTo:", "B@:@"),
+            ("intersectsHashTable:", "B@:@"),
+            ("intersects:", "B@:@"),
             ("unionHashTable:", "v@:@"),
+            ("union:", "v@:@"),
             ("minusHashTable:", "v@:@"),
+            ("minus:", "v@:@"),
             ("intersectHashTable:", "v@:@"),
+            ("intersect:", "v@:@"),
         ]),
         cls("NSPointerArray", &[
             ("strongObjectsPointerArray", "@@:"),
             ("weakObjectsPointerArray", "@@:"),
+            ("pointerArrayWithStrongObjects", "@@:"),
+            ("pointerArrayWithWeakObjects", "@@:"),
+            ("strongObjects", "@@:"),
+            ("weakObjects", "@@:"),
             ("pointerArrayWithOptions:", "@@:Q"),
+            ("pointerArrayWithPointerFunctions:", "@@:@"),
             ("initWithOptions:", "@@:Q"),
+            ("initWithPointerFunctions:", "@@:@"),
             ("initWithPointerFunctions:capacity:", "@@:@ Q"),
             ("count", "Q@:"),
             ("setCount:", "v@:Q"),
             ("pointerAtIndex:", "^v@:Q"),
-            ("addPointer:", "v@:v^"),
-            ("insertPointer:atIndex:", "v@:v^Q"),
+            ("pointerAt:", "^v@:Q"),
+            ("addPointer:", "v@:^v"),
+            ("insertPointer:atIndex:", "v@:^vQ"),
+            ("insertPointer:at:", "v@:^vQ"),
             ("removePointerAtIndex:", "v@:Q"),
-            ("replacePointerAtIndex:withPointer:", "v@:Qv^"),
+            ("removePointerAt:", "v@:Q"),
+            ("replacePointerAtIndex:withPointer:", "v@:Q^v"),
+            ("replacePointerAt:withPointer:", "v@:Q^v"),
             ("compact", "v@:"),
             ("allObjects", "@@:"),
+            ("pointerFunctions", "@@:"),
         ]),
         cls("NSXMLParser", &[
             ("initWithData:", "@@:@"),
@@ -17934,41 +18054,133 @@ impl FoundationRuntime {
 
     // --- NSValueTransformer ---
 
+    /// The transformers Foundation registers itself, by
+    /// name. A custom registration under one of these
+    /// names shadows the builtin until it is removed.
+    const VALUE_TRANSFORMER_BUILTINS: [&str; 6] = [
+        "NSNegateBooleanTransformer",
+        "NSIsNilTransformer",
+        "NSIsNotNilTransformer",
+        "NSUnarchiveFromDataTransformer",
+        "NSKeyedUnarchiveFromDataTransformer",
+        "NSSecureUnarchiveFromDataTransformer",
+    ];
+
+    fn value_transformer_allows_reverse(name: Option<&str>) -> bool {
+        matches!(
+            name,
+            Some("NSNegateBooleanTransformer")
+                | Some("NSUnarchiveFromDataTransformer")
+                | Some("NSKeyedUnarchiveFromDataTransformer")
+                | Some("NSSecureUnarchiveFromDataTransformer")
+        )
+    }
+
+    fn value_transformer_invalid(value: String) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: value,
+        }
+    }
+
     fn nsvaluetransformer_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
+        // A guest subclass instance reaching the superclass
+        // step is an External stand-in with no builtin
+        // name: it answers as the plain base class, whose
+        // transformedValue: raises like Apple's.
         let name = match self.objects.get(&receiver) {
             Some(FoundationObject::ValueTransformer { name }) => name.clone(),
+            Some(FoundationObject::External { .. }) => None,
             _ => return Err(missing("NSValueTransformer")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "description" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String(format!(
+                    "<{}: {:#x}>",
+                    name.as_deref().unwrap_or("NSValueTransformer"),
+                    receiver.0
+                )),
+            ))),
             "transformedValue:" => {
                 let value = a_opt_obj(args, 0);
-                Ok(self.transform_value(name.as_deref(), value, false))
+                self.transform_value(name.as_deref(), value, false)
             }
             "reverseTransformedValue:" => {
+                // The default reverse path raises when the
+                // transformer does not allow reverse
+                // transformation, as on Apple platforms.
+                if !Self::value_transformer_allows_reverse(name.as_deref()) {
+                    return Err(Self::value_transformer_invalid(format!(
+                        "{} does not allow reverse transformation",
+                        name.as_deref().unwrap_or("NSValueTransformer")
+                    )));
+                }
                 let value = a_opt_obj(args, 0);
-                Ok(self.transform_value(name.as_deref(), value, true))
+                self.transform_value(name.as_deref(), value, true)
             }
-            "allowsReverseTransformation" => Ok(FoundationValue::Bool(matches!(
-                name.as_deref(),
-                Some("NSNegateBooleanTransformer")
-                    | Some("NSUnarchiveFromDataTransformer")
-                    | Some("NSKeyedUnarchiveFromDataTransformer")
-            ))),
-            "transformedValueClass" => Ok(FoundationValue::Object(self.alloc(
-                FoundationObject::External {
-                    addr: 0,
-                    class: "NSObject".to_string(),
-                },
-            ))),
+            // Class methods on Apple platforms, answered
+            // here too: the builtins share the host class,
+            // so the per-builtin answer rides the instance
+            // the registry hands out. The class receiver
+            // answers the base values (NO, NSObject).
+            "allowsReverseTransformation" => Ok(FoundationValue::Bool(
+                Self::value_transformer_allows_reverse(name.as_deref()),
+            )),
+            "transformedValueClass" => {
+                let class = match name.as_deref() {
+                    Some("NSNegateBooleanTransformer")
+                    | Some("NSIsNilTransformer")
+                    | Some("NSIsNotNilTransformer") => "NSNumber",
+                    _ => "NSObject",
+                };
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::External {
+                        addr: 0,
+                        class: class.to_string(),
+                    },
+                )))
+            }
             _ => Err(no_method("NSValueTransformer", selector)),
         }
     }
 
     fn nsvaluetransformer_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
+            "allowsReverseTransformation" => Ok(FoundationValue::Bool(false)),
+            "transformedValueClass" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::External {
+                    addr: 0,
+                    class: "NSObject".to_string(),
+                },
+            ))),
             "setValueTransformer:forName:" => {
-                let transformer = a_obj(args, 0, selector)?;
-                let name = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                let name_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::value_transformer_invalid(
+                        "setValueTransformer:forName: name is nil".to_string(),
+                    )
+                })?;
+                let name = self.string_of(name_id, selector)?;
+                // A nil transformer removes the registration;
+                // a shadowed builtin resurfaces.
+                let Some(transformer) = a_opt_obj(args, 0) else {
+                    self.value_transformers.retain(|(n, _)| *n != name);
+                    return Ok(FoundationValue::Void);
+                };
+                // Host objects of another class are rejected;
+                // a guest subclass instance arrives as an
+                // External stand-in and is accepted.
+                match self.objects.get(&transformer) {
+                    Some(FoundationObject::ValueTransformer { .. })
+                    | Some(FoundationObject::External { .. }) => {}
+                    _ => {
+                        return Err(Self::value_transformer_invalid(format!(
+                            "setValueTransformer:forName: {} is not an NSValueTransformer",
+                            self.class_name_of(transformer).unwrap_or_default()
+                        )));
+                    }
+                }
                 match self.value_transformers.iter_mut().find(|(n, _)| *n == name) {
                     Some(slot) => slot.1 = transformer,
                     None => self.value_transformers.push((name, transformer)),
@@ -17976,87 +18188,132 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "valueTransformerForName:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let Some(name_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let name = self.string_of(name_id, selector)?;
                 if let Some((_, id)) = self.value_transformers.iter().find(|(n, _)| *n == name) {
                     return Ok(FoundationValue::Object(*id));
                 }
-                match name.as_str() {
-                    "NSNegateBooleanTransformer"
-                    | "NSIsNilTransformer"
-                    | "NSIsNotNilTransformer"
-                    | "NSUnarchiveFromDataTransformer"
-                    | "NSKeyedUnarchiveFromDataTransformer" => {
-                        let id = self.alloc(FoundationObject::ValueTransformer { name: Some(name.clone()) });
-                        self.value_transformers.push((name, id));
-                        Ok(FoundationValue::Object(id))
-                    }
-                    _ => Ok(FoundationValue::Null),
+                if Self::VALUE_TRANSFORMER_BUILTINS.contains(&name.as_str()) {
+                    // One shared instance per builtin name,
+                    // cached in the registry like Apple's.
+                    let id = self.alloc(FoundationObject::ValueTransformer {
+                        name: Some(name.clone()),
+                    });
+                    self.value_transformers.push((name, id));
+                    return Ok(FoundationValue::Object(id));
                 }
+                if name == "NSValueTransformer" {
+                    // A name matching a transformer class is
+                    // instantiated and registered.
+                    let id = self.alloc(FoundationObject::ValueTransformer { name: None });
+                    self.value_transformers.push((name, id));
+                    return Ok(FoundationValue::Object(id));
+                }
+                Ok(FoundationValue::Null)
             }
             "valueTransformerNames" => {
-                let registered: Vec<String> =
-                    self.value_transformers.iter().map(|(n, _)| n.clone()).collect();
-                let mut names: Vec<ObjectId> = registered
+                // Registered names plus every builtin, no
+                // duplicates: a shadowed builtin still
+                // appears once. The array is a snapshot.
+                let mut seen: Vec<String> = Vec::new();
+                for (name, _) in &self.value_transformers {
+                    if !seen.contains(name) {
+                        seen.push(name.clone());
+                    }
+                }
+                for builtin in Self::VALUE_TRANSFORMER_BUILTINS {
+                    if !seen.iter().any(|n| n == builtin) {
+                        seen.push(builtin.to_string());
+                    }
+                }
+                let names: Vec<ObjectId> = seen
                     .iter()
                     .map(|n| self.alloc(FoundationObject::String(n.clone())))
                     .collect();
-                for builtin in [
-                    "NSNegateBooleanTransformer",
-                    "NSIsNilTransformer",
-                    "NSIsNotNilTransformer",
-                    "NSUnarchiveFromDataTransformer",
-                    "NSKeyedUnarchiveFromDataTransformer",
-                ] {
-                    if !self.value_transformers.iter().any(|(n, _)| n == builtin) {
-                        names.push(self.alloc(FoundationObject::String(builtin.to_string())));
-                    }
-                }
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(names))))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(names)),
+                ))
             }
             _ => Err(no_method("NSValueTransformer", selector)),
         }
     }
 
-    fn transform_value(&mut self, name: Option<&str>, value: Option<ObjectId>, reverse: bool) -> FoundationValue {
+    fn transform_value(
+        &mut self,
+        name: Option<&str>,
+        value: Option<ObjectId>,
+        reverse: bool,
+    ) -> FResult {
         match name {
             Some("NSNegateBooleanTransformer") => {
-                let flag = value
-                    .and_then(|id| self.number_value(id).ok())
-                    .map(|n| n.as_bool())
-                    .unwrap_or(false);
-                FoundationValue::Object(
+                // [value boolValue] negated, forward and
+                // reverse alike: nil reads NO, so nil
+                // negates to YES. Numbers and strings
+                // answer boolValue; anything else raises,
+                // as messaging boolValue to it would.
+                let flag = match value {
+                    None => false,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(_))
+                        | Some(FoundationObject::DecimalNumber(_)) => {
+                            self.number_value(id).map(|n| n.as_bool())?
+                        }
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => {
+                            parse_bool_value(s)
+                        }
+                        _ => {
+                            return Err(Self::value_transformer_invalid(format!(
+                                "NSNegateBooleanTransformer cannot negate {}",
+                                self.class_name_of(id).unwrap_or_default()
+                            )));
+                        }
+                    },
+                };
+                Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::Number(NumberValue::Bool(!flag))),
-                )
+                ))
             }
-            Some("NSIsNilTransformer") => FoundationValue::Object(
+            Some("NSIsNilTransformer") => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::Number(NumberValue::Bool(value.is_none()))),
-            ),
-            Some("NSIsNotNilTransformer") => FoundationValue::Object(
+            )),
+            Some("NSIsNotNilTransformer") => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::Number(NumberValue::Bool(value.is_some()))),
-            ),
-            Some("NSUnarchiveFromDataTransformer") | Some("NSKeyedUnarchiveFromDataTransformer") => {
+            )),
+            Some("NSUnarchiveFromDataTransformer")
+            | Some("NSKeyedUnarchiveFromDataTransformer")
+            | Some("NSSecureUnarchiveFromDataTransformer") => {
+                // All three ride the keyed archiver here;
+                // the secure form's allowed-classes check
+                // has no guest class list to check against.
+                // Nil stays nil both ways; non-data and
+                // corrupt data read nil, not a crash.
                 if reverse {
                     match value {
                         Some(id) => match self.archive_object_data(id) {
-                            Ok(data) => FoundationValue::Object(self.alloc(FoundationObject::Data(data))),
-                            Err(_) => FoundationValue::Null,
+                            Ok(data) => Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::Data(data)),
+                            )),
+                            Err(_) => Ok(FoundationValue::Null),
                         },
-                        None => FoundationValue::Null,
+                        None => Ok(FoundationValue::Null),
                     }
                 } else {
                     match value.and_then(|id| self.data_value(id)) {
                         Some(bytes) => match self.unarchive_object_data(&bytes) {
-                            Ok(id) => FoundationValue::Object(id),
-                            Err(_) => FoundationValue::Null,
+                            Ok(id) => Ok(FoundationValue::Object(id)),
+                            Err(_) => Ok(FoundationValue::Null),
                         },
-                        None => FoundationValue::Null,
+                        None => Ok(FoundationValue::Null),
                     }
                 }
             }
-            _ => match value {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
-            },
+            _ => Err(Self::value_transformer_invalid(
+                "NSValueTransformer transformedValue: must be overridden by a subclass"
+                    .to_string(),
+            )),
         }
     }
 
@@ -20774,6 +21031,7 @@ impl FoundationRuntime {
             }
             "NSCoder" => FoundationObject::Coder(CoderState::default()),
             "NSFileHandle" => FoundationObject::FileHandle(FileHandleState::default()),
+            "NSPipe" => FoundationObject::Pipe(PipeState::default()),
             "NSFileManager" => FoundationObject::FileManager,
             "NSBundle" => FoundationObject::Bundle(BundleState::default()),
             "NSProcessInfo" => FoundationObject::ProcessInfo,
@@ -20896,7 +21154,7 @@ impl FoundationRuntime {
             },
             "NSMapTable" => FoundationObject::MapTable(MapTableState::default()),
             "NSHashTable" => FoundationObject::HashTable(HashTableState::default()),
-            "NSPointerArray" => FoundationObject::PointerArray(Vec::new()),
+            "NSPointerArray" => FoundationObject::PointerArray(PointerArrayState::default()),
             "NSXMLParser" => FoundationObject::XmlParser(XmlParserState::default()),
             "NSUserDefaults" => FoundationObject::UserDefaults { suite: String::new() },
             "NSAutoreleasePool" => FoundationObject::AutoreleasePool { depth: 1 },
@@ -21054,6 +21312,15 @@ impl FoundationRuntime {
                 compiled: RegexEngine::new("").unwrap_or_else(|_| {
                     RegexEngine::new("(?!)").expect("never-match pattern compiles")
                 }),
+                checking_types: None,
+            }),
+            "NSDataDetector" => FoundationObject::Regex(RegexState {
+                pattern: String::new(),
+                options: 0,
+                compiled: RegexEngine::new("").unwrap_or_else(|_| {
+                    RegexEngine::new("(?!)").expect("never-match pattern compiles")
+                }),
+                checking_types: Some(0),
             }),
             "NSTextCheckingResult" => FoundationObject::TextCheckingResult(TextCheckingState {
                 kind: TextCheckingKind::Spelling { range: (0, 0) },
@@ -21145,6 +21412,7 @@ impl FoundationRuntime {
             "NSBundle" => self.bundle_send(selector, receiver, args),
             "NSProcessInfo" => self.process_info_send(selector, receiver, args),
             "NSFileHandle" => self.file_handle_send(selector, receiver, args),
+            "NSPipe" => self.pipe_send(selector, receiver, args),
             "NSProgress" => self.progress_send(selector, receiver, args),
             "NSUserActivity" => self.user_activity_send(selector, receiver, args),
             "NSItemProvider" => self.item_provider_send(selector, receiver, args),
@@ -21225,6 +21493,7 @@ impl FoundationRuntime {
                 self.affine_transform_send(selector, receiver, args)
             }
             "NSRegularExpression" => self.regex_send(selector, receiver, args),
+            "NSDataDetector" => self.data_detector_send(selector, receiver, args),
             "NSTextCheckingResult" => self.text_checking_send(selector, receiver, args),
             "NSPredicate" | "NSComparisonPredicate" | "NSCompoundPredicate" => {
                 self.predicate_send(selector, receiver, args)
@@ -21434,14 +21703,9 @@ impl FoundationRuntime {
             "NSPointerFunctions" => match selector {
                 "pointerFunctionsWithOptions:" => {
                     let options = a_int(args, 0, selector)?;
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::PointerFunctions {
-                        options,
-                        functions: Vec::new(),
-                        uses_weak_barriers: false,
-                        uses_strong_barrier: false,
-                        personality: (options >> 8) & 0xff,
-                        memory_type: options & 0xff,
-                    })))
+                    Ok(FoundationValue::Object(
+                        self.pointer_functions_object(options),
+                    ))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -21540,6 +21804,14 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSFileHandle" => self.file_handle_class(selector, args),
+            "NSPipe" => match selector {
+                "pipe" => {
+                    let pipe = self.alloc(FoundationObject::Pipe(PipeState::default()));
+                    self.pipe_handles(pipe);
+                    Ok(FoundationValue::Object(pipe))
+                }
+                _ => Err(no_method(class, selector)),
+            },
             "NSProgress" => match selector {
                 "progressWithTotalUnitCount:" => {
                     // Implicit child of the current progress,
@@ -21622,42 +21894,84 @@ impl FoundationRuntime {
                 "strongToStrongObjectsMapTable"
                 | "weakToStrongObjectsMapTable"
                 | "strongToWeakObjectsMapTable"
-                | "weakToWeakObjectsMapTable" => {
-                    let mut state = MapTableState::default();
-                    state.key_options = if selector.starts_with("weakTo") { 1 } else { 0 };
-                    state.value_options = if selector.contains("WeakObjects") { 1 } else { 0 };
+                | "weakToWeakObjectsMapTable"
+                | "mapTableWithStrongToStrongObjects"
+                | "mapTableWithWeakToStrongObjects"
+                | "mapTableWithStrongToWeakObjects"
+                | "mapTableWithWeakToWeakObjects"
+                | "strongToStrongObjects"
+                | "weakToStrongObjects"
+                | "strongToWeakObjects"
+                | "weakToWeakObjects" => {
+                    // Weak memory is option 1 (zeroing
+                    // weak), strong is 0, per side.
+                    let weak_key = selector.contains("weakTo")
+                        || selector.contains("WeakTo");
+                    let weak_value = selector.contains("ToWeak")
+                        || selector.contains("toWeak");
+                    let state = MapTableState {
+                        entries: Vec::new(),
+                        key_options: if weak_key { 1 } else { 0 },
+                        value_options: if weak_value { 1 } else { 0 },
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::MapTable(state))))
                 }
                 "mapTableWithKeyOptions:valueOptions:" => {
-                    let mut state = MapTableState::default();
-                    state.key_options = a_int(args, 0, selector)?;
-                    state.value_options = a_int(args, 1, selector)?;
+                    let state = MapTableState {
+                        entries: Vec::new(),
+                        key_options: a_int(args, 0, selector)?,
+                        value_options: a_int(args, 1, selector)?,
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::MapTable(state))))
                 }
                 _ => Err(no_method(class, selector)),
             },
             "NSHashTable" => match selector {
-                "weakObjectsHashTable" | "strongObjectsHashTable" => {
-                    let mut state = HashTableState::default();
-                    state.options = if selector.starts_with("weak") { 1 } else { 0 };
+                "weakObjectsHashTable" | "hashTableWithWeakObjects" | "weakObjects" => {
+                    let state = HashTableState { items: Vec::new(), options: 1 };
+                    Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
+                }
+                "strongObjectsHashTable" | "hashTableWithStrongObjects" | "strongObjects" => {
+                    let state = HashTableState { items: Vec::new(), options: 0 };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
                 }
                 "hashTableWithOptions:" => {
-                    let mut state = HashTableState::default();
-                    state.options = a_int(args, 0, selector)?;
+                    let state = HashTableState {
+                        items: Vec::new(),
+                        options: a_int(args, 0, selector)?,
+                    };
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::HashTable(state))))
                 }
                 _ => Err(no_method(class, selector)),
             },
             "NSPointerArray" => match selector {
-                "strongObjectsPointerArray" | "weakObjectsPointerArray" => {
+                "strongObjectsPointerArray" | "pointerArrayWithStrongObjects"
+                | "strongObjects" => Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::PointerArray(PointerArrayState::default())),
+                )),
+                "weakObjectsPointerArray" | "pointerArrayWithWeakObjects"
+                | "weakObjects" => {
+                    let state = PointerArrayState { items: Vec::new(), options: 1 };
                     Ok(FoundationValue::Object(
-                        self.alloc(FoundationObject::PointerArray(Vec::new())),
+                        self.alloc(FoundationObject::PointerArray(state)),
                     ))
                 }
-                "pointerArrayWithOptions:" => Ok(FoundationValue::Object(
-                    self.alloc(FoundationObject::PointerArray(Vec::new())),
-                )),
+                "pointerArrayWithOptions:" => {
+                    let state = PointerArrayState {
+                        items: Vec::new(),
+                        options: a_int(args, 0, selector)?,
+                    };
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::PointerArray(state)),
+                    ))
+                }
+                "pointerArrayWithPointerFunctions:" => {
+                    let options = self.pointer_options_arg(args, 0, selector)?;
+                    let state = PointerArrayState { items: Vec::new(), options };
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::PointerArray(state)),
+                    ))
+                }
                 _ => Err(no_method(class, selector)),
             },
             "NSCalendar" => self.calendar_class(selector, args),
@@ -21804,7 +22118,7 @@ impl FoundationRuntime {
                             description: e.to_string(),
                         })?;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Regex(
-                        RegexState { pattern, options, compiled },
+                        RegexState { pattern, options, compiled, checking_types: None },
                     ))))
                 }
                 "escapedPatternForString:" => {
@@ -21821,6 +22135,7 @@ impl FoundationRuntime {
                 }
                 _ => Err(no_method(class, selector)),
             },
+            "NSDataDetector" => self.data_detector_class(selector, args),
             "NSTextCheckingResult" => self.text_checking_class(selector, args),
             "NSPredicate" | "NSComparisonPredicate" | "NSCompoundPredicate" => {
                 self.predicate_class(class, selector, args)
@@ -23822,6 +24137,26 @@ impl FoundationRuntime {
 impl FoundationRuntime {
     // ---------------- Locks, conditions, exceptions, threads, ports ----------------
 
+    /// A lock/condition deadline argument: nil or a
+    /// non-date raises NSInvalidArgumentException
+    /// instead of silently acquiring.
+    fn lock_date_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<f64, FoundationError> {
+        let id = a_obj(args, i, selector)?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::Date(seconds)) => Ok(*seconds),
+            _ => Err(FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException".to_string(),
+                code: 0,
+                description: format!("{selector} requires an NSDate"),
+            }),
+        }
+    }
+
     fn lock_send(
         &mut self,
         selector: &str,
@@ -23859,7 +24194,7 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "tryLock" => {
+            "tryLock" | "try" => {
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::Lock { count, recursive, .. }) => {
                         if *count == 0 || *recursive {
@@ -23872,8 +24207,11 @@ impl FoundationRuntime {
                     _ => Err(missing("NSLock")),
                 }
             }
-            "lockBeforeDate:" => {
-                let _ = a_obj(args, 0, selector)?;
+            // A free lock acquires even past the
+            // deadline; a held non-recursive lock times
+            // out (single-thread model: no waiter runs).
+            "lockBeforeDate:" | "lockBefore:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::Lock { count, recursive, .. }) => {
                         if *count == 0 || *recursive {
@@ -23928,10 +24266,37 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "wait" => Ok(FoundationValue::Void),
-            "waitUntilDate:" => {
-                let _ = a_obj(args, 0, selector)?;
-                Ok(FoundationValue::Bool(false))
+            // Waiting requires holding the lock. No
+            // other thread can signal inside one send,
+            // so wait returns with the lock retained
+            // and waitUntilDate: times out (NO), lock
+            // still held, instead of deadlocking.
+            "wait" => match self.objects.get(&receiver) {
+                Some(FoundationObject::Condition { lock_count, .. }) if *lock_count > 0 => {
+                    Ok(FoundationValue::Void)
+                }
+                Some(FoundationObject::Condition { .. }) => Err(FoundationError::Cocoa {
+                    domain: "NSLockException".to_string(),
+                    code: 0,
+                    description: "wait without lock".to_string(),
+                }),
+                _ => Err(missing("NSCondition")),
+            },
+            "waitUntilDate:" | "waitUntil:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::Condition { lock_count, .. })
+                        if *lock_count > 0 =>
+                    {
+                        Ok(FoundationValue::Bool(false))
+                    }
+                    Some(FoundationObject::Condition { .. }) => Err(FoundationError::Cocoa {
+                        domain: "NSLockException".to_string(),
+                        code: 0,
+                        description: "wait without lock".to_string(),
+                    }),
+                    _ => Err(missing("NSCondition")),
+                }
             }
             "signal" | "broadcast" => Ok(FoundationValue::Void),
             "name" => match self.objects.get(&receiver) {
@@ -23964,11 +24329,15 @@ impl FoundationRuntime {
         match selector {
             "initWithCondition:" => {
                 let condition = a_int(args, 0, selector)? as i32;
+                let name = match self.objects.get(&receiver) {
+                    Some(FoundationObject::ConditionLock { name, .. }) => name.clone(),
+                    _ => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::ConditionLock {
                         condition,
                         locked: false,
-                        name: None,
+                        name,
                     };
                 }
                 Ok(FoundationValue::Object(receiver))
@@ -24005,7 +24374,7 @@ impl FoundationRuntime {
                     _ => Err(missing("NSConditionLock")),
                 }
             }
-            "tryLock" => match self.objects.get_mut(&receiver) {
+            "tryLock" | "try" => match self.objects.get_mut(&receiver) {
                 Some(FoundationObject::ConditionLock { locked, .. }) => {
                     if *locked {
                         Ok(FoundationValue::Bool(false))
@@ -24048,8 +24417,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "lockBeforeDate:" => {
-                let _ = a_obj(args, 0, selector)?;
+            "lockBeforeDate:" | "lockBefore:" => {
+                let _ = self.lock_date_arg(args, 0, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::ConditionLock { locked, .. }) => {
                         if *locked {
@@ -24062,9 +24431,9 @@ impl FoundationRuntime {
                     _ => Err(missing("NSConditionLock")),
                 }
             }
-            "lockWhenCondition:beforeDate:" => {
+            "lockWhenCondition:beforeDate:" | "lockWhenCondition:before:" => {
                 let wanted = a_int(args, 0, selector)? as i32;
-                let _ = a_obj(args, 1, selector)?;
+                let _ = self.lock_date_arg(args, 1, selector)?;
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::ConditionLock { condition, locked, .. }) => {
                         if *condition == wanted && !*locked {
@@ -24527,10 +24896,18 @@ impl FoundationRuntime {
                 let options = a_int(args, 0, selector)?;
                 if let Some(FoundationObject::PointerFunctions {
                     options: slot,
+                    uses_weak_barriers,
+                    uses_strong_barrier,
+                    personality,
+                    memory_type,
                     ..
                 }) = self.objects.get_mut(&receiver)
                 {
                     *slot = options;
+                    *memory_type = options & 0xff;
+                    *personality = (options >> 8) & 0xff;
+                    *uses_weak_barriers = *memory_type == 1 || *memory_type == 5;
+                    *uses_strong_barrier = *memory_type == 0;
                 }
                 Ok(FoundationValue::Object(receiver))
             }
@@ -27392,6 +27769,62 @@ pub(crate) fn search_path_for(directory: i64) -> &'static str {
 impl FoundationRuntime {
     // ---------------- File handles ----------------
 
+    fn pipe_handles(&mut self, pipe: ObjectId) -> (ObjectId, ObjectId) {
+        let existing = match self.objects.get(&pipe) {
+            Some(FoundationObject::Pipe(state)) => (state.read_handle, state.write_handle),
+            _ => (None, None),
+        };
+        let read = existing.0.unwrap_or_else(|| {
+            let fd = NEXT_PIPE_FD.fetch_add(2, std::sync::atomic::Ordering::Relaxed);
+            self.alloc(FoundationObject::FileHandle(FileHandleState {
+                kind: FileHandleKind::PipeRead { pipe, fd },
+                ..FileHandleState::default()
+            }))
+        });
+        let write = existing.1.unwrap_or_else(|| {
+            let fd = match self.objects.get(&read) {
+                Some(FoundationObject::FileHandle(state)) => match state.kind {
+                    FileHandleKind::PipeRead { fd, .. } => fd + 1,
+                    _ => NEXT_PIPE_FD.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                },
+                _ => NEXT_PIPE_FD.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            };
+            self.alloc(FoundationObject::FileHandle(FileHandleState {
+                kind: FileHandleKind::PipeWrite { pipe, fd },
+                ..FileHandleState::default()
+            }))
+        });
+        if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&pipe) {
+            state.read_handle = Some(read);
+            state.write_handle = Some(write);
+        }
+        (read, write)
+    }
+
+    fn pipe_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        _args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                // Re-init is a fresh pipe: queue and end
+                // state reset, new handle instances.
+                if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&receiver) {
+                    *state = PipeState::default();
+                } else {
+                    return Err(missing("NSPipe"));
+                }
+                self.pipe_handles(receiver);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "fileHandleForReading" => Ok(FoundationValue::Object(self.pipe_handles(receiver).0)),
+            "fileHandleForWriting" => Ok(FoundationValue::Object(self.pipe_handles(receiver).1)),
+            _ => Err(no_method("NSPipe", selector)),
+        }
+    }
+
     fn file_handle_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "fileHandleForReadingAtPath:" => {
@@ -27407,6 +27840,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27423,6 +27857,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27439,6 +27874,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27460,6 +27896,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27478,6 +27915,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27492,6 +27930,7 @@ impl FoundationRuntime {
                         closed: false,
                         readability_handler: 0,
                         writeability_handler: 0,
+                        void: false,
                     },
                 ))))
             }
@@ -27551,6 +27990,8 @@ impl FoundationRuntime {
                         FileHandleKind::StandardInput => 0,
                         FileHandleKind::StandardOutput => 1,
                         FileHandleKind::StandardError => 2,
+                        FileHandleKind::PipeRead { fd, .. }
+                        | FileHandleKind::PipeWrite { fd, .. } => *fd,
                         _ => -1,
                     },
                 )),
@@ -27570,18 +28011,50 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Data(bytes))))
             }
             "writeData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
+                let bytes = self.write_bytes_arg(args, selector)?;
                 self.file_handle_write(receiver, &bytes)?;
                 Ok(FoundationValue::Void)
             }
-            "offsetInFile" => match self.objects.get(&receiver) {
-                Some(FoundationObject::FileHandle(state)) => {
-                    Ok(FoundationValue::Int(state.offset as i64))
+            "writeData:error:" => {
+                let bytes = match self.write_bytes_arg(args, selector) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Ok(FoundationValue::Bool(false)),
+                };
+                Ok(FoundationValue::Bool(
+                    self.file_handle_write(receiver, &bytes).is_ok(),
+                ))
+            }
+            "readDataUpToLength:error:" => {
+                let length = a_int(args, 0, selector)?.max(0) as usize;
+                match self.file_handle_read(receiver, length) {
+                    Ok(bytes) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::Data(bytes)),
+                    )),
+                    Err(_) => Ok(FoundationValue::Null),
                 }
-                _ => Err(missing("NSFileHandle")),
-            },
+            }
+            "readDataToEndOfFileAndReturnError:" => {
+                match self.file_handle_read(receiver, usize::MAX) {
+                    Ok(bytes) => Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::Data(bytes)),
+                    )),
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
+            "offsetInFile" => {
+                self.file_handle_seekable(receiver)?;
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileHandle(state)) => {
+                        Ok(FoundationValue::Int(state.offset as i64))
+                    }
+                    _ => Err(missing("NSFileHandle")),
+                }
+            }
+            "getOffset:error:" => Ok(FoundationValue::Bool(
+                self.file_handle_seekable(receiver).is_ok(),
+            )),
             "seekToFileOffset:" => {
+                self.file_handle_seekable(receiver)?;
                 let offset = a_int(args, 0, selector)?.max(0) as u64;
                 if let Some(FoundationObject::FileHandle(state)) =
                     self.objects.get_mut(&receiver)
@@ -27590,7 +28063,20 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
+            "seekToOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                let offset = a_int(args, 0, selector)?.max(0) as u64;
+                if let Some(FoundationObject::FileHandle(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.offset = offset;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
             "seekToEndOfFile" => {
+                self.file_handle_seekable(receiver)?;
                 let length = self.file_handle_length(receiver);
                 if let Some(FoundationObject::FileHandle(state)) =
                     self.objects.get_mut(&receiver)
@@ -27599,7 +28085,20 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Int(length as i64))
             }
+            "seekToEndReturningOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                let length = self.file_handle_length(receiver);
+                if let Some(FoundationObject::FileHandle(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.offset = length;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
             "truncateFileAtOffset:" => {
+                self.file_handle_seekable(receiver)?;
                 let offset = a_int(args, 0, selector)?.max(0) as u64;
                 let kind = match self.objects.get(&receiver) {
                     Some(FoundationObject::FileHandle(state)) => state.kind.clone(),
@@ -27631,16 +28130,41 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "closeFile" => {
-                if let Some(FoundationObject::FileHandle(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.closed = true;
+            "truncateAtOffset:error:" => {
+                if self.file_handle_seekable(receiver).is_err() {
+                    return Ok(FoundationValue::Bool(false));
                 }
+                let offset = a_int(args, 0, selector)?.max(0) as u64;
+                match self.file_handle_send("truncateFileAtOffset:", receiver, &[FoundationValue::Int(offset as i64)]) {
+                    Ok(_) => Ok(FoundationValue::Bool(true)),
+                    Err(_) => Ok(FoundationValue::Bool(false)),
+                }
+            }
+            "closeFile" => {
+                self.file_handle_close(receiver);
                 Ok(FoundationValue::Void)
             }
+            "closeAndReturnError:" => {
+                let already = matches!(
+                    self.objects.get(&receiver),
+                    Some(FoundationObject::FileHandle(state)) if state.closed
+                );
+                self.file_handle_close(receiver);
+                Ok(FoundationValue::Bool(!already))
+            }
             "synchronizeFile" => Ok(FoundationValue::Void),
-            "readInBackgroundAndNotify" | "readToEndOfFileInBackgroundAndNotify" => {
+            "synchronizeAndReturnError:" => Ok(FoundationValue::Bool(true)),
+            "acceptConnectionInBackgroundAndNotify"
+            | "acceptConnectionInBackgroundAndNotifyForModes:" => Err(FoundationError::Cocoa {
+                domain: "NSFileHandleOperationException".to_string(),
+                code: 0,
+                description: "acceptConnection on a non-socket file handle".to_string(),
+            }),
+            "readInBackgroundAndNotify" | "readToEndOfFileInBackgroundAndNotify"
+            | "readInBackgroundAndNotifyForModes:"
+            | "readToEndOfFileInBackgroundAndNotifyForModes:"
+            | "waitForDataInBackgroundAndNotify"
+            | "waitForDataInBackgroundAndNotifyForModes:" => {
                 let bytes = self.file_handle_read(receiver, usize::MAX)?;
                 let data_id = self.alloc(FoundationObject::Data(bytes));
                 let key_id = self.alloc(FoundationObject::String(
@@ -27691,8 +28215,80 @@ impl FoundationRuntime {
                     state.writeability_handler = handler;
                 }
                 Ok(FoundationValue::Void)
+            }
+            "void" | "isVoid" => match self.objects.get(&receiver) {
+                Some(FoundationObject::FileHandle(state)) => {
+                    Ok(FoundationValue::Bool(state.void))
+                }
+                _ => Err(missing("NSFileHandle")),
             },
+            "setVoid:" => {
+                let value = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::FileHandle(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.void = value;
+                }
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method("NSFileHandle", selector)),
+        }
+    }
+
+    fn write_bytes_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Vec<u8>, FoundationError> {
+        let data = a_obj(args, 0, selector).map_err(|_| FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} requires non-nil NSData"),
+        })?;
+        self.data_value(data).ok_or_else(|| FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} requires NSData"),
+        })
+    }
+
+    /// Pipes and standard streams are not seekable:
+    /// offset/seek/truncate raise
+    /// NSFileHandleOperationException.
+    fn file_handle_seekable(&self, handle: ObjectId) -> Result<(), FoundationError> {
+        match self.objects.get(&handle) {
+            Some(FoundationObject::FileHandle(state)) => match state.kind {
+                FileHandleKind::File { .. } | FileHandleKind::Memory { .. } => Ok(()),
+                _ => Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "file handle is not seekable".to_string(),
+                }),
+            },
+            _ => Err(missing("NSFileHandle")),
+        }
+    }
+
+    fn file_handle_close(&mut self, handle: ObjectId) {
+        let pipe_end = match self.objects.get_mut(&handle) {
+            Some(FoundationObject::FileHandle(state)) => {
+                state.closed = true;
+                match state.kind {
+                    FileHandleKind::PipeRead { pipe, .. } => Some((pipe, true)),
+                    FileHandleKind::PipeWrite { pipe, .. } => Some((pipe, false)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some((pipe, is_read)) = pipe_end {
+            if let Some(FoundationObject::Pipe(state)) = self.objects.get_mut(&pipe) {
+                if is_read {
+                    state.read_closed = true;
+                } else {
+                    state.write_closed = true;
+                }
+            }
         }
     }
 
@@ -27772,6 +28368,28 @@ impl FoundationRuntime {
                 };
                 data[start..end].to_vec()
             }
+            FileHandleKind::PipeWrite { .. } => {
+                return Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "read from the write end of a pipe".to_string(),
+                });
+            }
+            FileHandleKind::PipeRead { pipe, .. } => {
+                // Drain what is queued. An empty queue
+                // with the writer still open would block
+                // on Apple; this runtime answers empty
+                // instead of blocking the guest. After
+                // the writer closes, the drained queue
+                // is EOF (empty).
+                match self.objects.get_mut(pipe) {
+                    Some(FoundationObject::Pipe(pipe_state)) => {
+                        let take = length.min(pipe_state.queue.len());
+                        pipe_state.queue.drain(..take).collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
             _ => Vec::new(),
         };
         if let Some(FoundationObject::FileHandle(state)) = self.objects.get_mut(&handle) {
@@ -27820,6 +28438,28 @@ impl FoundationRuntime {
             }
             FileHandleKind::StandardOutput | FileHandleKind::StandardError => {
                 eprint!("{}", String::from_utf8_lossy(bytes));
+            }
+            FileHandleKind::PipeRead { .. } => {
+                return Err(FoundationError::Cocoa {
+                    domain: "NSFileHandleOperationException".to_string(),
+                    code: 0,
+                    description: "write to the read end of a pipe".to_string(),
+                });
+            }
+            FileHandleKind::PipeWrite { pipe, .. } => {
+                match self.objects.get_mut(pipe) {
+                    Some(FoundationObject::Pipe(pipe_state)) => {
+                        if pipe_state.read_closed {
+                            return Err(FoundationError::Cocoa {
+                                domain: "NSFileHandleOperationException".to_string(),
+                                code: 0,
+                                description: "write to a pipe with no readers".to_string(),
+                            });
+                        }
+                        pipe_state.queue.extend_from_slice(bytes);
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -29507,6 +30147,82 @@ impl FoundationRuntime {
 
     // ---------------- Map table, hash table, pointer array ----------------
 
+    fn table_invalid(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("{selector} {what}"),
+        }
+    }
+
+    fn table_range(selector: &str, index: i64, count: usize) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSRangeException".to_string(),
+            code: 0,
+            description: format!("{selector} index {index} out of range {count}"),
+        }
+    }
+
+    /// A required object argument: nil raises
+    /// NSInvalidArgumentException instead of becoming
+    /// ObjectId 0.
+    fn table_required(
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        a_opt_obj(args, i)
+            .ok_or_else(|| Self::table_invalid(selector, "requires a non-nil object"))
+    }
+
+    /// Options carried by an NSPointerFunctions
+    /// argument; nil or another class raises.
+    fn pointer_options_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<i64, FoundationError> {
+        let id = Self::table_required(args, i, selector)?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::PointerFunctions { options, .. }) => Ok(*options),
+            _ => Err(Self::table_invalid(
+                selector,
+                "requires NSPointerFunctions",
+            )),
+        }
+    }
+
+    /// A fresh NSPointerFunctions describing `options`:
+    /// memory type is the low byte, personality the
+    /// next, weak barriers follow weak memory (1 or 5),
+    /// the strong barrier follows strong memory (0).
+    fn pointer_functions_object(&mut self, options: i64) -> ObjectId {
+        let memory_type = options & 0xff;
+        self.alloc(FoundationObject::PointerFunctions {
+            options,
+            functions: Vec::new(),
+            uses_weak_barriers: memory_type == 1 || memory_type == 5,
+            uses_strong_barrier: memory_type == 0,
+            personality: (options >> 8) & 0xff,
+            memory_type,
+        })
+    }
+
+    /// Items of another NSHashTable argument; nil or
+    /// another class raises NSInvalidArgumentException.
+    fn hash_items_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Vec<ObjectId>, FoundationError> {
+        let other = Self::table_required(args, 0, selector)?;
+        match self.objects.get(&other) {
+            Some(FoundationObject::HashTable(state)) => Ok(state.items.clone()),
+            _ => Err(Self::table_invalid(selector, "requires an NSHashTable")),
+        }
+    }
+
     fn map_table_send(
         &mut self,
         selector: &str,
@@ -29514,19 +30230,48 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
-            "initWithKeyOptions:valueOptions:capacity:" => {
+            // Swift-name factories sent to an instance
+            // answer a fresh table, as on the class.
+            "strongToStrongObjects" | "weakToStrongObjects" | "strongToWeakObjects"
+            | "weakToWeakObjects" => {
+                let state = MapTableState {
+                    entries: Vec::new(),
+                    key_options: if selector.starts_with("weakTo") { 1 } else { 0 },
+                    value_options: if selector.contains("ToWeak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::MapTable(state)),
+                ))
+            }
+            "initWithKeyOptions:valueOptions:"
+            | "initWithKeyOptions:valueOptions:capacity:" => {
                 let key_options = a_int(args, 0, selector)?;
                 let value_options = a_int(args, 1, selector)?;
-                if let Some(FoundationObject::MapTable(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.key_options = key_options;
-                    state.value_options = value_options;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        state.entries.clear();
+                        state.key_options = key_options;
+                        state.value_options = value_options;
+                    }
+                    _ => return Err(missing("NSMapTable")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithKeyPointerFunctions:valuePointerFunctions:capacity:" => {
+                let key_options = self.pointer_options_arg(args, 0, selector)?;
+                let value_options = self.pointer_options_arg(args, 1, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        state.entries.clear();
+                        state.key_options = key_options;
+                        state.value_options = value_options;
+                    }
+                    _ => return Err(missing("NSMapTable")),
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "objectForKey:" => {
-                let key = a_obj(args, 0, selector)?;
+                let key = Self::table_required(args, 0, selector)?;
                 let entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
@@ -29539,13 +30284,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Null)
             }
             "setObject:forKey:" => {
+                // A nil object removes the entry; a nil
+                // key raises.
                 let object = a_opt_obj(args, 0);
-                let key = a_obj(args, 1, selector)?;
-                let entries = match self.objects.get(&receiver) {
+                let key = Self::table_required(args, 1, selector)?;
+                let mut entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
                 };
-                let mut entries = entries;
                 match object {
                     Some(value) => {
                         match entries.iter_mut().find(|(k, _)| self.objects_equal(*k, key)) {
@@ -29563,7 +30309,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "removeObjectForKey:" => {
-                let key = a_obj(args, 0, selector)?;
+                let key = Self::table_required(args, 0, selector)?;
                 let entries = match self.objects.get(&receiver) {
                     Some(FoundationObject::MapTable(state)) => state.entries.clone(),
                     _ => return Err(missing("NSMapTable")),
@@ -29628,14 +30374,19 @@ impl FoundationRuntime {
                 })))
             }
             "keyPointerFunctions" | "valuePointerFunctions" => {
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::PointerFunctions {
-                    options: 0,
-                    functions: Vec::new(),
-                    uses_weak_barriers: false,
-                    uses_strong_barrier: false,
-                    personality: 0,
-                    memory_type: 0,
-                })))
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::MapTable(state)) => {
+                        if selector == "keyPointerFunctions" {
+                            state.key_options
+                        } else {
+                            state.value_options
+                        }
+                    }
+                    _ => return Err(missing("NSMapTable")),
+                };
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
             }
             _ => Err(no_method("NSMapTable", selector)),
         }
@@ -29648,21 +30399,45 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
-            "initWithOptions:capacity:" => {
+            "weakObjects" | "strongObjects" => {
+                let state = HashTableState {
+                    items: Vec::new(),
+                    options: if selector.starts_with("weak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::HashTable(state)),
+                ))
+            }
+            "initWithOptions:" | "initWithOptions:capacity:" => {
                 let options = a_int(args, 0, selector)?;
-                if let Some(FoundationObject::HashTable(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.options = options;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSHashTable")),
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "addObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            "initWithPointerFunctions:capacity:" => {
+                let options = self.pointer_options_arg(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSHashTable")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "addObject:" | "add:" => {
+                let object = Self::table_required(args, 0, selector)?;
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => return Err(missing("NSHashTable")),
                 };
+                // An equal member already present stays;
+                // the first inserted instance is kept.
                 if !items.iter().any(|i| self.objects_equal(*i, object)) {
                     if let Some(FoundationObject::HashTable(state)) =
                         self.objects.get_mut(&receiver)
@@ -29672,8 +30447,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "removeObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            "removeObject:" | "remove:" => {
+                let object = Self::table_required(args, 0, selector)?;
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => return Err(missing("NSHashTable")),
@@ -29703,8 +30478,11 @@ impl FoundationRuntime {
                 }
                 _ => Err(missing("NSHashTable")),
             },
-            "containsObject:" => {
-                let object = a_obj(args, 0, selector)?;
+            // contains/member of nil answer NO/nil.
+            "containsObject:" | "contains:" => {
+                let Some(object) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Bool(false));
+                };
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29714,7 +30492,9 @@ impl FoundationRuntime {
                 ))
             }
             "member:" => {
-                let object = a_obj(args, 0, selector)?;
+                let Some(object) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
                 let items = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29725,6 +30505,16 @@ impl FoundationRuntime {
                     }
                 }
                 Ok(FoundationValue::Null)
+            }
+            "anyObject" => {
+                let items = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
+                    _ => Vec::new(),
+                };
+                match items.first() {
+                    Some(item) => Ok(FoundationValue::Object(*item)),
+                    None => Ok(FoundationValue::Null),
+                }
             }
             "allObjects" => {
                 let items = match self.objects.get(&receiver) {
@@ -29750,13 +30540,18 @@ impl FoundationRuntime {
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Set(items))))
             }
-            "isSubsetOfHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
+            "pointerFunctions" => {
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HashTable(state)) => state.options,
+                    _ => return Err(missing("NSHashTable")),
                 };
-                let theirs = match self.objects.get(&other) {
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
+            }
+            "isSubsetOfHashTable:" | "isSubsetOf:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
+                let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29764,13 +30559,16 @@ impl FoundationRuntime {
                     theirs.iter().any(|t| self.objects_equal(*t, *item))
                 })))
             }
-            "isEqualToHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
+            // Equality with nil or another class is NO.
+            "isEqualToHashTable:" | "isEqualTo:" => {
+                let Some(other) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Bool(false));
                 };
                 let theirs = match self.objects.get(&other) {
+                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
+                    _ => return Ok(FoundationValue::Bool(false)),
+                };
+                let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29781,13 +30579,9 @@ impl FoundationRuntime {
                         }),
                 ))
             }
-            "intersectsHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
+            "intersectsHashTable:" | "intersects:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
-                let theirs = match self.objects.get(&other) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
                 };
@@ -29795,12 +30589,8 @@ impl FoundationRuntime {
                     theirs.iter().any(|t| self.objects_equal(*t, *item))
                 })))
             }
-            "unionHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "unionHashTable:" | "union:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mut mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29817,12 +30607,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "minusHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "minusHashTable:" | "minus:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29838,12 +30624,8 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "intersectHashTable:" => {
-                let other = a_obj(args, 0, selector)?;
-                let theirs = match self.objects.get(&other) {
-                    Some(FoundationObject::HashTable(state)) => state.items.clone(),
-                    _ => Vec::new(),
-                };
+            "intersectHashTable:" | "intersect:" => {
+                let theirs = self.hash_items_arg(args, selector)?;
                 let mine = match self.objects.get(&receiver) {
                     Some(FoundationObject::HashTable(state)) => state.items.clone(),
                     _ => Vec::new(),
@@ -29869,126 +30651,181 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // A raw pointer argument: NULL stays None, any
+        // other address wraps as an external object so
+        // allObjects can hand it back.
+        let wrap = |rt: &mut Self, addr: u64| -> Option<ObjectId> {
+            if addr == 0 {
+                None
+            } else {
+                Some(rt.alloc(FoundationObject::External {
+                    addr,
+                    class: "NSObject".to_string(),
+                }))
+            }
+        };
         match selector {
-            "initWithOptions:" => Ok(FoundationValue::Object(receiver)),
-            "initWithPointerFunctions:capacity:" => Ok(FoundationValue::Object(receiver)),
+            "weakObjects" | "strongObjects" => {
+                let state = PointerArrayState {
+                    items: Vec::new(),
+                    options: if selector.starts_with("weak") { 1 } else { 0 },
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::PointerArray(state)),
+                ))
+            }
+            "initWithOptions:" => {
+                let options = a_int(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSPointerArray")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPointerFunctions:" | "initWithPointerFunctions:capacity:" => {
+                let options = self.pointer_options_arg(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.clear();
+                        state.options = options;
+                    }
+                    _ => return Err(missing("NSPointerArray")),
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "count" => match self.objects.get(&receiver) {
-                Some(FoundationObject::PointerArray(items)) => {
-                    Ok(FoundationValue::Int(items.len() as i64))
+                Some(FoundationObject::PointerArray(state)) => {
+                    Ok(FoundationValue::Int(state.items.len() as i64))
                 }
                 _ => Err(missing("NSPointerArray")),
             },
             "setCount:" => {
-                let count = a_int(args, 0, selector)?.max(0) as usize;
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.resize(count, None);
+                let count = a_int(args, 0, selector)?;
+                if count < 0 {
+                    return Err(Self::table_invalid(selector, "requires a count"));
+                }
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        // Growing pads with NULL pointers,
+                        // shrinking drops the tail.
+                        state.items.resize(count as usize, None);
+                    }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "pointerAtIndex:" => {
-                let index = a_int(args, 0, selector)? as usize;
+            "pointerAtIndex:" | "pointerAt:" => {
+                let index = a_int(args, 0, selector)?;
                 match self.objects.get(&receiver) {
-                    Some(FoundationObject::PointerArray(items)) => {
-                        match items.get(index) {
-                            Some(Some(id)) => Ok(FoundationValue::GuestAddr(
-                                self.external_addr(*id).unwrap_or(id.0),
+                    Some(FoundationObject::PointerArray(state)) => {
+                        if index < 0 || index as usize >= state.items.len() {
+                            return Err(Self::table_range(
+                                selector,
+                                index,
+                                state.items.len(),
+                            ));
+                        }
+                        match state.items[index as usize] {
+                            Some(id) => Ok(FoundationValue::GuestAddr(
+                                self.external_addr(id).unwrap_or(id.0),
                             )),
-                            Some(None) => Ok(FoundationValue::GuestAddr(0)),
-                            None => Err(FoundationError::Cocoa {
-                                domain: "NSRangeException".to_string(),
-                                code: 0,
-                                description: format!("index {index} out of range"),
-                            }),
+                            None => Ok(FoundationValue::GuestAddr(0)),
                         }
                     }
                     _ => Err(missing("NSPointerArray")),
                 }
             }
             "addPointer:" => {
-                let addr = a_addr(args, 0);
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
-                };
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.push(id);
+                let id = wrap(self, a_addr(args, 0));
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.push(id),
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "insertPointer:atIndex:" => {
-                let addr = a_addr(args, 0);
-                let index = a_int(args, 1, selector)? as usize;
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
+            "insertPointer:atIndex:" | "insertPointer:at:" => {
+                let index = a_int(args, 1, selector)?;
+                let count = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.len(),
+                    _ => return Err(missing("NSPointerArray")),
                 };
-                if let Some(FoundationObject::PointerArray(items)) =
+                // Inserting at count appends; past it
+                // raises NSRangeException.
+                if index < 0 || index as usize > count {
+                    return Err(Self::table_range(selector, index, count));
+                }
+                let id = wrap(self, a_addr(args, 0));
+                if let Some(FoundationObject::PointerArray(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    let at = index.min(items.len());
-                    items.insert(at, id);
+                    state.items.insert(index as usize, id);
                 }
                 Ok(FoundationValue::Void)
             }
-            "removePointerAtIndex:" => {
-                let index = a_int(args, 0, selector)? as usize;
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    if index < items.len() {
-                        items.remove(index);
+            "removePointerAtIndex:" | "removePointerAt:" => {
+                let index = a_int(args, 0, selector)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        if index < 0 || index as usize >= state.items.len() {
+                            return Err(Self::table_range(
+                                selector,
+                                index,
+                                state.items.len(),
+                            ));
+                        }
+                        state.items.remove(index as usize);
                     }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
-            "replacePointerAtIndex:withPointer:" => {
-                let index = a_int(args, 0, selector)? as usize;
-                let addr = a_addr(args, 1);
-                let id = if addr == 0 {
-                    None
-                } else {
-                    Some(self.alloc(FoundationObject::External {
-                        addr,
-                        class: "NSObject".to_string(),
-                    }))
+            "replacePointerAtIndex:withPointer:"
+            | "replacePointerAt:withPointer:" => {
+                let index = a_int(args, 0, selector)?;
+                let count = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.items.len(),
+                    _ => return Err(missing("NSPointerArray")),
                 };
-                if let Some(FoundationObject::PointerArray(items)) =
+                if index < 0 || index as usize >= count {
+                    return Err(Self::table_range(selector, index, count));
+                }
+                let id = wrap(self, a_addr(args, 1));
+                if let Some(FoundationObject::PointerArray(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    if index < items.len() {
-                        items[index] = id;
-                    }
+                    state.items[index as usize] = id;
                 }
                 Ok(FoundationValue::Void)
             }
             "compact" => {
-                if let Some(FoundationObject::PointerArray(items)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    items.retain(|item| item.is_some());
+                match self.objects.get_mut(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.retain(|item| item.is_some());
+                    }
+                    _ => return Err(missing("NSPointerArray")),
                 }
                 Ok(FoundationValue::Void)
             }
             "allObjects" => {
                 let items = match self.objects.get(&receiver) {
-                    Some(FoundationObject::PointerArray(items)) => {
-                        items.iter().flatten().copied().collect::<Vec<_>>()
+                    Some(FoundationObject::PointerArray(state)) => {
+                        state.items.iter().flatten().copied().collect::<Vec<_>>()
                     }
                     _ => Vec::new(),
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(items))))
+            }
+            "pointerFunctions" => {
+                let options = match self.objects.get(&receiver) {
+                    Some(FoundationObject::PointerArray(state)) => state.options,
+                    _ => return Err(missing("NSPointerArray")),
+                };
+                Ok(FoundationValue::Object(
+                    self.pointer_functions_object(options),
+                ))
             }
             _ => Err(no_method("NSPointerArray", selector)),
         }
@@ -37797,6 +38634,24 @@ impl FoundationRuntime {
             Some(FoundationObject::Regex(state)) => state.clone(),
             _ => return Err(missing("NSRegularExpression")),
         };
+        // An NSDataDetector with checking types answers the
+        // inherited matching selectors from its detector
+        // scan; pattern/options/capture groups stay the
+        // empty-pattern answers below.
+        if let Some(types) = state.checking_types {
+            if matches!(
+                selector,
+                "matchesInString:options:range:"
+                    | "firstMatchInString:options:range:"
+                    | "numberOfMatchesInString:options:range:"
+                    | "rangeOfFirstMatchInString:options:range:"
+                    | "stringByReplacingMatchesInString:options:range:withTemplate:"
+                    | "replaceMatchesInString:options:range:withTemplate:"
+                    | "replacementStringForResult:inString:offset:template:"
+            ) {
+                return self.data_detector_matches(selector, receiver, types, args);
+            }
+        }
         match selector {
             "pattern" => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::String(state.pattern.clone())),
@@ -37815,7 +38670,12 @@ impl FoundationRuntime {
                         description: e.to_string(),
                     })?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Regex(RegexState { pattern, options, compiled });
+                    *slot = FoundationObject::Regex(RegexState {
+                        pattern,
+                        options,
+                        compiled,
+                        checking_types: state.checking_types,
+                    });
                 }
                 Ok(FoundationValue::Object(receiver))
             }
@@ -37905,6 +38765,221 @@ impl FoundationRuntime {
         }
     }
 
+    // ---------------- NSDataDetector ----------------
+    //
+    // NSTextCheckingType bits the detector accepts:
+    // Date 8, Address 16, Link 32, PhoneNumber 2048,
+    // TransitInformation 4096. Other bits (spelling,
+    // grammar, quote, ...) are masked out; a mask with
+    // no supported bit left fails creation (nil plus an
+    // NSCocoaErrorDomain error through error:, nil from
+    // the no-error spelling), so
+    // NSTextCheckingAllSystemTypes still creates a
+    // detector and checkingTypes reports the supported
+    // subset. Matches are non-overlapping, in range
+    // order, UTF-16 ranges inside the requested range;
+    // NSMatchingAnchored (4) keeps only the consecutive
+    // run at the range start, as for NSRegularExpression.
+
+    fn data_detector_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "dataDetectorWithTypes:error:" => {
+                let types = detector_validated_types(a_int(args, 0, selector)?)?;
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::Regex(
+                    RegexState {
+                        pattern: String::new(),
+                        options: 0,
+                        compiled: RegexEngine::new("").unwrap_or_else(|_| {
+                            RegexEngine::new("(?!)")
+                                .expect("never-match pattern compiles")
+                        }),
+                        checking_types: Some(types),
+                    },
+                ))))
+            }
+            _ => Err(no_method("NSDataDetector", selector)),
+        }
+    }
+
+    fn data_detector_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::Regex(state)) => state.clone(),
+            _ => return Err(missing("NSDataDetector")),
+        };
+        match selector {
+            "checkingTypes" => {
+                Ok(FoundationValue::Int(state.checking_types.unwrap_or(0)))
+            }
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Regex(RegexState {
+                        pattern: String::new(),
+                        options: 0,
+                        compiled: RegexEngine::new("").unwrap_or_else(|_| {
+                            RegexEngine::new("(?!)")
+                                .expect("never-match pattern compiles")
+                        }),
+                        checking_types: Some(0),
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTypes:error:" => {
+                let types = detector_validated_types(a_int(args, 0, selector)?)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Regex(RegexState {
+                        pattern: String::new(),
+                        options: 0,
+                        compiled: RegexEngine::new("").unwrap_or_else(|_| {
+                            RegexEngine::new("(?!)")
+                                .expect("never-match pattern compiles")
+                        }),
+                        checking_types: Some(types),
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTypes:" => {
+                // The no-error spelling answers nil for an
+                // unsupported mask instead of raising.
+                let Ok(types) = detector_validated_types(a_int(args, 0, selector)?)
+                else {
+                    return Ok(FoundationValue::Null);
+                };
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Regex(RegexState {
+                        pattern: String::new(),
+                        options: 0,
+                        compiled: RegexEngine::new("").unwrap_or_else(|_| {
+                            RegexEngine::new("(?!)")
+                                .expect("never-match pattern compiles")
+                        }),
+                        checking_types: Some(types),
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            _ => Err(no_method("NSDataDetector", selector)),
+        }
+    }
+
+    fn data_detector_matches(
+        &mut self,
+        selector: &str,
+        _receiver: ObjectId,
+        types: i64,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if selector == "replacementStringForResult:inString:offset:template:" {
+            let result_id = a_obj(args, 0, selector)?;
+            let text = self.string_of(a_obj(args, 1, selector)?, selector)?;
+            let offset = a_int(args, 2, selector)?;
+            let template = self.string_of(a_obj(args, 3, selector)?, selector)?;
+            let replacement =
+                self.replacement_for_result(result_id, &text, offset, &template);
+            return Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::String(replacement)),
+            ));
+        }
+        let Some(string_id) = a_opt_obj(args, 0) else {
+            return Err(FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException".to_string(),
+                code: 0,
+                description: format!("-[NSDataDetector {selector}]: nil string"),
+            });
+        };
+        let text = self.string_of(string_id, selector).map_err(|_| {
+            FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException".to_string(),
+                code: 0,
+                description: format!(
+                    "-[NSDataDetector {selector}]: argument is not an NSString"
+                ),
+            }
+        })?;
+        let matching_options = a_int(args, 1, selector)?;
+        let range = a_range(args, 2, selector)?;
+        regex_check_range(&text, range)?;
+        let found = detect_data(types, &text, range, matching_options);
+        match selector {
+            "matchesInString:options:range:" => {
+                let objects = found
+                    .into_iter()
+                    .map(|kind| {
+                        self.alloc(FoundationObject::TextCheckingResult(
+                            TextCheckingState { kind },
+                        ))
+                    })
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(objects)),
+                ))
+            }
+            "firstMatchInString:options:range:" => match found.into_iter().next() {
+                Some(kind) => Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::TextCheckingResult(TextCheckingState { kind }),
+                ))),
+                None => Ok(FoundationValue::Null),
+            },
+            "numberOfMatchesInString:options:range:" => {
+                Ok(FoundationValue::Int(found.len() as i64))
+            }
+            "rangeOfFirstMatchInString:options:range:" => match found.first() {
+                Some(kind) => {
+                    let state = TextCheckingState { kind: kind.clone() };
+                    let (location, length) = state.range();
+                    Ok(FoundationValue::Range { location, length })
+                }
+                None => Ok(FoundationValue::Range {
+                    location: NS_NOT_FOUND as u64,
+                    length: 0,
+                }),
+            },
+            "stringByReplacingMatchesInString:options:range:withTemplate:"
+            | "replaceMatchesInString:options:range:withTemplate:" => {
+                let template = self.string_of(a_obj(args, 3, selector)?, selector)?;
+                let all = units(&text);
+                let mut out: Vec<u16> = Vec::new();
+                let mut cursor = 0usize;
+                for kind in &found {
+                    let state = TextCheckingState { kind: kind.clone() };
+                    let (location, length) = state.range();
+                    let (start, end) =
+                        (location as usize, (location + length) as usize);
+                    out.extend_from_slice(&all[cursor..start.min(all.len())]);
+                    let replacement = expand_regex_template(
+                        &template,
+                        &text,
+                        &[Some((location, length))],
+                    );
+                    out.extend(replacement.encode_utf16());
+                    cursor = end;
+                }
+                out.extend_from_slice(&all[cursor.min(all.len())..]);
+                let replaced = String::from_utf16_lossy(&out);
+                if selector.starts_with("replaceMatches") {
+                    let count = found.len();
+                    self.set_string(string_id, replaced);
+                    Ok(FoundationValue::Int(count as i64))
+                } else {
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(replaced)),
+                    ))
+                }
+            }
+            _ => Err(no_method("NSDataDetector", selector)),
+        }
+    }
+
     fn make_regex_result(
         &mut self,
         regex: ObjectId,
@@ -37946,7 +39021,13 @@ impl FoundationRuntime {
                         })
                     })
                     .collect(),
-                _ => Vec::new(),
+                _ => {
+                    let (location, length) = state.range();
+                    vec![Some((
+                        (location as i64 + offset).max(0) as u64,
+                        length,
+                    ))]
+                }
             },
             _ => Vec::new(),
         };
@@ -39545,6 +40626,804 @@ pub(crate) fn regex_options(options: i64) -> RegexOptions {
 
 /// A search range past the end of the string raises
 /// NSRangeException, as Foundation does.
+// ---------------- NSDataDetector scan ----------------
+//
+// The scan works on UTF-16 units (NSString indexing).
+// Each enabled type contributes candidates; overlaps
+// resolve to the earliest start, then the longest
+// match, then link > date > address > phone > transit.
+
+pub(crate) const DETECTOR_DATE: i64 = 8;
+pub(crate) const DETECTOR_ADDRESS: i64 = 16;
+pub(crate) const DETECTOR_LINK: i64 = 32;
+pub(crate) const DETECTOR_PHONE: i64 = 2048;
+pub(crate) const DETECTOR_TRANSIT: i64 = 4096;
+pub(crate) const DETECTOR_SUPPORTED: i64 =
+    DETECTOR_DATE | DETECTOR_ADDRESS | DETECTOR_LINK | DETECTOR_PHONE | DETECTOR_TRANSIT;
+
+pub(crate) fn detector_validated_types(types: i64) -> Result<i64, FoundationError> {
+    let masked = types & DETECTOR_SUPPORTED;
+    if masked == 0 {
+        return Err(FoundationError::Cocoa {
+            domain: "NSCocoaErrorDomain".to_string(),
+            code: 2048,
+            description: format!(
+                "unsupported data detector types {types:#x}: only date, \
+                 address, link, phone number and transit information \
+                 can be detected"
+            ),
+        });
+    }
+    Ok(masked)
+}
+
+struct Detected {
+    start: usize,
+    end: usize,
+    priority: u8,
+    kind: TextCheckingKind,
+}
+
+fn det_is_digit(u: u16) -> bool {
+    (0x30..=0x39).contains(&u)
+}
+fn det_is_alpha(u: u16) -> bool {
+    (0x41..=0x5A).contains(&u) || (0x61..=0x7A).contains(&u)
+}
+fn det_is_alnum(u: u16) -> bool {
+    det_is_digit(u) || det_is_alpha(u)
+}
+fn det_lower(u: u16) -> u16 {
+    if (0x41..=0x5A).contains(&u) {
+        u + 32
+    } else {
+        u
+    }
+}
+fn det_text(units: &[u16], start: usize, end: usize) -> String {
+    String::from_utf16_lossy(&units[start..end])
+}
+/// Case-insensitive ASCII word at `at`, not glued to a
+/// letter/digit on either side.
+fn det_word_at(units: &[u16], at: usize, word: &str) -> bool {
+    let w: Vec<u16> = word.encode_utf16().collect();
+    if at + w.len() > units.len() {
+        return false;
+    }
+    if at > 0 && det_is_alnum(units[at - 1]) {
+        return false;
+    }
+    if at + w.len() < units.len() && det_is_alnum(units[at + w.len()]) {
+        return false;
+    }
+    units[at..at + w.len()]
+        .iter()
+        .zip(&w)
+        .all(|(a, b)| det_lower(*a) == det_lower(*b))
+}
+fn det_starts_with(units: &[u16], at: usize, prefix: &str) -> bool {
+    let w: Vec<u16> = prefix.encode_utf16().collect();
+    at + w.len() <= units.len()
+        && units[at..at + w.len()]
+            .iter()
+            .zip(&w)
+            .all(|(a, b)| det_lower(*a) == det_lower(*b))
+}
+/// Digits at `at`: (value, count, end).
+fn det_number(units: &[u16], at: usize) -> Option<(i64, usize, usize)> {
+    let mut end = at;
+    let mut value: i64 = 0;
+    while end < units.len() && det_is_digit(units[end]) {
+        value = value.saturating_mul(10) + (units[end] - 0x30) as i64;
+        end += 1;
+    }
+    (end > at).then_some((value, end - at, end))
+}
+
+fn detect_links(units: &[u16], out: &mut Vec<Detected>) {
+    let n = units.len();
+    let mut i = 0;
+    while i < n {
+        // Scheme and www. links.
+        let scheme = ["https://", "http://", "ftp://", "mailto:", "www."]
+            .iter()
+            .find(|p| det_starts_with(units, i, p))
+            .copied();
+        if let Some(prefix) = scheme {
+            if i == 0 || !det_is_alnum(units[i - 1]) {
+                let mut end = i;
+                while end < n
+                    && units[end] > 0x20
+                    && !matches!(units[end], 0x3C | 0x3E | 0x22 | 0x27)
+                {
+                    end += 1;
+                }
+                // Sentence punctuation is not part of the link.
+                while end > i
+                    && matches!(
+                        units[end - 1],
+                        0x2E | 0x2C | 0x3B | 0x3A | 0x21 | 0x3F
+                    )
+                {
+                    end -= 1;
+                }
+                for (close, open) in [(0x29u16, 0x28u16), (0x5D, 0x5B), (0x7D, 0x7B)] {
+                    while end > i
+                        && units[end - 1] == close
+                        && units[i..end].iter().filter(|u| **u == close).count()
+                            > units[i..end].iter().filter(|u| **u == open).count()
+                    {
+                        end -= 1;
+                    }
+                }
+                let matched = det_text(units, i, end);
+                let host_ok = if prefix == "www." {
+                    matched[4..].contains('.')
+                } else if prefix == "mailto:" {
+                    matched[7..].contains('@')
+                } else {
+                    end > i + prefix.len()
+                };
+                if host_ok && end > i + prefix.len() {
+                    let url = if prefix == "www." {
+                        format!("http://{matched}")
+                    } else {
+                        matched
+                    };
+                    out.push(Detected {
+                        start: i,
+                        end,
+                        priority: 0,
+                        kind: TextCheckingKind::Link {
+                            url,
+                            range: (0, 0),
+                        },
+                    });
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        // Email addresses become mailto: links.
+        if units[i] == 0x40 && i > 0 {
+            let mut start = i;
+            while start > 0 {
+                let u = units[start - 1];
+                if det_is_alnum(u) || matches!(u, 0x2E | 0x5F | 0x25 | 0x2B | 0x2D) {
+                    start -= 1;
+                } else {
+                    break;
+                }
+            }
+            let mut end = i + 1;
+            while end < n {
+                let u = units[end];
+                if det_is_alnum(u) || matches!(u, 0x2E | 0x2D) {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            while end > i + 1 && units[end - 1] == 0x2E {
+                end -= 1;
+            }
+            let domain = det_text(units, i + 1, end);
+            let tld_ok = domain
+                .rsplit('.')
+                .next()
+                .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()));
+            if start < i && domain.contains('.') && tld_ok {
+                out.push(Detected {
+                    start,
+                    end,
+                    priority: 0,
+                    kind: TextCheckingKind::Link {
+                        url: format!("mailto:{}", det_text(units, start, end)),
+                        range: (0, 0),
+                    },
+                });
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+fn detect_phones(units: &[u16], out: &mut Vec<Detected>) {
+    let n = units.len();
+    let mut i = 0;
+    while i < n {
+        let starts = units[i] == 0x2B
+            || units[i] == 0x28
+            || det_is_digit(units[i]);
+        if !starts || (i > 0 && (det_is_alnum(units[i - 1]) || units[i - 1] == 0x2B)) {
+            i += 1;
+            continue;
+        }
+        let mut at = i;
+        let plus = units[at] == 0x2B;
+        if plus {
+            at += 1;
+            if at < n && units[at] == 0x20 {
+                at += 1;
+            }
+        }
+        let mut paren = false;
+        let mut groups: Vec<usize> = Vec::new();
+        if at < n && units[at] == 0x28 {
+            if let Some((_, count, after)) = det_number(units, at + 1) {
+                if after < n && units[after] == 0x29 && count == 3 {
+                    paren = true;
+                    groups.push(count);
+                    at = after + 1;
+                    if at < n && matches!(units[at], 0x20 | 0x2D) {
+                        at += 1;
+                    }
+                }
+            }
+        }
+        let mut separators = 0usize;
+        loop {
+            // "(415)" area code after a country code:
+            // +1 (415) 555-0132.
+            if at < n && units[at] == 0x28 && !groups.is_empty() {
+                if let Some((_, count, after)) = det_number(units, at + 1) {
+                    if after < n && units[after] == 0x29 && count == 3 {
+                        paren = true;
+                        groups.push(count);
+                        at = after + 1;
+                        if at < n && matches!(units[at], 0x20 | 0x2D) {
+                            at += 1;
+                        }
+                        continue;
+                    }
+                }
+                break;
+            }
+            let Some((_, count, after)) = det_number(units, at) else {
+                break;
+            };
+            groups.push(count);
+            at = after;
+            if at < n
+                && matches!(units[at], 0x20 | 0x2D | 0x2E)
+                && at + 1 < n
+                && (det_is_digit(units[at + 1]) || units[at + 1] == 0x28)
+            {
+                separators += 1;
+                at += 1;
+                continue;
+            }
+            break;
+        }
+        let digits: usize = groups.iter().sum();
+        let end = at;
+        let glued = end < n && det_is_alnum(units[end]);
+        let shape_ok = match groups.as_slice() {
+            [3, 3, 4] | [3, 4] | [1, 3, 3, 4] => true,
+            [10] => units[i] >= 0x32,
+            _ => plus && groups.len() >= 2,
+        };
+        if !glued
+            && shape_ok
+            && (7..=15).contains(&digits)
+            && (plus || paren || separators > 0 || groups == [10])
+        {
+            out.push(Detected {
+                start: i,
+                end,
+                priority: 3,
+                kind: TextCheckingKind::Phone {
+                    number: det_text(units, i, end),
+                    range: (0, 0),
+                },
+            });
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+fn det_days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Optional " at 3:30 PM" / " 15:30" after a date:
+/// (end, seconds into the day).
+fn det_time_suffix(units: &[u16], at: usize) -> Option<(usize, f64)> {
+    let n = units.len();
+    let mut i = at;
+    if i < n && units[i] == 0x20 {
+        i += 1;
+    } else {
+        return None;
+    }
+    if det_word_at(units, i, "at") {
+        i += 2;
+        if i < n && units[i] == 0x20 {
+            i += 1;
+        } else {
+            return None;
+        }
+    }
+    let (hour, hcount, after_h) = det_number(units, i)?;
+    if hcount > 2 || after_h >= n || units[after_h] != 0x3A {
+        return None;
+    }
+    let (minute, mcount, after_m) = det_number(units, after_h + 1)?;
+    if mcount != 2 || minute > 59 {
+        return None;
+    }
+    let mut end = after_m;
+    let mut hour = hour;
+    let mut j = end;
+    if j < n && units[j] == 0x20 {
+        j += 1;
+    }
+    if det_word_at(units, j, "am") || det_word_at(units, j, "pm") {
+        if hour < 1 || hour > 12 {
+            return None;
+        }
+        if det_word_at(units, j, "pm") && hour != 12 {
+            hour += 12;
+        }
+        if det_word_at(units, j, "am") && hour == 12 {
+            hour = 0;
+        }
+        end = j + 2;
+    } else if hour > 23 {
+        return None;
+    }
+    Some((end, (hour * 3600 + minute * 60) as f64))
+}
+
+fn det_date_candidate(
+    units: &[u16],
+    start: usize,
+    end: usize,
+    year: i64,
+    month: i64,
+    day: i64,
+    out: &mut Vec<Detected>,
+) -> bool {
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > det_days_in_month(year, month)
+        || !(1900..=2100).contains(&year)
+    {
+        return false;
+    }
+    let (end, seconds) = match det_time_suffix(units, end) {
+        Some((end, seconds)) => (end, seconds),
+        None => (end, 0.0),
+    };
+    let days = days_from_civil(year, month as u32, day as u32)
+        - days_from_civil(2001, 1, 1);
+    out.push(Detected {
+        start,
+        end,
+        priority: 1,
+        kind: TextCheckingKind::Date {
+            date: days as f64 * 86_400.0 + seconds,
+            duration: 0.0,
+            time_zone: None,
+            range: (0, 0),
+        },
+    });
+    true
+}
+
+const DET_MONTHS: [(&str, i64); 24] = [
+    ("january", 1), ("jan", 1), ("february", 2), ("feb", 2),
+    ("march", 3), ("mar", 3), ("april", 4), ("apr", 4),
+    ("may", 5), ("june", 6), ("jun", 6), ("july", 7),
+    ("jul", 7), ("august", 8), ("aug", 8), ("september", 9),
+    ("sep", 9), ("october", 10), ("oct", 10), ("november", 11),
+    ("nov", 11), ("december", 12), ("dec", 12), ("sept", 9),
+];
+
+fn detect_dates(units: &[u16], out: &mut Vec<Detected>) {
+    let n = units.len();
+    let mut i = 0;
+    while i < n {
+        if i > 0 && det_is_alnum(units[i - 1]) {
+            i += 1;
+            continue;
+        }
+        // Month-name dates: "December 31, 2026" / "Dec 31 2026".
+        let month = DET_MONTHS
+            .iter()
+            .filter(|(name, _)| det_word_at(units, i, name))
+            .max_by_key(|(name, _)| name.len())
+            .copied();
+        if let Some((name, month)) = month {
+            let mut at = i + name.len();
+            if at < n && units[at] == 0x2E {
+                at += 1;
+            }
+            if at < n && units[at] == 0x20 {
+                if let Some((day, dcount, after_d)) = det_number(units, at + 1) {
+                    let mut j = after_d;
+                    for suffix in ["st", "nd", "rd", "th"] {
+                        // Glued to the day digits, so no
+                        // leading word boundary here.
+                        if det_starts_with(units, j, suffix)
+                            && (j + 2 >= units.len()
+                                || !det_is_alnum(units[j + 2]))
+                        {
+                            j += 2;
+                            break;
+                        }
+                    }
+                    if j < n && units[j] == 0x2C {
+                        j += 1;
+                    }
+                    if dcount <= 2 && j < n && units[j] == 0x20 {
+                        if let Some((year, ycount, after_y)) =
+                            det_number(units, j + 1)
+                        {
+                            if ycount == 4
+                                && det_date_candidate(
+                                    units, i, after_y, year, month, day, out,
+                                )
+                            {
+                                i = out.last().map(|d| d.end).unwrap_or(after_y);
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if det_is_digit(units[i]) {
+            // "31 December 2026".
+            if let Some((day, dcount, after_d)) = det_number(units, i) {
+                if dcount <= 2 && after_d < n && units[after_d] == 0x20 {
+                    let at = after_d + 1;
+                    let month = DET_MONTHS
+                        .iter()
+                        .filter(|(name, _)| det_word_at(units, at, name))
+                        .max_by_key(|(name, _)| name.len())
+                        .copied();
+                    if let Some((name, month)) = month {
+                        let mut j = at + name.len();
+                        if j < n && units[j] == 0x2E {
+                            j += 1;
+                        }
+                        if j < n && units[j] == 0x2C {
+                            j += 1;
+                        }
+                        if j < n && units[j] == 0x20 {
+                            if let Some((year, ycount, after_y)) =
+                                det_number(units, j + 1)
+                            {
+                                if ycount == 4
+                                    && det_date_candidate(
+                                        units, i, after_y, year, month, day, out,
+                                    )
+                                {
+                                    i = out.last().map(|d| d.end).unwrap_or(after_y);
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // ISO "2026-12-31" and US "12/31/2026".
+            if let Some((first, fcount, after_f)) = det_number(units, i) {
+                if after_f < n && matches!(units[after_f], 0x2D | 0x2F) {
+                    let sep = units[after_f];
+                    if let Some((second, scount, after_s)) =
+                        det_number(units, after_f + 1)
+                    {
+                        if after_s < n && units[after_s] == sep {
+                            if let Some((third, tcount, after_t)) =
+                                det_number(units, after_s + 1)
+                            {
+                                let parsed = if fcount == 4 && scount <= 2 && tcount <= 2 {
+                                    Some((first, second, third))
+                                } else if fcount <= 2 && scount <= 2 && tcount == 4
+                                    && sep == 0x2F
+                                {
+                                    Some((third, first, second))
+                                } else {
+                                    None
+                                };
+                                if let Some((year, month, day)) = parsed {
+                                    if det_date_candidate(
+                                        units, i, after_t, year, month, day, out,
+                                    ) {
+                                        i = out
+                                            .last()
+                                            .map(|d| d.end)
+                                            .unwrap_or(after_t);
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+const DET_STREET_SUFFIXES: [&str; 36] = [
+    "street", "st", "avenue", "ave", "road", "rd", "boulevard", "blvd",
+    "lane", "ln", "drive", "dr", "court", "ct", "loop", "way",
+    "place", "pl", "circle", "cir", "highway", "hwy", "parkway", "pkwy",
+    "terrace", "ter", "trail", "trl", "alley", "square", "sq", "row",
+    "walk", "point", "pt", "crossing",
+];
+
+/// Words (start, end) from `at`, separated by single spaces.
+fn det_words(units: &[u16], at: usize, max: usize) -> Vec<(usize, usize)> {
+    let mut words = Vec::new();
+    let mut i = at;
+    while words.len() < max && i < units.len() {
+        let start = i;
+        while i < units.len()
+            && (det_is_alnum(units[i]) || matches!(units[i], 0x2E | 0x27 | 0x2D))
+        {
+            i += 1;
+        }
+        if i == start {
+            break;
+        }
+        words.push((start, i));
+        if i < units.len() && units[i] == 0x20 {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    words
+}
+
+fn detect_addresses(units: &[u16], out: &mut Vec<Detected>) {
+    let n = units.len();
+    let mut i = 0;
+    while i < n {
+        if !det_is_digit(units[i]) || (i > 0 && det_is_alnum(units[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let Some((_, hcount, after_h)) = det_number(units, i) else {
+            i += 1;
+            continue;
+        };
+        if hcount > 6 || after_h >= n || units[after_h] != 0x20 {
+            i += 1;
+            continue;
+        }
+        let words = det_words(units, after_h + 1, 5);
+        let suffix_at = words.iter().position(|(start, end)| {
+            let word = det_text(units, *start, *end)
+                .trim_end_matches('.')
+                .to_ascii_lowercase();
+            DET_STREET_SUFFIXES.contains(&word.as_str())
+        });
+        let Some(suffix_at) = suffix_at.filter(|at| *at >= 1 && *at <= 4) else {
+            i += 1;
+            continue;
+        };
+        // Street-name words start uppercase or with a digit
+        // ("1 Infinite Loop", "1600 Amphitheatre Parkway").
+        let name_ok = words[..suffix_at].iter().all(|(start, _)| {
+            let u = units[*start];
+            det_is_digit(u) || (0x41..=0x5A).contains(&u)
+        });
+        if !name_ok {
+            i += 1;
+            continue;
+        }
+        let mut end = words[suffix_at].1;
+        if end > words[suffix_at].0 && units[end - 1] == 0x2E {
+            // Keep the abbreviation period inside the match.
+        }
+        let street = det_text(units, i, end);
+        let mut components = vec![("Street".to_string(), street)];
+        // Optional ", City, ST ZIP" tail.
+        if end + 1 < n && units[end] == 0x2C && units[end + 1] == 0x20 {
+            let city_words = det_words(units, end + 2, 3);
+            let city_ok = !city_words.is_empty()
+                && city_words
+                    .iter()
+                    .all(|(start, _)| (0x41..=0x5A).contains(&units[*start]));
+            if city_ok {
+                // City ends at the comma before the state.
+                let mut city_end = None;
+                for (start, word_end) in &city_words {
+                    if *word_end < n && units[*word_end] == 0x2C {
+                        city_end = Some((*start, *word_end));
+                        break;
+                    }
+                }
+                if let Some((_, comma_at)) = city_end {
+                    let city = det_text(units, end + 2, comma_at);
+                    let state_at = comma_at + 2;
+                    if comma_at + 1 < n
+                        && units[comma_at + 1] == 0x20
+                        && state_at + 1 < n
+                        && (0x41..=0x5A).contains(&units[state_at])
+                        && (0x41..=0x5A).contains(&units[state_at + 1])
+                    {
+                        let state = det_text(units, state_at, state_at + 2);
+                        let mut tail_end = state_at + 2;
+                        let mut zip = None;
+                        if tail_end < n && units[tail_end] == 0x20 {
+                            if let Some((_, zcount, after_z)) =
+                                det_number(units, tail_end + 1)
+                            {
+                                if zcount == 5 {
+                                    let mut zip_end = after_z;
+                                    if zip_end + 4 < n
+                                        && units[zip_end] == 0x2D
+                                        && (1..=4).all(|k| {
+                                            det_is_digit(units[zip_end + k])
+                                        })
+                                    {
+                                        zip_end += 5;
+                                    }
+                                    zip = Some(det_text(
+                                        units,
+                                        tail_end + 1,
+                                        zip_end,
+                                    ));
+                                    tail_end = zip_end;
+                                }
+                            }
+                        }
+                        components.push(("City".to_string(), city));
+                        components.push(("State".to_string(), state));
+                        if let Some(zip) = zip {
+                            components.push(("ZIP".to_string(), zip));
+                        }
+                        end = tail_end;
+                    }
+                }
+            }
+        }
+        out.push(Detected {
+            start: i,
+            end,
+            priority: 2,
+            kind: TextCheckingKind::Address {
+                components,
+                range: (0, 0),
+            },
+        });
+        i = end;
+    }
+}
+
+fn detect_transit(units: &[u16], out: &mut Vec<Detected>) {
+    let n = units.len();
+    let mut i = 0;
+    while i + 2 < n {
+        let upper = |u: u16| (0x41..=0x5A).contains(&u);
+        if upper(units[i])
+            && upper(units[i + 1])
+            && (i == 0 || !det_is_alnum(units[i - 1]))
+        {
+            let mut at = i + 2;
+            let spaced = at < n && units[at] == 0x20;
+            if spaced {
+                at += 1;
+            }
+            if let Some((_, count, after)) = det_number(units, at) {
+                let glued = after < n && det_is_alnum(units[after]);
+                if (1..=4).contains(&count) && !glued && (spaced || count >= 2) {
+                    out.push(Detected {
+                        start: i,
+                        end: after,
+                        priority: 4,
+                        kind: TextCheckingKind::Transit {
+                            components: vec![
+                                (
+                                    "Airline".to_string(),
+                                    det_text(units, i, i + 2),
+                                ),
+                                (
+                                    "Flight".to_string(),
+                                    det_text(units, at, after),
+                                ),
+                            ],
+                            range: (0, 0),
+                        },
+                    });
+                    i = after;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+pub(crate) fn detect_data(
+    types: i64,
+    text: &str,
+    range: (u64, u64),
+    matching_options: i64,
+) -> Vec<TextCheckingKind> {
+    let all = units(text);
+    let start = (range.0 as usize).min(all.len());
+    let end = ((range.0 + range.1) as usize).min(all.len());
+    let slice = &all[start..end];
+    let mut candidates: Vec<Detected> = Vec::new();
+    if types & DETECTOR_LINK != 0 {
+        detect_links(slice, &mut candidates);
+    }
+    if types & DETECTOR_DATE != 0 {
+        detect_dates(slice, &mut candidates);
+    }
+    if types & DETECTOR_ADDRESS != 0 {
+        detect_addresses(slice, &mut candidates);
+    }
+    if types & DETECTOR_PHONE != 0 {
+        detect_phones(slice, &mut candidates);
+    }
+    if types & DETECTOR_TRANSIT != 0 {
+        detect_transit(slice, &mut candidates);
+    }
+    candidates.sort_by(|a, b| {
+        a.start
+            .cmp(&b.start)
+            .then((b.end - b.start).cmp(&(a.end - a.start)))
+            .then(a.priority.cmp(&b.priority))
+    });
+    let mut found: Vec<TextCheckingKind> = Vec::new();
+    let mut cursor = 0usize;
+    for mut candidate in candidates {
+        if candidate.start < cursor || candidate.end <= candidate.start {
+            continue;
+        }
+        if matching_options & 4 != 0 {
+            // NSMatchingAnchored: consecutive from range start.
+            let expected = if found.is_empty() {
+                0
+            } else {
+                cursor
+            };
+            if candidate.start != expected {
+                break;
+            }
+        }
+        cursor = candidate.end;
+        let range = (
+            (start + candidate.start) as u64,
+            (candidate.end - candidate.start) as u64,
+        );
+        match &mut candidate.kind {
+            TextCheckingKind::Date { range: r, .. }
+            | TextCheckingKind::Link { range: r, .. }
+            | TextCheckingKind::Phone { range: r, .. }
+            | TextCheckingKind::Address { range: r, .. }
+            | TextCheckingKind::Transit { range: r, .. } => *r = range,
+            _ => {}
+        }
+        found.push(candidate.kind);
+    }
+    found
+}
+
 pub(crate) fn regex_check_range(
     text: &str,
     range: (u64, u64),

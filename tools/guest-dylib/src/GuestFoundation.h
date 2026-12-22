@@ -62,6 +62,7 @@ static inline NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 // and guest-allocated instances through the same code path.
 @class NSArray;
 @class NSData;
+@class NSError;
 @class NSMutableArray;
 @class NSDictionary;
 @class NSMutableDictionary;
@@ -802,6 +803,294 @@ typedef struct _NSAffineTransformStruct {
 - (NSSize)transformSize:(NSSize)size;
 - (void)concat;
 - (void)set;
+@end
+
+// Host Foundation class. The registry hands out one
+// shared instance per builtin name (negate boolean,
+// is-nil, is-not-nil, unarchive, keyed unarchive,
+// secure unarchive); a custom registration under a
+// builtin name shadows it until a nil registration
+// removes it and the builtin resurfaces. The base
+// transformedValue: raises, and reverseTransformedValue:
+// raises unless the transformer allows reverse
+// transformation. Negate reads boolValue, so nil
+// negates to YES; is-nil answers NO for NSNull. The
+// unarchive family rides the keyed archiver both ways,
+// nil staying nil. Builtins share the host class, so
+// +allowsReverseTransformation and +transformedValueClass
+// on NSValueTransformer answer the base values.
+// Host Foundation classes. NSLock is non-recursive:
+// tryLock on a held lock answers NO, lockBeforeDate:
+// on a free lock acquires even past the deadline and
+// on a held lock times out NO. NSRecursiveLock counts
+// nested locks from the same thread, tryLock included.
+// NSCondition wait/waitUntilDate: require holding the
+// lock and keep it; with no signaler inside one send
+// waitUntilDate: times out NO. NSConditionLock gates
+// on its integer condition: tryLockWhenCondition: and
+// lockWhenCondition:beforeDate: answer NO on mismatch
+// without locking, unlockWithCondition: sets the next
+// condition. name defaults nil on all four and
+// setName:nil clears it. A nil or non-date deadline
+// raises NSInvalidArgumentException on the host.
+// Host Foundation classes. NSHashTable duplicate
+// equal adds keep count and first instance, nil
+// contains/member answer NO/nil, nil add/remove
+// raise NSInvalidArgumentException on host, set
+// algebra through ObjC and Swift spellings.
+// NSMapTable overwrite keeps count, nil object
+// removes, nil key raises. NSPointerArray NULL
+// slots count, allObjects skips them, compact
+// drops them, setCount: pads/truncates, range
+// errors raise NSRangeException on host.
+// Host Foundation classes. NSPipe queues bytes from
+// its write handle to its read handle in order; one
+// handle instance per end, distinct descriptors.
+// Closing the writer drains then EOF; closing the
+// reader makes writes fail. Wrong-direction and
+// seek/truncate/offset on a pipe raise
+// NSFileHandleOperationException on the host; the
+// modern error spellings answer NO/nil. An empty
+// queue with the writer open answers empty instead
+// of blocking. nil/non-data writeData: raises
+// NSInvalidArgumentException on the host.
+@interface NSFileHandle : NSObject
++ (instancetype)fileHandleWithStandardInput;
++ (instancetype)fileHandleWithStandardOutput;
++ (instancetype)fileHandleWithStandardError;
++ (instancetype)fileHandleWithNullDevice;
+- (int)fileDescriptor;
+- (NSData *)readDataToEndOfFile;
+- (NSData *)readDataOfLength:(NSUInteger)length;
+- (NSData *)availableData;
+- (void)writeData:(NSData *)data;
+- (unsigned long long)offsetInFile;
+- (void)seekToFileOffset:(unsigned long long)offset;
+- (unsigned long long)seekToEndOfFile;
+- (void)truncateFileAtOffset:(unsigned long long)offset;
+- (void)closeFile;
+- (void)synchronizeFile;
+- (NSData *)readDataUpToLength:(NSUInteger)length
+                         error:(NSError **)error;
+- (NSData *)readDataToEndOfFileAndReturnError:(NSError **)error;
+- (BOOL)writeData:(NSData *)data error:(NSError **)error;
+- (BOOL)closeAndReturnError:(NSError **)error;
+- (BOOL)seekToOffset:(unsigned long long)offset
+               error:(NSError **)error;
+- (BOOL)truncateAtOffset:(unsigned long long)offset
+                   error:(NSError **)error;
+@end
+@interface NSPipe : NSObject
++ (instancetype)pipe;
+- (NSFileHandle *)fileHandleForReading;
+- (NSFileHandle *)fileHandleForWriting;
+@end
+// Host Foundation classes. NSDataDetector is an
+// NSRegularExpression subclass: the inherited matching
+// selectors answer NSTextCheckingResult values from a
+// detector scan (link, phone number, date, address,
+// transit) instead of a pattern. Unsupported checking
+// type bits are masked out; a mask with no supported
+// bit fails creation (nil, plus an NSCocoaErrorDomain
+// error through error:). checkingTypes reports the
+// supported subset. A nil or non-string match argument
+// raises NSInvalidArgumentException on the host; a
+// range past the end raises NSRangeException.
+@class NSDate;
+@class NSURL;
+typedef unsigned long long NSTextCheckingTypes;
+enum {
+    NSTextCheckingTypeOrthography = 1 << 0,
+    NSTextCheckingTypeSpelling = 1 << 1,
+    NSTextCheckingTypeGrammar = 1 << 2,
+    NSTextCheckingTypeDate = 1 << 3,
+    NSTextCheckingTypeAddress = 1 << 4,
+    NSTextCheckingTypeLink = 1 << 5,
+    NSTextCheckingTypeQuote = 1 << 6,
+    NSTextCheckingTypeDash = 1 << 7,
+    NSTextCheckingTypeReplacement = 1 << 8,
+    NSTextCheckingTypeCorrection = 1 << 9,
+    NSTextCheckingTypeRegularExpression = 1 << 10,
+    NSTextCheckingTypePhoneNumber = 1 << 11,
+    NSTextCheckingTypeTransitInformation = 1 << 12,
+};
+#define NSTextCheckingAllSystemTypes \
+    ((NSTextCheckingTypes)0xFFFFFFFFULL)
+@interface NSTextCheckingResult : NSObject
+- (NSRange)range;
+- (NSUInteger)resultType;
+- (NSUInteger)numberOfRanges;
+- (NSRange)rangeAtIndex:(NSUInteger)index;
+- (NSRange)rangeWithName:(NSString *)name;
+- (id)regularExpression;
+- (NSString *)replacementString;
+- (NSDate *)date;
+- (double)duration;
+- (id)timeZone;
+- (NSURL *)URL;
+- (NSString *)phoneNumber;
+- (NSDictionary *)addressComponents;
+- (NSDictionary *)components;
+@end
+@interface NSRegularExpression : NSObject
++ (NSRegularExpression *)regularExpressionWithPattern:(NSString *)pattern
+    options:(NSUInteger)options error:(NSError **)error;
++ (NSString *)escapedPatternForString:(NSString *)string;
++ (NSString *)escapedTemplateForString:(NSString *)string;
+- (id)initWithPattern:(NSString *)pattern
+    options:(NSUInteger)options error:(NSError **)error;
+- (NSString *)pattern;
+- (NSUInteger)options;
+- (NSUInteger)numberOfCaptureGroups;
+- (NSArray *)matchesInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range;
+- (NSTextCheckingResult *)firstMatchInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range;
+- (NSUInteger)numberOfMatchesInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range;
+- (NSRange)rangeOfFirstMatchInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range;
+- (NSString *)stringByReplacingMatchesInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range
+    withTemplate:(NSString *)templateString;
+- (NSUInteger)replaceMatchesInString:(NSMutableString *)string
+    options:(NSUInteger)options range:(NSRange)range
+    withTemplate:(NSString *)templateString;
+- (void)enumerateMatchesInString:(NSString *)string
+    options:(NSUInteger)options range:(NSRange)range
+    usingBlock:(id)block;
+- (NSString *)replacementStringForResult:(NSTextCheckingResult *)result
+    inString:(NSString *)string offset:(NSInteger)offset
+    template:(NSString *)templateString;
+@end
+@interface NSDataDetector : NSRegularExpression
++ (instancetype)dataDetectorWithTypes:(NSTextCheckingTypes)types
+    error:(NSError **)error;
+- (id)initWithTypes:(NSTextCheckingTypes)types
+    error:(NSError **)error;
+- (id)initWithTypes:(NSTextCheckingTypes)types;
+- (NSTextCheckingTypes)checkingTypes;
+@end
+@interface NSPointerFunctions : NSObject
++ (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
+- (NSUInteger)memoryType;
+- (NSUInteger)personality;
+- (BOOL)usesWeakReadAndWriteBarriers;
+- (void)setUsesWeakReadAndWriteBarriers:(BOOL)flag;
+- (BOOL)usesStrongWriteBarrier;
+- (void)setUsesStrongWriteBarrier:(BOOL)flag;
+@end
+@interface NSHashTable : NSObject
++ (instancetype)weakObjects;
++ (instancetype)strongObjects;
++ (instancetype)hashTableWithOptions:(NSUInteger)options;
+- (instancetype)initWithOptions:(NSUInteger)options;
+- (instancetype)initWithPointerFunctions:(NSPointerFunctions *)functions
+                                capacity:(NSUInteger)capacity;
+- (NSUInteger)count;
+- (id)anyObject;
+- (id)member:(id)object;
+- (BOOL)containsObject:(id)object;
+- (BOOL)contains:(id)object;
+- (void)addObject:(id)object;
+- (void)add:(id)object;
+- (void)removeObject:(id)object;
+- (void)remove:(id)object;
+- (NSArray *)allObjects;
+- (id)setRepresentation;
+- (NSPointerFunctions *)pointerFunctions;
+- (BOOL)isSubsetOfHashTable:(NSHashTable *)other;
+- (BOOL)isEqualTo:(id)other;
+- (BOOL)intersects:(NSHashTable *)other;
+- (void)unionHashTable:(NSHashTable *)other;
+- (void)minus:(NSHashTable *)other;
+- (void)intersect:(NSHashTable *)other;
+@end
+@interface NSMapTable : NSObject
++ (instancetype)weakToStrongObjects;
+- (instancetype)initWithKeyOptions:(NSUInteger)keyOptions
+                      valueOptions:(NSUInteger)valueOptions;
+- (instancetype)initWithKeyPointerFunctions:(NSPointerFunctions *)keyFunctions
+                    valuePointerFunctions:(NSPointerFunctions *)valueFunctions
+                                 capacity:(NSUInteger)capacity;
+- (NSUInteger)count;
+- (id)objectForKey:(id)key;
+- (void)setObject:(id)object forKey:(id)key;
+- (void)removeObjectForKey:(id)key;
+- (NSDictionary *)dictionaryRepresentation;
+- (id)keyEnumerator;
+- (NSPointerFunctions *)keyPointerFunctions;
+- (NSPointerFunctions *)valuePointerFunctions;
+@end
+@interface NSPointerArray : NSObject
++ (instancetype)weakObjects;
++ (instancetype)strongObjects;
+- (instancetype)initWithPointerFunctions:(NSPointerFunctions *)functions;
+- (NSUInteger)count;
+- (void)setCount:(NSUInteger)count;
+- (void *)pointerAtIndex:(NSUInteger)index;
+- (void *)pointerAt:(NSUInteger)index;
+- (void)addPointer:(void *)pointer;
+- (void)insertPointer:(void *)pointer at:(NSUInteger)index;
+- (void)removePointerAtIndex:(NSUInteger)index;
+- (void)replacePointerAt:(NSUInteger)index
+             withPointer:(void *)pointer;
+- (NSArray *)allObjects;
+- (void)compact;
+- (NSPointerFunctions *)pointerFunctions;
+@end
+
+@interface NSLock : NSObject
+- (void)lock;
+- (void)unlock;
+- (BOOL)tryLock;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+@end
+@interface NSRecursiveLock : NSObject
+- (void)lock;
+- (void)unlock;
+- (BOOL)tryLock;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+@end
+@interface NSCondition : NSObject
+- (void)lock;
+- (void)unlock;
+- (void)wait;
+- (BOOL)waitUntilDate:(NSDate *)limit;
+- (void)signal;
+- (void)broadcast;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+@end
+@interface NSConditionLock : NSObject
+- (instancetype)initWithCondition:(NSInteger)condition;
+- (NSInteger)condition;
+- (void)lock;
+- (void)lockWhenCondition:(NSInteger)condition;
+- (BOOL)tryLock;
+- (BOOL)tryLockWhenCondition:(NSInteger)condition;
+- (void)unlock;
+- (void)unlockWithCondition:(NSInteger)condition;
+- (BOOL)lockBeforeDate:(NSDate *)limit;
+- (BOOL)lockWhenCondition:(NSInteger)condition
+               beforeDate:(NSDate *)limit;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+@end
+
+@interface NSValueTransformer : NSObject
++ (void)setValueTransformer:(NSValueTransformer *)transformer
+                    forName:(NSString *)name;
++ (NSValueTransformer *)valueTransformerForName:(NSString *)name;
++ (NSArray *)valueTransformerNames;
++ (BOOL)allowsReverseTransformation;
++ (Class)transformedValueClass;
+- (id)transformedValue:(id)value;
+- (id)reverseTransformedValue:(id)value;
 @end
 
 // NSProgress tree: progressWithTotalUnitCount: made
