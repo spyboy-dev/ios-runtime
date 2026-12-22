@@ -534,6 +534,68 @@ enum {
 - (void)setCalendar:(NSCalendar *)calendar;
 @end
 
+// Host Foundation class. Default units style is
+// positional ("1:02:03"); abbreviated, short, full,
+// spell-out and brief reshape the same duration.
+// Approximation reads "About ...", time-remaining
+// appends " remaining". Nil dates and components format
+// to nil; stringForObjectValue: takes NSDateComponents
+// only, other classes answer nil.
+typedef NSInteger NSDateComponentsFormatterUnitsStyle;
+enum {
+    NSDateComponentsFormatterUnitsStylePositional = 0,
+    NSDateComponentsFormatterUnitsStyleAbbreviated = 1,
+    NSDateComponentsFormatterUnitsStyleShort = 2,
+    NSDateComponentsFormatterUnitsStyleFull = 3,
+    NSDateComponentsFormatterUnitsStyleSpellOut = 4,
+    NSDateComponentsFormatterUnitsStyleBrief = 5,
+};
+typedef NSUInteger NSDateComponentsFormatterZeroFormattingBehavior;
+enum {
+    NSDateComponentsFormatterZeroFormattingBehaviorNone = 0,
+    NSDateComponentsFormatterZeroFormattingBehaviorDropLeading = 1,
+    NSDateComponentsFormatterZeroFormattingBehaviorDropMiddle = 2,
+    NSDateComponentsFormatterZeroFormattingBehaviorDropAll = 4,
+    NSDateComponentsFormatterZeroFormattingBehaviorDropTrailing = 8,
+    NSDateComponentsFormatterZeroFormattingBehaviorPad = 65536,
+};
+@interface NSDateComponentsFormatter : NSObject
++ (NSString *)localizedStringFromDateComponents:
+    (NSDateComponents *)components
+    unitsStyle:(NSDateComponentsFormatterUnitsStyle)unitsStyle;
+- (NSString *)stringFromDateComponents:
+    (NSDateComponents *)components;
+- (NSString *)stringFromTimeInterval:(double)timeInterval;
+- (NSString *)stringFromDate:(NSDate *)fromDate
+                      toDate:(NSDate *)toDate;
+- (NSString *)stringForObjectValue:(id)obj;
+- (NSDateComponentsFormatterUnitsStyle)unitsStyle;
+- (void)setUnitsStyle:
+    (NSDateComponentsFormatterUnitsStyle)unitsStyle;
+- (NSUInteger)allowedUnits;
+- (void)setAllowedUnits:(NSUInteger)allowedUnits;
+- (NSDateComponentsFormatterZeroFormattingBehavior)
+    zeroFormattingBehavior;
+- (void)setZeroFormattingBehavior:
+    (NSDateComponentsFormatterZeroFormattingBehavior)behavior;
+- (NSInteger)maximumUnitCount;
+- (void)setMaximumUnitCount:(NSInteger)maximumUnitCount;
+- (BOOL)allowsFractionalUnits;
+- (void)setAllowsFractionalUnits:(BOOL)allowsFractionalUnits;
+- (BOOL)collapsesLargestUnit;
+- (void)setCollapsesLargestUnit:(BOOL)collapsesLargestUnit;
+- (BOOL)includesApproximationPhrase;
+- (void)setIncludesApproximationPhrase:(BOOL)includes;
+- (BOOL)includesTimeRemainingPhrase;
+- (void)setIncludesTimeRemainingPhrase:(BOOL)includes;
+- (NSDate *)referenceDate;
+- (void)setReferenceDate:(NSDate *)referenceDate;
+- (NSCalendar *)calendar;
+- (void)setCalendar:(NSCalendar *)calendar;
+- (NSInteger)formattingContext;
+- (void)setFormattingContext:(NSInteger)formattingContext;
+@end
+
 @interface NSValue : NSObject
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 - (void)getValue:(void *)value;

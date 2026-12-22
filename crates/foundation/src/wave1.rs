@@ -358,6 +358,9 @@ pub struct DateComponentsFormatterState {
     pub allows_fractional_units: bool,
     pub calendar: Option<ObjectId>,
     pub formatting_context: i64,
+    pub includes_approximation_phrase: bool,
+    pub includes_time_remaining_phrase: bool,
+    pub reference_date: Option<ObjectId>,
 }
 
 impl Default for DateComponentsFormatterState {
@@ -372,6 +375,9 @@ impl Default for DateComponentsFormatterState {
             allows_fractional_units: false,
             calendar: None,
             formatting_context: 0,
+            includes_approximation_phrase: false,
+            includes_time_remaining_phrase: false,
+            reference_date: None,
         }
     }
 }
@@ -3803,6 +3809,16 @@ fn service_classes() -> Vec<ObjCClass> {
             ("stringFromDateComponents:", "@@:@"),
             ("stringFromTimeInterval:", "@@:d"),
             ("stringFromDate:toDate:", "@@:@ @"),
+            ("stringForObjectValue:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("localizedStringFromDateComponents:unitsStyle:", "@@:@ q"),
+            ("includesApproximationPhrase", "c@:"),
+            ("setIncludesApproximationPhrase:", "v@:c"),
+            ("includesTimeRemainingPhrase", "c@:"),
+            ("setIncludesTimeRemainingPhrase:", "v@:c"),
+            ("referenceDate", "@@:"),
+            ("setReferenceDate:", "v@:@"),
             ("unitsStyle", "q@:"),
             ("setUnitsStyle:", "v@:q"),
             ("allowedUnits", "Q@:"),
@@ -21023,6 +21039,29 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSTimer" => self.timer_class(selector, args),
+            "NSDateComponentsFormatter" => match selector {
+                // +localizedStringFromDateComponents:unitsStyle:
+                // is the one-shot form; nil components answer nil.
+                "localizedStringFromDateComponents:unitsStyle:" => {
+                    let Some(components_id) = a_opt_obj(args, 0) else {
+                        return Ok(FoundationValue::Null);
+                    };
+                    if !matches!(
+                        self.objects.get(&components_id),
+                        Some(FoundationObject::DateComponents(_))
+                    ) {
+                        return Ok(FoundationValue::Null);
+                    }
+                    let mut state = DateComponentsFormatterState::default();
+                    state.units_style = a_int(args, 1, selector)?;
+                    let components = self.date_components_state(components_id);
+                    let text = format_components_duration(&state, &components);
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::String(text)),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
             "NSOrthography" => match selector {
                 "orthographyWithDominantScript:languageMap:" => {
                     let script = self.string_of(a_obj(args, 0, selector)?, selector)?;
@@ -34126,19 +34165,52 @@ impl FoundationRuntime {
         };
         match selector {
             "stringFromDateComponents:" => {
-                let components_id = a_obj(args, 0, selector)?;
+                // Nil components format to nil, not an error;
+                // a non-components object answers nil too.
+                let Some(components_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                if !matches!(
+                    self.objects.get(&components_id),
+                    Some(FoundationObject::DateComponents(_))
+                ) {
+                    return Ok(FoundationValue::Null);
+                }
                 let components = self.date_components_state(components_id);
                 let text = format_components_duration(&state, &components);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: only NSDateComponents
+                // formats; nil and other classes answer nil.
+                let Some(components_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                if !matches!(
+                    self.objects.get(&components_id),
+                    Some(FoundationObject::DateComponents(_))
+                ) {
+                    return Ok(FoundationValue::Null);
+                }
+                let components = self.date_components_state(components_id);
+                let text = format_components_duration(&state, &components);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::DateComponentsFormatter(state.clone()),
+            ))),
             "stringFromTimeInterval:" => {
                 let interval = a_dbl(args, 0, selector)?;
                 let text = format_interval_duration(&state, interval);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "stringFromDate:toDate:" => {
-                let from = self.date_value(a_obj(args, 0, selector)?)?;
-                let to = self.date_value(a_obj(args, 1, selector)?)?;
+                let (Some(from_id), Some(to_id)) = (a_opt_obj(args, 0), a_opt_obj(args, 1))
+                else {
+                    return Ok(FoundationValue::Null);
+                };
+                let from = self.date_value(from_id)?;
+                let to = self.date_value(to_id)?;
                 let text = format_interval_duration(&state, to - from);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
@@ -34234,6 +34306,43 @@ impl FoundationRuntime {
                     self.objects.get_mut(&receiver)
                 {
                     state.formatting_context = v;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "includesApproximationPhrase" => {
+                Ok(FoundationValue::Bool(state.includes_approximation_phrase))
+            }
+            "setIncludesApproximationPhrase:" => {
+                let v = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::DateComponentsFormatter(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.includes_approximation_phrase = v;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "includesTimeRemainingPhrase" => {
+                Ok(FoundationValue::Bool(state.includes_time_remaining_phrase))
+            }
+            "setIncludesTimeRemainingPhrase:" => {
+                let v = a_bool(args, 0, selector)?;
+                if let Some(FoundationObject::DateComponentsFormatter(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.includes_time_remaining_phrase = v;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "referenceDate" => Ok(match state.reference_date {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "setReferenceDate:" => {
+                let date = a_opt_obj(args, 0);
+                if let Some(FoundationObject::DateComponentsFormatter(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.reference_date = date;
                 }
                 Ok(FoundationValue::Void)
             }
@@ -35170,8 +35279,20 @@ pub(crate) fn format_interval_duration(state: &DateComponentsFormatterState, int
             join_list(&parts)
         }
     };
-    if negative {
+    let text = if negative {
         format!("-{text}")
+    } else {
+        text
+    };
+    // Approximation reads "About ...", time-remaining
+    // appends " remaining"; both may combine.
+    let text = if state.includes_approximation_phrase {
+        format!("About {text}")
+    } else {
+        text
+    };
+    if state.includes_time_remaining_phrase {
+        format!("{text} remaining")
     } else {
         text
     }

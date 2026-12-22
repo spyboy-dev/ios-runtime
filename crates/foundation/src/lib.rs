@@ -6738,6 +6738,238 @@ mod tests {
     }
 
     #[test]
+    fn date_components_formatter_styles_phrases_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSDateComponentsFormatter").unwrap();
+        let class = "NSDateComponentsFormatter";
+        // Apple defaults: positional units, no phrases, no
+        // reference date, unlimited unit count.
+        assert_eq!(
+            send(&mut rt, class, "unitsStyle", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, class, "maximumUnitCount", fmt, &[]),
+            FoundationValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, class, "includesApproximationPhrase", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, class, "includesTimeRemainingPhrase", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        assert!(matches!(
+            send(&mut rt, class, "referenceDate", fmt, &[]),
+            FoundationValue::Null
+        ));
+        let interval = |rt: &mut FoundationRuntime, seconds: f64| {
+            let v = send(
+                rt,
+                class,
+                "stringFromTimeInterval:",
+                fmt,
+                &[FoundationValue::Double(seconds)],
+            );
+            text(rt, obj(v))
+        };
+        // Positional is a clock reading; sign is kept.
+        assert_eq!(interval(&mut rt, 3_723.0), "1:02:03");
+        assert_eq!(interval(&mut rt, -3_723.0), "-1:02:03");
+        assert_eq!(interval(&mut rt, 125.0), "2:05");
+        // Units styles reshape the same duration.
+        for (style, want) in [
+            (1, "1h 2m 3s"),
+            (2, "1 hr, 2 min, 3 sec"),
+            (3, "1 hour, 2 minutes, and 3 seconds"),
+            (4, "one hour, two minutes, and three seconds"),
+            (5, "1h 2m 3s"),
+        ] {
+            let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(style)]);
+            assert_eq!(interval(&mut rt, 3_723.0), want, "style {style}");
+        }
+        let _ = send(&mut rt, class, "setUnitsStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(interval(&mut rt, 3_600.0), "1 hour");
+        assert_eq!(interval(&mut rt, 7_200.0), "2 hours");
+        // Allowed units truncate below the smallest allowed.
+        let _ = send(
+            &mut rt,
+            class,
+            "setAllowedUnits:",
+            fmt,
+            &[FoundationValue::Int(32 | 64)],
+        );
+        assert_eq!(interval(&mut rt, 3_723.0), "1 hour and 2 minutes");
+        let _ = send(&mut rt, class, "setAllowedUnits:", fmt, &[FoundationValue::Int(0)]);
+        // Maximum unit count caps; fractional folds the rest.
+        let _ = send(
+            &mut rt,
+            class,
+            "setMaximumUnitCount:",
+            fmt,
+            &[FoundationValue::Int(1)],
+        );
+        assert_eq!(interval(&mut rt, 5_400.0), "1 hour");
+        let _ = send(
+            &mut rt,
+            class,
+            "setAllowsFractionalUnits:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(interval(&mut rt, 5_400.0), "1.5 hours");
+        let _ = send(
+            &mut rt,
+            class,
+            "setAllowsFractionalUnits:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setMaximumUnitCount:",
+            fmt,
+            &[FoundationValue::Int(0)],
+        );
+        // Approximation and time-remaining phrases combine.
+        let _ = send(
+            &mut rt,
+            class,
+            "setIncludesApproximationPhrase:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(interval(&mut rt, 3_600.0), "About 1 hour");
+        let _ = send(
+            &mut rt,
+            class,
+            "setIncludesTimeRemainingPhrase:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(interval(&mut rt, 3_600.0), "About 1 hour remaining");
+        let _ = send(
+            &mut rt,
+            class,
+            "setIncludesApproximationPhrase:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setIncludesTimeRemainingPhrase:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        // Components and date-pair forms agree; the class
+        // one-shot is real, not a batch stub.
+        let components = rt.alloc_default("NSDateComponents").unwrap();
+        for (selector, value) in [("setHour:", 1), ("setMinute:", 2), ("setSecond:", 3)] {
+            let _ = send(
+                &mut rt,
+                "NSDateComponents",
+                selector,
+                components,
+                &[FoundationValue::Int(value)],
+            );
+        }
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDateComponents:",
+            fmt,
+            &[FoundationValue::Object(components)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1 hour, 2 minutes, and 3 seconds");
+        let v = send_class(
+            &mut rt,
+            class,
+            "localizedStringFromDateComponents:unitsStyle:",
+            &[FoundationValue::Object(components), FoundationValue::Int(1)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1h 2m 3s");
+        let from = rt.alloc(FoundationObject::Date(0.0));
+        let to = rt.alloc(FoundationObject::Date(3_723.0));
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDate:toDate:",
+            fmt,
+            &[FoundationValue::Object(from), FoundationValue::Object(to)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1 hour, 2 minutes, and 3 seconds");
+        // Reference date round-trips and clears to nil.
+        let _ = send(
+            &mut rt,
+            class,
+            "setReferenceDate:",
+            fmt,
+            &[FoundationValue::Object(from)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "referenceDate", fmt, &[]),
+            FoundationValue::Object(from)
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setReferenceDate:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(
+            send(&mut rt, class, "referenceDate", fmt, &[]),
+            FoundationValue::Null
+        ));
+        // stringForObjectValue: components only; nil dates,
+        // nil components and other classes answer nil.
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(components)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1 hour, 2 minutes, and 3 seconds");
+        let word = rt.nsstring("1 hour");
+        for arg in [
+            FoundationValue::Null,
+            FoundationValue::Object(word),
+            FoundationValue::Object(from),
+        ] {
+            let v = send(&mut rt, class, "stringForObjectValue:", fmt, &[arg]);
+            assert!(matches!(v, FoundationValue::Null));
+        }
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDateComponents:",
+            fmt,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        let v = send(
+            &mut rt,
+            class,
+            "stringFromDate:toDate:",
+            fmt,
+            &[FoundationValue::Null, FoundationValue::Object(to)],
+        );
+        assert!(matches!(v, FoundationValue::Null));
+        // Copy is distinct and independent.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        let _ = send(&mut rt, class, "setUnitsStyle:", copy, &[FoundationValue::Int(1)]);
+        assert_eq!(
+            send(&mut rt, class, "unitsStyle", fmt, &[]),
+            FoundationValue::Int(3)
+        );
+    }
+
+    #[test]
     fn cache_lru_eviction_and_delegate_queue() {
         let mut rt = FoundationRuntime::new();
         let cache = rt.alloc_default("NSCache").unwrap();
