@@ -626,7 +626,29 @@ pub mod libsys_fn {
     pub const SEMAPHORE_WAIT_SIGNAL: u32 = 1205;
     pub const SEMAPHORE_TIMEDWAIT: u32 = 1206;
     pub const SEMAPHORE_TIMEDWAIT_TRAP: u32 = 1207;
-    pub const LAST: u32 = 1207;
+    // BSD *at family (syscalls.master 463-475) past the
+    // Mach trap aliases so no existing index moves: the svc
+    // route names openat/renameat/faccessat/fchmodat/
+    // fchownat/fstatat/linkat/unlinkat/readlinkat/
+    // symlinkat/mkdirat, which had no symbol alias and
+    // answered ENOSYS. fstatat64 (470) and getattrlistat
+    // (476) stay unmapped: the legacy 64-bit stat layout
+    // is unverified and the attrlist surface is unmodelled
+    // on this bridge, so both keep answering ENOSYS rather
+    // than guessing. kevent64 (369) likewise: seven
+    // arguments do not fit the svc gate's six.
+    pub const OPENAT: u32 = 1208;
+    pub const RENAMEAT: u32 = 1209;
+    pub const FACCESSAT: u32 = 1210;
+    pub const FCHMODAT: u32 = 1211;
+    pub const FCHOWNAT: u32 = 1212;
+    pub const FSTATAT: u32 = 1213;
+    pub const LINKAT: u32 = 1214;
+    pub const UNLINKAT: u32 = 1215;
+    pub const READLINKAT: u32 = 1216;
+    pub const SYMLINKAT: u32 = 1217;
+    pub const MKDIRAT: u32 = 1218;
+    pub const LAST: u32 = 1218;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -675,6 +697,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_write" => f::WRITE,
         "_read" => f::READ,
         "_open" => f::OPEN,
+        "_openat" => f::OPENAT,
+        "_renameat" => f::RENAMEAT,
+        "_faccessat" => f::FACCESSAT,
+        "_fchmodat" => f::FCHMODAT,
+        "_fchownat" => f::FCHOWNAT,
+        "_fstatat" => f::FSTATAT,
+        "_linkat" => f::LINKAT,
+        "_unlinkat" => f::UNLINKAT,
+        "_readlinkat" => f::READLINKAT,
+        "_symlinkat" => f::SYMLINKAT,
+        "_mkdirat" => f::MKDIRAT,
         "_close" => f::CLOSE,
         "_lseek" => f::LSEEK,
         "_fstat" => f::FSTAT,
@@ -4000,6 +4033,311 @@ fn open_guest_path(
     }
 }
 
+/// Guest path for a `*at` call: an absolute path or an
+/// `AT_FDCWD` relative path is used as given (relative
+/// paths root at the guest root, the cwd this bridge
+/// reports); any other dirfd must be an open directory
+/// (`EBADF` unknown, `ENOTDIR` not a directory) and the
+/// path joins onto that directory's guest path. The join
+/// is lexical only: the caller still runs the result
+/// through the symlink-aware `resolve_path_checked` (or
+/// `open_guest_path`), so intermediate symlinks, `.`/`..`
+/// prefixes, and sandbox containment get the same namei
+/// walk as the non-`*at` calls.
+fn at_guest_path(state: &HleState, dirfd: i32, path: &str) -> Result<String, i32> {
+    use darwin_kernel::files::AT_FDCWD;
+    if path.is_empty() {
+        return Err(ENOENT);
+    }
+    if path.starts_with('/') || dirfd == AT_FDCWD {
+        return Ok(path.to_string());
+    }
+    match state.libsys.fds.get(&dirfd) {
+        None => Err(EBADF),
+        Some(Fd::Dir(base)) => {
+            let guest = state.libsys.guest_path_for(base, true);
+            if guest == "/" {
+                Ok(format!("/{path}"))
+            } else {
+                Ok(format!("{guest}/{path}"))
+            }
+        }
+        Some(_) => Err(ENOTDIR),
+    }
+}
+
+/// A final `.` or `..` component, which `unlinkat` and
+/// `renameat` reject with EINVAL instead of removing or
+/// moving the directory it names.
+fn final_dot_component(path: &str) -> bool {
+    matches!(path.trim_end_matches('/').rsplit('/').next(), Some("." | ".."))
+}
+
+/// The BSD `*at` family (openat 463, renameat 465,
+/// faccessat 466, fchmodat 467, fchownat 468, fstatat
+/// 469, linkat 471, unlinkat 472, readlinkat 473,
+/// symlinkat 474, mkdirat 475) over the same host
+/// filesystem view as the non-`*at` handlers: dirfds are
+/// `Fd::Dir` descriptors, resolution is the symlink-aware
+/// `resolve_path_checked`, and the system image stays
+/// read-only (EROFS on writes). Flag words take the
+/// Darwin `AT_*` values from darwin-kernel; an unknown
+/// flag bit is EINVAL, never ignored. Returns the call's
+/// result (fd, byte count, or 0) or a Darwin errno.
+fn at_family_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use darwin_kernel::files::{
+        AT_EACCESS, AT_REMOVEDIR, AT_SYMLINK_FOLLOW, AT_SYMLINK_NOFOLLOW,
+    };
+    use libsys_fn as f;
+    let check_flags = |flag: i32, allowed: i32| -> Result<(), i32> {
+        if flag & !allowed != 0 {
+            Err(EINVAL)
+        } else {
+            Ok(())
+        }
+    };
+    match index {
+        // openat(dirfd, path, flags, mode): mode only
+        // matters with O_CREAT and this bridge has no umask
+        // model, exactly as `open` treats it.
+        f::OPENAT => {
+            let path = read_cstr_lossy(core, x[1]);
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let fd = open_guest_path(state, &guest, x[2] as u32)?;
+            let flags = x[2] as i32;
+            state.libsys.fd_flags.insert(
+                fd,
+                FdFlags {
+                    cloexec: flags & O_CLOEXEC != 0,
+                    clofork: flags & O_CLOFORK != 0,
+                    nonblock: flags & O_NONBLOCK != 0,
+                },
+            );
+            Ok(fd as i64)
+        }
+        // renameat(fromdirfd, from, todirfd, to)
+        f::RENAMEAT => {
+            let from = read_cstr_lossy(core, x[1]);
+            let to = read_cstr_lossy(core, x[3]);
+            if final_dot_component(&from) || final_dot_component(&to) {
+                return Err(EINVAL);
+            }
+            let from = at_guest_path(state, x[0] as i32, &from)?;
+            let to = at_guest_path(state, x[2] as i32, &to)?;
+            let (host_from, sys_from) =
+                state.libsys.resolve_path_checked(&from, false)?;
+            let (host_to, sys_to) = state.libsys.resolve_path_checked(&to, false)?;
+            if sys_from || sys_to {
+                return Err(EROFS);
+            }
+            std::fs::rename(&host_from, &host_to)
+                .map(|()| 0)
+                .map_err(|e| errno_of(&e))
+        }
+        // faccessat(dirfd, path, mode, flag): AT_EACCESS is
+        // accepted; the guest's real and effective ids
+        // coincide, so it changes nothing. Existence and
+        // the read-only system image decide, as in access.
+        f::FACCESSAT => {
+            let flag = x[3] as i32;
+            check_flags(flag, AT_EACCESS | AT_SYMLINK_NOFOLLOW)?;
+            let path = read_cstr_lossy(core, x[1]);
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let follow = flag & AT_SYMLINK_NOFOLLOW == 0;
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&guest, follow)?;
+            let meta = if follow {
+                std::fs::metadata(&host)
+            } else {
+                std::fs::symlink_metadata(&host)
+            };
+            meta.map_err(|e| errno_of(&e))?;
+            if under_system && x[2] & 2 != 0 {
+                return Err(EROFS);
+            }
+            Ok(0)
+        }
+        // fchmodat(dirfd, path, mode, flag): with
+        // AT_SYMLINK_NOFOLLOW on a symlink itself there is
+        // no host lchmod to call, so that one shape is
+        // ENOTSUP instead of chmodding the target.
+        f::FCHMODAT => {
+            let flag = x[3] as i32;
+            check_flags(flag, AT_SYMLINK_NOFOLLOW)?;
+            let path = read_cstr_lossy(core, x[1]);
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let follow = flag & AT_SYMLINK_NOFOLLOW == 0;
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&guest, follow)?;
+            if under_system {
+                return Err(EROFS);
+            }
+            if !follow
+                && std::fs::symlink_metadata(&host)
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false)
+            {
+                return Err(ENOTSUP);
+            }
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                &host,
+                std::fs::Permissions::from_mode(x[2] as u32 & 0o7777),
+            )
+            .map(|()| 0)
+            .map_err(|e| errno_of(&e))
+        }
+        // fchownat(dirfd, path, uid, gid, flag): ownership
+        // lives in the same override store setattrlist
+        // uses (the host cannot hold guest owners); -1
+        // leaves that id unchanged.
+        f::FCHOWNAT => {
+            let flag = x[4] as i32;
+            check_flags(flag, AT_SYMLINK_NOFOLLOW)?;
+            let path = read_cstr_lossy(core, x[1]);
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let follow = flag & AT_SYMLINK_NOFOLLOW == 0;
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&guest, follow)?;
+            if under_system {
+                return Err(EROFS);
+            }
+            let meta = if follow {
+                std::fs::metadata(&host)
+            } else {
+                std::fs::symlink_metadata(&host)
+            }
+            .map_err(|e| errno_of(&e))?;
+            use std::os::unix::fs::MetadataExt;
+            let key = (meta.dev(), meta.ino());
+            let (uid, gid, flags) = state
+                .libsys
+                .attr_overrides
+                .get(&key)
+                .copied()
+                .unwrap_or((501, 20, 0));
+            let uid = if x[2] as i32 == -1 { uid } else { x[2] as u32 };
+            let gid = if x[3] as i32 == -1 { gid } else { x[3] as u32 };
+            state.libsys.attr_overrides.insert(key, (uid, gid, flags));
+            Ok(0)
+        }
+        // fstatat(dirfd, path, buf, flag)
+        f::FSTATAT => {
+            let flag = x[3] as i32;
+            check_flags(flag, AT_SYMLINK_NOFOLLOW)?;
+            let path = read_cstr_lossy(core, x[1]);
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let follow = flag & AT_SYMLINK_NOFOLLOW == 0;
+            let (host, _) = state.libsys.resolve_path_checked(&guest, follow)?;
+            let meta = if follow {
+                std::fs::metadata(&host)
+            } else {
+                std::fs::symlink_metadata(&host)
+            }
+            .map_err(|e| errno_of(&e))?;
+            fill_stat(core, x[2], &meta);
+            Ok(0)
+        }
+        // linkat(fromdirfd, from, todirfd, to, flag):
+        // AT_SYMLINK_FOLLOW links the target instead of
+        // the symlink itself.
+        f::LINKAT => {
+            let flag = x[4] as i32;
+            check_flags(flag, AT_SYMLINK_FOLLOW)?;
+            let from = read_cstr_lossy(core, x[1]);
+            let to = read_cstr_lossy(core, x[3]);
+            let from = at_guest_path(state, x[0] as i32, &from)?;
+            let to = at_guest_path(state, x[2] as i32, &to)?;
+            let (host_from, _) = state
+                .libsys
+                .resolve_path_checked(&from, flag & AT_SYMLINK_FOLLOW != 0)?;
+            let (host_to, under_system) =
+                state.libsys.resolve_path_checked(&to, false)?;
+            if under_system {
+                return Err(EROFS);
+            }
+            std::fs::hard_link(&host_from, &host_to)
+                .map(|()| 0)
+                .map_err(|e| errno_of(&e))
+        }
+        // unlinkat(dirfd, path, flag): AT_REMOVEDIR makes
+        // it rmdir; without it a directory is refused by
+        // remove_file, as unlink refuses one.
+        f::UNLINKAT => {
+            let flag = x[2] as i32;
+            check_flags(flag, AT_REMOVEDIR)?;
+            let path = read_cstr_lossy(core, x[1]);
+            if final_dot_component(&path) {
+                return Err(EINVAL);
+            }
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&guest, false)?;
+            if under_system {
+                return Err(EROFS);
+            }
+            let removed = if flag & AT_REMOVEDIR != 0 {
+                std::fs::remove_dir(&host)
+            } else {
+                std::fs::remove_file(&host)
+            };
+            removed.map(|()| 0).map_err(|e| errno_of(&e))
+        }
+        // readlinkat(dirfd, path, buf, bufsize)
+        f::READLINKAT => {
+            if x[3] == 0 {
+                return Err(EINVAL);
+            }
+            let path = read_cstr_lossy(core, x[1]);
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let (host, _) = state.libsys.resolve_path_checked(&guest, false)?;
+            let target = std::fs::read_link(&host).map_err(|e| errno_of(&e))?;
+            let text = target.to_string_lossy().to_string();
+            let n = text.len().min(x[3] as usize);
+            put_bytes(core, x[2], &text.as_bytes()[..n]);
+            Ok(n as i64)
+        }
+        // symlinkat(target, dirfd, path): the target text
+        // is stored as given, never resolved.
+        f::SYMLINKAT => {
+            let target = read_cstr_lossy(core, x[0]);
+            if target.is_empty() {
+                return Err(ENOENT);
+            }
+            let path = read_cstr_lossy(core, x[2]);
+            let guest = at_guest_path(state, x[1] as i32, &path)?;
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&guest, false)?;
+            if under_system {
+                return Err(EROFS);
+            }
+            std::os::unix::fs::symlink(&target, &host)
+                .map(|()| 0)
+                .map_err(|e| errno_of(&e))
+        }
+        // mkdirat(dirfd, path, mode): mode is ignored, as
+        // in the mkdir handler (no umask model).
+        f::MKDIRAT => {
+            let path = read_cstr_lossy(core, x[1]);
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&guest, false)?;
+            if under_system {
+                return Err(EROFS);
+            }
+            std::fs::create_dir(&host)
+                .map(|()| 0)
+                .map_err(|e| errno_of(&e))
+        }
+        _ => Err(ENOSYS),
+    }
+}
+
 fn fd_meta(state: &HleState, fd: i32) -> Option<std::fs::Metadata> {
     match state.libsys.fds.get(&fd) {
         Some(Fd::File(file)) => file.metadata().ok(),
@@ -4029,7 +4367,7 @@ fn setattrlist_guest(
     index: u32,
     x: &[u64],
 ) -> Result<(), i32> {
-    use darwin_kernel::files::FileAttrs;
+    use darwin_kernel::files::{FileAttrs, AT_FDCWD};
     use darwin_kernel::setattrlist::{
         plan_setattr, AttrList, GuestCred, FSOPT_NOFOLLOW,
     };
@@ -4079,7 +4417,7 @@ fn setattrlist_guest(
             let dirfd = x[0] as i32;
             darwin_kernel::setattrlist::check_lookup_options(options)
                 .map_err(|_| ENOTSUP)?;
-            if raw_path.starts_with('/') || dirfd == -100 {
+            if raw_path.starts_with('/') || dirfd == AT_FDCWD {
                 state.libsys.resolve_path_checked(&raw_path, options & FSOPT_NOFOLLOW == 0)?
             } else {
                 match state.libsys.fds.get(&dirfd) {
@@ -4978,6 +5316,25 @@ pub fn call_libsys_fn(
                     );
                     ret_i64(gate, fd as i64);
                 }
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        // BSD *at family: one helper over the non-*at
+        // handlers' filesystem view (see at_family_guest).
+        f::OPENAT
+        | f::RENAMEAT
+        | f::FACCESSAT
+        | f::FCHMODAT
+        | f::FCHOWNAT
+        | f::FSTATAT
+        | f::LINKAT
+        | f::UNLINKAT
+        | f::READLINKAT
+        | f::SYMLINKAT
+        | f::MKDIRAT => {
+            let mut state = cell.borrow_mut();
+            match at_family_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
@@ -14143,5 +14500,52 @@ mod tests {
         // mach_vm_map needs eleven arguments, past the svc
         // gate's six: still unmapped, never guessed.
         assert_eq!(libsys_fn_for_symbol("_mach_vm_map"), None);
+    }
+
+    #[test]
+    fn at_family_symbols_resolve_with_darwin_constants() {
+        // The BSD *at family (463-475) used to answer
+        // ENOSYS on the svc route for want of a symbol
+        // alias; every member now resolves inside the
+        // libSystem range.
+        for (symbol, index) in [
+            ("_openat", libsys_fn::OPENAT),
+            ("_renameat", libsys_fn::RENAMEAT),
+            ("_faccessat", libsys_fn::FACCESSAT),
+            ("_fchmodat", libsys_fn::FCHMODAT),
+            ("_fchownat", libsys_fn::FCHOWNAT),
+            ("_fstatat", libsys_fn::FSTATAT),
+            ("_linkat", libsys_fn::LINKAT),
+            ("_unlinkat", libsys_fn::UNLINKAT),
+            ("_readlinkat", libsys_fn::READLINKAT),
+            ("_symlinkat", libsys_fn::SYMLINKAT),
+            ("_mkdirat", libsys_fn::MKDIRAT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Darwin AT_* values the guest passes (sys/fcntl.h),
+        // pinned against the Linux values this bridge used
+        // to carry (-100, 0x2000).
+        assert_eq!(darwin_kernel::files::AT_FDCWD, -2);
+        assert_eq!(darwin_kernel::files::AT_EACCESS, 0x0010);
+        assert_eq!(darwin_kernel::files::AT_SYMLINK_NOFOLLOW, 0x0020);
+        assert_eq!(darwin_kernel::files::AT_SYMLINK_FOLLOW, 0x0040);
+        assert_eq!(darwin_kernel::files::AT_REMOVEDIR, 0x0080);
+        // Deliberately still ENOSYS: kevent64 takes seven
+        // arguments past the svc gate's six, getattrlistat's
+        // attrlist surface is unmodelled on this bridge,
+        // and the fstatat64/stat64 legacy stat layout is
+        // unverified. None is guessed.
+        for name in ["kevent64", "getattrlistat", "fstatat64", "stat64"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
     }
 }

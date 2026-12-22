@@ -2381,13 +2381,13 @@ mod tests {
         assert!(batch.dispatch(348, &a, &mut fds).is_err());
         // fstatat64 returns the size.
         let a = args(&|a| {
-            a.fd = -100; // AT_FDCWD-style dirfd the table resolves
+            a.fd = AT_FDCWD;
             a.path = "/tmp/a.txt".to_string();
         });
         assert_eq!(batch.dispatch(470, &a, &mut fds).unwrap(), 5);
         // getattrlistat: 4 (len) + 4 + 5 (name) + 8 + 4 = 25.
         let a = args(&|a| {
-            a.fd = -100;
+            a.fd = AT_FDCWD;
             a.path = "/tmp/a.txt".to_string();
         });
         assert_eq!(batch.dispatch(476, &a, &mut fds).unwrap(), 25);

@@ -72,12 +72,14 @@ pub const SEEK_CUR: i32 = 1;
 pub const SEEK_END: i32 = 2;
 
 /// `openat`/`fstatat` dirfd for "relative to the current
-/// directory" (`fcntl.h`). The store itself holds no working
-/// directory and no thread identity, so a relative path here
-/// is looked up as given; callers that track a cwd (the
-/// per-thread cwd in `round6`) resolve it against the calling
-/// thread's effective cwd before it reaches the table.
-pub const AT_FDCWD: i32 = -100;
+/// directory" (`sys/fcntl.h`). Darwin's value is -2; -100 is
+/// Linux's and never appears in a guest register. The store
+/// itself holds no working directory and no thread identity,
+/// so a relative path here is looked up as given; callers
+/// that track a cwd (the per-thread cwd in `round6`) resolve
+/// it against the calling thread's effective cwd before it
+/// reaches the table.
+pub const AT_FDCWD: i32 = -2;
 
 /// Normalize an absolute guest path: collapse duplicate
 /// slashes and `.` components, resolve `..` lexically
@@ -116,10 +118,20 @@ pub fn resolve_guest_path(cwd: &str, path: &str) -> String {
     }
 }
 
-/// `fstatat` flag: do not follow a final symlink (`fcntl.h`).
-/// The store has no symlinks, so the flag changes nothing, but
-/// it is accepted.
-pub const AT_SYMLINK_NOFOLLOW: i32 = 0x2000;
+/// `*at` flag values (`sys/fcntl.h`, Darwin numbering; the
+/// Linux values differ and must not leak into guest code).
+/// `AT_EACCESS` (faccessat: check with effective ids; the
+/// guest's real and effective ids coincide here),
+/// `AT_SYMLINK_NOFOLLOW` (fstatat/faccessat/fchmodat/
+/// fchownat: do not follow a final symlink; the store has
+/// no symlinks, so in this table it changes nothing, but it
+/// is accepted), `AT_SYMLINK_FOLLOW` (linkat: link the
+/// symlink's target), `AT_REMOVEDIR` (unlinkat: remove a
+/// directory, like `rmdir`).
+pub const AT_EACCESS: i32 = 0x0010;
+pub const AT_SYMLINK_NOFOLLOW: i32 = 0x0020;
+pub const AT_SYMLINK_FOLLOW: i32 = 0x0040;
+pub const AT_REMOVEDIR: i32 = 0x0080;
 
 /// `getdirentries64` entry types (`sys/dirent.h`).
 pub const DT_DIR: u8 = 4;
@@ -1879,6 +1891,14 @@ mod tests {
 
     #[test]
     fn openat_resolves_against_cwd_and_dirfd() {
+        // Darwin `sys/fcntl.h` values, pinned: a Linux value
+        // here (-100, 0x2000) silently breaks every guest
+        // `*at` call, which passes the Darwin constants.
+        assert_eq!(AT_FDCWD, -2);
+        assert_eq!(AT_EACCESS, 0x0010);
+        assert_eq!(AT_SYMLINK_NOFOLLOW, 0x0020);
+        assert_eq!(AT_SYMLINK_FOLLOW, 0x0040);
+        assert_eq!(AT_REMOVEDIR, 0x0080);
         let mut table = table_with_file();
         // AT_FDCWD: the relative path is looked up as given.
         let fd = table.open_at(AT_FDCWD, "/test.txt", O_RDONLY).unwrap();
