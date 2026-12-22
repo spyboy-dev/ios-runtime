@@ -3893,9 +3893,15 @@ fn service_classes() -> Vec<ObjCClass> {
             ("stringFromValue:unit:", "@@:dq"),
             ("stringFromJoules:", "@@:d"),
             ("unitStringFromValue:unit:", "@@:dq"),
+            ("unitStringFromJoules:usedUnit:", "@@:d^q"),
+            ("stringForObjectValue:", "@@:@"),
+            ("getObjectValue:forString:errorDescription:", "c@:^^@@^^@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("numberFormatter", "@@:"),
             ("setNumberFormatter:", "v@:@"),
             ("isForFoodEnergyUse", "c@:"),
+            ("forFoodEnergyUse", "c@:"),
             ("setForFoodEnergyUse:", "v@:c"),
             ("unitStyle", "q@:"),
             ("setUnitStyle:", "v@:q"),
@@ -35226,16 +35232,66 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
             "unitStringFromValue:unit:" => {
-                let _ = a_dbl(args, 0, selector)?;
+                let value = a_dbl(args, 0, selector)?;
                 let unit = a_int(args, 1, selector)?;
-                let text = energy_unit_name(unit, for_food, unit_style);
+                let text = energy_unit_name_for(value, unit, for_food, unit_style);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
             }
+            "unitStringFromJoules:usedUnit:" => {
+                // The unit string for the unit stringFromJoules:
+                // would pick; the bridge writes that unit
+                // through the usedUnit: out-pointer.
+                let joules = a_dbl(args, 0, selector)?;
+                let (value, unit) = energy_display(joules, for_food);
+                let text = energy_unit_name_for(value, unit, for_food, unit_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "stringForObjectValue:" => {
+                // NSFormatter contract: an NSNumber of joules
+                // formats like stringFromJoules:; nil and other
+                // classes answer nil, never an error.
+                let Some(object_id) = a_opt_obj(args, 0) else {
+                    return Ok(FoundationValue::Null);
+                };
+                let joules = match self.objects.get(&object_id) {
+                    Some(FoundationObject::Number(n)) => n.as_f64(),
+                    Some(FoundationObject::DecimalNumber(d)) => d.double_value(),
+                    _ => return Ok(FoundationValue::Null),
+                };
+                let text = format_energy(self, number_formatter, joules, for_food, unit_style);
+                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(text))))
+            }
+            "getObjectValue:forString:errorDescription:" => {
+                // Parsing is not supported, as on Apple
+                // platforms; the bridge fills the error
+                // description out-parameter.
+                Ok(FoundationValue::Bool(false))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::EnergyFormatter {
+                    number_formatter,
+                    for_food,
+                    unit_style,
+                },
+            ))),
             "numberFormatter" => Ok(match number_formatter {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(FoundationObject::NumberFormatter(
-                    NumberFormatterState::default(),
-                ))),
+                None => {
+                    // Lazily create and keep the default
+                    // formatter so identity is stable and
+                    // edits through the getter stick.
+                    let mut state = NumberFormatterState::default();
+                    state.max_fraction_digits = 2;
+                    let id = self.alloc(FoundationObject::NumberFormatter(state));
+                    if let Some(FoundationObject::EnergyFormatter {
+                        number_formatter: slot,
+                        ..
+                    }) = self.objects.get_mut(&receiver)
+                    {
+                        *slot = Some(id);
+                    }
+                    FoundationValue::Object(id)
+                }
             }),
             "setNumberFormatter:" => {
                 let formatter = a_opt_obj(args, 0);
@@ -35246,7 +35302,9 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
-            "isForFoodEnergyUse" => Ok(FoundationValue::Bool(for_food)),
+            "isForFoodEnergyUse" | "forFoodEnergyUse" => {
+                Ok(FoundationValue::Bool(for_food))
+            }
             "setForFoodEnergyUse:" => {
                 let v = a_bool(args, 0, selector)?;
                 if let Some(FoundationObject::EnergyFormatter { for_food: slot, .. }) =
@@ -36014,23 +36072,46 @@ pub(crate) fn energy_to_joules(value: f64, unit: i64) -> f64 {
     }
 }
 
-pub(crate) fn energy_unit_name(unit: i64, for_food: bool, style: i64) -> String {
+/// NSFormattingUnitStyle: short=1, medium=2, long=3 (the
+/// default). Short and medium read the symbol; long reads
+/// the word, singular for exactly one (or minus one).
+pub(crate) fn energy_unit_name_for(
+    value: f64,
+    unit: i64,
+    for_food: bool,
+    style: i64,
+) -> String {
+    let singular = value.abs() == 1.0;
     match (unit, for_food, style) {
-        (0, _, 0) => "J".to_string(),
         (0, _, 1 | 2) => "J".to_string(),
+        (0, _, _) if singular => "joule".to_string(),
         (0, _, _) => "joules".to_string(),
-        (1, _, 0) => "kJ".to_string(),
         (1, _, 1 | 2) => "kJ".to_string(),
+        (1, _, _) if singular => "kilojoule".to_string(),
         (1, _, _) => "kilojoules".to_string(),
-        (2, true, 0 | 1 | 2) => "cal".to_string(),
-        (2, true, _) => "calories".to_string(),
-        (2, false, 0 | 1 | 2) => "cal".to_string(),
-        (2, false, _) => "calories".to_string(),
-        (3, true, 0 | 1 | 2) => "Cal".to_string(),
+        (2, _, 1 | 2) => "cal".to_string(),
+        (2, _, _) if singular => "calorie".to_string(),
+        (2, _, _) => "calories".to_string(),
+        (3, true, 1 | 2) => "Cal".to_string(),
+        (3, true, _) if singular => "Calorie".to_string(),
         (3, true, _) => "Calories".to_string(),
-        (3, false, 0 | 1 | 2) => "kcal".to_string(),
+        (3, false, 1 | 2) => "kcal".to_string(),
+        (3, false, _) if singular => "kilocalorie".to_string(),
         (3, false, _) => "kilocalories".to_string(),
         _ => "J".to_string(),
+    }
+}
+
+/// The (value, unit) stringFromJoules: displays: food energy
+/// always reads in kilocalories (Calories); other energy
+/// reads joules under a kilojoule, kilojoules at and above.
+pub(crate) fn energy_display(joules: f64, for_food: bool) -> (f64, i64) {
+    if for_food {
+        (joules / 4184.0, 3)
+    } else if joules.abs() >= 1000.0 {
+        (joules / 1000.0, 1)
+    } else {
+        (joules, 0)
     }
 }
 
@@ -36042,15 +36123,12 @@ pub(crate) fn format_energy(
     style: i64,
 ) -> String {
     let state = rt.number_formatter_state_of(number_formatter);
-    let (value, unit) = if for_food {
-        (joules / 4184.0, 3)
-    } else if joules.abs() >= 1000.0 {
-        (joules / 1000.0, 1)
-    } else {
-        (joules, 0)
-    };
+    let (value, unit) = energy_display(joules, for_food);
     let number_text = format_decimal(&state, value, false);
-    format!("{number_text} {}", energy_unit_name(unit, for_food, style))
+    format!(
+        "{number_text} {}",
+        energy_unit_name_for(value, unit, for_food, style)
+    )
 }
 
 pub(crate) fn mass_to_kg(value: f64, unit: i64) -> f64 {

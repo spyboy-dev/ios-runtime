@@ -1643,6 +1643,19 @@ impl FoundationRuntime {
         }
     }
 
+    /// The NSEnergyFormatterUnit stringFromJoules: picks for
+    /// this formatter, for the bridge's usedUnit: out-pointer
+    /// write. None when the receiver is not an energy
+    /// formatter.
+    pub fn energy_formatter_used_unit(&self, id: ObjectId, joules: f64) -> Option<i64> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::EnergyFormatter { for_food, .. }) => {
+                Some(crate::wave1::energy_display(joules, *for_food).1)
+            }
+            _ => None,
+        }
+    }
+
     pub fn nsstring_value(&self, id: ObjectId) -> Option<String> {
         match self.objects.get(&id) {
             Some(FoundationObject::String(s)) => Some(s.clone()),
@@ -7250,6 +7263,216 @@ mod tests {
         assert_eq!(text(&rt, given), "John");
     }
 
+
+
+    #[test]
+    fn energy_formatter_units_food_styles_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let fmt = rt.alloc_default("NSEnergyFormatter").unwrap();
+        let class = "NSEnergyFormatter";
+        let joules = |rt: &mut FoundationRuntime, value: f64| {
+            let v = send(
+                rt,
+                class,
+                "stringFromJoules:",
+                fmt,
+                &[FoundationValue::Double(value)],
+            );
+            text(rt, obj(v))
+        };
+        // Defaults: medium unit style, not food energy.
+        assert_eq!(
+            send(&mut rt, class, "unitStyle", fmt, &[]),
+            FoundationValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, class, "isForFoodEnergyUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, class, "forFoodEnergyUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+        // Joules under a kilojoule, kilojoules at and above,
+        // grouping and sign preserved.
+        assert_eq!(joules(&mut rt, 0.0), "0 J");
+        assert_eq!(joules(&mut rt, 500.0), "500 J");
+        assert_eq!(joules(&mut rt, 999.0), "999 J");
+        assert_eq!(joules(&mut rt, 1000.0), "1 kJ");
+        assert_eq!(joules(&mut rt, 1500.0), "1.5 kJ");
+        assert_eq!(joules(&mut rt, 8368.0), "8.37 kJ");
+        assert_eq!(joules(&mut rt, -2500.0), "-2.5 kJ");
+        assert_eq!(joules(&mut rt, 4_184_000.0), "4,184 kJ");
+        // Value in a named unit converts through joules:
+        // joule=0, kilojoule=1, calorie=2, kilocalorie=3.
+        for (value, unit, want) in [
+            (250.0, 0, "250 J"),
+            (1.5, 1, "1.5 kJ"),
+            (500.0, 2, "2.09 kJ"),
+            (2.0, 3, "8.37 kJ"),
+        ] {
+            let v = send(
+                &mut rt,
+                class,
+                "stringFromValue:unit:",
+                fmt,
+                &[FoundationValue::Double(value), FoundationValue::Int(unit)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{value} unit {unit}");
+        }
+        // Long style reads words, singular at exactly one;
+        // short style reads the symbol like medium.
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(joules(&mut rt, 1.0), "1 joule");
+        assert_eq!(joules(&mut rt, 2.0), "2 joules");
+        assert_eq!(joules(&mut rt, 1000.0), "1 kilojoule");
+        assert_eq!(joules(&mut rt, 2000.0), "2 kilojoules");
+        for (value, unit, want) in [
+            (1.0, 2, "calorie"),
+            (2.0, 2, "calories"),
+            (1.0, 3, "kilocalorie"),
+            (2.0, 3, "kilocalories"),
+        ] {
+            let v = send(
+                &mut rt,
+                class,
+                "unitStringFromValue:unit:",
+                fmt,
+                &[FoundationValue::Double(value), FoundationValue::Int(unit)],
+            );
+            assert_eq!(text(&rt, obj(v)), want, "{value} unit {unit}");
+        }
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(1)]);
+        assert_eq!(joules(&mut rt, 1500.0), "1.5 kJ");
+        // Food energy always reads in Calories.
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(2)]);
+        let _ = send(
+            &mut rt,
+            class,
+            "setForFoodEnergyUse:",
+            fmt,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "forFoodEnergyUse", fmt, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(joules(&mut rt, 4184.0), "1 Cal");
+        assert_eq!(joules(&mut rt, 8368.0), "2 Cal");
+        assert_eq!(joules(&mut rt, 418.4), "0.1 Cal");
+        assert_eq!(joules(&mut rt, 0.0), "0 Cal");
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(3)]);
+        assert_eq!(joules(&mut rt, 4184.0), "1 Calorie");
+        assert_eq!(joules(&mut rt, 8368.0), "2 Calories");
+        // unitStringFromJoules: names the picked unit; the
+        // used-unit helper behind the out-pointer agrees.
+        let _ = send(&mut rt, class, "setUnitStyle:", fmt, &[FoundationValue::Int(2)]);
+        let v = send(
+            &mut rt,
+            class,
+            "unitStringFromJoules:usedUnit:",
+            fmt,
+            &[FoundationValue::Double(4184.0), FoundationValue::GuestAddr(0)],
+        );
+        assert_eq!(text(&rt, obj(v)), "Cal");
+        assert_eq!(rt.energy_formatter_used_unit(fmt, 4184.0), Some(3));
+        let _ = send(
+            &mut rt,
+            class,
+            "setForFoodEnergyUse:",
+            fmt,
+            &[FoundationValue::Bool(false)],
+        );
+        assert_eq!(rt.energy_formatter_used_unit(fmt, 500.0), Some(0));
+        assert_eq!(rt.energy_formatter_used_unit(fmt, 1500.0), Some(1));
+        // stringForObjectValue: takes an NSNumber of joules
+        // only; nil and other classes answer nil.
+        let number = rt.alloc(FoundationObject::Number(NumberValue::Double(1500.0)));
+        let v = send(
+            &mut rt,
+            class,
+            "stringForObjectValue:",
+            fmt,
+            &[FoundationValue::Object(number)],
+        );
+        assert_eq!(text(&rt, obj(v)), "1.5 kJ");
+        assert_eq!(
+            send(&mut rt, class, "stringForObjectValue:", fmt, &[FoundationValue::Null]),
+            FoundationValue::Null
+        );
+        let word = rt.nsstring("1500");
+        assert_eq!(
+            send(
+                &mut rt,
+                class,
+                "stringForObjectValue:",
+                fmt,
+                &[FoundationValue::Object(word)],
+            ),
+            FoundationValue::Null
+        );
+        // Parsing is unsupported.
+        assert_eq!(
+            send(
+                &mut rt,
+                class,
+                "getObjectValue:forString:errorDescription:",
+                fmt,
+                &[
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::Object(word),
+                    FoundationValue::GuestAddr(0),
+                ],
+            ),
+            FoundationValue::Bool(false)
+        );
+        // The default number formatter is stable and edits
+        // through the getter stick.
+        let nf = obj(send(&mut rt, class, "numberFormatter", fmt, &[]));
+        assert_eq!(obj(send(&mut rt, class, "numberFormatter", fmt, &[])), nf);
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMaximumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(0)],
+        );
+        assert_eq!(joules(&mut rt, 8368.0), "8 kJ");
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMinimumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(2)],
+        );
+        let _ = send(
+            &mut rt,
+            "NSNumberFormatter",
+            "setMaximumFractionDigits:",
+            nf,
+            &[FoundationValue::Int(2)],
+        );
+        assert_eq!(joules(&mut rt, 1500.0), "1.50 kJ");
+        // Copies are distinct, keep the number formatter,
+        // and edits do not leak back.
+        let copy = obj(send(&mut rt, class, "copy", fmt, &[]));
+        assert_ne!(copy, fmt);
+        assert_eq!(
+            obj(send(&mut rt, class, "numberFormatter", copy, &[])),
+            nf
+        );
+        let _ = send(
+            &mut rt,
+            class,
+            "setForFoodEnergyUse:",
+            copy,
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(
+            send(&mut rt, class, "isForFoodEnergyUse", fmt, &[]),
+            FoundationValue::Bool(false)
+        );
+    }
 
     #[test]
     fn date_components_formatter_styles_phrases_and_edges() {
