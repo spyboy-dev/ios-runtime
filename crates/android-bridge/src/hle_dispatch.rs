@@ -21677,19 +21677,37 @@ fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u
 /// faults the refcount load. The `_bridgeObject` variants
 /// already mask the tag bits themselves; the native
 /// variants assume an untagged native object, so mask x0
-/// at their entries (identity under top-byte-ignore, and
-/// x0 is caller-saved with the result returned in w0).
+/// at their entries (identity under top-byte-ignore).
 /// The nullable `_native` sibling (+0x3391d8, `cbz x0`
 /// then the same load) takes the same tagged storage
 /// shape, so it is covered too; masking preserves null.
 /// The ObjC-aware variants are untouched: their bit-63 /
 /// small-pointer checks are how tagged ObjC pointers are
 /// refused, and masking first would dereference them.
-/// Plain `b` to per-site caves in the __TEXT tail zero
-/// padding after the small-metadata guard caves, never
-/// `bl`, so x30 keeps the caller's return address.
-/// Guarded on the exact entry words and zero cave words;
-/// any mismatch refuses the whole patch.
+///
+/// The v0.224.0/v0.225.0 tester then hung earlier in
+/// launch (GD07 trail stops after the second
+/// DynamicPropertyCache.fields walk, before setBody;
+/// LAUNCHWATCH last entry libswiftCore+0x306150, the
+/// witness-table-cache Lazy init callback, seq frozen).
+/// The v0.224.0 cave masked x0 in place and branched back,
+/// so the caller continued with the tag stripped from
+/// x0. x0 is caller-saved, but Swift value-semantics
+/// code commonly keeps the boxed storage in x0 across
+/// the uniqueness check and writes it back into the
+/// enum box; losing bits 63:62 changes which enum case
+/// the storage reads as and corrupts the attribute
+/// graph the launch then walks forever. The cave is
+/// now a wrapper: it saves x0/x30, masks x0, calls the
+/// original body at site+4, and restores x0 (tag intact)
+/// with only w0 carrying the result, exactly the
+/// register contract of the unpatched function under
+/// top-byte-ignore. x8 holds the result across the
+/// restore; the original body already clobbers x8.
+/// Plain `b` from each site to its cave in the __TEXT
+/// tail zero padding after the small-metadata guard
+/// caves. Guarded on the exact entry words and zero
+/// cave words; any mismatch refuses the whole patch.
 fn patch_guest_swiftcore_uniquely_referenced_tagged(
     install_name: &str,
     bytes: &mut [u8],
@@ -21699,8 +21717,10 @@ fn patch_guest_swiftcore_uniquely_referenced_tagged(
         // _swift_isUniquelyReferenced_nonNull_native
         (0x339188, 0xf940_0408, 0x4a3160),
         // _swift_isUniquelyReferenced_native
-        (0x3391d8, 0xb400_0260, 0x4a3180),
+        (0x3391d8, 0xb400_0260, 0x4a31a0),
     ];
+    // Wrapper words per cave, zero padding included.
+    const CAVE_WORDS: usize = 10;
     if !install_name.ends_with("/libswiftCore.dylib") {
         return false;
     }
@@ -21713,7 +21733,7 @@ fn patch_guest_swiftcore_uniquely_referenced_tagged(
         if word(bytes, site) != Some(site_word) {
             return false;
         }
-        for i in 0..4 {
+        for i in 0..CAVE_WORDS {
             if word(bytes, cave + i * 4) != Some(0) {
                 return false;
             }
@@ -21723,25 +21743,61 @@ fn patch_guest_swiftcore_uniquely_referenced_tagged(
         let imm = ((to as i64 - from as i64) / 4) as u32;
         0x1400_0000 | (imm & 0x03ff_ffff)
     };
-    for (index, (site, site_word, cave)) in SITES.iter().enumerate() {
-        // ubfx x0,x0,#0,#62 first in both caves.
-        let words: [u32; 4] = if index == 0 {
+    let call = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x9400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (index, (site, _site_word, cave)) in SITES.iter().enumerate() {
+        // Wrapper caves; the site word itself is replayed
+        // in the cave (nonNull refcount load, nullable
+        // null check) before calling the body at site+4.
+        // Layout (nonNull):
+        //   +0  stp x0,x30,[sp,#-16]!
+        //   +4  ubfx x0,x0,#0,#62
+        //   +8  ldr x8,[x0,#8]        (replay)
+        //   +12 bl site+4             (rest of body)
+        //   +16 mov w8,w0
+        //   +20 ldp x0,x30,[sp],#16
+        //   +24 mov w0,w8
+        //   +28 ret
+        // Layout (nullable): same, with cbz to the
+        // w8=0 word when the masked pointer is null:
+        //   +8  cbz x0,+20
+        //   +12 bl site+4             (body incl. load)
+        //   +16 mov w8,w0
+        //   +20 b +28
+        //   +24 mov w8,#0
+        //   +28 ldp x0,x30,[sp],#16
+        //   +32 mov w0,w8
+        //   +36 ret
+        let words: [u32; CAVE_WORDS] = if index == 0 {
             [
-                0xd340_f400,
-                *site_word, // ldr x8,[x0,#8]
-                branch(cave + 8, site + 4),
+                0xa9bf_7be0, // stp x0,x30,[sp,#-16]!
+                0xd340_f400, // ubfx x0,x0,#0,#62
+                0xf940_0408, // ldr x8,[x0,#8]
+                call(cave + 12, site + 4),
+                0x2a00_03e8, // mov w8,w0
+                0xa8c1_7be0, // ldp x0,x30,[sp],#16
+                0x2a08_03e0, // mov w0,w8
+                0xd65f_03c0, // ret
+                0,
                 0,
             ]
         } else {
             [
-                0xd340_f400,
-                0xb400_0060, // cbz x0, cave+16
-                branch(cave + 8, site + 4),
-                branch(cave + 12, 0x339224), // null path ret
+                0xa9bf_7be0, // stp x0,x30,[sp,#-16]!
+                0xd340_f400, // ubfx x0,x0,#0,#62
+                0xb400_0080, // cbz x0,cave+24
+                call(cave + 12, site + 4),
+                0x2a00_03e8, // mov w8,w0
+                branch(cave + 20, cave + 28),
+                0x5280_0008, // mov w8,#0
+                0xa8c1_7be0, // ldp x0,x30,[sp],#16
+                0x2a08_03e0, // mov w0,w8
+                0xd65f_03c0, // ret
             ]
         };
-        let count = if index == 0 { 3 } else { 4 };
-        for (i, w) in words[..count].iter().enumerate() {
+        for (i, w) in words.iter().enumerate() {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
         let to_cave = branch(*site, *cave);
@@ -31656,7 +31712,7 @@ mod tests {
     }
     #[test]
     fn guest_swiftcore_uniquely_referenced_tagged_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x4a31a0];
+        let mut bytes = vec![0u8; 0x4a31e0];
         let put = |bytes: &mut [u8], off: usize, w: u32| {
             bytes[off..off + 4].copy_from_slice(&w.to_le_bytes());
         };
@@ -31676,29 +31732,40 @@ mod tests {
         let at = |bytes: &[u8], off: usize| {
             u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
         };
-        for (site, cave) in [(0x339188usize, 0x4a3160usize), (0x3391d8, 0x4a3180)] {
+        let target = |bytes: &[u8], off: usize| {
+            let w = at(bytes, off);
+            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
+            (off as i64 + imm as i64 * 4) as usize
+        };
+        for (site, cave) in [(0x339188usize, 0x4a3160usize), (0x3391d8, 0x4a31a0)] {
             let w = at(&bytes, site);
             assert_eq!(w & 0xfc00_0000, 0x1400_0000, "site {site:#x} plain b");
-            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
-            assert_eq!((site as i64 + imm as i64 * 4) as usize, cave);
-            assert_eq!(at(&bytes, cave), 0xd340_f400, "ubfx x0,x0,#0,#62");
+            assert_eq!(target(&bytes, site), cave);
+            // Wrapper: save x0/x30, mask x0, replay the site
+            // word, call the body, restore x0 tag-intact
+            // with only w0 carrying the result.
+            assert_eq!(at(&bytes, cave), 0xa9bf_7be0, "stp x0,x30,[sp,#-16]!");
+            assert_eq!(at(&bytes, cave + 4), 0xd340_f400, "ubfx x0,x0,#0,#62");
+            let bl = at(&bytes, cave + 12);
+            assert_eq!(bl & 0xfc00_0000, 0x9400_0000, "cave bl body");
+            assert_eq!(target(&bytes, cave + 12), site + 4);
         }
-        // nonNull_native cave replays the refcount load and
-        // branches back; native cave replays the null check
-        // against the cave-local null path, which branches
-        // to the original ret at +0x339224.
-        assert_eq!(at(&bytes, 0x4a3164), 0xf940_0408);
-        assert_eq!(at(&bytes, 0x4a3184), 0xb400_0060);
-        for (cave_word, target) in [
-            (0x4a3168usize, 0x33918cusize),
-            (0x4a3188, 0x3391dc),
-            (0x4a318c, 0x339224),
-        ] {
-            let w = at(&bytes, cave_word);
-            assert_eq!(w & 0xfc00_0000, 0x1400_0000, "cave plain b");
-            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
-            assert_eq!((cave_word as i64 + imm as i64 * 4) as usize, target);
-        }
+        // nonNull cave replays the refcount load, then the
+        // epilogue restores x0/x30 and moves the result.
+        assert_eq!(at(&bytes, 0x4a3168), 0xf940_0408);
+        assert_eq!(at(&bytes, 0x4a3170), 0x2a00_03e8); // mov w8,w0
+        assert_eq!(at(&bytes, 0x4a3174), 0xa8c1_7be0); // ldp x0,x30,[sp],#16
+        assert_eq!(at(&bytes, 0x4a3178), 0x2a08_03e0); // mov w0,w8
+        assert_eq!(at(&bytes, 0x4a317c), 0xd65f_03c0); // ret
+        // Nullable cave replays the null check against its
+        // own w8=0 word, then joins the same epilogue.
+        assert_eq!(at(&bytes, 0x4a31a8), 0xb400_0080); // cbz x0,cave+24
+        assert_eq!(at(&bytes, 0x4a31b0), 0x2a00_03e8); // mov w8,w0
+        assert_eq!(target(&bytes, 0x4a31b4), 0x4a31bc); // b epilogue
+        assert_eq!(at(&bytes, 0x4a31b8), 0x5280_0008); // mov w8,#0
+        assert_eq!(at(&bytes, 0x4a31bc), 0xa8c1_7be0); // ldp x0,x30,[sp],#16
+        assert_eq!(at(&bytes, 0x4a31c0), 0x2a08_03e0); // mov w0,w8
+        assert_eq!(at(&bytes, 0x4a31c4), 0xd65f_03c0); // ret
         assert_eq!(at(&bytes, 0x3393dc), 0xf100_041f);
         // Second application refuses.
         assert!(!patch_guest_swiftcore_uniquely_referenced_tagged(
