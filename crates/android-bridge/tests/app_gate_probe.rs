@@ -6740,6 +6740,75 @@ fn app_gate() {
 
 
 
+    // NSURLCredential: ready checks held user,
+    // password, hasPassword, persistence ForSession,
+    // identity nil and empty certificates. Run checks
+    // copy equality, hash, description without the
+    // password, and factory nil password holding no
+    // password. Edges checks empty password is a
+    // password, identity form certificates in a fresh
+    // array, and plain init / trust form defaults.
+    // Invalid input is proven in the foundation unit
+    // test; it raises on the host here. Swatch at
+    // 20,180,350,120 is red ready, green run, blue
+    // edges.
+    {
+        let path = fixture("gate-credential-app.ipa");
+        if !path.is_file() {
+            println!("GATE gate-credential SKIP (fixture not built)");
+        } else {
+            let ipa = std::fs::read(&path).expect("gate fixture present");
+            gate_session_app(&mut rows, "gate-credential", &ipa, Some(&system), &|s| {
+                let expect = |s: &Session, label: &str| -> Result<(), String> {
+                    if cfg!(target_arch = "aarch64") && !has_label(s, label) {
+                        return Err(format!(
+                            "label {label:?} missing: {:?}",
+                            s.ui_stats().label_texts
+                        ));
+                    }
+                    Ok(())
+                };
+                let check_px = |s: &mut Session, want: &str| -> Result<(), String> {
+                    if !cfg!(target_arch = "aarch64") {
+                        return Ok(());
+                    }
+                    let (w, h, rgba) = s
+                        .render_frame(780, 1688)
+                        .ok_or("credential render_frame none")?;
+                    let x = (195.0 * w as f32 / 390.0) as usize;
+                    let y = (240.0 * h as f32 / 844.0) as usize;
+                    let i = (y * w as usize + x) * 4;
+                    let px = [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32];
+                    let ok = match want {
+                        "red" => px[0] > 200 && px[1] < 80 && px[2] < 80,
+                        "green" => px[1] > 150 && px[0] < 100 && px[2] < 100,
+                        _ => px[2] > 200 && px[0] < 80 && px[1] < 80,
+                    };
+                    if !ok {
+                        return Err(format!("swatch want {want} got {px:?}"));
+                    }
+                    Ok(())
+                };
+                expect(s, "Credential Ready F:0@0")?;
+                check_px(s, "red")?;
+                if !tap_button(s, "Run") {
+                    return Err("tap Run not delivered".into());
+                }
+                expect(s, "Run Done F:0@0")?;
+                check_px(s, "green")?;
+                if !tap_button(s, "Edges") {
+                    return Err("tap Edges not delivered".into());
+                }
+                expect(s, "Edges Done F:0@0")?;
+                check_px(s, "blue")?;
+                Ok(())
+            });
+        }
+    }
+
+
+
+
     // NSHTTPURLResponse: ready checks held statusCode,
     // MIMEType, textEncodingName and
     // expectedContentLength derived from Content-Type

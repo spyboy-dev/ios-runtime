@@ -3039,6 +3039,48 @@ enum {
 - (NSURLCacheStoragePolicy)storagePolicy;
 @end
 
+// NSURLCredential: user, password and persistence
+// held as real values in-process. A nil password is
+// no password; an empty password is a password. A
+// nil or non-string user, a non-string password, or
+// persistence outside 0-3 raises
+// NSInvalidArgumentException. The identity form
+// holds certificates in a fresh array each call;
+// there is no SecIdentity or SecTrust model, so
+// identity is nil and the trust form is the plain
+// default. Plain init holds an empty user, no
+// password and persistence None. The password never
+// appears in description.
+typedef NSUInteger NSURLCredentialPersistence;
+enum {
+    NSURLCredentialPersistenceNone = 0,
+    NSURLCredentialPersistenceForSession = 1,
+    NSURLCredentialPersistencePermanent = 2,
+    NSURLCredentialPersistenceSynchronizable = 3
+};
+@interface NSURLCredential : NSObject
++ (NSURLCredential *)credentialWithUser:(NSString *)user
+                               password:(NSString *)password
+                            persistence:(NSURLCredentialPersistence)persistence;
++ (NSURLCredential *)credentialWithIdentity:(id)identity
+                               certificates:(NSArray *)certificates
+                                persistence:(NSURLCredentialPersistence)persistence;
++ (NSURLCredential *)credentialForTrust:(id)trust;
+- (id)initWithUser:(NSString *)user
+          password:(NSString *)password
+       persistence:(NSURLCredentialPersistence)persistence;
+- (id)initWithIdentity:(id)identity
+          certificates:(NSArray *)certificates
+           persistence:(NSURLCredentialPersistence)persistence;
+- (id)initWithTrust:(id)trust;
+- (NSString *)user;
+- (NSString *)password;
+- (BOOL)hasPassword;
+- (NSURLCredentialPersistence)persistence;
+- (NSArray *)certificates;
+- (id)identity;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;

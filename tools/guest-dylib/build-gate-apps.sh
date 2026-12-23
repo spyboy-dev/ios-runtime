@@ -170,6 +170,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSURLResponse, _OBJC_METACLASS_$_NSURLResponse, "
          "_OBJC_CLASS_$_NSHTTPURLResponse, _OBJC_METACLASS_$_NSHTTPURLResponse, "
          "_OBJC_CLASS_$_NSCachedURLResponse, _OBJC_METACLASS_$_NSCachedURLResponse, "
+         "_OBJC_CLASS_$_NSURLCredential, _OBJC_METACLASS_$_NSURLCredential, "
          "_OBJC_CLASS_$_NSThread, _OBJC_METACLASS_$_NSThread, "
          "_OBJC_CLASS_$_NSOrderedSet, _OBJC_METACLASS_$_NSOrderedSet, "
          "_OBJC_CLASS_$_NSMutableOrderedSet, _OBJC_METACLASS_$_NSMutableOrderedSet, "
@@ -339,3 +340,4 @@ build_one processinfo GateProcessInfoApp com.example.gate.processinfo
 build_one urlresponse GateURLResponseApp com.example.gate.urlresponse
 build_one httpresponse GateHTTPResponseApp com.example.gate.httpresponse
 build_one cachedresponse GateCachedResponseApp com.example.gate.cachedresponse
+build_one credential GateCredentialApp com.example.gate.credential
