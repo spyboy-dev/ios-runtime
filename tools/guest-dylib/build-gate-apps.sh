@@ -174,6 +174,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSURLProtectionSpace, _OBJC_METACLASS_$_NSURLProtectionSpace, "
          "_OBJC_CLASS_$_NSURLAuthenticationChallenge, _OBJC_METACLASS_$_NSURLAuthenticationChallenge, "
          "_OBJC_CLASS_$_NSURLCredentialStorage, _OBJC_METACLASS_$_NSURLCredentialStorage, "
+         "_OBJC_CLASS_$_NSURLCache, _OBJC_METACLASS_$_NSURLCache, "
          "_OBJC_CLASS_$_NSThread, _OBJC_METACLASS_$_NSThread, "
          "_OBJC_CLASS_$_NSOrderedSet, _OBJC_METACLASS_$_NSOrderedSet, "
          "_OBJC_CLASS_$_NSMutableOrderedSet, _OBJC_METACLASS_$_NSMutableOrderedSet, "
@@ -347,3 +348,4 @@ build_one credential GateCredentialApp com.example.gate.credential
 build_one protectionspace GateProtectionSpaceApp com.example.gate.protectionspace
 build_one authchallenge GateAuthChallengeApp com.example.gate.authchallenge
 build_one credentialstorage GateCredentialStorageApp com.example.gate.credentialstorage
+build_one urlcache GateURLCacheApp com.example.gate.urlcache

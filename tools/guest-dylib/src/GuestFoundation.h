@@ -3039,6 +3039,41 @@ enum {
 - (NSURLCacheStoragePolicy)storagePolicy;
 @end
 
+// NSURLCache: capacities, disk path and cached
+// responses held as real values in-process keyed
+// by request URL. A negative capacity, a
+// non-string disk path, a non-NSURL directory URL,
+// a nil or non-NSURLRequest request, or a nil or
+// non-NSCachedURLResponse cached response raises
+// NSInvalidArgumentException; nothing is coerced.
+// Nil disk path and directory URL are held as
+// none. Plain init holds the default capacities
+// and no entries.
+@class NSURLRequest;
+@interface NSURLCache : NSObject
++ (NSURLCache *)sharedURLCache;
++ (void)setSharedURLCache:(NSURLCache *)cache;
+- (id)initWithMemoryCapacity:(NSUInteger)memoryCapacity
+                diskCapacity:(NSUInteger)diskCapacity
+                    diskPath:(NSString *)path;
+- (id)initWithMemoryCapacity:(NSUInteger)memoryCapacity
+                diskCapacity:(NSUInteger)diskCapacity
+                directoryURL:(NSURL *)url;
+- (NSUInteger)memoryCapacity;
+- (void)setMemoryCapacity:(NSUInteger)memoryCapacity;
+- (NSUInteger)diskCapacity;
+- (void)setDiskCapacity:(NSUInteger)diskCapacity;
+- (NSUInteger)currentMemoryUsage;
+- (NSUInteger)currentDiskUsage;
+- (NSCachedURLResponse *)cachedResponseForRequest:
+    (NSURLRequest *)request;
+- (void)storeCachedResponse:(NSCachedURLResponse *)cachedResponse
+                 forRequest:(NSURLRequest *)request;
+- (void)removeCachedResponseForRequest:
+    (NSURLRequest *)request;
+- (void)removeAllCachedResponses;
+@end
+
 // NSURLCredential: user, password and persistence
 // held as real values in-process. A nil password is
 // no password; an empty password is a password. A
