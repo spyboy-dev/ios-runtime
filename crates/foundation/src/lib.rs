@@ -19428,6 +19428,158 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn script_coercion_handler_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSScriptCoercionHandler";
+        let ov = FoundationValue::Object;
+        // Shared handler is one singleton;
+        // plain init holds no coercers.
+        let shared = obj(send_class(&mut rt, cls,
+            "sharedCoercionHandler", &[]));
+        let shared2 = obj(send_class(&mut rt, cls,
+            "shared", &[]));
+        assert_eq!(shared, shared2);
+        let handler = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", handler, &[])
+            .unwrap();
+        assert_ne!(handler, shared);
+        let desc = rt.send_message(cls, "description",
+            handler, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("coercers: 0"));
+        // Class stand-ins by class name.
+        let c_string = rt.alloc_default("NSString")
+            .unwrap();
+        let c_number = rt.alloc_default("NSNumber")
+            .unwrap();
+        let c_url = rt.alloc_default("NSURL").unwrap();
+        let c_array = rt.alloc_default("NSArray")
+            .unwrap();
+        let c_set = rt.alloc_default("NSSet").unwrap();
+        let c_date = rt.alloc_default("NSDate").unwrap();
+        let coerce = |rt: &mut FoundationRuntime,
+                      value: ObjectId,
+                      to: ObjectId| {
+            rt.send_message(cls, "coerceValue:toClass:",
+                handler, &[ov(value), ov(to)]).unwrap()
+                .as_object().unwrap()
+        };
+        // Built-in coercions run for real.
+        let text = rt.nsstring("42");
+        let num = coerce(&mut rt, text, c_number);
+        assert_eq!(rt.nsnumber_int_value(num).unwrap(),
+            42);
+        let text = rt.nsstring("2.5");
+        let num = coerce(&mut rt, text, c_number);
+        assert_eq!(rt.nsnumber_double_value(num)
+            .unwrap(), 2.5);
+        let seven = rt.nsnumber_int(7);
+        let rendered = coerce(&mut rt, seven, c_string);
+        assert_eq!(rt.string_value(rendered).unwrap(),
+            "7");
+        let link = rt.nsstring("https://example.com/x");
+        let url = coerce(&mut rt, link, c_url);
+        assert_eq!(rt.class_name_of(url).unwrap(),
+            "NSURL");
+        let back = coerce(&mut rt, url, c_string);
+        assert_eq!(rt.string_value(back).unwrap(),
+            "https://example.com/x");
+        let wrapped = coerce(&mut rt, text, c_array);
+        assert_eq!(rt.nsarray_count(wrapped).unwrap(), 1);
+        let set = coerce(&mut rt, wrapped, c_set);
+        assert_eq!(rt.class_name_of(set).unwrap(),
+            "NSSet");
+        // Identity and unknown coercion return
+        // the value itself; nil stays nil.
+        assert_eq!(coerce(&mut rt, text, c_string), text);
+        assert_eq!(coerce(&mut rt, text, c_date), text);
+        assert_eq!(rt.send_message(cls,
+            "coerceValue:toClass:", handler,
+            &[FoundationValue::Null, ov(c_string)])
+            .unwrap(), FoundationValue::Null);
+        // Registered host coercer dispatched
+        // for real: NSNumberFormatter renders
+        // the number even toward NSURL.
+        let formatter = rt.alloc_default(
+            "NSNumberFormatter").unwrap();
+        rt.send_message(cls,
+            "registerCoercer:selector:toConvertFromClass:toClass:",
+            handler, &[ov(formatter),
+                FoundationValue::String(
+                    "stringFromNumber:".to_string()),
+                ov(c_number), ov(c_url)]).unwrap();
+        let rendered = coerce(&mut rt, seven, c_url);
+        assert_eq!(rt.string_value(rendered).unwrap(),
+            "7");
+        // Guest coercer held opaque: value
+        // returns unchanged.
+        let date = rt.alloc_default("NSDate").unwrap();
+        rt.send_message(cls,
+            "registerCoercer:selector:toConvertFrom:to:",
+            handler, &[FoundationValue::GuestAddr(0x1234),
+                FoundationValue::String(
+                    "coerceDate:".to_string()),
+                ov(c_date), ov(c_string)]).unwrap();
+        assert_eq!(coerce(&mut rt, date, c_string), date);
+        let desc = rt.send_message(cls, "description",
+            handler, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("coercers: 2"));
+        assert!(desc.contains(
+            "NSNumber->NSURL via stringFromNumber:"));
+        // Invalid values raise, old stay.
+        assert!(rt.send_message(cls,
+            "registerCoercer:selector:toConvertFromClass:toClass:",
+            handler, &[FoundationValue::Null,
+                FoundationValue::String(
+                    "x:".to_string()),
+                ov(c_number), ov(c_url)]).is_err());
+        assert!(rt.send_message(cls,
+            "registerCoercer:selector:toConvertFromClass:toClass:",
+            handler, &[ov(formatter),
+                FoundationValue::String(String::new()),
+                ov(c_number), ov(c_url)]).is_err());
+        assert!(rt.send_message(cls,
+            "registerCoercer:selector:toConvertFromClass:toClass:",
+            handler, &[ov(formatter),
+                FoundationValue::String(
+                    "x:".to_string()),
+                FoundationValue::Null,
+                ov(c_url)]).is_err());
+        assert!(rt.send_message(cls,
+            "coerceValue:toClass:", handler,
+            &[ov(seven), FoundationValue::Null])
+            .is_err());
+        let desc = rt.send_message(cls, "description",
+            handler, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("coercers: 2"));
+        // Re-init clears registrations.
+        rt.send_message(cls, "init", handler, &[])
+            .unwrap();
+        assert_eq!(coerce(&mut rt, seven, c_url), seven);
+        // Selectors do not leak either way.
+        assert!(rt.send_message("NSNumber",
+            "coerceValue:toClass:", seven,
+            &[ov(seven), ov(c_string)]).is_err());
+        assert!(rt.send_message(cls, "intValue", handler,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            handler, &[ov(handler)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            handler, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", handler,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn protocol_checker_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSProtocolChecker";
