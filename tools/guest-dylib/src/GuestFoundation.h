@@ -3190,6 +3190,46 @@ enum {
 - (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
 @end
 
+// NSPort: validity, delegate and scheduled
+// run-loop modes held as real values
+// in-process. Plain init and the port factory
+// hold a valid port with no delegate and no
+// scheduled modes; scheduling is deduplicated
+// and removing clears the run-loop entry;
+// invalidate is idempotent. There is no port
+// transport in-process, so sendBeforeDate
+// delivers nothing, fires no delegate callback
+// and answers NO, and reserved space is zero.
+// A nil or non-NSRunLoop run loop, a nil,
+// non-string or empty mode, a nil or
+// non-NSDate date, non-array components, a
+// non-NSPort sender, or a negative reserved
+// length raises NSInvalidArgumentException;
+// nothing is coerced or stored and old values
+// stay. Equality and hash are by identity;
+// there is no copy.
+@class NSRunLoop;
+@class NSDate;
+@protocol NSPortDelegate
+@end
+@interface NSPort : NSObject
++ (NSPort *)port;
+- (BOOL)isValid;
+- (void)invalidate;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (BOOL)sendBeforeDate:(NSDate *)limitDate
+    msgid:(NSUInteger)msgID
+    components:(NSArray *)components
+    from:(NSPort *)receivePort
+    reserved:(NSUInteger)headerSpaceReserved;
+- (NSUInteger)reservedSpaceLength;
+@end
+
 // NSURLDownload: request, delegate, resume
 // data, destination, allow-overwrite,
 // deletes-file-upon-failure and cancel state
