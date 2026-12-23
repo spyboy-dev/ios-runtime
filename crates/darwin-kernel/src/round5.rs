@@ -342,7 +342,7 @@ impl NamedSemWorld5 {
     /// Open `name`: returns the new handle id and the
     /// semaphore id it refers to. Flags are the Darwin
     /// `O_CREAT`/`O_EXCL` values a guest passes.
-    fn open(&mut self, name: &str, flags: i32, value: u32) -> Result<(u64, u64), DarwinError> {
+    pub fn open(&mut self, name: &str, flags: i32, value: u32) -> Result<(u64, u64), DarwinError> {
         if name.len() > PSEMNAMLEN {
             return Err(errno("sem_open", ENAMETOOLONG));
         }
@@ -385,7 +385,7 @@ impl NamedSemWorld5 {
         self.sems.get_mut(&sem_id).ok_or(errno(call, EINVAL))
     }
 
-    fn wait(&mut self, sem_id: u64, waiter: u64) -> Result<i64, DarwinError> {
+    pub fn wait(&mut self, sem_id: u64, waiter: u64) -> Result<i64, DarwinError> {
         let sem = self.sem_mut(sem_id, "sem_wait")?;
         if sem.value > 0 {
             sem.value -= 1;
@@ -398,7 +398,7 @@ impl NamedSemWorld5 {
         }
     }
 
-    fn trywait(&mut self, sem_id: u64) -> Result<i64, DarwinError> {
+    pub fn trywait(&mut self, sem_id: u64) -> Result<i64, DarwinError> {
         let sem = self.sem_mut(sem_id, "sem_trywait")?;
         if sem.value > 0 {
             sem.value -= 1;
@@ -411,7 +411,7 @@ impl NamedSemWorld5 {
     /// Wake the longest-waiting waiter first; with no
     /// waiters the value increments, refusing with
     /// EOVERFLOW at `SEM_VALUE_MAX`.
-    fn post(&mut self, sem_id: u64) -> Result<i64, DarwinError> {
+    pub fn post(&mut self, sem_id: u64) -> Result<i64, DarwinError> {
         let sem = self.sem_mut(sem_id, "sem_post")?;
         if sem.waiters.pop_front().is_none() {
             if sem.value >= SEM_VALUE_MAX {
@@ -424,7 +424,7 @@ impl NamedSemWorld5 {
 
     /// Drop one open handle's reference. The object is
     /// freed when the last handle closes after unlink.
-    fn close(&mut self, sem_id: u64) {
+    pub fn close(&mut self, sem_id: u64) {
         let free = match self.sems.get_mut(&sem_id) {
             Some(sem) => {
                 sem.refs = sem.refs.saturating_sub(1);
@@ -439,7 +439,7 @@ impl NamedSemWorld5 {
 
     /// Remove the name at once. Open handles keep the
     /// semaphore; the name is free for a fresh create.
-    fn unlink(&mut self, name: &str) -> Result<i64, DarwinError> {
+    pub fn unlink(&mut self, name: &str) -> Result<i64, DarwinError> {
         if name.len() > PSEMNAMLEN {
             return Err(errno("sem_unlink", ENAMETOOLONG));
         }

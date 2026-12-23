@@ -7169,7 +7169,7 @@ mod tests {
                 &mut batch,
                 470,
                 ThreadArgs6 {
-                    fd: -100, // AT_FDCWD
+                    fd: darwin_kernel::files::AT_FDCWD,
                     path: "/tmp/a.txt".to_string(),
                     ..args(0, 1)
                 }
@@ -7181,7 +7181,7 @@ mod tests {
                 &mut batch,
                 476,
                 ThreadArgs6 {
-                    fd: -100,
+                    fd: darwin_kernel::files::AT_FDCWD,
                     path: "/tmp/a.txt".to_string(),
                     ..args(0, 1)
                 }

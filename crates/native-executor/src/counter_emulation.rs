@@ -23,6 +23,20 @@
 //! The handler is async-signal-safe: it reads one instruction
 //! word, two system registers, and lock-free atomics. It never
 //! allocates, locks, or calls into the runtime.
+//!
+//! This handler is also the one SIGILL handler the trap-time
+//! PAuth path extends (`pauth_trap`): after the counter decode
+//! fails, a trap whose PC is in a registered guest RX range
+//! may rewrite one arm64e PAuth/RCpc word in place and resume
+//! at the same PC, or single-step emulate its plain
+//! equivalent when the rewrite toggle fails. That path is
+//! gated off by default
+//! (`IOS_RUNTIME_PAUTH_TRAP`) until the RX->RW->RX toggle is
+//! proven under Android SELinux on device; while gated off
+//! this handler behaves exactly as the counter-only version,
+//! and the SIGSEGV half of the pauth path is not installed at
+//! all. A second SIGILL handler would fight this one's
+//! chaining, so there is deliberately only this one.
 
 /// Which guest counter register an `mrs` reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +162,9 @@ pub fn emulation_count() -> u64 {
 /// for chaining; later calls are no-ops. Returns whether a
 /// handler is in place (false on hosts where guest code cannot
 /// run natively). Called by `enter_guest` before the trampoline,
-/// so every guest entry is covered.
+/// so every guest entry is covered. Also caches the trap-time
+/// PAuth gate/options (`pauth_trap::configure_from_env`); with
+/// the gate on, the same handler is installed for SIGSEGV too.
 pub fn install_counter_emulation() -> bool {
     #[cfg(all(unix, target_arch = "aarch64"))]
     {
@@ -167,11 +183,16 @@ mod imp {
 
     pub static EMULATED: AtomicU64 = AtomicU64::new(0);
 
-    // The disposition captured at install time, for chaining
-    // non-counter SIGILLs. Lock-free so the handler can read it.
+    // The dispositions captured at install time, for chaining
+    // traps that are not ours. Lock-free so the handler can
+    // read them. SIGSEGV is captured only when the pauth gate
+    // installs that half; until then it is never consulted.
     static PREV_CAPTURED: AtomicBool = AtomicBool::new(false);
     static PREV_HANDLER: AtomicUsize = AtomicUsize::new(0);
     static PREV_FLAGS: AtomicI32 = AtomicI32::new(0);
+    static PREV_SEGV_HANDLER: AtomicUsize = AtomicUsize::new(0);
+    static PREV_SEGV_FLAGS: AtomicI32 = AtomicI32::new(0);
+    static SEGV_INSTALLED: AtomicBool = AtomicBool::new(false);
 
     static INSTALL: std::sync::Once = std::sync::Once::new();
     static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -188,24 +209,69 @@ mod imp {
     /// production path runs this once; tests re-run it to chain
     /// over a disposition they installed themselves.
     pub fn install_inner() -> bool {
+        // Normal context: read the pauth gate/env and cache
+        // host options + granule for the handler.
+        let pauth_gate = crate::pauth_trap::configure_from_env();
         // SAFETY: zeroed sigaction with an empty mask and
         // SA_SIGINFO is the documented install shape; the
         // previous disposition is written to `prev` by the
         // kernel and read back here, never in the handler.
-        unsafe {
+        let sigill_ok = unsafe {
             let mut action: libc::sigaction = core::mem::zeroed();
             action.sa_sigaction = handler as *const () as usize;
             action.sa_flags = libc::SA_SIGINFO;
             libc::sigemptyset(&mut action.sa_mask);
             let mut prev: libc::sigaction = core::mem::zeroed();
             if libc::sigaction(libc::SIGILL, &action, &mut prev) != 0 {
-                return false;
+                false
+            } else {
+                PREV_HANDLER.store(prev.sa_sigaction, Ordering::SeqCst);
+                PREV_FLAGS.store(prev.sa_flags, Ordering::SeqCst);
+                PREV_CAPTURED.store(true, Ordering::SeqCst);
+                true
             }
-            PREV_HANDLER.store(prev.sa_sigaction, Ordering::SeqCst);
-            PREV_FLAGS.store(prev.sa_flags, Ordering::SeqCst);
-            PREV_CAPTURED.store(true, Ordering::SeqCst);
-            true
+        };
+        if !sigill_ok {
+            return false;
         }
+        // The SIGSEGV half exists only behind the gate: while
+        // it is off, guest SIGSEGVs keep exactly the
+        // disposition the app installed (startup trail).
+        if pauth_gate && !install_segv_once() {
+            return false;
+        }
+        true
+    }
+
+    /// Install the same handler for SIGSEGV, once, capturing
+    /// the previous disposition for chaining. Re-running
+    /// `install_inner` must not re-capture our own handler as
+    /// the chain target, hence the once guard; turning the
+    /// gate off afterwards still chains every SIGSEGV,
+    /// because the handler checks the gate per trap.
+    fn install_segv_once() -> bool {
+        if SEGV_INSTALLED.swap(true, Ordering::SeqCst) {
+            return true;
+        }
+        // SAFETY: same install shape as SIGILL above.
+        let ok = unsafe {
+            let mut action: libc::sigaction = core::mem::zeroed();
+            action.sa_sigaction = handler as *const () as usize;
+            action.sa_flags = libc::SA_SIGINFO;
+            libc::sigemptyset(&mut action.sa_mask);
+            let mut prev: libc::sigaction = core::mem::zeroed();
+            if libc::sigaction(libc::SIGSEGV, &action, &mut prev) != 0 {
+                false
+            } else {
+                PREV_SEGV_HANDLER.store(prev.sa_sigaction, Ordering::SeqCst);
+                PREV_SEGV_FLAGS.store(prev.sa_flags, Ordering::SeqCst);
+                true
+            }
+        };
+        if !ok {
+            SEGV_INSTALLED.store(false, Ordering::SeqCst);
+        }
+        ok
     }
 
     /// Restore the default SIGILL disposition and return. The
@@ -215,7 +281,7 @@ mod imp {
     /// installed. Used for chain targets that are SIG_DFL or
     /// SIG_IGN: ignoring a synchronous SIGILL would re-fault
     /// forever, so SIG_IGN chains as default here.
-    fn restore_default_and_return() {
+    fn restore_default_and_return(sig: libc::c_int) {
         // SAFETY: sigaction is async-signal-safe; installing
         // SIG_DFL from inside the handler is the standard
         // re-raise path for synchronous faults.
@@ -223,25 +289,35 @@ mod imp {
             let mut action: libc::sigaction = core::mem::zeroed();
             action.sa_sigaction = libc::SIG_DFL;
             libc::sigemptyset(&mut action.sa_mask);
-            libc::sigaction(libc::SIGILL, &action, core::ptr::null_mut());
+            libc::sigaction(sig, &action, core::ptr::null_mut());
         }
     }
 
     fn chain(sig: libc::c_int, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
-        if !PREV_CAPTURED.load(Ordering::SeqCst) {
-            restore_default_and_return();
-            return;
-        }
-        let prev = PREV_HANDLER.load(Ordering::SeqCst);
+        let (prev, prev_flags) = if sig == libc::SIGSEGV {
+            (
+                PREV_SEGV_HANDLER.load(Ordering::SeqCst),
+                PREV_SEGV_FLAGS.load(Ordering::SeqCst),
+            )
+        } else {
+            if !PREV_CAPTURED.load(Ordering::SeqCst) {
+                restore_default_and_return(sig);
+                return;
+            }
+            (
+                PREV_HANDLER.load(Ordering::SeqCst),
+                PREV_FLAGS.load(Ordering::SeqCst),
+            )
+        };
         if prev == libc::SIG_DFL || prev == libc::SIG_IGN {
-            restore_default_and_return();
+            restore_default_and_return(sig);
             return;
         }
         // SAFETY: `prev` is a handler address the kernel handed
         // back at install time; it is called with the signature
         // its own flags declared.
         unsafe {
-            if PREV_FLAGS.load(Ordering::SeqCst) & libc::SA_SIGINFO != 0 {
+            if prev_flags & libc::SA_SIGINFO != 0 {
                 let f: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
                     core::mem::transmute(prev);
                 f(sig, info, ctx);
@@ -270,7 +346,140 @@ mod imp {
             chain(sig, info, ctx);
             return;
         }
-        let insn = unsafe { core::ptr::read_volatile(pc as *const u32) };
+        // Trap-time PAuth/RCpc extension, gated off by
+        // default. Range-check first: the word is read only
+        // when the gate is on, the PC is in a registered
+        // guest RX range, and (SIGSEGV) the fault is at the
+        // PC. While gated off this whole block is skipped and
+        // behaviour is the counter-only handler.
+        let mut insn: Option<u32> = None;
+        if crate::pauth_trap::gate_on() {
+            let signal = if sig == libc::SIGSEGV {
+                crate::pauth_trap::TrapSignal::Sigsegv
+            } else {
+                crate::pauth_trap::TrapSignal::Sigill
+            };
+            // SAFETY: info is the kernel siginfo for this
+            // trap when non-null; si_addr is the fault address.
+            let fault_addr = if info.is_null() {
+                None
+            } else {
+                Some(unsafe { (*info).si_addr() } as u64)
+            };
+            let in_rx = guest_memory::rx_ranges::rx_range_contains(pc as usize);
+            if crate::pauth_trap::may_read_word(signal, pc, fault_addr, in_rx, true).is_ok() {
+                // SAFETY: pc is verified guest RX above, so
+                // the word is readable guest text.
+                let word = unsafe { core::ptr::read_volatile(pc as *const u32) };
+                insn = Some(word);
+                match crate::pauth_trap::decide(
+                    signal,
+                    pc,
+                    fault_addr,
+                    in_rx,
+                    Some(word),
+                    true,
+                    crate::pauth_trap::cached_options(),
+                ) {
+                    crate::pauth_trap::TrapDecision::Rewrite { replacement, kind } => {
+                        // Rewrite in place unless a restore
+                        // failure latched rewriting off. On
+                        // toggle failure (read-only/revoked
+                        // page, SELinux denial) nothing
+                        // changed; on restore failure the
+                        // granule is sealed read-only, the
+                        // named error surfaced, and the latch
+                        // set inside rewrite_in_place. Either
+                        // way the bounded fallback is
+                        // single-step emulation of the plain
+                        // equivalent, which moves the PC off
+                        // the trapping word instead of looping
+                        // or resuming into a non-executable
+                        // page. Emulation refusal chains.
+                        let outcome = if crate::pauth_trap::rewriting_disabled() {
+                            crate::pauth_trap::RewriteOutcome::ToggleFailed
+                        } else {
+                            // SAFETY: decide verified gate, RX
+                            // range, and a plain equivalent for
+                            // the word at pc; guest entry is
+                            // serialized (see pauth_trap docs).
+                            unsafe { crate::pauth_trap::rewrite_in_place(pc, replacement) }
+                        };
+                        match outcome {
+                            crate::pauth_trap::RewriteOutcome::Rewritten => {
+                                crate::pauth_trap::note_rewritten();
+                                // Resume at the same PC: it now
+                                // holds the plain equivalent.
+                                return;
+                            }
+                            crate::pauth_trap::RewriteOutcome::ToggleFailed
+                            | crate::pauth_trap::RewriteOutcome::RestoreFailed => {
+                                let mut emu_pc = pc;
+                                // SAFETY: word/kind/replacement
+                                // came from decide for the trap
+                                // at pc; regs are the saved guest
+                                // state; a faulting load address
+                                // chains via the nested fault
+                                // (see emulate_plain docs).
+                                if unsafe {
+                                    crate::pauth_trap::emulate_plain(
+                                        word,
+                                        replacement,
+                                        kind,
+                                        &mut uc.uc_mcontext.regs,
+                                        &mut emu_pc,
+                                    )
+                                } {
+                                    uc.uc_mcontext.pc = emu_pc;
+                                    crate::pauth_trap::note_emulated();
+                                    return;
+                                }
+                                crate::pauth_trap::note_chained();
+                                chain(sig, info, ctx);
+                                return;
+                            }
+                        }
+                    }
+                    crate::pauth_trap::TrapDecision::Chain(
+                        crate::pauth_trap::ChainReason::NotPauthOrRcpc,
+                    ) if sig == libc::SIGILL => {
+                        // Not ours; fall through to the
+                        // counter decode with the word read.
+                    }
+                    crate::pauth_trap::TrapDecision::Chain(_) => {
+                        crate::pauth_trap::note_chained();
+                        chain(sig, info, ctx);
+                        return;
+                    }
+                }
+            } else if sig == libc::SIGSEGV {
+                // Gate on but precheck refused (host PC or
+                // data fault): not ours, chain untouched.
+                crate::pauth_trap::note_chained();
+                chain(sig, info, ctx);
+                return;
+            }
+            // SIGILL with a refused precheck falls through to
+            // the counter path, which predates the RX table
+            // and must keep covering guest text it traps on.
+        } else if sig == libc::SIGSEGV {
+            // Unreachable in production (the SIGSEGV half is
+            // installed only with the gate on), but if the
+            // gate was turned off after install, chain.
+            chain(sig, info, ctx);
+            return;
+        }
+        if sig != libc::SIGILL {
+            chain(sig, info, ctx);
+            return;
+        }
+        let insn = match insn {
+            Some(word) => word,
+            // SAFETY: as before the pauth extension: the
+            // faulting PC names the trapped instruction in a
+            // readable guest text page.
+            None => unsafe { core::ptr::read_volatile(pc as *const u32) },
+        };
         if emulate_counter_mrs(
             &mut uc.uc_mcontext.regs,
             &mut pc,

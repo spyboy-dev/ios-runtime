@@ -327,6 +327,24 @@ pub struct ProcessFileBatch {
     host_storage_dir: Option<std::path::PathBuf>,
 }
 
+/// `pathconf` values for the guest filesystem, shared by
+/// the batch dispatch and the bridge guest surface
+/// (`_PC_*` from `unistd.h`: LINK_MAX 1, MAX_CANON 2,
+/// MAX_INPUT 3, NAME_MAX 4, PATH_MAX 5, PIPE_BUF 6).
+/// Any other name is -1; the caller reports EINVAL, as
+/// Darwin does for a name it does not know.
+pub fn pathconf_value_for(name: i32) -> i64 {
+    match name {
+        1 => 32767, // _PC_LINK_MAX
+        2 => 1024,  // _PC_MAX_CANON
+        3 => 1024,  // _PC_MAX_INPUT
+        4 => 255,   // _PC_NAME_MAX
+        5 => 1024,  // _PC_PATH_MAX
+        6 => 512,   // _PC_PIPE_BUF
+        _ => -1,
+    }
+}
+
 impl ProcessFileBatch {
     pub fn new() -> Self {
         // Grounded NOFILE: the once-per-process startup raise
@@ -737,19 +755,10 @@ impl ProcessFileBatch {
         table.stat(&self.canonical(path))
     }
 
-    /// `pathconf` values for the guest filesystem
-    /// (`_PC_*` from `unistd.h`: LINK_MAX 1, MAX_CANON 2,
-    /// MAX_INPUT 3, NAME_MAX 4, PATH_MAX 5, PIPE_BUF 6).
+    /// `pathconf` values for the guest filesystem; see
+    /// [`pathconf_value_for`].
     pub fn pathconf_value(&self, name: i32) -> i64 {
-        match name {
-            1 => 32767, // _PC_LINK_MAX
-            2 => 1024,  // _PC_MAX_CANON
-            3 => 1024,  // _PC_MAX_INPUT
-            4 => 255,   // _PC_NAME_MAX
-            5 => 1024,  // _PC_PATH_MAX
-            6 => 512,   // _PC_PIPE_BUF
-            _ => -1,
-        }
+        pathconf_value_for(name)
     }
 
     /// The guest filesystem geometry: host storage for

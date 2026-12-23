@@ -16,6 +16,7 @@
 
 pub mod context;
 pub mod counter_emulation;
+pub mod pauth_trap;
 pub mod guest_pc_recorder;
 pub mod exceptions;
 pub mod round2;
@@ -845,6 +846,8 @@ fn enter_guest_once(state: &mut GuestState) -> Result<u64, ExecutorError> {
         // leaves the physical counter off at EL0 (Android);
         // the SIGILL handler answers them with CNTVCT_EL0.
         // Installed once, before the first trampoline entry.
+        // The same install caches the trap-time PAuth gate
+        // (off by default; see pauth_trap).
         counter_emulation::install_counter_emulation();
         svc_trap::install_svc_trap();
         let _guard = EnterGuard::acquire()?;
