@@ -22107,14 +22107,19 @@ fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [
             site_word
         };
         // Retain _xN returns the object in x0: the mask
-        // above cleared the enum-box tag bits 63:62 out
-        // of that return, so a caller storing x0 back
-        // into an enum (Dictionary variant, attribute
-        // box) silently flipped its case. OR the saved
-        // register back in before restoring it: masked
-        // x0 is a bit subset of xS, so the result is
-        // the caller's original tagged pointer, matching
-        // the x0 family whose cave restores x0 whole.
+        // above cleared the enum-box tag bit 62 out of
+        // that return, so a caller storing x0 back into
+        // an enum (Dictionary variant, attribute box)
+        // silently flipped its case. Restore xS from
+        // the stack first, then copy it into x0: the
+        // _swift_retain_x1 body clobbers x1 itself
+        // (`ldxr x1,[x8]` loads the refcount word, the
+        // slow path loads a function pointer into x1),
+        // so copying the live register before the
+        // restore returned the refcount word instead of
+        // the object. The result is the caller's
+        // original tagged pointer, matching the x0
+        // family whose cave restores x0 whole.
         let mut words = vec![
             0xa9bf_7be0 | saved, // stp xS,x30,[sp,#-16]!
             replay,
@@ -22122,11 +22127,11 @@ fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [
             // bit 62 only, keep bit 63 (see above).
             0x9241_f800 | (masked << 5) | masked,
             call(cave + 12, site + 4),
+            0xa8c1_7be0 | saved, // ldp xS,x30,[sp],#16
         ];
         if saved != 0 && masked == 0 {
-            words.push(0xaa00_03e0 | (saved << 16)); // orr x0,x0,xS
+            words.push(0xaa00_03e0 | (saved << 16)); // mov x0,xS
         }
-        words.push(0xa8c1_7be0 | saved); // ldp xS,x30,[sp],#16
         words.push(0xd65f_03c0); // ret
         for (i, w) in words.iter().enumerate() {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
@@ -32600,17 +32605,29 @@ mod tests {
         assert_eq!(at(&bytes, cave + 16), 0xa8c1_7bf4); // ldp x20,x30,[sp],#16
         assert_eq!(at(&bytes, 0x337c00), 0xf100_041f);
         // Retain _x20 cave is seven words after the
-        // null-destructor cave: the orr restores the
-        // enum-box tag bits into the x0 return before
-        // x20 itself is restored.
+        // null-destructor cave: x20 is restored from
+        // the stack before it is copied into the x0
+        // return, so the enum-box tag bits survive.
+        // The order matters for _swift_retain_x1,
+        // whose body clobbers x1 with the refcount
+        // word (`ldxr x1,[x8]`): copying the live
+        // register first returned that word as the
+        // object. Assert the x1 cave shape too.
         let (site, cave) = (0x2e77fcusize, 0x4a3920usize);
         assert_eq!(target(&bytes, site), cave);
         assert_eq!(at(&bytes, cave), 0xa9bf_7bf4); // stp x20,x30,[sp,#-16]!
         assert_eq!(at(&bytes, cave + 4), 0xaa14_03e0); // mov x0,x20
         assert_eq!(at(&bytes, cave + 8), 0x9241_f800); // and x0,x0,#0xbfff.. (bit 62 only)
-        assert_eq!(at(&bytes, cave + 16), 0xaa14_03e0); // orr x0,x0,x20
-        assert_eq!(at(&bytes, cave + 20), 0xa8c1_7bf4); // ldp x20,x30,[sp],#16
+        assert_eq!(at(&bytes, cave + 16), 0xa8c1_7bf4); // ldp x20,x30,[sp],#16
+        assert_eq!(at(&bytes, cave + 20), 0xaa14_03e0); // mov x0,x20
         assert_eq!(at(&bytes, cave + 24), 0xd65f_03c0); // ret
+        let (site, cave) = (0x2e6efcusize, target(&bytes, 0x2e6efc));
+        assert_eq!(at(&bytes, cave), 0xa9bf_7be1); // stp x1,x30,[sp,#-16]!
+        assert_eq!(at(&bytes, cave + 4), 0xaa01_03e0); // mov x0,x1
+        assert_eq!(at(&bytes, cave + 16), 0xa8c1_7be1); // ldp x1,x30,[sp],#16
+        assert_eq!(at(&bytes, cave + 20), 0xaa01_03e0); // mov x0,x1
+        assert_eq!(at(&bytes, cave + 24), 0xd65f_03c0); // ret
+        let _ = site;
         // Second application refuses.
         assert!(!patch_guest_swiftcore_retain_release_tagged(
             "/usr/lib/swift/libswiftCore.dylib",
