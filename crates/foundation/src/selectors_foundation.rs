@@ -3427,6 +3427,7 @@ impl FoundationRuntime {
             | "NSURLCredentialStorage"
             | "NSURLCache"
             | "NSURLSessionWebSocketMessage"
+            | "NSURLSessionTaskMetrics"
         ) {
             return None;
         }
@@ -3516,6 +3517,7 @@ impl FoundationRuntime {
             | "NSURLCredentialStorage"
             | "NSURLCache"
             | "NSURLSessionWebSocketMessage"
+            | "NSURLSessionTaskMetrics"
         ) {
             return None;
         }

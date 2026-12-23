@@ -17954,6 +17954,93 @@ mod tests {
         }
     }
     #[test]
+    fn task_metrics_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionTaskMetrics";
+        let ov = FoundationValue::Object;
+        // Recorded values held: interval start and
+        // duration, redirect count, transactions.
+        let tx = rt.alloc_default(
+            "NSURLSessionTaskTransactionMetrics").unwrap();
+        let metrics = rt.alloc(FoundationObject::TaskMetrics(
+            crate::wave1::TaskMetricsState {
+                task_interval_start: 1000.0,
+                task_interval_duration: 2.5,
+                redirect_count: 2,
+                transactions: vec![tx],
+            },
+        ));
+        assert_eq!(rt.class_name_of(metrics).unwrap(), cls);
+        let interval = rt.send_message(cls, "taskInterval",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.class_name_of(interval).unwrap(),
+            "NSDateInterval");
+        let start = rt.send_message("NSDateInterval",
+            "startDate", interval, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.date_value(start).unwrap(), 1000.0);
+        assert_eq!(rt.send_message("NSDateInterval",
+            "duration", interval, &[]).unwrap(),
+            FoundationValue::Double(2.5));
+        // Interval is a fresh object each call.
+        let interval2 = rt.send_message(cls, "taskInterval",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_ne!(interval, interval2);
+        assert_eq!(rt.send_message(cls, "redirectCount",
+            metrics, &[]).unwrap(), FoundationValue::Int(2));
+        let txs = rt.send_message(cls, "transactionMetrics",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count", txs,
+            &[]).unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message("NSArray",
+            "objectAtIndex:", txs,
+            &[FoundationValue::Int(0)]).unwrap(), ov(tx));
+        // Copy distinct and equal, same hash; description
+        // names class, redirects and transaction count.
+        let copy = rt.send_message(cls, "copy", metrics, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, metrics);
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", metrics, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        let value = rt.send_message(cls, "description",
+            metrics, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionTaskMetrics"));
+        assert!(desc.contains("redirectCount: 2"));
+        assert!(desc.contains("transactions: 1"));
+        // Plain init: zero interval, zero redirects,
+        // no transactions; not equal to recorded.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "redirectCount",
+            plain, &[]).unwrap(), FoundationValue::Int(0));
+        let plain_interval = rt.send_message(cls,
+            "taskInterval", plain, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSDateInterval",
+            "duration", plain_interval, &[]).unwrap(),
+            FoundationValue::Double(0.0));
+        let plain_txs = rt.send_message(cls,
+            "transactionMetrics", plain, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count",
+            plain_txs, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[ov(plain)]).unwrap(), FoundationValue::Bool(false));
+        let plain2 = rt.alloc_default(cls).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", plain,
+            &[ov(plain2)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", plain, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", plain2, &[]).unwrap());
+    }
+    #[test]
     fn websocket_message_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSURLSessionWebSocketMessage";

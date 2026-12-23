@@ -5549,6 +5549,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("taskInterval", "@@:"),
             ("redirectCount", "Q@:"),
             ("transactionMetrics", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionTaskTransactionMetrics", &[
             ("request", "@@:"),
@@ -55042,13 +55048,24 @@ impl FoundationRuntime {
         &mut self,
         selector: &str,
         receiver: ObjectId,
-        _args: &[FoundationValue],
+        args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 103. Task interval, redirect
+        // count and transaction metrics are real
+        // values held in-process, recorded by the
+        // session when a task finishes; there is no
+        // public initializer or setter taking values,
+        // so no argument is accepted or coerced here.
+        // Plain init holds a zero interval, zero
+        // redirects and no transactions. The interval
+        // and the transaction array are fresh objects
+        // each call over the held values.
         let state = match self.objects.get(&receiver) {
             Some(FoundationObject::TaskMetrics(state)) => state.clone(),
             _ => return Err(missing("NSURLSessionTaskMetrics")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "taskInterval" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::DateInterval {
                     start: state.task_interval_start,
@@ -55059,6 +55076,39 @@ impl FoundationRuntime {
             "transactionMetrics" => {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(state.transactions))))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::TaskMetrics(other_state)) => {
+                        state == *other_state
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for value in [
+                    state.task_interval_start.to_bits() as i64,
+                    state.task_interval_duration.to_bits() as i64,
+                    state.redirect_count,
+                ] {
+                    hash = (hash ^ value).wrapping_mul(1099511628211);
+                }
+                for id in &state.transactions {
+                    hash = (hash ^ id.0 as i64).wrapping_mul(1099511628211);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::TaskMetrics(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLSessionTaskMetrics: {:#x}> {{ redirectCount: {}, transactions: {} }}",
+                receiver.0,
+                state.redirect_count,
+                state.transactions.len(),
+            )))),
             _ => Err(no_method("NSURLSessionTaskMetrics", selector)),
         }
     }
