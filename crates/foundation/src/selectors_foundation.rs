@@ -2378,6 +2378,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSSortOptions", "stable"),
     ("NSSpecifierTest", "initWithObjectSpecifier:comparisonOperator:test:"),
     ("NSSpecifierTest", "initWithObjectSpecifier:comparisonOperator:testObject:"),
+    ("NSSpecifierTest", "isTrue"),
     ("NSSpellServer", "delegate"),
     ("NSSpellServer", "isWordInUserDictionaries:caseSensitive:"),
     ("NSSpellServer", "registerLanguage:byVendor:"),
@@ -3462,6 +3463,7 @@ impl FoundationRuntime {
             | "NSScriptSuiteRegistry"
             | "NSScriptWhoseTest"
             | "NSLogicalTest"
+            | "NSSpecifierTest"
         ) {
             return None;
         }
@@ -3585,6 +3587,7 @@ impl FoundationRuntime {
             | "NSScriptSuiteRegistry"
             | "NSScriptWhoseTest"
             | "NSLogicalTest"
+            | "NSSpecifierTest"
         ) {
             return None;
         }

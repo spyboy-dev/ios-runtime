@@ -1027,6 +1027,26 @@ enum FoundationObject {
         evaluations: i64,
         last_result: bool,
     },
+    /// NSSpecifierTest (gate widening
+    /// 137). Held object specifier,
+    /// comparison operator (-1 none,
+    /// 0-7 NSTestComparisonOperation)
+    /// and test object as real values
+    /// in-process; guest addresses held
+    /// opaque. Specifier evaluation
+    /// yields no objects here, so isTrue
+    /// is false and counted; no script
+    /// is executed and no Apple Event is
+    /// sent.
+    SpecifierTest {
+        specifier: Option<ObjectId>,
+        specifier_addr: u64,
+        operator: i64,
+        test_object: Option<ObjectId>,
+        test_object_addr: u64,
+        evaluations: i64,
+        last_result: bool,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2117,6 +2137,9 @@ impl FoundationRuntime {
             FoundationObject::LogicalTest {
                 ..
             } => "NSLogicalTest".to_string(),
+            FoundationObject::SpecifierTest {
+                ..
+            } => "NSSpecifierTest".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

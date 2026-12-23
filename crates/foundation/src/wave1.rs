@@ -4389,6 +4389,16 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSSpecifierTest", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithObjectSpecifier:comparisonOperator:test:", "@@:@Q@"),
+            ("initWithObjectSpecifier:comparisonOperator:testObject:", "@@:@Q@"),
+            ("isTrue", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22761,6 +22771,17 @@ impl FoundationRuntime {
                     last_result: false,
                 }
             }
+            "NSSpecifierTest" => {
+                FoundationObject::SpecifierTest {
+                    specifier: None,
+                    specifier_addr: 0,
+                    operator: -1,
+                    test_object: None,
+                    test_object_addr: 0,
+                    evaluations: 0,
+                    last_result: false,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -23116,6 +23137,10 @@ impl FoundationRuntime {
             }
             "NSLogicalTest" => {
                 self.logical_test_send(
+                    selector, receiver, args)
+            }
+            "NSSpecifierTest" => {
+                self.specifier_test_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -54418,6 +54443,9 @@ impl FoundationRuntime {
                     )
                     | Some(
                         FoundationObject::LogicalTest { .. },
+                    )
+                    | Some(
+                        FoundationObject::SpecifierTest { .. },
                     ) => Ok((Some(*id), 0)),
                     _ => Err(provider_invalid(
                         "NSLogicalTest subtest must be an NSScriptWhoseTest",
@@ -54457,6 +54485,20 @@ impl FoundationRuntime {
                     FoundationObject::ScriptWhoseTest {
                         evaluations,
                         last_result,
+                    },
+                ) = self.objects.get_mut(&id)
+                {
+                    *evaluations += 1;
+                    *last_result = false;
+                }
+                Some(false)
+            }
+            Some(FoundationObject::SpecifierTest { .. }) => {
+                if let Some(
+                    FoundationObject::SpecifierTest {
+                        evaluations,
+                        last_result,
+                        ..
                     },
                 ) = self.objects.get_mut(&id)
                 {
@@ -54701,6 +54743,229 @@ impl FoundationRuntime {
                 )))
             }
             _ => Err(no_method("NSLogicalTest", selector)),
+        }
+    }
+
+    fn specifier_test_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 137. Held object
+        // specifier, comparison operator
+        // and test object as real values
+        // in-process. Plain init holds no
+        // specifier, no operator and no
+        // test object. The specifier inits
+        // hold a validated host
+        // NSScriptObjectSpecifier (or an
+        // opaque guest address), an
+        // operator in 0-7
+        // (NSTestComparisonOperation) and
+        // any held test object. Specifier
+        // evaluation yields no objects in
+        // this runtime, so there is no
+        // value to compare and isTrue is
+        // false, counted each time; no
+        // comparison result is invented, no
+        // script is executed and no Apple
+        // Event is sent anywhere. Nil,
+        // non-specifier, out-of-range
+        // operator or nil test object
+        // raise NSInvalidArgumentException
+        // with old values staying.
+        // Specifier-test selectors do not
+        // leak onto other objects and their
+        // selectors do not leak onto the
+        // test. Identity equality and
+        // hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::SpecifierTest {
+                specifier,
+                specifier_addr,
+                operator,
+                test_object,
+                test_object_addr,
+                evaluations,
+                last_result,
+            }) => (
+                *specifier,
+                *specifier_addr,
+                *operator,
+                *test_object,
+                *test_object_addr,
+                *evaluations,
+                *last_result,
+            ),
+            _ => return Err(missing("NSSpecifierTest")),
+        };
+        let (
+            specifier,
+            specifier_addr,
+            operator,
+            test_object,
+            test_object_addr,
+            evaluations,
+            last_result,
+        ) = state;
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    match args.get(0) {
+                        Some(
+                            FoundationValue::Object(id),
+                        ) if id.0 != 0 => {}
+                        Some(
+                            FoundationValue::GuestAddr(
+                                addr,
+                            ),
+                        ) if *addr != 0 => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSSpecifierTest coder must be an object",
+                            ))
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::SpecifierTest {
+                            specifier: None,
+                            specifier_addr: 0,
+                            operator: -1,
+                            test_object: None,
+                            test_object_addr: 0,
+                            evaluations: 0,
+                            last_result: false,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithObjectSpecifier:comparisonOperator:test:"
+            | "initWithObjectSpecifier:comparisonOperator:testObject:" => {
+                let (spec, spec_addr) = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.objects.get(id) {
+                            Some(
+                                FoundationObject::ScriptObjectSpecifier { .. },
+                            ) => (Some(*id), 0),
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSSpecifierTest specifier must be an NSScriptObjectSpecifier",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(addr))
+                        if *addr != 0 =>
+                    {
+                        (None, *addr)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSSpecifierTest specifier must be an NSScriptObjectSpecifier",
+                        ))
+                    }
+                };
+                let op = a_int(args, 1, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSSpecifierTest comparison operator must be 0-7",
+                        )
+                    })?;
+                if !(0..=7).contains(&op) {
+                    return Err(provider_invalid(
+                        "NSSpecifierTest comparison operator must be 0-7",
+                    ));
+                }
+                let (held, held_addr) = match args.get(2) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(addr))
+                        if *addr != 0 =>
+                    {
+                        (None, *addr)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSSpecifierTest test object must be an object",
+                        ))
+                    }
+                };
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::SpecifierTest {
+                            specifier: spec,
+                            specifier_addr: spec_addr,
+                            operator: op,
+                            test_object: held,
+                            test_object_addr: held_addr,
+                            evaluations: 0,
+                            last_result: false,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isTrue" => {
+                let mut seen = Vec::new();
+                let value =
+                    self.evaluate_whose_test(receiver, &mut seen);
+                Ok(FoundationValue::Bool(value == Some(true)))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let op_name = match operator {
+                    0 => "equalTo",
+                    1 => "lessThanOrEqualTo",
+                    2 => "lessThan",
+                    3 => "greaterThanOrEqualTo",
+                    4 => "greaterThan",
+                    5 => "beginsWith",
+                    6 => "endsWith",
+                    7 => "contains",
+                    _ => "none",
+                };
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSSpecifierTest: {:#x}> {{ specifier: {}, operator: {}, testObject: {}, evaluations: {}, lastResult: {} }}",
+                        receiver.0,
+                        if specifier.is_some()
+                            || specifier_addr != 0
+                        {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                        op_name,
+                        if test_object.is_some()
+                            || test_object_addr != 0
+                        {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                        evaluations,
+                        last_result,
+                    ),
+                )))
+            }
+            _ => Err(no_method("NSSpecifierTest", selector)),
         }
     }
 
