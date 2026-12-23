@@ -4285,6 +4285,28 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptCommandDescription", &[
+            ("init", "@@:"),
+            ("initWithSuiteName:commandName:dictionary:", "@@:@@@"),
+            ("initWithCoder:", "@@:@"),
+            ("suiteName", "@@:"),
+            ("commandName", "@@:"),
+            ("commandClassName", "@@:"),
+            ("appleEventClassCode", "I@:"),
+            ("appleEventCode", "I@:"),
+            ("argumentNames", "@@:"),
+            ("appleEventCodeForArgumentWithName:", "I@:@"),
+            ("typeForArgumentWithName:", "@@:@"),
+            ("isOptionalArgumentWithName:", "c@:@"),
+            ("returnType", "@@:"),
+            ("appleEventCodeForReturnType", "I@:"),
+            ("createCommandInstance", "@@:"),
+            ("createCommandInstanceWith:", "@@:@"),
+            ("createCommandInstanceWithZone:", "@@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22601,6 +22623,14 @@ impl FoundationRuntime {
                     result_addr: 0,
                 }
             }
+            "NSScriptCommandDescription" => {
+                FoundationObject::ScriptCommandDescription {
+                    suite_name: None,
+                    command_name: None,
+                    dictionary: None,
+                    dictionary_addr: 0,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22932,6 +22962,10 @@ impl FoundationRuntime {
             }
             "NSScriptCommand" => {
                 self.script_command_send(
+                    selector, receiver, args)
+            }
+            "NSScriptCommandDescription" => {
+                self.script_command_description_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -52054,6 +52088,486 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSScriptCommand",
+                selector)),
+        }
+    }
+
+    fn script_command_description_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 131. Suite name,
+        // command name and the suite
+        // dictionary held as real values
+        // in-process. Plain init holds none
+        // of them. initWithSuiteName:
+        // commandName:dictionary: holds the
+        // validated names and dictionary.
+        // Command class, Apple event codes,
+        // argument and return queries read
+        // the held dictionary for real when
+        // it is host-readable (CommandClass,
+        // AppleEventClassCode, AppleEventCode,
+        // Arguments and Result entries); a
+        // guest dictionary is held opaque
+        // and queries answer empty, zero,
+        // false or nil. createCommandInstance
+        // makes a real NSScriptCommand
+        // holding this description. No
+        // scripting suite is loaded from
+        // disk and no Apple Event is sent
+        // anywhere. Nil, non-string or empty
+        // names or argument names, a nil or
+        // non-object dictionary or coder, or
+        // a non-object zone raise
+        // NSInvalidArgumentException with
+        // old values staying. Description
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the description.
+        // Identity equality and hash, no
+        // copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptCommandDescription {
+                    suite_name,
+                    command_name,
+                    dictionary,
+                    dictionary_addr,
+                },
+            ) => (
+                suite_name.clone(),
+                command_name.clone(),
+                *dictionary,
+                *dictionary_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptCommandDescription",
+                ))
+            }
+        };
+        let (suite_name, command_name, dictionary,
+            dictionary_addr) = state;
+        let entries: Vec<(String, ObjectId)> =
+            match dictionary {
+                Some(id) => self
+                    .dict_entries(id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(k, v)| {
+                        self.string_value(k)
+                            .map(|t| (t, v))
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+        let lookup = |name: &str| {
+            entries
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| *v)
+        };
+        let sub_entries = |this: &Self, name: &str| {
+            let mut out: Vec<(String, ObjectId)> =
+                Vec::new();
+            if let Some(id) = lookup(name) {
+                if let Ok(pairs) =
+                    this.dict_entries(id)
+                {
+                    for (k, v) in pairs {
+                        if let Some(t) =
+                            this.string_value(k)
+                        {
+                            out.push((t, v));
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let entry_field = |this: &Self,
+                           entry: ObjectId,
+                           field: &str| {
+            this.dict_entries(entry)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|(k, _)| {
+                    this.string_value(*k)
+                        .as_deref()
+                        == Some(field)
+                })
+                .map(|(_, v)| v)
+        };
+        let code_of = |this: &Self, id: ObjectId| {
+            if let Some(text) = this.string_value(id) {
+                let bytes = text.as_bytes();
+                if bytes.len() == 4 {
+                    return Some(
+                        ((bytes[0] as i64) << 24)
+                            | ((bytes[1] as i64) << 16)
+                            | ((bytes[2] as i64) << 8)
+                            | (bytes[3] as i64),
+                    );
+                }
+                return None;
+            }
+            match this.objects.get(&id) {
+                Some(FoundationObject::Number(
+                    NumberValue::Int(v),
+                )) => Some(*v),
+                _ => None,
+            }
+        };
+        let name_arg = |this: &Self,
+                        args: &[FoundationValue],
+                        i: usize,
+                        what: &str|
+         -> Result<String, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    let text = this
+                        .string_value(*id)
+                        .ok_or_else(|| {
+                            provider_invalid(what)
+                        })?;
+                    if text.is_empty() {
+                        return Err(provider_invalid(
+                            what,
+                        ));
+                    }
+                    Ok(text)
+                }
+                Some(FoundationValue::String(text))
+                    if !text.is_empty() =>
+                {
+                    Ok(text.clone())
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 && i == 99 => {
+                    Ok(String::new())
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        let argument_entry = |this: &Self,
+                              args: &[FoundationValue]|
+         -> Result<Option<ObjectId>, FoundationError> {
+            // Guest argument name: opaque, no
+            // entry can match.
+            if let Some(FoundationValue::GuestAddr(
+                addr,
+            )) = args.get(0)
+            {
+                if *addr != 0 {
+                    return Ok(None);
+                }
+            }
+            let name = name_arg(
+                this,
+                args,
+                0,
+                "NSScriptCommandDescription argument name must be a non-empty NSString",
+            )?;
+            Ok(sub_entries(this, "Arguments")
+                .into_iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v))
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    match args.get(0) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {}
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCommandDescription coder must be an object",
+                            ))
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptCommandDescription {
+                        suite_name: None,
+                        command_name: None,
+                        dictionary: None,
+                        dictionary_addr: 0,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithSuiteName:commandName:dictionary:" => {
+                let suite = name_arg(
+                    self,
+                    args,
+                    0,
+                    "NSScriptCommandDescription suite name must be a non-empty NSString",
+                )?;
+                let command = name_arg(
+                    self,
+                    args,
+                    1,
+                    "NSScriptCommandDescription command name must be a non-empty NSString",
+                )?;
+                let (dict, dict_addr) =
+                    match args.get(2) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {
+                            (Some(*id), 0)
+                        }
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {
+                            (None, *addr)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCommandDescription dictionary must be an object",
+                            ))
+                        }
+                    };
+                if let Some(
+                    FoundationObject::ScriptCommandDescription {
+                        suite_name: suite_slot,
+                        command_name: command_slot,
+                        dictionary: dict_slot,
+                        dictionary_addr: addr_slot,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *suite_slot = Some(suite);
+                    *command_slot = Some(command);
+                    *dict_slot = dict;
+                    *addr_slot = dict_addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "suiteName" => Ok(match suite_name {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "commandName" => Ok(match command_name {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "commandClassName" => {
+                let text = lookup("CommandClass")
+                    .and_then(|id| {
+                        self.string_value(id)
+                    })
+                    .or_else(|| {
+                        if suite_name.is_some() {
+                            Some(
+                                "NSScriptCommand"
+                                    .to_string(),
+                            )
+                        } else {
+                            None
+                        }
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "appleEventClassCode" => {
+                let code =
+                    lookup("AppleEventClassCode")
+                        .and_then(|id| {
+                            code_of(self, id)
+                        })
+                        .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "appleEventCode" => {
+                let code = lookup("AppleEventCode")
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "argumentNames" => {
+                let names: Vec<ObjectId> =
+                    sub_entries(self, "Arguments")
+                        .into_iter()
+                        .map(|(name, _)| {
+                            self.nsstring(&name)
+                        })
+                        .collect();
+                Ok(FoundationValue::Object(
+                    self.nsarray(&names),
+                ))
+            }
+            "appleEventCodeForArgumentWithName:" => {
+                let code = argument_entry(self, args)?
+                    .and_then(|entry| {
+                        entry_field(
+                            self,
+                            entry,
+                            "AppleEventCode",
+                        )
+                    })
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "typeForArgumentWithName:" => {
+                let text = argument_entry(self, args)?
+                    .and_then(|entry| {
+                        entry_field(self, entry, "Type")
+                    })
+                    .and_then(|id| {
+                        self.string_value(id)
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "isOptionalArgumentWithName:" => {
+                let optional =
+                    argument_entry(self, args)?
+                        .and_then(|entry| {
+                            entry_field(
+                                self, entry, "Optional",
+                            )
+                        })
+                        .and_then(|id| {
+                            self.string_value(id)
+                        })
+                        .map(|t| {
+                            t == "YES" || t == "true"
+                        })
+                        .unwrap_or(false);
+                Ok(FoundationValue::Bool(optional))
+            }
+            "returnType" => {
+                let text = lookup("Result")
+                    .and_then(|id| {
+                        entry_field(self, id, "Type")
+                    })
+                    .and_then(|id| {
+                        self.string_value(id)
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "appleEventCodeForReturnType" => {
+                let code = lookup("Result")
+                    .and_then(|id| {
+                        entry_field(
+                            self,
+                            id,
+                            "AppleEventCode",
+                        )
+                    })
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "createCommandInstance"
+            | "createCommandInstanceWith:"
+            | "createCommandInstanceWithZone:" => {
+                if selector != "createCommandInstance" {
+                    match args.get(0) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {}
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {}
+                        Some(FoundationValue::Null)
+                        | None => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCommandDescription zone must be an object",
+                            ))
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::ScriptCommand {
+                        command_description: Some(
+                            receiver,
+                        ),
+                        command_description_addr: 0,
+                        arguments: None,
+                        arguments_addr: 0,
+                        direct_parameter: None,
+                        direct_parameter_addr: 0,
+                        receivers_specifier: None,
+                        receivers_specifier_addr: 0,
+                        apple_event: None,
+                        apple_event_addr: 0,
+                        script_error_number: 0,
+                        script_error_string: None,
+                        offending_descriptor: None,
+                        offending_descriptor_addr: 0,
+                        expected_type_descriptor: None,
+                        expected_type_descriptor_addr: 0,
+                        suspended: false,
+                        result: None,
+                        result_addr: 0,
+                    },
+                )))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptCommandDescription: {:#x}> {{ suite: {}, command: {}, dictionary: {}, argumentNames: {} }}",
+                    receiver.0,
+                    suite_name.as_deref().unwrap_or("none"),
+                    command_name
+                        .as_deref()
+                        .unwrap_or("none"),
+                    if dictionary.is_some()
+                        || dictionary_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    sub_entries(self, "Arguments").len(),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptCommandDescription",
                 selector)),
         }
     }

@@ -912,6 +912,19 @@ enum FoundationObject {
         result: Option<ObjectId>,
         result_addr: u64,
     },
+    /// NSScriptCommandDescription (gate
+    /// widening 131). Suite name, command
+    /// name and the suite dictionary held
+    /// as real values in-process. Queries
+    /// read the held dictionary; no suite
+    /// is loaded and no Apple Event is
+    /// sent anywhere.
+    ScriptCommandDescription {
+        suite_name: Option<String>,
+        command_name: Option<String>,
+        dictionary: Option<ObjectId>,
+        dictionary_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1984,6 +1997,9 @@ impl FoundationRuntime {
             FoundationObject::ScriptCommand {
                 ..
             } => "NSScriptCommand".to_string(),
+            FoundationObject::ScriptCommandDescription {
+                ..
+            } => "NSScriptCommandDescription".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
