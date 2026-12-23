@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.230.0 (2026-12-23)
+
+SwiftUI SIGSEGV fix, fourth site: the v0.229.0 tester SwiftUI fixture passed the dictionary-grow load, then died at pc 0 in libswiftCore __swift_release_dealloc, which loaded a null heap destructor from metadata-16 for runtime-instantiated generic _DictionaryStorage metadata and called it unconditionally. The one destructor call site is scan-patched with a plain-b cave that skips a null destructor and otherwise replays the call, guarded on exact load/call words and zero cave words. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.229.0 (2026-12-23)
 
 SwiftUI SIGSEGV fix, third site: the v0.228.0 tester SwiftUI fixture crashed at guest pc 0x580399918 in a Dictionary grow/rehash helper loading capacity from bit-62 tagged storage raw. All 103 grow-shape copies in the pinned SwiftUI are scan-patched with plain-b caves that replay the inout-slot load and mask bits 63:62 before the capacity load, guarded on exact shape, count, and zero caves. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
