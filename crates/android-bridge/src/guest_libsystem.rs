@@ -857,7 +857,16 @@ pub mod libsys_fn {
     // inventing numbers.
     pub const GETLOADAVG: u32 = 1272;
     pub const TIMES: u32 = 1273;
-    pub const LAST: u32 = 1273;
+    // POSIX filesystem status past load/times so
+    // no existing index moves: statvfs/fstatvfs
+    // had no symbol alias and answered ENOSYS,
+    // while statfs/fstatfs already answered from
+    // the host sandbox filesystem. Both now share
+    // that one host_statfs answer, written in the
+    // 88-byte Darwin struct statvfs layout.
+    pub const STATVFS: u32 = 1274;
+    pub const FSTATVFS: u32 = 1275;
+    pub const LAST: u32 = 1275;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1301,6 +1310,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sethostid" => f::SETHOSTID,
         "_getloadavg" => f::GETLOADAVG,
         "_times" => f::TIMES,
+        "_statvfs" => f::STATVFS,
+        "_fstatvfs" => f::FSTATVFS,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -5857,6 +5868,56 @@ fn times_guest(
             .map_err(|_| EFAULT)?;
     }
     Ok((seconds * 100.0) as i64)
+}
+
+/// statvfs/fstatvfs output: the 88-byte Darwin
+/// struct statvfs, eleven u64 fields (f_bsize,
+/// f_frsize, f_blocks, f_bfree, f_bavail,
+/// f_files, f_ffree, f_favail, f_fsid, f_flag,
+/// f_namemax). Numbers come from the same
+/// host_statfs answer statfs/fstatfs write, so
+/// the two surfaces never disagree; f_frsize
+/// equals the block size the counts are in,
+/// f_favail equals f_ffree (no reserved file
+/// pool is modelled), f_fsid is 0 as in the
+/// statfs fill, f_flag is 0 (the sandbox volume
+/// is writable and setuid is not suppressed:
+/// ST_RDONLY/ST_NOSUID both clear), and
+/// f_namemax is 255. NULL, misaligned, or
+/// unmapped output is EFAULT, nothing written.
+fn fill_statvfs(core: &mut BridgeCore, addr: u64) -> Result<(), i32> {
+    if addr == 0 || addr % 8 != 0 {
+        return Err(EFAULT);
+    }
+    core.read_bytes(addr, 88).map_err(|_| EFAULT)?;
+    let fs = darwin_kernel::round4::host_statfs(&sandbox_base()).unwrap_or(
+        darwin_kernel::round4::GuestStatfs {
+            block_size: 4096,
+            total_blocks: 1_000_000,
+            free_blocks: 500_000,
+            available_blocks: 500_000,
+            total_files: 100_000,
+            free_files: 50_000,
+        },
+    );
+    let fields = [
+        fs.block_size,
+        fs.block_size,
+        fs.total_blocks,
+        fs.free_blocks,
+        fs.available_blocks,
+        fs.total_files,
+        fs.free_files,
+        fs.free_files,
+        0,
+        0,
+        255,
+    ];
+    let mut bytes = Vec::with_capacity(88);
+    for field in fields {
+        bytes.extend_from_slice(&field.to_le_bytes());
+    }
+    core.write_bytes(addr, &bytes).map_err(|_| EFAULT)
 }
 
 /// Filesystem control: fsctl (242) and quotactl
@@ -12289,6 +12350,41 @@ fn call_libsys_fn_tail(
             match times_guest(core, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::STATVFS => {
+            // Pointers first, then the path must
+            // exist in the guest view, as statfs.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || core.read_cstr(x[0]).is_err() {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                let path = read_cstr_lossy(core, x[0]);
+                match state.libsys.resolve_path_checked(&path, true) {
+                    Ok((host, _)) => match std::fs::metadata(&host) {
+                        Ok(_) => match fill_statvfs(core, x[1]) {
+                            Ok(()) => ret(gate, 0),
+                            Err(e) => fail(core, &mut state, gate, e),
+                        },
+                        Err(e) => fail(core, &mut state, gate, errno_of(&e)),
+                    },
+                    Err(e) => fail(core, &mut state, gate, e),
+                }
+            }
+        }
+        f::FSTATVFS => {
+            let mut state = cell.borrow_mut();
+            let fd = x[0] as i32;
+            let open = state.libsys.fds.contains_key(&fd)
+                || ((0..=2).contains(&fd)
+                    && !state.libsys.closed_fds.contains(&fd));
+            if !open {
+                fail(core, &mut state, gate, EBADF);
+            } else {
+                match fill_statvfs(core, x[1]) {
+                    Ok(()) => ret(gate, 0),
+                    Err(e) => fail(core, &mut state, gate, e),
+                }
             }
         }
         f::SIGNAL => ret(gate, 0),
@@ -19350,5 +19446,100 @@ mod tests {
         assert!(second >= first, "elapsed {second} >= {first}");
         assert_eq!(call(&mut core, libsys_fn::TIMES, args(buf + 4, 0)), -1);
         assert_eq!(errno(&cell, &mut core), EFAULT);
+    }
+
+    #[test]
+    fn statvfs_symbols_and_guest_round_trip() {
+        // statvfs/fstatvfs had no alias and answered
+        // ENOSYS while statfs answered from the host
+        // sandbox filesystem; both share that answer
+        // now. mount/unmount/getfh stay ENOSYS.
+        for (symbol, index) in [
+            ("_statvfs", libsys_fn::STATVFS),
+            ("_fstatvfs", libsys_fn::FSTATVFS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in ["mount", "unmount", "getfh", "ledger"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let args = |a: u64, b: u64| -> [u64; 9] {
+            [a, b, 0, 0, 0, 0, 0, 0, 0]
+        };
+        let (buf, root, missing) = {
+            let mut state = cell.borrow_mut();
+            (
+                state.libsys.heap_alloc(&core, 128, 16),
+                state.libsys.heap_alloc(&core, 16, 16),
+                state.libsys.heap_alloc(&core, 32, 16),
+            )
+        };
+        put_bytes(&mut core, root, b"/\0");
+        put_bytes(&mut core, missing, b"/no-such-statvfs-path\0");
+
+        let check = |core: &BridgeCore| {
+            let field = |slot: u64| -> u64 {
+                u64::from_le_bytes(
+                    guest_bytes(core, buf + slot * 8, 8)
+                        .try_into()
+                        .unwrap(),
+                )
+            };
+            assert!(field(0) > 0, "f_bsize");
+            assert_eq!(field(1), field(0), "f_frsize");
+            assert!(field(2) >= field(3) && field(3) >= field(4));
+            assert!(field(5) >= field(6));
+            assert_eq!(field(7), field(6), "f_favail");
+            assert_eq!(field(9), 0, "f_flag");
+            assert_eq!(field(10), 255, "f_namemax");
+            assert_eq!(guest_bytes(core, buf + 88, 8), vec![0xa5; 8]);
+        };
+        put_bytes(&mut core, buf, &[0xa5; 128]);
+        assert_eq!(call(&mut core, libsys_fn::STATVFS, args(root, buf)), 0);
+        check(&core);
+        put_bytes(&mut core, buf, &[0xa5; 128]);
+        assert_eq!(call(&mut core, libsys_fn::FSTATVFS, args(1, buf)), 0);
+        check(&core);
+
+        assert_eq!(call(&mut core, libsys_fn::STATVFS, args(0, buf)), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(call(&mut core, libsys_fn::STATVFS, args(root, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(
+            call(&mut core, libsys_fn::STATVFS, args(missing, buf)),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        assert_eq!(
+            call(&mut core, libsys_fn::FSTATVFS, args(9999, buf)),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
     }
 }
