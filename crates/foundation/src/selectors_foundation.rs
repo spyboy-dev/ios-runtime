@@ -3159,12 +3159,14 @@ pub static BATCH: &[(&str, &str)] = &[
 
 /// True when this batch wires (class, selector).
 pub fn batch_contains(class: &str, selector: &str) -> bool {
-    BATCH.binary_search(&(class, selector)).is_ok()
+    !BATCH_EXCLUDED_CLASSES.contains(&class)
+        && BATCH.binary_search(&(class, selector)).is_ok()
 }
 
 /// True when the batch routes this class at all.
 pub fn batch_class(class: &str) -> bool {
-    BATCH
+    !BATCH_EXCLUDED_CLASSES.contains(&class)
+        && BATCH
         .binary_search_by(|(owner, _)| (*owner).cmp(class))
         .is_ok()
 }
@@ -3201,12 +3203,118 @@ fn method_types(selector: &str) -> String {
     types
 }
 
+/// Classes with real wave1 implementations. The batch stub
+/// must not shadow them, and their batch selectors must not
+/// be declared either: a declared selector with no handler
+/// fails the wave1 honesty audit and misleads guest binding.
+pub(crate) const BATCH_EXCLUDED_CLASSES: &[&str] = &[
+    "NSCharacterSet",
+    "NSMutableCharacterSet",
+    "NSISO8601DateFormatter",
+    "NSByteCountFormatter",
+    "NSDateInterval",
+    "NSRelativeDateTimeFormatter",
+    "NSDateComponentsFormatter",
+    "NSListFormatter",
+    "NSPersonNameComponentsFormatter",
+    "NSEnergyFormatter",
+    "NSMassFormatter",
+    "NSLengthFormatter",
+    "NSUndoManager",
+    "NSProgress",
+    "NSOperation",
+    "NSBlockOperation",
+    "NSInvocationOperation",
+    "NSOperationQueue",
+    "NSAffineTransform",
+    "NSValueTransformer",
+    "NSLock",
+    "NSRecursiveLock",
+    "NSCondition",
+    "NSConditionLock",
+    "NSHashTable",
+    "NSMapTable",
+    "NSPointerArray",
+    "NSPipe",
+    "NSFileHandle",
+    "NSDataDetector",
+    "NSOrthography",
+    "NSLinguisticTagger",
+    "NSXMLParser",
+    "NSFileWrapper",
+    "NSStream",
+    "NSInputStream",
+    "NSOutputStream",
+    "NSHTTPCookie",
+    "NSHTTPCookieStorage",
+    "NSHost",
+    "NSNetService",
+    "NSNetServiceBrowser",
+    "NSUbiquitousKeyValueStore",
+    "NSFileCoordinator",
+    "NSFileAccessIntent",
+    "NSItemProvider",
+    "NSFilePromiseProvider",
+    "NSFileProviderDomain",
+    "NSFileProviderManager",
+    "NSFileProviderService",
+    "NSMetadataItem",
+    "NSMetadataQueryResultGroup",
+    "NSMetadataQueryAttributeValueTuple",
+    "NSMetadataQuery",
+    "NSNotificationQueue",
+    "NSExtensionItem",
+    "NSBackgroundActivityScheduler",
+    "NSAttributedStringMarkdownSourcePosition",
+    "NSDecimalNumberHandler",
+    "NSException",
+    "NSAssertionHandler",
+    "NSProcessInfo",
+    "NSURLResponse",
+    "NSHTTPURLResponse",
+    "NSCachedURLResponse",
+    "NSURLCredential",
+    "NSURLProtectionSpace",
+    "NSURLAuthenticationChallenge",
+    "NSURLCredentialStorage",
+    "NSURLCache",
+    "NSURLSessionWebSocketMessage",
+    "NSURLSessionTaskMetrics",
+    "NSURLSessionTaskTransactionMetrics",
+    "NSURLSessionConfiguration",
+    "NSURLSessionTask",
+    "NSURLSession",
+    "NSURLProtocol",
+    "NSURLConnection",
+    "NSURLDownload",
+    "NSPort",
+    "NSBundleResourceRequest",
+    "NSFileVersion",
+    "NSMachPort",
+    "NSMessagePort",
+    "NSMachBootstrapServer",
+    "NSMessagePortNameServer",
+    "NSSocketPortNameServer",
+    "NSSocketPort",
+    "NSDistributedLock",
+    "NSPortCoder",
+    "NSDistantObject",
+    "NSConnection",
+    "NSProtocolChecker",
+    "NSDistantObjectRequest",
+    "NSAttributedStringMarkdownParsingOptions",
+    "NSClassDescription",
+];
+
 /// Merge the batch methods into the wave1 class list: existing
 /// classes gain the missing selectors, batch-only classes are
 /// appended as new routed classes.
 pub fn merge_batch_classes(mut classes: Vec<ObjCClass>) -> Vec<ObjCClass> {
     let mut known: HashSet<String> = classes.iter().map(|c| c.name.clone()).collect();
     for (class, selector) in BATCH {
+        if BATCH_EXCLUDED_CLASSES.contains(class) {
+            continue;
+        }
         if let Some(entry) = classes.iter_mut().find(|c| c.name == *class) {
             if !entry.methods.iter().any(|m| m.name == *selector) {
                 entry
@@ -3354,105 +3462,7 @@ impl FoundationRuntime {
         // including its Swift-name aliases; the batch stub
         // must not shadow it (initWithContentsOfFile: on a
         // missing file is nil, not the receiver).
-        if matches!(
-            class,
-            "NSCharacterSet"
-            | "NSMutableCharacterSet"
-            | "NSISO8601DateFormatter"
-            | "NSByteCountFormatter"
-            | "NSDateInterval"
-            | "NSRelativeDateTimeFormatter"
-            | "NSDateComponentsFormatter"
-            | "NSListFormatter"
-            | "NSPersonNameComponentsFormatter"
-            | "NSEnergyFormatter"
-            | "NSMassFormatter"
-            | "NSLengthFormatter"
-            | "NSUndoManager"
-            | "NSProgress"
-            | "NSOperation"
-            | "NSBlockOperation"
-            | "NSInvocationOperation"
-            | "NSOperationQueue"
-            | "NSAffineTransform"
-            | "NSValueTransformer"
-            | "NSLock"
-            | "NSRecursiveLock"
-            | "NSCondition"
-            | "NSConditionLock"
-            | "NSHashTable"
-            | "NSMapTable"
-            | "NSPointerArray"
-            | "NSPipe"
-            | "NSFileHandle"
-            | "NSDataDetector"
-            | "NSOrthography"
-            | "NSLinguisticTagger"
-            | "NSXMLParser"
-            | "NSFileWrapper"
-            | "NSStream"
-            | "NSInputStream"
-            | "NSOutputStream"
-            | "NSHTTPCookie"
-            | "NSHTTPCookieStorage"
-            | "NSHost"
-            | "NSNetService"
-            | "NSNetServiceBrowser"
-            | "NSUbiquitousKeyValueStore"
-            | "NSFileCoordinator"
-            | "NSFileAccessIntent"
-            | "NSItemProvider"
-            | "NSFilePromiseProvider"
-            | "NSFileProviderDomain"
-            | "NSFileProviderManager"
-            | "NSFileProviderService"
-            | "NSMetadataItem"
-            | "NSMetadataQueryResultGroup"
-            | "NSMetadataQueryAttributeValueTuple"
-            | "NSMetadataQuery"
-            | "NSNotificationQueue"
-            | "NSExtensionItem"
-            | "NSBackgroundActivityScheduler"
-            | "NSAttributedStringMarkdownSourcePosition"
-            | "NSDecimalNumberHandler"
-            | "NSException"
-            | "NSAssertionHandler"
-            | "NSProcessInfo"
-            | "NSURLResponse"
-            | "NSHTTPURLResponse"
-            | "NSCachedURLResponse"
-            | "NSURLCredential"
-            | "NSURLProtectionSpace"
-            | "NSURLAuthenticationChallenge"
-            | "NSURLCredentialStorage"
-            | "NSURLCache"
-            | "NSURLSessionWebSocketMessage"
-            | "NSURLSessionTaskMetrics"
-            | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionConfiguration"
-            | "NSURLSessionTask"
-            | "NSURLSession"
-            | "NSURLProtocol"
-            | "NSURLConnection"
-            | "NSURLDownload"
-            | "NSPort"
-            | "NSBundleResourceRequest"
-            | "NSFileVersion"
-            | "NSMachPort"
-            | "NSMessagePort"
-            | "NSMachBootstrapServer"
-            | "NSMessagePortNameServer"
-            | "NSSocketPortNameServer"
-            | "NSSocketPort"
-            | "NSDistributedLock"
-            | "NSPortCoder"
-            | "NSDistantObject"
-            | "NSConnection"
-            | "NSProtocolChecker"
-            | "NSDistantObjectRequest"
-            | "NSAttributedStringMarkdownParsingOptions"
-            | "NSClassDescription"
-        ) {
+        if BATCH_EXCLUDED_CLASSES.contains(&class) {
             return None;
         }
         if !batch_contains(class, selector) {
@@ -3468,105 +3478,7 @@ impl FoundationRuntime {
         selector: &str,
         args: &[FoundationValue],
     ) -> Option<FResult> {
-        if matches!(
-            class,
-            "NSCharacterSet"
-            | "NSMutableCharacterSet"
-            | "NSISO8601DateFormatter"
-            | "NSByteCountFormatter"
-            | "NSDateInterval"
-            | "NSRelativeDateTimeFormatter"
-            | "NSDateComponentsFormatter"
-            | "NSListFormatter"
-            | "NSPersonNameComponentsFormatter"
-            | "NSEnergyFormatter"
-            | "NSMassFormatter"
-            | "NSLengthFormatter"
-            | "NSUndoManager"
-            | "NSProgress"
-            | "NSOperation"
-            | "NSBlockOperation"
-            | "NSInvocationOperation"
-            | "NSOperationQueue"
-            | "NSAffineTransform"
-            | "NSValueTransformer"
-            | "NSLock"
-            | "NSRecursiveLock"
-            | "NSCondition"
-            | "NSConditionLock"
-            | "NSHashTable"
-            | "NSMapTable"
-            | "NSPointerArray"
-            | "NSPipe"
-            | "NSFileHandle"
-            | "NSDataDetector"
-            | "NSOrthography"
-            | "NSLinguisticTagger"
-            | "NSXMLParser"
-            | "NSFileWrapper"
-            | "NSStream"
-            | "NSInputStream"
-            | "NSOutputStream"
-            | "NSHTTPCookie"
-            | "NSHTTPCookieStorage"
-            | "NSHost"
-            | "NSNetService"
-            | "NSNetServiceBrowser"
-            | "NSUbiquitousKeyValueStore"
-            | "NSFileCoordinator"
-            | "NSFileAccessIntent"
-            | "NSItemProvider"
-            | "NSFilePromiseProvider"
-            | "NSFileProviderDomain"
-            | "NSFileProviderManager"
-            | "NSFileProviderService"
-            | "NSMetadataItem"
-            | "NSMetadataQueryResultGroup"
-            | "NSMetadataQueryAttributeValueTuple"
-            | "NSMetadataQuery"
-            | "NSNotificationQueue"
-            | "NSExtensionItem"
-            | "NSBackgroundActivityScheduler"
-            | "NSAttributedStringMarkdownSourcePosition"
-            | "NSDecimalNumberHandler"
-            | "NSException"
-            | "NSAssertionHandler"
-            | "NSProcessInfo"
-            | "NSURLResponse"
-            | "NSHTTPURLResponse"
-            | "NSCachedURLResponse"
-            | "NSURLCredential"
-            | "NSURLProtectionSpace"
-            | "NSURLAuthenticationChallenge"
-            | "NSURLCredentialStorage"
-            | "NSURLCache"
-            | "NSURLSessionWebSocketMessage"
-            | "NSURLSessionTaskMetrics"
-            | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionConfiguration"
-            | "NSURLSessionTask"
-            | "NSURLSession"
-            | "NSURLProtocol"
-            | "NSURLConnection"
-            | "NSURLDownload"
-            | "NSPort"
-            | "NSBundleResourceRequest"
-            | "NSFileVersion"
-            | "NSMachPort"
-            | "NSMessagePort"
-            | "NSMachBootstrapServer"
-            | "NSMessagePortNameServer"
-            | "NSSocketPortNameServer"
-            | "NSSocketPort"
-            | "NSDistributedLock"
-            | "NSPortCoder"
-            | "NSDistantObject"
-            | "NSConnection"
-            | "NSProtocolChecker"
-            | "NSDistantObjectRequest"
-            | "NSAttributedStringMarkdownParsingOptions"
-            | "NSClassDescription"
-        ) {
+        if BATCH_EXCLUDED_CLASSES.contains(&class) {
             return None;
         }
         if !batch_contains(class, selector) {
@@ -4005,12 +3917,12 @@ mod tests {
         // Batch-only class: class factory, property
         // round-trip, predicate and count defaults.
         let conn = rt
-            .send_class_message("NSConnection", "defaultConnection", &[])
+            .send_class_message("NSAppleEventManager", "shared", &[])
             .unwrap()
             .as_object()
             .unwrap();
         let again = rt
-            .send_class_message("NSConnection", "defaultConnection", &[])
+            .send_class_message("NSAppleEventManager", "shared", &[])
             .unwrap()
             .as_object()
             .unwrap();
@@ -4034,7 +3946,7 @@ mod tests {
             .unwrap();
         assert_eq!(read_back, name);
         assert_eq!(
-            rt.send_message("NSConnection", "isValid", conn, &[])
+            rt.send_message("NSMetadataQuery", "isStarted", query, &[])
                 .unwrap(),
             FoundationValue::Bool(false)
         );

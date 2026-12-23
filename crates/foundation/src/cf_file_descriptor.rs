@@ -388,25 +388,24 @@ mod tests {
                 }
             );
         }
-        // A descriptor number that was open and is now closed.
-        let file = temp_file(b"x");
-        let closed = file.as_raw_fd();
-        drop(file);
-        // The number may have been reused by the harness; only
-        // assert the refusal when dup would actually fail.
+        // A descriptor number far above anything the harness
+        // opens: the kernel allocates the lowest free number,
+        // so this stays closed while parallel tests run. A
+        // just-closed real descriptor races with reuse by
+        // other tests opening files.
+        let closed = 1_000_000;
         // SAFETY: F_GETFD on a possibly-closed descriptor is
         // the check itself.
-        if unsafe { libc::fcntl(closed, libc::F_GETFD) } < 0 {
-            assert!(matches!(
-                CFFileDescriptor::create(
-                    closed,
-                    false,
-                    None,
-                    CFFileDescriptorContext::default()
-                ),
-                Err(CFFileDescriptorError::InvalidDescriptor { fd, .. }) if fd == closed
-            ));
-        }
+        assert!(unsafe { libc::fcntl(closed, libc::F_GETFD) } < 0);
+        assert!(matches!(
+            CFFileDescriptor::create(
+                closed,
+                false,
+                None,
+                CFFileDescriptorContext::default()
+            ),
+            Err(CFFileDescriptorError::InvalidDescriptor { fd, .. }) if fd == closed
+        ));
     }
 
     #[test]

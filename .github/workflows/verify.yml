@@ -211,9 +211,11 @@ jobs:
           # qemu-aarch64-static on CI runners (guest_dylib_probe
           # run 50087962335, parallel_damage_hash_probe run
           # 50060822160). A real probe failure fails both attempts.
-          # Per-attempt deadline 900s: the longest normal probe
-          # step is ~11m (app_gate_probe, compile included), so
-          # 15m is headroom, not a tight bound. A timeout is NOT
+          # Per-attempt deadline 900s, 1500s for app_gate_probe:
+          # its 128 fixtures at ~5-7s each plus compile passed
+          # 900s cumulatively on v0.237 (run 51345381745, killed
+          # mid-list at gate-protocolchecker, not a hang). A
+          # timeout is NOT
           # retried: a guest hang would just hang again and
           # double the cost (widen41/42/v215 app_gate hangs ran
           # 35m-2.5h before manual cancel+rerun-failed). Fail
@@ -225,7 +227,9 @@ jobs:
             # pipe: timeout kills cargo, but an orphaned qemu
             # child holding the stdout pipe would keep tee (and
             # the step) hanging past the deadline.
-            timeout --signal=TERM --kill-after=30s 900s \
+            deadline=900s
+            if test "${{ matrix.probe }}" = app_gate_probe; then deadline=1500s; fi
+            timeout --signal=TERM --kill-after=30s "$deadline" \
               cargo test --release --target aarch64-linux-android -p android-bridge --test ${{ matrix.probe }} -- --nocapture > probe.log 2>&1 &
             cpid=$!
             tail -n +1 -f probe.log &
@@ -236,7 +240,7 @@ jobs:
             wait "$tpid" 2>/dev/null || true
             if test "$rc" -eq 0; then exit 0; fi
             if test "$rc" -eq 124 || test "$rc" -eq 137; then
-              echo "PROBE TIMEOUT: ${{ matrix.probe }} exceeded 900s on attempt $attempt (rc=$rc); not retrying a hang"
+              echo "PROBE TIMEOUT: ${{ matrix.probe }} exceeded $deadline on attempt $attempt (rc=$rc); not retrying a hang"
               echo "Last GATE lines (hanging fixture is the last one launched):"
               grep -a '^GATE ' probe.log | tail -5 || true
               echo "probe.log tail:"
