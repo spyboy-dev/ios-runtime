@@ -19091,6 +19091,115 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn class_description_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSClassDescription";
+        let ov = FoundationValue::Object;
+        // Plain init: no described class, no
+        // registration, empty key arrays.
+        let desc = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", desc, &[]).unwrap();
+        for sel in ["attributeKeys",
+            "toOneRelationshipKeys",
+            "toManyRelationshipKeys"] {
+            let keys = rt.send_message(cls, sel, desc,
+                &[]).unwrap().as_object().unwrap();
+            assert_eq!(rt.nsarray_count(keys).unwrap(), 0);
+        }
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("NSClassDescription"));
+        assert!(text.contains("described: none"));
+        assert!(text.contains("registered: none"));
+        assert!(text.contains("attributeKeys: 0"));
+        // initWithForClass: holds the described
+        // class; inverse key answers nil.
+        let described = rt.alloc_default("NSNumber")
+            .unwrap();
+        rt.send_message(cls, "initWithForClass:", desc,
+            &[ov(described)]).unwrap();
+        let key = rt.nsstring("owner");
+        assert_eq!(rt.send_message(cls,
+            "inverseForRelationshipKey:", desc,
+            &[ov(key)]).unwrap(),
+            FoundationValue::Null);
+        // register:for: holds the pair;
+        // invalidate clears the registration.
+        let other_desc = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other_desc, &[])
+            .unwrap();
+        rt.send_message(cls, "register:for:", desc,
+            &[ov(other_desc), ov(described)]).unwrap();
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("described: held"));
+        assert!(text.contains("registered: held"));
+        assert!(text.contains("registeredFor: held"));
+        rt.send_message(cls,
+            "invalidateClassDescriptionCache", desc, &[])
+            .unwrap();
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("described: held"));
+        assert!(text.contains("registered: none"));
+        // Invalid values raise, old values stay.
+        assert!(rt.send_message(cls, "initWithFor:",
+            desc, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithForClass:", desc,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls, "register:for:",
+            desc,
+            &[FoundationValue::Null, ov(described)])
+            .is_err());
+        assert!(rt.send_message(cls, "register:for:",
+            desc,
+            &[ov(other_desc), FoundationValue::Null])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "inverseForRelationshipKey:", desc,
+            &[ov(described)]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "inverseForRelationshipKey:", desc,
+            &[ov(empty)]).is_err());
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("described: held"));
+        assert!(text.contains("registered: none"));
+        // initWithFor: also holds; re-init
+        // clears described and registration.
+        rt.send_message(cls, "initWithFor:", desc,
+            &[ov(described)]).unwrap();
+        rt.send_message(cls, "init", desc, &[]).unwrap();
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("described: none"));
+        // Description selectors do not leak
+        // onto a number; number selectors do
+        // not leak onto the description.
+        assert!(rt.send_message("NSNumber",
+            "attributeKeys", described, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", desc,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            desc, &[ov(desc)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            desc, &[ov(other_desc)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", desc,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other_desc, &[])
+                .unwrap());
+    }
+    #[test]
     fn protocol_checker_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSProtocolChecker";
