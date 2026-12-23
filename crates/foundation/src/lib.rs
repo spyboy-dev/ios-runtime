@@ -19975,6 +19975,178 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    #[test]
+    fn positional_specifier_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSPositionalSpecifier";
+        let ov = FoundationValue::Object;
+        let spec = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", spec, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "position",
+            spec, &[]).unwrap(),
+            FoundationValue::Int(0));
+        for sel in ["objectSpecifier",
+            "insertionContainer", "insertionKey",
+            "evaluate"] {
+            assert_eq!(rt.send_message(cls, sel, spec,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        assert_eq!(rt.send_message(cls,
+            "insertionIndex", spec, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        assert_eq!(rt.send_message(cls,
+            "insertionReplaces", spec, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        let desc = rt.send_message(cls, "description",
+            spec, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("NSPositionalSpecifier"));
+        assert!(desc.contains("position: 0"));
+        assert!(desc.contains("objectSpecifier: none"));
+        let parent = rt.alloc_default(
+            "NSScriptObjectSpecifier").unwrap();
+        rt.send_message("NSScriptObjectSpecifier",
+            "init", parent, &[]).unwrap();
+        let class_desc = rt.alloc_default(
+            "NSScriptClassDescription").unwrap();
+        rt.send_message("NSScriptClassDescription",
+            "init", class_desc, &[]).unwrap();
+        let key = rt.nsstring("paragraphs");
+        let index_spec = rt.alloc_default(
+            "NSIndexSpecifier").unwrap();
+        rt.send_message("NSIndexSpecifier",
+            "initWithContainerClassDescription:containerSpecifier:key:index:",
+            index_spec, &[ov(class_desc), ov(parent),
+                ov(key), FoundationValue::Int(3)])
+            .unwrap();
+        let init_sel =
+            "initWithPosition:objectSpecifier:";
+        // Before: index 3, key and
+        // container derived from the
+        // held index specifier.
+        rt.send_message(cls, init_sel, spec,
+            &[FoundationValue::Int(2), ov(index_spec)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "position",
+            spec, &[]).unwrap(),
+            FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls,
+            "objectSpecifier", spec, &[]).unwrap(),
+            ov(index_spec));
+        assert_eq!(rt.send_message(cls,
+            "insertionContainer", spec, &[]).unwrap(),
+            ov(parent));
+        assert_eq!(rt.send_message(cls,
+            "insertionKey", spec, &[]).unwrap(),
+            ov(key));
+        assert_eq!(rt.send_message(cls,
+            "insertionIndex", spec, &[]).unwrap(),
+            FoundationValue::Int(3));
+        assert_eq!(rt.send_message(cls,
+            "insertionReplaces", spec, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "evaluate",
+            spec, &[]).unwrap(),
+            FoundationValue::Null);
+        rt.send_message(cls,
+            "setInsertionClassDescription:", spec,
+            &[ov(class_desc)]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            spec, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("insertionClassDescription: held"));
+        // After, replace, beginning, end.
+        for (position, index, replaces) in [
+            (3i64, 4i64, false), (4, 3, true),
+            (0, 0, false), (1, -1, false)] {
+            rt.send_message(cls, init_sel, spec,
+                &[FoundationValue::Int(position),
+                  ov(index_spec)]).unwrap();
+            assert_eq!(rt.send_message(cls,
+                "insertionIndex", spec, &[]).unwrap(),
+                FoundationValue::Int(index));
+            assert_eq!(rt.send_message(cls,
+                "insertionReplaces", spec, &[]).unwrap(),
+                FoundationValue::Bool(replaces));
+        }
+        // Guest specifier held opaque.
+        rt.send_message(cls, init_sel, spec,
+            &[FoundationValue::Int(2),
+              FoundationValue::GuestAddr(0x1234)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "objectSpecifier", spec, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1234));
+        assert_eq!(rt.send_message(cls,
+            "insertionKey", spec, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "insertionIndex", spec, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        rt.send_message(cls,
+            "setInsertionClassDescription:", spec,
+            &[FoundationValue::GuestAddr(0x5678)])
+            .unwrap();
+        rt.send_message(cls, init_sel, spec,
+            &[FoundationValue::Int(4), ov(index_spec)])
+            .unwrap();
+        let five = rt.nsnumber_int(5);
+        for args in [
+            vec![FoundationValue::Int(5),
+                 ov(index_spec)],
+            vec![FoundationValue::Int(-1),
+                 ov(index_spec)],
+            vec![ov(five), ov(index_spec)],
+            vec![FoundationValue::Int(2),
+                 FoundationValue::Null],
+            vec![FoundationValue::Int(2),
+                 FoundationValue::Int(3)],
+            vec![FoundationValue::Int(2), ov(key)],
+        ] {
+            assert!(rt.send_message(cls, init_sel,
+                spec, &args).is_err());
+        }
+        for arg in [FoundationValue::Null, ov(key),
+            FoundationValue::Int(3)] {
+            assert!(rt.send_message(cls,
+                "setInsertionClassDescription:", spec,
+                &[arg]).is_err());
+        }
+        assert!(rt.send_message(cls, "initWithCoder:",
+            spec, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "position",
+            spec, &[]).unwrap(),
+            FoundationValue::Int(4));
+        assert_eq!(rt.send_message(cls,
+            "objectSpecifier", spec, &[]).unwrap(),
+            ov(index_spec));
+        rt.send_message(cls, "init", spec, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "position",
+            spec, &[]).unwrap(),
+            FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "objectSpecifier", spec, &[]).unwrap(),
+            FoundationValue::Null);
+        for sel in ["key", "container", "index",
+            "objectsByEvaluatingSpecifier",
+            "evaluationError", "intValue"] {
+            assert!(rt.send_message(cls, sel, spec,
+                &[]).is_err());
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            spec, &[ov(spec)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            spec, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", spec,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn middle_specifier_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMiddleSpecifier";
