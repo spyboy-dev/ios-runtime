@@ -1863,6 +1863,38 @@ enum {
 - (id)previewImageHandler;
 - (void)setPreviewImageHandler:(id)previewImageHandler;
 @end
+// NSFilePromiseProvider: an NSItemProvider subclass whose
+// one promised file type is listed and answers hasItem.
+// Fulfilling the promise needs the delegate's
+// writePromiseToURL:completionHandler:, whose completion
+// block this bridge cannot mint, so loading the promised
+// type answers NSItemProviderErrorDomain
+// item-unavailable (-1000) and no file is faked; there is
+// no cross-process drag, drop, or file-provider daemon
+// here. Representations registered normally on the
+// provider still load in this process. Nil or empty file
+// type, nil delegate, and wrong-type userInfo raise
+// NSInvalidArgumentException.
+@class NSOperationQueue;
+@protocol NSFilePromiseProviderDelegate
+- (NSString *)filePromiseProvider:(id)filePromiseProvider
+                  fileNameForType:(NSString *)fileType;
+- (void)filePromiseProvider:(id)filePromiseProvider
+          writePromiseToURL:(NSURL *)url
+          completionHandler:(void (^)(id error))completionHandler;
+@optional
+- (NSOperationQueue *)operationQueueForFilePromiseProvider:
+    (id)filePromiseProvider;
+@end
+@interface NSFilePromiseProvider : NSItemProvider
+- (instancetype)initWithFileType:(NSString *)fileType
+                        delegate:(id)delegate;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSDictionary *)userInfo;
+- (void)setUserInfo:(NSDictionary *)userInfo;
+- (NSString *)fileType;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

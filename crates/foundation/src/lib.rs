@@ -1000,6 +1000,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSFileCoordinator" => "NSObject",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
+        "NSFilePromiseProvider" => "NSItemProvider",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1506,7 +1507,13 @@ impl FoundationRuntime {
             FoundationObject::ProcessInfo => "NSProcessInfo".to_string(),
             FoundationObject::Progress(_) => "NSProgress".to_string(),
             FoundationObject::UserActivity(_) => "NSUserActivity".to_string(),
-            FoundationObject::ItemProvider(_) => "NSItemProvider".to_string(),
+            FoundationObject::ItemProvider(state) => {
+                if state.promise {
+                    "NSFilePromiseProvider".to_string()
+                } else {
+                    "NSItemProvider".to_string()
+                }
+            }
             FoundationObject::Stream(state) => state.class_name().to_string(),
             FoundationObject::HttpCookie(_) => "NSHTTPCookie".to_string(),
             FoundationObject::HttpCookieStorage(_) => "NSHTTPCookieStorage".to_string(),
@@ -14048,6 +14055,188 @@ mod tests {
             .unwrap_err();
         assert_eq!(domain(&err), "NSInvalidArgumentException");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+
+    #[test]
+    fn file_promise_provider_listed_load_unavailable_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(
+            foundation_superclass("NSFilePromiseProvider"),
+            Some("NSItemProvider")
+        );
+        let ov = FoundationValue::Object;
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        let provider = rt.alloc_default("NSFilePromiseProvider").unwrap();
+        assert_eq!(
+            rt.class_name_of(provider).unwrap(),
+            "NSFilePromiseProvider"
+        );
+        let file_type = rt.nsstring("public.plain-text");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "initWithFileType:delegate:",
+            provider,
+            &[ov(file_type), ov(delegate)],
+        );
+        let got_type = obj(send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "fileType",
+            provider,
+            &[],
+        ));
+        assert_eq!(text(&rt, got_type), "public.plain-text");
+        match send(&mut rt, "NSFilePromiseProvider", "delegate", provider, &[]) {
+            FoundationValue::Object(id) => assert_eq!(id, delegate),
+            other => panic!("delegate {other:?}"),
+        }
+        let types = obj(send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "registeredTypeIdentifiers",
+            provider,
+            &[],
+        ));
+        assert_eq!(int(send(&mut rt, "NSArray", "count", types, &[])), 1);
+        for (query, want) in [
+            ("public.plain-text", true),
+            ("public.text", true),
+            ("public.data", true),
+            ("public.image", false),
+        ] {
+            let q = rt.nsstring(query);
+            match send(
+                &mut rt,
+                "NSFilePromiseProvider",
+                "hasItemConformingToTypeIdentifier:",
+                provider,
+                &[ov(q)],
+            ) {
+                FoundationValue::Bool(b) => assert_eq!(b, want, "{query}"),
+                other => panic!("hasItem {other:?}"),
+            }
+        }
+        assert!(matches!(
+            send(&mut rt, "NSFilePromiseProvider", "userInfo", provider, &[]),
+            FoundationValue::Null
+        ));
+        let info = rt.alloc_default("NSDictionary").unwrap();
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "setUserInfo:",
+            provider,
+            &[ov(info)],
+        );
+        match send(&mut rt, "NSFilePromiseProvider", "userInfo", provider, &[]) {
+            FoundationValue::Object(id) => assert_eq!(id, info),
+            other => panic!("userInfo {other:?}"),
+        }
+        let err = rt
+            .send_message(
+                "NSFilePromiseProvider",
+                "setUserInfo:",
+                provider,
+                &[ov(file_type)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "setUserInfo:",
+            provider,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(
+            send(&mut rt, "NSFilePromiseProvider", "userInfo", provider, &[]),
+            FoundationValue::Null
+        ));
+        // Loading the promised type answers
+        // item-unavailable: the delegate completion block
+        // cannot be minted here, and none is faked.
+        let query = rt.nsstring("public.plain-text");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "loadFileRepresentationForTypeIdentifier:completionHandler:",
+            provider,
+            &[ov(query), FoundationValue::GuestAddr(4242)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 4242);
+        let objects: Vec<ObjectId> = blocks[0]
+            .ordered
+            .iter()
+            .filter_map(|arg| match arg {
+                crate::wave1::PendingBlockArg::Object(id) => Some(*id),
+                crate::wave1::PendingBlockArg::Int(_) => None,
+            })
+            .collect();
+        assert_eq!(objects.len(), 2);
+        assert_eq!(rt.class_name_of(objects[0]).unwrap(), "NSNull");
+        assert_eq!(rt.class_name_of(objects[1]).unwrap(), "NSError");
+        // A normally registered representation still loads,
+        // preferred over the promise for the same type.
+        let note = rt.nsstring("plain note");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "registerObject:visibility:",
+            provider,
+            &[ov(note), FoundationValue::Int(0)],
+        );
+        let query = rt.nsstring("public.plain-text");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "loadDataRepresentationForTypeIdentifier:completionHandler:",
+            provider,
+            &[ov(query), FoundationValue::GuestAddr(4243)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].objects.len(), 2);
+        assert_eq!(
+            rt.class_name_of(blocks[0].objects[0]).unwrap(),
+            "NSData"
+        );
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "setDelegate:",
+            provider,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(
+            send(&mut rt, "NSFilePromiseProvider", "delegate", provider, &[]),
+            FoundationValue::GuestAddr(0)
+        ));
+        let empty = rt.nsstring("");
+        for args in [
+            vec![FoundationValue::Null, ov(delegate)],
+            vec![ov(empty), ov(delegate)],
+            vec![ov(file_type), FoundationValue::Null],
+            vec![ov(delegate), ov(delegate)],
+        ] {
+            let fresh = rt.alloc_default("NSFilePromiseProvider").unwrap();
+            let err = rt
+                .send_message(
+                    "NSFilePromiseProvider",
+                    "initWithFileType:delegate:",
+                    fresh,
+                    &args,
+                )
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException");
+        }
     }
 
     #[test]

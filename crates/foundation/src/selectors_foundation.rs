@@ -3402,6 +3402,7 @@ impl FoundationRuntime {
             | "NSFileCoordinator"
             | "NSFileAccessIntent"
             | "NSItemProvider"
+            | "NSFilePromiseProvider"
         ) {
             return None;
         }
@@ -3466,6 +3467,7 @@ impl FoundationRuntime {
             | "NSFileCoordinator"
             | "NSFileAccessIntent"
             | "NSItemProvider"
+            | "NSFilePromiseProvider"
         ) {
             return None;
         }

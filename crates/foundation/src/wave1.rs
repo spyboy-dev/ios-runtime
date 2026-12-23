@@ -1078,6 +1078,12 @@ impl Default for UserActivityState {
 pub enum ProviderItem {
     Object(ObjectId),
     Block(u64),
+    /// NSFilePromiseProvider representation: listed and
+    /// answers hasItem, but loading needs the delegate's
+    /// writePromiseToURL:completionHandler:, whose
+    /// completion block this bridge cannot mint, so loads
+    /// answer item-unavailable and none is faked.
+    Promise,
     Data(Vec<u8>),
     File { url: ObjectId, path: String },
 }
@@ -1097,6 +1103,12 @@ pub struct ItemProviderState {
     pub items: Vec<ProviderRep>,
     pub suggested_name: Option<String>,
     pub preview_handler: u64,
+    /// NSFilePromiseProvider subclass state.
+    pub promise: bool,
+    pub promise_file_type: Option<String>,
+    pub promise_delegate: Option<ObjectId>,
+    pub promise_delegate_addr: u64,
+    pub promise_user_info: Option<ObjectId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -5572,6 +5584,14 @@ cls("NSFileWrapper", &[
             ("previewImageHandler", "@@:"),
             ("setPreviewImageHandler:", "v@:@"),
             ("description", "@@:"),
+        ]),
+        cls("NSFilePromiseProvider", &[
+            ("initWithFileType:delegate:", "@@:@ @"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("fileType", "@@:"),
         ]),
         cls("NSUserActivity", &[
             ("initWithActivityType:", "@@:@"),
@@ -21470,6 +21490,10 @@ impl FoundationRuntime {
             "NSProgress" => FoundationObject::Progress(ProgressState::default()),
             "NSUserActivity" => FoundationObject::UserActivity(UserActivityState::default()),
             "NSItemProvider" => FoundationObject::ItemProvider(ItemProviderState::default()),
+            "NSFilePromiseProvider" => FoundationObject::ItemProvider(ItemProviderState {
+                promise: true,
+                ..ItemProviderState::default()
+            }),
             "NSInputStream" => FoundationObject::Stream(StreamState {
                 kind: StreamKind::InputData { data: Vec::new(), offset: 0 },
                 status: 0,
@@ -21866,7 +21890,7 @@ impl FoundationRuntime {
             "NSPipe" => self.pipe_send(selector, receiver, args),
             "NSProgress" => self.progress_send(selector, receiver, args),
             "NSUserActivity" => self.user_activity_send(selector, receiver, args),
-            "NSItemProvider" => self.item_provider_send(selector, receiver, args),
+            "NSItemProvider" | "NSFilePromiseProvider" => self.item_provider_send(selector, receiver, args),
             "NSStream" | "NSInputStream" | "NSOutputStream" => {
                 self.stream_send(selector, receiver, args)
             }
@@ -29993,10 +30017,24 @@ impl FoundationRuntime {
     /// conforms to the query (plain-text loads as text,
     /// never the reverse).
     fn provider_rep_for(state: &ItemProviderState, query: &str) -> Option<ProviderRep> {
+        // A servable representation wins over a block or
+        // promise one for the same type: those loads
+        // answer item-unavailable, so they are used only
+        // when nothing servable matches.
+        let servable = |rep: &ProviderRep| {
+            !matches!(rep.item, ProviderItem::Block(_) | ProviderItem::Promise)
+        };
         state
             .items
             .iter()
-            .find(|rep| rep.type_id == query)
+            .find(|rep| rep.type_id == query && servable(rep))
+            .or_else(|| state.items.iter().find(|rep| rep.type_id == query))
+            .or_else(|| {
+                state
+                    .items
+                    .iter()
+                    .find(|rep| uti_conforms(&rep.type_id, query) && servable(rep))
+            })
             .or_else(|| {
                 state
                     .items
@@ -30014,7 +30052,7 @@ impl FoundationRuntime {
     fn provider_bytes(&mut self, rep: &ProviderRep) -> Result<Vec<u8>, i64> {
         match &rep.item {
             ProviderItem::Data(bytes) => Ok(bytes.clone()),
-            ProviderItem::Block(_) => Err(-1000),
+            ProviderItem::Block(_) | ProviderItem::Promise => Err(-1000),
             ProviderItem::File { path, .. } => {
                 let host = self.resolve_path(path).map_err(|_| -1000)?;
                 std::fs::read(host).map_err(|_| -1000)
@@ -30236,7 +30274,7 @@ impl FoundationRuntime {
                             let url = *url;
                             self.provider_complete(block, Some(url), 0);
                         }
-                        ProviderItem::Block(_) => {
+                        ProviderItem::Block(_) | ProviderItem::Promise => {
                             self.provider_complete(block, None, -1000);
                         }
                     },
@@ -30381,12 +30419,103 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Void)
             }
+            "initWithFileType:delegate:" => {
+                let file_type = self.provider_type_arg(args, 0, selector)?;
+                let delegate = a_opt_obj(args, 1).ok_or_else(|| {
+                    provider_invalid(&format!("{selector} requires a non-nil delegate"))
+                })?;
+                let addr = self.external_addr(delegate).unwrap_or(0);
+                if let Some(FoundationObject::ItemProvider(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.promise = true;
+                    state.promise_file_type = Some(file_type.clone());
+                    state.promise_delegate = Some(delegate);
+                    state.promise_delegate_addr = addr;
+                    state.items.retain(|rep| !matches!(rep.item, ProviderItem::Promise));
+                    state.items.push(ProviderRep {
+                        type_id: file_type,
+                        item: ProviderItem::Promise,
+                        visibility: 0,
+                        file_options: 0,
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "delegate" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                match state.promise_delegate {
+                    Some(id) if state.promise_delegate_addr == 0 => {
+                        Ok(FoundationValue::Object(id))
+                    }
+                    _ => Ok(FoundationValue::GuestAddr(state.promise_delegate_addr)),
+                }
+            }
+            "setDelegate:" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                let delegate = a_opt_obj(args, 0);
+                let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
+                if let Some(FoundationObject::ItemProvider(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.promise_delegate = delegate;
+                    state.promise_delegate_addr = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "userInfo" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                Ok(match state.promise_user_info {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "setUserInfo:" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                let info = match a_opt_obj(args, 0) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Dictionary { .. }) => Some(id),
+                        _ => {
+                            return Err(provider_invalid(
+                                "setUserInfo: requires a dictionary or nil",
+                            ))
+                        }
+                    },
+                    None => None,
+                };
+                if let Some(FoundationObject::ItemProvider(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.promise_user_info = info;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "fileType" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                Ok(opt_string_value(self, state.promise_file_type.clone()))
+            }
             "description" => {
                 let state = self.provider_state(receiver)?;
                 let types: Vec<&str> =
                     state.items.iter().map(|rep| rep.type_id.as_str()).collect();
                 Ok(FoundationValue::Object(self.nsstring(&format!(
-                    "<NSItemProvider: {}>",
+                    "<{}: {}>",
+                    if state.promise { "NSFilePromiseProvider" } else { "NSItemProvider" },
                     types.join(", ")
                 ))))
             }
@@ -30614,7 +30743,7 @@ fn type_identifier_for_path(path: &str) -> String {
 /// a completion block this bridge cannot mint.
 fn provider_can_load(state: &ItemProviderState, class: &str) -> bool {
     state.items.iter().any(|rep| {
-        if matches!(rep.item, ProviderItem::Block(_)) {
+        if matches!(rep.item, ProviderItem::Block(_) | ProviderItem::Promise) {
             return false;
         }
         match class {
