@@ -675,6 +675,11 @@ enum FoundationObject {
         kind: &'static str,
         scheduled: Vec<(ObjectId, String)>,
         registered: Vec<(String, ObjectId)>,
+        socket_family: i64,
+        socket_type: i64,
+        socket_protocol: i64,
+        socket_fd: i64,
+        address: Option<Vec<u8>>,
     },
     LinguisticTagger {
         schemes: Vec<String>,
@@ -18385,6 +18390,151 @@ mod tests {
         assert_ne!(rt.send_message(cls, "hash", server,
             &[]).unwrap(),
             rt.send_message(cls, "hash", fresh, &[])
+                .unwrap());
+    }
+    #[test]
+    fn socket_port_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSSocketPort";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        // Plain init: valid TCP-shaped defaults,
+        // no descriptor, no address.
+        let port = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", port, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "protocolFamily", port, &[]).unwrap(), iv(2));
+        assert_eq!(rt.send_message(cls, "socketType",
+            port, &[]).unwrap(), iv(1));
+        assert_eq!(rt.send_message(cls, "protocol", port,
+            &[]).unwrap(), iv(0));
+        assert_eq!(rt.send_message(cls, "socket", port,
+            &[]).unwrap(), iv(-1));
+        assert_eq!(rt.send_message(cls, "address", port,
+            &[]).unwrap(), FoundationValue::Null);
+        // TCP init holds family/type/protocol and
+        // the sockaddr_in bytes for the port.
+        rt.send_message(cls, "initWithTCPPort:", port,
+            &[iv(8080)]).unwrap();
+        assert_eq!(rt.send_message(cls, "protocol", port,
+            &[]).unwrap(), iv(6));
+        let addr = rt.send_message(cls, "address", port,
+            &[]).unwrap().as_object().unwrap();
+        let bytes = rt.nsdata_bytes(addr).unwrap();
+        assert_eq!(bytes.len(), 16);
+        assert_eq!(&bytes[..4], &[16, 2, 31, 144]);
+        // Out-of-range port raises, old stays.
+        assert!(rt.send_message(cls, "initWithTCPPort:",
+            port, &[iv(65536)]).is_err());
+        assert!(rt.send_message(cls, "initWithTCPPort:",
+            port, &[iv(-1)]).is_err());
+        assert_eq!(rt.send_message(cls, "protocol", port,
+            &[]).unwrap(), iv(6));
+        // Remote TCP init needs a real host.
+        let host = rt.nsstring("example.invalid");
+        rt.send_message(cls,
+            "initRemoteWithTCPPort:host:", port,
+            &[iv(443), ov(host)]).unwrap();
+        let addr = rt.send_message(cls, "address", port,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(&rt.nsdata_bytes(addr).unwrap()[..4],
+            &[16, 2, 1, 187]);
+        assert!(rt.send_message(cls,
+            "initRemoteWithTCPPort:host:", port,
+            &[iv(443), FoundationValue::Null]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "initRemoteWithTCPPort:host:", port,
+            &[iv(443), ov(empty)]).is_err());
+        // Family/type/protocol/address held as
+        // real values; address bytes are copied.
+        let raw = rt.nsdata(&[1, 2, 3, 4]);
+        rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:address:",
+            port, &[iv(1), iv(2), iv(0), ov(raw)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "protocolFamily", port, &[]).unwrap(), iv(1));
+        assert_eq!(rt.send_message(cls, "socketType",
+            port, &[]).unwrap(), iv(2));
+        let addr = rt.send_message(cls, "address", port,
+            &[]).unwrap().as_object().unwrap();
+        assert_ne!(addr, raw);
+        assert_eq!(rt.nsdata_bytes(addr).unwrap(),
+            vec![1, 2, 3, 4]);
+        // Nil address holds none; bad values raise
+        // with old values staying.
+        rt.send_message(cls,
+            "initRemoteWithProtocolFamily:socketType:protocol:address:",
+            port, &[iv(2), iv(1), iv(6),
+                   FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "address", port,
+            &[]).unwrap(), FoundationValue::Null);
+        assert!(rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:address:",
+            port, &[iv(256), iv(1), iv(6),
+                   FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:address:",
+            port, &[iv(2), iv(1), iv(6), ov(host)])
+            .is_err());
+        assert_eq!(rt.send_message(cls,
+            "protocolFamily", port, &[]).unwrap(), iv(2));
+        // Socket descriptor held as a value only.
+        rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:socket:",
+            port, &[iv(2), iv(1), iv(6), iv(42)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "socket", port,
+            &[]).unwrap(), iv(42));
+        assert!(rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:socket:",
+            port, &[iv(2), iv(1), iv(6), iv(-1)])
+            .is_err());
+        assert_eq!(rt.send_message(cls, "socket", port,
+            &[]).unwrap(), iv(42));
+        // Description by held values.
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSSocketPort"));
+        assert!(desc.contains("protocolFamily: 2"));
+        assert!(desc.contains("socket: 42"));
+        // Factory holds a fresh valid socket port.
+        let other = rt.send_class_message(cls, "port", &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, port);
+        assert_eq!(rt.send_message(cls,
+            "protocolFamily", other, &[]).unwrap(), iv(2));
+        // Socket selectors do not leak onto other
+        // ports; mach and name-server selectors
+        // do not leak onto a socket port.
+        let mach = rt.alloc_default("NSMachPort").unwrap();
+        assert!(rt.send_message("NSMachPort", "socket",
+            mach, &[]).is_err());
+        assert!(rt.send_message("NSMachPort",
+            "initWithTCPPort:", mach, &[iv(80)]).is_err());
+        assert!(rt.send_message(cls, "machPort", port,
+            &[]).is_err());
+        let name = rt.nsstring("gate.socket");
+        assert!(rt.send_message(cls, "portForName:", port,
+            &[ov(name)]).is_err());
+        // Invalidate is real; identity equality.
+        rt.send_message(cls, "invalidate", port, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(port)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
                 .unwrap());
     }
     #[test]

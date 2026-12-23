@@ -3979,6 +3979,31 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSSocketPort", &[
+            ("port", "@@:"),
+            ("init", "@@:"),
+            ("initWithTCPPort:", "@@:S"),
+            ("initRemoteWithTCPPort:host:", "@@:S@"),
+            ("initWithProtocolFamily:socketType:protocol:address:", "@@:iii@"),
+            ("initRemoteWithProtocolFamily:socketType:protocol:address:", "@@:iii@"),
+            ("initWithProtocolFamily:socketType:protocol:socket:", "@@:iiii"),
+            ("protocolFamily", "i@:"),
+            ("socketType", "i@:"),
+            ("protocol", "i@:"),
+            ("socket", "i@:"),
+            ("address", "@@:"),
+            ("isValid", "c@:"),
+            ("invalidate", "v@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("removeFromRunLoop:forMode:", "v@:@@"),
+            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@Q@@Q"),
+            ("reservedSpaceLength", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSMachBootstrapServer", &[
             ("sharedInstance", "@@:"),
             ("init", "@@:"),
@@ -22167,7 +22192,8 @@ impl FoundationRuntime {
                 priority: 0.5,
                 quality_of_service: -1,
             },
-            "NSPort" | "NSMachPort" | "NSMessagePort" => FoundationObject::Port {
+            "NSPort" | "NSMachPort" | "NSMessagePort"
+            | "NSSocketPort" => FoundationObject::Port {
                 name: None,
                 host: None,
                 valid: true,
@@ -22176,10 +22202,16 @@ impl FoundationRuntime {
                 kind: match class {
                     "NSMachPort" => "NSMachPort",
                     "NSMessagePort" => "NSMessagePort",
+                    "NSSocketPort" => "NSSocketPort",
                     _ => "NSPort",
                 },
                 scheduled: Vec::new(),
                 registered: Vec::new(),
+                socket_family: if class == "NSSocketPort" { 2 } else { 0 },
+                socket_type: if class == "NSSocketPort" { 1 } else { 0 },
+                socket_protocol: 0,
+                socket_fd: -1,
+                address: None,
             },
             "NSMachBootstrapServer" | "NSMessagePortNameServer"
             | "NSSocketPortNameServer" => FoundationObject::Port {
@@ -22199,6 +22231,11 @@ impl FoundationRuntime {
                 },
                 scheduled: Vec::new(),
                 registered: Vec::new(),
+                socket_family: 0,
+                socket_type: 0,
+                socket_protocol: 0,
+                socket_fd: -1,
+                address: None,
             },
             "NSLinguisticTagger" => FoundationObject::LinguisticTagger {
                 schemes: Vec::new(),
@@ -22423,7 +22460,8 @@ impl FoundationRuntime {
             "NSConditionLock" => self.condition_lock_send(selector, receiver, args),
             "NSException" => self.exception_send(selector, receiver, args),
             "NSThread" => self.thread_send(selector, receiver, args),
-            "NSPort" | "NSMachPort" | "NSMessagePort" | "NSMachBootstrapServer"
+            "NSPort" | "NSMachPort" | "NSMessagePort" | "NSSocketPort"
+            | "NSMachBootstrapServer"
             | "NSMessagePortNameServer" | "NSSocketPortNameServer"
             => self.port_send(selector, receiver, args),
             "NSAutoreleasePool" => match selector {
@@ -23012,7 +23050,7 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSThread" => self.thread_class(selector, args),
-            "NSPort" | "NSMachPort" | "NSMessagePort" => match selector {
+            "NSPort" | "NSMachPort" | "NSMessagePort" | "NSSocketPort" => match selector {
                 "portWithMachPort:" | "portWithMachPort:options:"
                     if class == "NSMachPort" =>
                 {
@@ -23057,6 +23095,11 @@ impl FoundationRuntime {
                             kind: "NSMachPort",
                             scheduled: Vec::new(),
                             registered: Vec::new(),
+                            socket_family: 0,
+                            socket_type: 0,
+                            socket_protocol: 0,
+                            socket_fd: -1,
+                            address: None,
                         },
                     )))
                 }
@@ -23069,10 +23112,16 @@ impl FoundationRuntime {
                     kind: match class {
                         "NSMachPort" => "NSMachPort",
                         "NSMessagePort" => "NSMessagePort",
+                        "NSSocketPort" => "NSSocketPort",
                         _ => "NSPort",
                     },
                     scheduled: Vec::new(),
                     registered: Vec::new(),
+                    socket_family: if class == "NSSocketPort" { 2 } else { 0 },
+                    socket_type: if class == "NSSocketPort" { 1 } else { 0 },
+                    socket_protocol: 0,
+                    socket_fd: -1,
+                    address: None,
                 }))),
                 _ => Err(no_method(class, selector)),
             },
@@ -23097,6 +23146,11 @@ impl FoundationRuntime {
                                 kind: "NSMachBootstrapServer",
                                 scheduled: Vec::new(),
                                 registered: Vec::new(),
+                                socket_family: 0,
+                                socket_type: 0,
+                                socket_protocol: 0,
+                                socket_fd: -1,
+                                address: None,
                             },
                         ),
                     ))
@@ -23127,6 +23181,11 @@ impl FoundationRuntime {
                                     "NSMessagePortNameServer",
                                 scheduled: Vec::new(),
                                 registered: Vec::new(),
+                                socket_family: 0,
+                                socket_type: 0,
+                                socket_protocol: 0,
+                                socket_fd: -1,
+                                address: None,
                             },
                         ),
                     ))
@@ -23157,6 +23216,11 @@ impl FoundationRuntime {
                                     "NSSocketPortNameServer",
                                 scheduled: Vec::new(),
                                 registered: Vec::new(),
+                                socket_family: 0,
+                                socket_type: 0,
+                                socket_protocol: 0,
+                                socket_fd: -1,
+                                address: None,
                             },
                         ),
                     ))
@@ -26853,15 +26917,21 @@ impl FoundationRuntime {
         // coerced or stored and old values stay.
         // Identity equality and hash, no copy.
         let (valid, delegate_addr, kind, mach_port,
-             scheduled, registered) =
+             scheduled, registered, socket_family,
+             socket_type, socket_protocol, socket_fd,
+             address) =
             match self.objects.get(&receiver) {
                 Some(FoundationObject::Port {
                     valid, delegate_addr, kind,
                     mach_port, scheduled, registered,
+                    socket_family, socket_type,
+                    socket_protocol, socket_fd, address,
                     ..
                 }) => (*valid, *delegate_addr, *kind,
                        *mach_port, scheduled.clone(),
-                       registered.clone()),
+                       registered.clone(), *socket_family,
+                       *socket_type, *socket_protocol,
+                       *socket_fd, address.clone()),
                 _ => return Err(missing("NSPort")),
             };
         // Gate widening 116. A name server is
@@ -26917,13 +26987,23 @@ impl FoundationRuntime {
                 }
                 if let Some(FoundationObject::Port {
                     valid, delegate_addr, mach_port,
-                    scheduled, ..
+                    scheduled, socket_family, socket_type,
+                    socket_protocol, socket_fd, address,
+                    host, ..
                 }) = self.objects.get_mut(&receiver)
                 {
                     *valid = true;
                     *delegate_addr = 0;
                     *mach_port = 0;
                     scheduled.clear();
+                    if kind == "NSSocketPort" {
+                        *socket_family = 2;
+                        *socket_type = 1;
+                        *socket_protocol = 0;
+                        *socket_fd = -1;
+                        *address = None;
+                        *host = None;
+                    }
                 }
                 Ok(FoundationValue::Object(receiver))
             }
@@ -27021,6 +27101,10 @@ impl FoundationRuntime {
                     scheduled.len(),
                     if kind == "NSMachPort" {
                         format!(", machPort: {mach_port}")
+                    } else if kind == "NSSocketPort" {
+                        format!(
+                            ", protocolFamily: {socket_family}, socketType: {socket_type}, protocol: {socket_protocol}, socket: {socket_fd}"
+                        )
                     } else {
                         String::new()
                     },
@@ -27176,6 +27260,167 @@ impl FoundationRuntime {
             // NSMessagePort (or plain NSPort)
             // answering them was the shared
             // port_send leaking across kinds.
+            // Gate widening 119. NSSocketPort
+            // values are held as real values
+            // in-process: protocol family, socket
+            // type, protocol, socket descriptor
+            // and address bytes. No socket is
+            // created, bound, connected or closed
+            // in-process, so the descriptor is a
+            // held value only (-1 when none was
+            // supplied) and a TCP init holds the
+            // sockaddr_in bytes for its port.
+            // Invalid values raise
+            // NSInvalidArgumentException before
+            // anything is stored, so old values
+            // stay. Socket selectors are
+            // NSSocketPort only; machPort and the
+            // name-server selectors do not leak
+            // onto it.
+            "initWithTCPPort:"
+            | "initRemoteWithTCPPort:host:"
+            | "initWithProtocolFamily:socketType:protocol:address:"
+            | "initRemoteWithProtocolFamily:socketType:protocol:address:"
+            | "initWithProtocolFamily:socketType:protocol:socket:" => {
+                if kind != "NSSocketPort" {
+                    return Err(no_method(kind, selector));
+                }
+                let bad = |what: &str| {
+                    provider_invalid(match what {
+                        "port" => "NSSocketPort TCP port must fit uint16",
+                        "host" => "NSSocketPort host must be a non-empty NSString",
+                        "family" => "NSSocketPort protocol family must be 0 to 255",
+                        "type" => "NSSocketPort socket type must be 0 to 255",
+                        "protocol" => "NSSocketPort protocol must be 0 to 255",
+                        "address" => "NSSocketPort address must be NSData or nil",
+                        _ => "NSSocketPort socket must be a non-negative descriptor",
+                    })
+                };
+                let int_arg = |i: usize, what: &str| {
+                    a_int(args, i, selector).map_err(|_| bad(what))
+                };
+                let (family, stype, proto, fd, addr, host) =
+                    if selector == "initWithTCPPort:"
+                        || selector
+                            == "initRemoteWithTCPPort:host:"
+                    {
+                        let port = int_arg(0, "port")?;
+                        if !(0..=65535).contains(&port) {
+                            return Err(bad("port"));
+                        }
+                        let host = if selector
+                            == "initRemoteWithTCPPort:host:"
+                        {
+                            let id = a_opt_obj(args, 1)
+                                .ok_or_else(|| bad("host"))?;
+                            let host = self
+                                .string_value(id)
+                                .ok_or_else(|| bad("host"))?;
+                            if host.is_empty() {
+                                return Err(bad("host"));
+                            }
+                            Some(host)
+                        } else {
+                            None
+                        };
+                        let mut bytes = vec![0u8; 16];
+                        bytes[0] = 16;
+                        bytes[1] = 2;
+                        bytes[2] = (port >> 8) as u8;
+                        bytes[3] = port as u8;
+                        (2, 1, 6, -1, Some(bytes), host)
+                    } else {
+                        let family = int_arg(0, "family")?;
+                        if !(0..=255).contains(&family) {
+                            return Err(bad("family"));
+                        }
+                        let stype = int_arg(1, "type")?;
+                        if !(0..=255).contains(&stype) {
+                            return Err(bad("type"));
+                        }
+                        let proto = int_arg(2, "protocol")?;
+                        if !(0..=255).contains(&proto) {
+                            return Err(bad("protocol"));
+                        }
+                        if selector.ends_with(":socket:") {
+                            let fd = int_arg(3, "socket")?;
+                            if !(0..=2147483647)
+                                .contains(&fd)
+                            {
+                                return Err(bad("socket"));
+                            }
+                            (family, stype, proto, fd,
+                             None, None)
+                        } else {
+                            let addr = match a_opt_obj(args, 3)
+                            {
+                                None => None,
+                                Some(id) => Some(
+                                    self.data_value(id)
+                                        .ok_or_else(|| {
+                                            bad("address")
+                                        })?,
+                                ),
+                            };
+                            (family, stype, proto, -1,
+                             addr, None)
+                        }
+                    };
+                for (run_loop, _) in &scheduled {
+                    if let Some(FoundationObject::RunLoop(
+                        state,
+                    )) = self.objects.get_mut(run_loop)
+                    {
+                        state.ports.retain(|p| *p != receiver);
+                    }
+                }
+                if let Some(FoundationObject::Port {
+                    valid, delegate_addr, scheduled,
+                    socket_family, socket_type,
+                    socket_protocol, socket_fd, address,
+                    host: held_host, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *valid = true;
+                    *delegate_addr = 0;
+                    scheduled.clear();
+                    *socket_family = family;
+                    *socket_type = stype;
+                    *socket_protocol = proto;
+                    *socket_fd = fd;
+                    *address = addr;
+                    *held_host = host;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "protocolFamily" | "socketType" | "protocol"
+            | "socket" | "address" => {
+                if kind != "NSSocketPort" {
+                    return Err(no_method(kind, selector));
+                }
+                match selector {
+                    "protocolFamily" => Ok(
+                        FoundationValue::Int(socket_family),
+                    ),
+                    "socketType" => Ok(
+                        FoundationValue::Int(socket_type),
+                    ),
+                    "protocol" => Ok(
+                        FoundationValue::Int(socket_protocol),
+                    ),
+                    "socket" => {
+                        Ok(FoundationValue::Int(socket_fd))
+                    }
+                    _ => match &address {
+                        Some(bytes) => Ok(
+                            FoundationValue::Object(
+                                self.nsdata(bytes),
+                            ),
+                        ),
+                        None => Ok(FoundationValue::Null),
+                    },
+                }
+            }
             "machPort" => {
                 if kind != "NSMachPort" {
                     return Err(no_method(kind, selector));
