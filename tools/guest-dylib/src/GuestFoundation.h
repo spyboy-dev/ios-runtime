@@ -3012,6 +3012,33 @@ expectedContentLength:(NSInteger)length
 - (NSString *)valueForHTTPHeaderField:(NSString *)field;
 @end
 
+// NSCachedURLResponse: response, data, userInfo and
+// storagePolicy held as real values in-process. A
+// non-NSURLResponse response, non-NSData data,
+// non-dictionary userInfo, or a storagePolicy outside
+// 0-2 raises NSInvalidArgumentException. The
+// two-argument init holds nil userInfo with policy
+// Allowed; plain init holds nil response, data and
+// userInfo with policy Allowed.
+typedef NSUInteger NSURLCacheStoragePolicy;
+enum {
+    NSURLCacheStorageAllowed = 0,
+    NSURLCacheStorageAllowedInMemoryOnly = 1,
+    NSURLCacheStorageNotAllowed = 2
+};
+@interface NSCachedURLResponse : NSObject
+- (id)initWithResponse:(NSURLResponse *)response
+                  data:(NSData *)data;
+- (id)initWithResponse:(NSURLResponse *)response
+                  data:(NSData *)data
+              userInfo:(NSDictionary *)userInfo
+         storagePolicy:(NSURLCacheStoragePolicy)storagePolicy;
+- (NSURLResponse *)response;
+- (NSData *)data;
+- (NSDictionary *)userInfo;
+- (NSURLCacheStoragePolicy)storagePolicy;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;
