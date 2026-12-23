@@ -1162,8 +1162,16 @@ pub mod libsys_fn {
     // the host process's own /proc values (the
     // clock/times source), policy timeshare,
     // suspend 0; unreadable /proc is
-    // KERN_FAILURE, never invented sizes. Every
-    // other flavor is KERN_INVALID_ARGUMENT.
+    // KERN_FAILURE, never invented sizes.
+    // TASK_AUDIT_TOKEN (15) serves the audit
+    // model guest code already reads through
+    // getauid/getaudit_addr: 8 words auid, euid,
+    // egid, ruid, rgid, pid, asid, pidversion,
+    // auid AU_DEFAUDITID while unset; capacity
+    // under 8 writes nothing, reports count 0,
+    // KERN_SUCCESS, the darwin-kernel model's
+    // rule. Every other flavor is
+    // KERN_INVALID_ARGUMENT.
     pub const HOST_INFO: u32 = 1347;
     pub const TASK_INFO: u32 = 1348;
     pub const LAST: u32 = 1348;
@@ -14134,6 +14142,34 @@ fn call_libsys_fn_tail(
                     != darwin_kernel::mach_ipc::TASK_SELF_PORT
                 {
                     16 // KERN_INVALID_TASK
+                } else if flavor == 15 {
+                    // TASK_AUDIT_TOKEN over the audit
+                    // model: cap under 8 words writes
+                    // nothing and reports count 0.
+                    let mut token = [0u32; 8];
+                    let n = {
+                        let state = cell.borrow();
+                        state.libsys.audit.task_audit_token(
+                            cap as usize,
+                            &mut token,
+                        )
+                    };
+                    if n == 8 {
+                        // Token pid is the guest pid
+                        // getpid answers (host process),
+                        // not the audit model's seed 1,
+                        // so audit_token_to_pid agrees.
+                        token[5] = std::process::id();
+                        for (i, w) in token.iter().enumerate() {
+                            put_bytes(
+                                core,
+                                out + (i as u64) * 4,
+                                &w.to_le_bytes(),
+                            );
+                        }
+                    }
+                    put_bytes(core, countp, &(n as u32).to_le_bytes());
+                    0
                 } else if flavor != 20 {
                     4
                 } else if cap < 12 {
@@ -23477,5 +23513,33 @@ mod tests {
         assert!(size(&core, 16) >= size(&core, 8));
         assert_eq!(word(&core, 10), 0);
         assert_eq!(word(&core, 11), 0);
+        // TASK_AUDIT_TOKEN (15): auid unset (-1),
+        // guest credentials 501/20, pid the host
+        // process getpid answers, asid 0,
+        // pidversion 1. Short capacity writes
+        // nothing, reports 0, still succeeds.
+        set_count(&mut core, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_INFO,
+                 [1, 15, out, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(count(&core), 8);
+        let token: Vec<u32> = (0..8).map(|i| word(&core, i)).collect();
+        assert_eq!(
+            token,
+            vec![
+                u32::MAX, 501, 20, 501, 20,
+                std::process::id(), 0, 1,
+            ]
+        );
+        set_count(&mut core, 7);
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_INFO,
+                 [1, 15, out, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(count(&core), 0);
+        assert_eq!(word(&core, 0), u32::MAX);
     }
 }
