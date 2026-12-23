@@ -1397,7 +1397,7 @@ pub struct FoundationRuntime {
     /// for the bridge to post through the guest
     /// NSNotificationCenter defaultCenter, where guest
     /// observers actually registered.
-    pub(crate) pending_center_posts: Vec<(String, Option<ObjectId>)>,
+    pub(crate) pending_center_posts: Vec<(String, Option<ObjectId>, Option<ObjectId>)>,
     pub(crate) current_progress: Option<ObjectId>,
     pub(crate) start_time: f64,
     /// NSUserDefaults persistent domains by suite name.

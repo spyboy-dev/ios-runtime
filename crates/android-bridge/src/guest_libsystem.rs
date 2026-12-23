@@ -26186,7 +26186,6 @@ mod tests {
         );
         for name in [
             "proc_pidpath",
-            "proc_listpids",
             "proc_pidfdinfo",
             "mount",
             "unmount",

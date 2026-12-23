@@ -6302,6 +6302,37 @@ fn a_addr(args: &[FoundationValue], i: usize) -> u64 {
     }
 }
 
+impl FoundationRuntime {
+    /// Guest address of an argument that may arrive as a
+    /// raw guest address (block @? / pointer encodings) or
+    /// as an External stand-in (plain @ / # encodings for
+    /// blocks, delegates, clients and class objects).
+    /// Host objects have no guest address and answer 0.
+    fn addr_of_arg(&self, args: &[FoundationValue], i: usize) -> u64 {
+        match args.get(i) {
+            Some(FoundationValue::Object(id)) => {
+                self.external_addr(*id).unwrap_or(0)
+            }
+            _ => a_addr(args, i),
+        }
+    }
+
+    fn provider_block_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<u64, FoundationError> {
+        let block = self.addr_of_arg(args, i);
+        if block == 0 {
+            return Err(provider_invalid(&format!(
+                "{selector} requires a non-nil block"
+            )));
+        }
+        Ok(block)
+    }
+}
+
 fn a_bytes(args: &[FoundationValue], i: usize, call: &str) -> Result<Vec<u8>, FoundationError> {
     match args.get(i) {
         Some(FoundationValue::Bytes(b)) => Ok(b.clone()),
@@ -7804,7 +7835,7 @@ impl FoundationRuntime {
                 let observer = a_obj(args, 0, "addObserver:forKeyPath:options:context:")?;
                 let key_path = self.string_of(a_obj(args, 1, "addObserver:forKeyPath:options:context:")?, "addObserver:forKeyPath:options:context:")?;
                 let options = a_int(args, 2, "addObserver:forKeyPath:options:context:")?;
-                let context = a_addr(args, 3);
+                let context = self.addr_of_arg(args, 3);
                 let old_value = if options & 0x02 != 0 {
                     // NSKeyValueObservingOptionInitial: fire now.
                     match self.value_for_key_path(receiver, &key_path) {
@@ -7841,7 +7872,7 @@ impl FoundationRuntime {
             "removeObserver:forKeyPath:context:" => {
                 let observer = a_obj(args, 0, "removeObserver:forKeyPath:context:")?;
                 let key_path = self.string_of(a_obj(args, 1, "removeObserver:forKeyPath:context:")?, "removeObserver:forKeyPath:context:")?;
-                let context = a_addr(args, 2);
+                let context = self.addr_of_arg(args, 2);
                 self.kvo.retain(|e| {
                     !(e.observed == receiver && e.observer == observer && e.key_path == key_path && e.context == context)
                 });
@@ -10539,7 +10570,7 @@ impl FoundationRuntime {
                 let indexes = self.index_set_indexes(a_obj(args, 1, selector)?, None);
                 let key_path = self.string_of(a_obj(args, 2, selector)?, selector)?;
                 let options = a_int(args, 3, selector)?;
-                let context = a_addr(args, 4);
+                let context = self.addr_of_arg(args, 4);
                 let items = self.array_items(receiver)?;
                 for index in indexes {
                     if let Some(item) = items.get(index as usize) {
@@ -10574,7 +10605,7 @@ impl FoundationRuntime {
                 let observer = a_obj(args, 0, selector)?;
                 let indexes = self.index_set_indexes(a_obj(args, 1, selector)?, None);
                 let key_path = self.string_of(a_obj(args, 2, selector)?, selector)?;
-                let context = a_addr(args, 3);
+                let context = self.addr_of_arg(args, 3);
                 let items = self.array_items(receiver)?;
                 let targets: Vec<ObjectId> = indexes
                     .iter()
@@ -18341,9 +18372,9 @@ impl FoundationRuntime {
                 Some(FoundationValue::Insets(t, l, b, r)) => ValuePayload::Insets(*t, *l, *b, *r),
                 _ => return Err(missing(selector)),
             },
-            "valueWithPointer:" => ValuePayload::Pointer(a_addr(args, 0)),
+            "valueWithPointer:" => ValuePayload::Pointer(self.addr_of_arg(args, 0)),
             "valueWithNonretainedObject:" => {
-                ValuePayload::NonretainedObject(a_addr(args, 0))
+                ValuePayload::NonretainedObject(self.addr_of_arg(args, 0))
             }
             "valueWithBytes:objCType:" => {
                 let bytes = a_bytes(args, 0, selector)?;
@@ -23149,7 +23180,7 @@ impl FoundationRuntime {
                 }
                 "getNonlocalVersionsOfItemAtURL:completionHandler:" => {
                     self.coordinator_file_url(args, 0, selector)?;
-                    let block = a_addr(args, 1);
+                    let block = self.addr_of_arg(args, 1);
                     if block != 0 {
                         let versions =
                             self.alloc(FoundationObject::Array(Vec::new()));
@@ -23367,7 +23398,7 @@ impl FoundationRuntime {
             },
             "NSBlockOperation" => match selector {
                 "blockOperationWithBlock:" => {
-                    let block = a_addr(args, 0);
+                    let block = self.addr_of_arg(args, 0);
                     let mut state = BlockOperationState::default();
                     state.blocks.push(block);
                     Ok(FoundationValue::Object(
@@ -24129,8 +24160,8 @@ impl FoundationRuntime {
                     .map(|id| self.string_of(id, selector))
                     .transpose()?;
                 let object = a_opt_obj(args, 1);
-                let queue_addr = a_addr(args, 2);
-                let block = a_addr(args, 3);
+                let queue_addr = self.addr_of_arg(args, 2);
+                let block = self.addr_of_arg(args, 3);
                 // PlainObject, not External addr 0: the guest
                 // token must keep its identity so a later
                 // removeObserver: matches this entry.
@@ -24221,10 +24252,23 @@ impl FoundationRuntime {
     }
 
     fn post_notification(&mut self, center: ObjectId, notification: ObjectId) {
-        let (name, object) = match self.objects.get(&notification) {
-            Some(FoundationObject::Notification { name, object, .. }) => (name.clone(), *object),
+        let (name, object, user_info) = match self.objects.get(&notification) {
+            Some(FoundationObject::Notification {
+                name,
+                object,
+                user_info,
+            }) => (name.clone(), *object, *user_info),
             _ => return,
         };
+        // Guest observers registered on the guest
+        // NSNotificationCenter defaultCenter, not the host
+        // center: queue the same post for the bridge to
+        // deliver through the guest center. Custom centers
+        // stay host-only.
+        if self.singletons.get("notificationCenter") == Some(&center) {
+            self.pending_center_posts
+                .push((name.clone(), object, user_info));
+        }
         let observers = match self.objects.get(&center) {
             Some(FoundationObject::NotificationCenter(state)) => state.observers.clone(),
             _ => return,
@@ -24702,7 +24746,7 @@ impl FoundationRuntime {
             | "scheduledTimerWithTimeInterval:repeats:block:" => {
                 let interval = a_dbl(args, 0, selector)?;
                 let repeats = a_bool(args, 1, selector)?;
-                let block = a_addr(args, 2);
+                let block = self.addr_of_arg(args, 2);
                 let fire_date = self.now() - REFERENCE_DATE_EPOCH + interval;
                 let timer = self.make_timer(fire_date, interval, repeats, None, String::new(), None, block);
                 if selector.starts_with("scheduled") {
@@ -24771,7 +24815,7 @@ impl FoundationRuntime {
                 let fire_date = self.date_value(a_obj(args, 0, selector)?)?;
                 let interval = a_dbl(args, 1, selector)?;
                 let repeats = a_bool(args, 2, selector)?;
-                let block = a_addr(args, 3);
+                let block = self.addr_of_arg(args, 3);
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::Timer(TimerState {
                         fire_date,
@@ -25221,7 +25265,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(deps))))
             }
             "setCompletionBlock:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 if let Some(mut state) = self.operation_state(receiver) {
                     state.completion_block = block;
                     self.set_operation_state(receiver, state);
@@ -25361,7 +25405,7 @@ impl FoundationRuntime {
     ) -> FResult {
         match selector {
             "addExecutionBlock:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::BlockOperation(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -25490,7 +25534,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "addOperationWithBlock:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 let mut state = BlockOperationState::default();
                 state.blocks.push(block);
                 let operation = self.alloc(FoundationObject::BlockOperation(state));
@@ -25499,7 +25543,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "addBarrierBlock:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 let mut state = BlockOperationState::default();
                 state.blocks.push(block);
                 state.op.barrier = true;
@@ -25630,7 +25674,7 @@ impl FoundationRuntime {
                 _ => Err(missing("NSOperationQueue")),
             },
             "setUnderlyingQueue:" => {
-                let queue = a_addr(args, 0);
+                let queue = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::OperationQueue(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -25768,7 +25812,7 @@ impl FoundationRuntime {
             }
             "registerUndoWithTarget:handler:" => {
                 let target = a_obj(args, 0, selector)?;
-                let handler = a_addr(args, 1);
+                let handler = self.addr_of_arg(args, 1);
                 if handler != 0 {
                     self.register_undo_action(
                         receiver,
@@ -26372,12 +26416,6 @@ impl FoundationRuntime {
             user_info: None,
         });
         self.post_notification(center, notification);
-        // Guest observers registered on the guest
-        // NSNotificationCenter defaultCenter, not the host
-        // center above: queue the same post for the bridge
-        // to deliver through the guest center.
-        self.pending_center_posts
-            .push((name.to_string(), Some(manager)));
     }
 }
 
@@ -27098,7 +27136,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "detachNewThreadWithBlock:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 self.pending_blocks.push(PendingBlock {
                     ordered: Vec::new(),
                     block,
@@ -27160,7 +27198,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithBlock:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::Thread { block: slot, .. }) =
                     self.objects.get_mut(&receiver)
                 {
@@ -31060,7 +31098,7 @@ impl FoundationRuntime {
             "performActivityWithOptions:reason:usingBlock:" => {
                 let _options = a_int(args, 0, selector)?;
                 let _reason = reason_arg(self, 1)?;
-                let block = a_addr(args, 2);
+                let block = self.addr_of_arg(args, 2);
                 if block == 0 {
                     return Err(provider_invalid(
                         "NSProcessInfo performActivityWithOptions:reason:usingBlock: requires a non-nil block",
@@ -31076,7 +31114,7 @@ impl FoundationRuntime {
             }
             "performExpiringActivityWithReason:usingBlock:" => {
                 let _reason = reason_arg(self, 0)?;
-                let block = a_addr(args, 1);
+                let block = self.addr_of_arg(args, 1);
                 if block == 0 {
                     return Err(provider_invalid(
                         "NSProcessInfo performExpiringActivityWithReason:usingBlock: requires a non-nil block",
@@ -31588,7 +31626,7 @@ impl FoundationRuntime {
                 _ => Err(missing("NSFileHandle")),
             },
             "setReadabilityHandler:" => {
-                let handler = a_addr(args, 0);
+                let handler = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::FileHandle(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -31603,7 +31641,7 @@ impl FoundationRuntime {
                 _ => Err(missing("NSFileHandle")),
             },
             "setWriteabilityHandler:" => {
-                let handler = a_addr(args, 0);
+                let handler = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::FileHandle(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -32115,7 +32153,7 @@ impl FoundationRuntime {
             }
             "performAsCurrentWithPendingUnitCount:usingBlock:" => {
                 let pending = a_int(args, 0, selector)?;
-                let block = a_addr(args, 1);
+                let block = self.addr_of_arg(args, 1);
                 self.progress_stack.push(receiver);
                 self.current_progress = Some(receiver);
                 if let Some(FoundationObject::Progress(state)) =
@@ -32184,7 +32222,7 @@ impl FoundationRuntime {
                 _ => Err(missing("NSProgress")),
             },
             "setCancellationHandler:" => {
-                let handler = a_addr(args, 0);
+                let handler = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&receiver)
                 {
                     state.cancellation_handler = handler;
@@ -32198,7 +32236,7 @@ impl FoundationRuntime {
                 _ => Err(missing("NSProgress")),
             },
             "setPausingHandler:" => {
-                let handler = a_addr(args, 0);
+                let handler = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&receiver)
                 {
                     state.pausing_handler = handler;
@@ -32212,7 +32250,7 @@ impl FoundationRuntime {
                 _ => Err(missing("NSProgress")),
             },
             "setResumingHandler:" => {
-                let handler = a_addr(args, 0);
+                let handler = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::Progress(state)) = self.objects.get_mut(&receiver)
                 {
                     state.resuming_handler = handler;
@@ -33022,7 +33060,7 @@ impl FoundationRuntime {
             }
             "registerItemForTypeIdentifier:loadHandler:" => {
                 let type_id = self.provider_type_arg(args, 0, selector)?;
-                let block = provider_block_arg(args, 1, selector)?;
+                let block = self.provider_block_arg(args, 1, selector)?;
                 self.provider_push(
                     receiver,
                     ProviderRep {
@@ -33037,7 +33075,7 @@ impl FoundationRuntime {
             "registerDataRepresentationForTypeIdentifier:visibility:loadHandler:" => {
                 let type_id = self.provider_type_arg(args, 0, selector)?;
                 let visibility = provider_visibility_arg(args, 1, selector)?;
-                let block = provider_block_arg(args, 2, selector)?;
+                let block = self.provider_block_arg(args, 2, selector)?;
                 self.provider_push(
                     receiver,
                     ProviderRep {
@@ -33055,7 +33093,7 @@ impl FoundationRuntime {
                     provider_invalid(&format!("{selector} file options is not an integer"))
                 })?;
                 let visibility = provider_visibility_arg(args, 2, selector)?;
-                let block = provider_block_arg(args, 3, selector)?;
+                let block = self.provider_block_arg(args, 3, selector)?;
                 self.provider_push(
                     receiver,
                     ProviderRep {
@@ -33124,7 +33162,7 @@ impl FoundationRuntime {
             }
             "loadItemForTypeIdentifier:options:completionHandler:" => {
                 let query = self.provider_type_arg(args, 0, selector)?;
-                let block = provider_block_arg(args, 2, selector)?;
+                let block = self.provider_block_arg(args, 2, selector)?;
                 let state = self.provider_state(receiver)?;
                 match Self::provider_rep_for(&state, &query) {
                     Some(rep) => match &rep.item {
@@ -33150,7 +33188,7 @@ impl FoundationRuntime {
             }
             "loadDataRepresentationForTypeIdentifier:completionHandler:" => {
                 let query = self.provider_type_arg(args, 0, selector)?;
-                let block = provider_block_arg(args, 1, selector)?;
+                let block = self.provider_block_arg(args, 1, selector)?;
                 let state = self.provider_state(receiver)?;
                 match Self::provider_rep_for(&state, &query) {
                     Some(rep) => match self.provider_bytes(&rep) {
@@ -33167,7 +33205,7 @@ impl FoundationRuntime {
             "loadFileRepresentationForTypeIdentifier:completionHandler:"
             | "loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:" => {
                 let query = self.provider_type_arg(args, 0, selector)?;
-                let block = provider_block_arg(args, 1, selector)?;
+                let block = self.provider_block_arg(args, 1, selector)?;
                 let in_place_only =
                     selector.starts_with("loadInPlaceFileRepresentation");
                 let state = self.provider_state(receiver)?;
@@ -33218,7 +33256,7 @@ impl FoundationRuntime {
             }
             "loadObjectOfClass:completionHandler:" => {
                 let class = self.provider_class_arg(args, 0, selector)?;
-                let block = provider_block_arg(args, 1, selector)?;
+                let block = self.provider_block_arg(args, 1, selector)?;
                 let state = self.provider_state(receiver)?;
                 if !provider_can_load(&state, &class) {
                     let code = if state.items.is_empty() { -1000 } else { -1100 };
@@ -33242,7 +33280,7 @@ impl FoundationRuntime {
             }
             "loadPreviewImageWithOptions:completionHandler:"
             | "loadPreviewImageOptions:completionHandler:" => {
-                let block = provider_block_arg(args, 1, selector)?;
+                let block = self.provider_block_arg(args, 1, selector)?;
                 // No preview image exists in this process and
                 // a previewImageHandler receives a completion
                 // block this bridge cannot mint, so the load
@@ -33277,7 +33315,7 @@ impl FoundationRuntime {
                 }
             }
             "setPreviewImageHandler:" => {
-                let handler = a_addr(args, 0);
+                let handler = self.addr_of_arg(args, 0);
                 if let Some(FoundationObject::ItemProvider(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -33517,20 +33555,6 @@ fn provider_item_arg(
 ) -> Result<ObjectId, FoundationError> {
     a_opt_obj(args, i)
         .ok_or_else(|| provider_invalid(&format!("{selector} requires a non-nil item")))
-}
-
-fn provider_block_arg(
-    args: &[FoundationValue],
-    i: usize,
-    selector: &str,
-) -> Result<u64, FoundationError> {
-    let block = a_addr(args, i);
-    if block == 0 {
-        return Err(provider_invalid(&format!(
-            "{selector} requires a non-nil block"
-        )));
-    }
-    Ok(block)
 }
 
 fn provider_visibility_arg(
@@ -34127,6 +34151,14 @@ impl FoundationRuntime {
                         Ok(NumberValue::UInt(v)) => v as i64,
                         Ok(NumberValue::LongLong(v)) => v,
                         Ok(NumberValue::ULongLong(v)) => v as i64,
+                        // Guest NSNumber materializes as a
+                        // double; an integral double is the
+                        // same byte offset.
+                        Ok(NumberValue::Double(v))
+                            if v.is_finite() && v.fract() == 0.0 =>
+                        {
+                            v as i64
+                        }
                         _ => return Ok(FoundationValue::Bool(false)),
                     };
                     if offset < 0 {
@@ -35447,7 +35479,7 @@ impl FoundationRuntime {
                 }
             }
             "addPointer:" => {
-                let id = wrap(self, a_addr(args, 0));
+                let id = wrap(self, self.addr_of_arg(args, 0));
                 match self.objects.get_mut(&receiver) {
                     Some(FoundationObject::PointerArray(state)) => state.items.push(id),
                     _ => return Err(missing("NSPointerArray")),
@@ -35465,7 +35497,7 @@ impl FoundationRuntime {
                 if index < 0 || index as usize > count {
                     return Err(Self::table_range(selector, index, count));
                 }
-                let id = wrap(self, a_addr(args, 0));
+                let id = wrap(self, self.addr_of_arg(args, 0));
                 if let Some(FoundationObject::PointerArray(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -35500,7 +35532,7 @@ impl FoundationRuntime {
                 if index < 0 || index as usize >= count {
                     return Err(Self::table_range(selector, index, count));
                 }
-                let id = wrap(self, a_addr(args, 1));
+                let id = wrap(self, self.addr_of_arg(args, 1));
                 if let Some(FoundationObject::PointerArray(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -43854,7 +43886,7 @@ impl FoundationRuntime {
                 ))))
             }
             "predicateWithBlock:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Predicate(
                     PredicateState { kind: PredicateKind::Block { block } },
                 ))))
@@ -44037,7 +44069,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithBlock:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::Predicate(PredicateState {
                         kind: PredicateKind::Block { block },
@@ -44423,7 +44455,7 @@ impl FoundationRuntime {
                 ))))
             }
             "expressionForBlock:arguments:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 let arguments = self.array_items(a_obj(args, 1, selector)?)?;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Expression(
                     ExpressionState { kind: ExpressionKind::Block { block, arguments } },
@@ -48825,7 +48857,7 @@ impl FoundationRuntime {
             }
             "beginAccessingResourcesWithCompletionHandler:"
             | "beginAccessingResourcesCompletionHandler:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 if let Some(
                     FoundationObject::BundleResourceRequest {
                         accessing, ..
@@ -48847,7 +48879,7 @@ impl FoundationRuntime {
             }
             "conditionallyBeginAccessingResourcesWithCompletionHandler:"
             | "conditionallyBeginAccessingResourcesCompletionHandler:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 if let Some(
                     FoundationObject::BundleResourceRequest {
                         accessing, ..
@@ -50344,12 +50376,14 @@ impl FoundationRuntime {
                     source_pos,
                     policy,
                     syntax,
-                    if language_code.is_some()
-                        || language_addr != 0
+                    match language_code
+                        .and_then(|id| self.string_value(id))
                     {
-                        "held"
-                    } else {
-                        "none"
+                        Some(code) => code,
+                        None if language_addr != 0 => {
+                            "held".to_string()
+                        }
+                        None => "none".to_string(),
                     },
                 )),
             )),
@@ -50837,7 +50871,7 @@ impl FoundationRuntime {
         i: usize,
         selector: &str,
     ) -> Result<u64, FoundationError> {
-        let block = a_addr(args, i);
+        let block = self.addr_of_arg(args, i);
         if block == 0 {
             return Err(coordinator_invalid(&format!(
                 "{selector} requires a non-nil accessor block"
@@ -51475,7 +51509,7 @@ impl FoundationRuntime {
             "signalEnumeratorForContainerItemIdentifier:completionHandler:" => {
                 let _container =
                     self.fp_string_arg(args, 0, selector, "container item identifier")?;
-                let block = provider_block_arg(args, 1, selector)?;
+                let block = self.provider_block_arg(args, 1, selector)?;
                 // No daemon or enumerator exists here to
                 // signal; say so, never fake success.
                 self.fp_complete(block, Some(-1003));
@@ -51532,7 +51566,7 @@ impl FoundationRuntime {
             }),
             "getFileProviderConnectionWithCompletionHandler:"
             | "getFileProviderConnectionCompletionHandler:" => {
-                let block = provider_block_arg(args, 0, selector)?;
+                let block = self.provider_block_arg(args, 0, selector)?;
                 // No daemon or extension host exists here
                 // to vend a connection; say so, never fake
                 // one. Completion: (nil connection, error).
@@ -52041,7 +52075,7 @@ impl FoundationRuntime {
                         "schedule requires an identifier",
                     ));
                 }
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 if block == 0 {
                     return Err(provider_invalid(
                         "schedule requires a block",
@@ -53020,7 +53054,7 @@ impl FoundationRuntime {
                 })
             }
             "enumerateResultsUsingBlock:" | "enumerateResults:" => {
-                let _ = provider_block_arg(args, 0, selector)?;
+                let _ = self.provider_block_arg(args, 0, selector)?;
                 // No results: the block is never called.
                 Ok(FoundationValue::Void)
             }
@@ -53034,7 +53068,7 @@ impl FoundationRuntime {
                         "{selector} options {options} is not a known option"
                     )));
                 }
-                let _ = provider_block_arg(args, 1, selector)?;
+                let _ = self.provider_block_arg(args, 1, selector)?;
                 Ok(FoundationValue::Void)
             }
             "description" => Ok(FoundationValue::Object(self.nsstring(
@@ -53066,7 +53100,7 @@ impl FoundationRuntime {
             }
             "addDomain:completionHandler:" => {
                 let domain = self.fp_domain_arg(args, 0, selector)?;
-                let block = provider_block_arg(args, 1, selector)?;
+                let block = self.provider_block_arg(args, 1, selector)?;
                 let identifier = self
                     .fp_domain_fields(domain)
                     .and_then(|(identifier, _, _)| identifier)
@@ -53092,7 +53126,7 @@ impl FoundationRuntime {
             }
             "removeDomain:completionHandler:" => {
                 let domain = self.fp_domain_arg(args, 0, selector)?;
-                let block = provider_block_arg(args, 1, selector)?;
+                let block = self.provider_block_arg(args, 1, selector)?;
                 let identifier = self
                     .fp_domain_fields(domain)
                     .and_then(|(identifier, _, _)| identifier);
@@ -53118,7 +53152,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "getDomainsWithCompletionHandler:" => {
-                let block = provider_block_arg(args, 0, selector)?;
+                let block = self.provider_block_arg(args, 0, selector)?;
                 let domains = self.file_provider_domains.clone();
                 let array = self.nsarray(&domains);
                 let null = self.nsnull();
@@ -54267,7 +54301,7 @@ impl FoundationRuntime {
                 };
                 let delegate = a_opt_obj(args, 1);
                 let delegate_addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
-                let delegate_queue = a_addr(args, 2);
+                let delegate_queue = self.addr_of_arg(args, 2);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::UrlSession(
                     UrlSessionState {
                         configuration,
@@ -54543,14 +54577,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Bool(url_a == url_b && url_a.is_some()))
             }
             ("NSURLProtocol", "registerClass:") => {
-                let addr = a_addr(args, 0);
+                let addr = self.addr_of_arg(args, 0);
                 if addr != 0 && !self.registered_protocol_classes.contains(&addr) {
                     self.registered_protocol_classes.push(addr);
                 }
                 Ok(FoundationValue::Bool(addr != 0))
             }
             ("NSURLProtocol", "unregisterClass:") => {
-                let addr = a_addr(args, 0);
+                let addr = self.addr_of_arg(args, 0);
                 self.registered_protocol_classes.retain(|a| *a != addr);
                 Ok(FoundationValue::Void)
             }
@@ -54619,7 +54653,7 @@ impl FoundationRuntime {
             }
             ("NSURLConnection", "connectionWithRequest:delegate:") => {
                 let request = self.connection_request_arg(args, 0)?;
-                let delegate = a_addr(args, 1);
+                let delegate = self.addr_of_arg(args, 1);
                 let id = self.alloc_default("NSURLConnection")
                     .ok_or_else(|| missing("NSURLConnection"))?;
                 if let Some(slot) = self.objects.get_mut(&id) {
@@ -55880,7 +55914,7 @@ impl FoundationRuntime {
             }
             "dataTaskWithURL:completionHandler:" => {
                 let url = self.session_url_arg(args, 0, selector)?;
-                let completion = a_addr(args, 1);
+                let completion = self.addr_of_arg(args, 1);
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), completion);
                 Ok(FoundationValue::Object(task))
@@ -55892,7 +55926,7 @@ impl FoundationRuntime {
             }
             "dataTaskWithRequest:completionHandler:" => {
                 let request = self.session_request_arg(args, 0)?;
-                let completion = a_addr(args, 1);
+                let completion = self.addr_of_arg(args, 1);
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
@@ -55904,7 +55938,7 @@ impl FoundationRuntime {
             }
             "downloadTaskWithURL:completionHandler:" => {
                 let url = self.session_url_arg(args, 0, selector)?;
-                let completion = a_addr(args, 1);
+                let completion = self.addr_of_arg(args, 1);
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), completion);
                 Ok(FoundationValue::Object(task))
@@ -55916,7 +55950,7 @@ impl FoundationRuntime {
             }
             "downloadTaskWithRequest:completionHandler:" => {
                 let request = self.session_request_arg(args, 0)?;
-                let completion = a_addr(args, 1);
+                let completion = self.addr_of_arg(args, 1);
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
@@ -55932,7 +55966,7 @@ impl FoundationRuntime {
             }
             "downloadTaskWithResumeData:completionHandler:" => {
                 let bytes = self.session_data_arg(args, 0)?;
-                let completion = a_addr(args, 1);
+                let completion = self.addr_of_arg(args, 1);
                 let task = self.make_task(receiver, TaskKind::Download, None, completion);
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&task)
@@ -55953,7 +55987,7 @@ impl FoundationRuntime {
             "uploadTaskWithRequest:fromData:completionHandler:" => {
                 let request = self.copy_request(self.session_request_arg(args, 0)?)?;
                 let bytes = self.session_data_arg(args, 1)?;
-                let completion = a_addr(args, 2);
+                let completion = self.addr_of_arg(args, 2);
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
                     state.body = Some(bytes);
                 }
@@ -55974,7 +56008,7 @@ impl FoundationRuntime {
             "uploadTaskWithRequest:fromFile:completionHandler:" => {
                 let request = self.copy_request(self.session_request_arg(args, 0)?)?;
                 let file_url = self.session_url_arg(args, 1, selector)?;
-                let completion = a_addr(args, 2);
+                let completion = self.addr_of_arg(args, 2);
                 let path = self.url_file_path(file_url)?;
                 let bytes = self.read_file_at(&path).unwrap_or_default();
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
@@ -56058,7 +56092,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "getTasksWithCompletionHandler:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 let mut data_tasks = Vec::new();
                 let mut upload_tasks = Vec::new();
                 let mut download_tasks = Vec::new();
@@ -56086,7 +56120,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "getAllTasksWithCompletionHandler:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 let tasks_id = self.alloc(FoundationObject::Array(state.tasks.clone()));
                 self.pending_blocks.push(PendingBlock {
                     ordered: Vec::new(),
@@ -56113,7 +56147,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "resetWithCompletionHandler:" | "flushWithCompletionHandler:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 self.pending_blocks.push(PendingBlock {
                     ordered: Vec::new(),
                     block,
@@ -56408,7 +56442,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "cancelByProducingResumeData:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 let resume = state.resume_data.clone().unwrap_or_default();
                 let data_id = self.alloc(FoundationObject::Data(resume));
                 self.pending_blocks.push(PendingBlock {
@@ -56423,7 +56457,7 @@ impl FoundationRuntime {
             "captureStreams" | "startSecureConnection" | "stopSecureConnection" | "closeRead"
             | "closeWrite" => Ok(FoundationValue::Void),
             "readDataOfMinLength:maxLength:timeout:completionHandler:" => {
-                let block = a_addr(args, 3);
+                let block = self.addr_of_arg(args, 3);
                 let error = self.alloc(FoundationObject::Error {
                     domain: "NSURLErrorDomain".to_string(),
                     code: -1005,
@@ -56439,7 +56473,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "writeData:timeout:completionHandler:" => {
-                let block = a_addr(args, 2);
+                let block = self.addr_of_arg(args, 2);
                 let error = self.alloc(FoundationObject::Error {
                     domain: "NSURLErrorDomain".to_string(),
                     code: -1005,
@@ -56480,7 +56514,7 @@ impl FoundationRuntime {
                         ))
                     }
                 }
-                let block = a_addr(args, 1);
+                let block = self.addr_of_arg(args, 1);
                 let error = self.alloc(FoundationObject::Error {
                     domain: "NSURLErrorDomain".to_string(),
                     code: -1005,
@@ -56495,7 +56529,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "receiveMessageWithCompletionHandler:" => {
-                let block = a_addr(args, 0);
+                let block = self.addr_of_arg(args, 0);
                 let error = self.alloc(FoundationObject::Error {
                     domain: "NSURLErrorDomain".to_string(),
                     code: -1005,
@@ -56833,7 +56867,7 @@ impl FoundationRuntime {
             }
             "getCachedResponseForDataTask:completionHandler:" => {
                 let task = a_obj(args, 0, selector)?;
-                let block = a_addr(args, 1);
+                let block = self.addr_of_arg(args, 1);
                 let cached = self
                     .task_state(task)
                     .ok()
@@ -58125,7 +58159,7 @@ impl FoundationRuntime {
                 let array = self.alloc(FoundationObject::Array(matching));
                 self.pending_blocks.push(PendingBlock {
                     ordered: Vec::new(),
-                    block: a_addr(args, 1),
+                    block: self.addr_of_arg(args, 1),
                     objects: vec![array],
                     ints: Vec::new(),
                 });
@@ -59568,7 +59602,7 @@ impl FoundationRuntime {
             "initWithRequest:cachedResponse:client:" => {
                 let request = self.protocol_request_arg(args, 0)?;
                 let cached = cached_arg(self)?;
-                let client = a_addr(args, 2);
+                let client = self.addr_of_arg(args, 2);
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlProtocol {
                         request: Some(request),
@@ -59582,7 +59616,7 @@ impl FoundationRuntime {
             "initWithTask:cachedResponse:client:" => {
                 let task = self.protocol_task_arg(args, 0)?;
                 let cached = cached_arg(self)?;
-                let client = a_addr(args, 2);
+                let client = self.addr_of_arg(args, 2);
                 let request = match self.objects.get(&task) {
                     Some(FoundationObject::UrlSessionTask(state)) => state.request,
                     _ => None,
@@ -59687,7 +59721,7 @@ impl FoundationRuntime {
             "initWithRequest:delegate:"
             | "initWithRequest:delegate:startImmediately:" => {
                 let request = self.connection_request_arg(args, 0)?;
-                let delegate = a_addr(args, 1);
+                let delegate = self.addr_of_arg(args, 1);
                 let start = if selector.ends_with("startImmediately:") {
                     a_bool(args, 2, selector).map_err(|_| {
                         provider_invalid(
@@ -59737,7 +59771,7 @@ impl FoundationRuntime {
             "scheduleInRunLoop:forMode:"
             | "unscheduleFromRunLoop:forMode:" => {
                 if a_opt_obj(args, 0).is_none()
-                    && a_addr(args, 0) == 0
+                    && self.addr_of_arg(args, 0) == 0
                 {
                     return Err(provider_invalid(
                         "NSURLConnection run loop must not be nil",
@@ -59853,7 +59887,7 @@ impl FoundationRuntime {
                         "NSURLDownload request must be an NSURLRequest",
                     )),
                 };
-                let delegate = a_addr(args, 1);
+                let delegate = self.addr_of_arg(args, 1);
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlDownload {
                         request: Some(request),
@@ -59877,7 +59911,7 @@ impl FoundationRuntime {
                         "NSURLDownload resumeData must be an NSData",
                     )),
                 };
-                let delegate = a_addr(args, 1);
+                let delegate = self.addr_of_arg(args, 1);
                 let path = self.download_string_arg(args, 2, selector)?;
                 if path.is_empty() {
                     return Err(provider_invalid(
@@ -60141,7 +60175,9 @@ impl FoundationRuntime {
         std::mem::take(&mut self.pending_cache_evictions)
     }
 
-    pub fn take_pending_center_posts(&mut self) -> Vec<(String, Option<ObjectId>)> {
+    pub fn take_pending_center_posts(
+        &mut self,
+    ) -> Vec<(String, Option<ObjectId>, Option<ObjectId>)> {
         std::mem::take(&mut self.pending_center_posts)
     }
 
@@ -60180,6 +60216,32 @@ impl FoundationRuntime {
                 mutable: false,
             })
         });
+        self.alloc(FoundationObject::Error {
+            domain: domain.to_string(),
+            code,
+            user_info,
+        })
+    }
+
+    pub fn make_notification(
+        &mut self,
+        name: &str,
+        object: Option<ObjectId>,
+        user_info: Option<ObjectId>,
+    ) -> ObjectId {
+        self.alloc(FoundationObject::Notification {
+            name: name.to_string(),
+            object,
+            user_info,
+        })
+    }
+
+    pub fn make_error_with_user_info(
+        &mut self,
+        domain: &str,
+        code: i64,
+        user_info: Option<ObjectId>,
+    ) -> ObjectId {
         self.alloc(FoundationObject::Error {
             domain: domain.to_string(),
             code,
@@ -60249,7 +60311,16 @@ impl FoundationRuntime {
                     request_state.cache_policy,
                 )
             }
-            None => (String::new(), "GET".to_string(), Vec::new(), None, 60.0, 0),
+            None => {
+                // A plain-init task has no request to
+                // execute; resuming it only moves its
+                // state. Stream/WebSocket tasks carry
+                // their endpoint in state instead.
+                if kind <= 2 && state.host.is_empty() {
+                    return None;
+                }
+                (String::new(), "GET".to_string(), Vec::new(), None, 60.0, 0)
+            }
         };
         Some(TaskRequestInfo {
             url,
