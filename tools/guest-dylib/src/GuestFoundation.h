@@ -3190,6 +3190,101 @@ enum {
 - (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
 @end
 
+// NSURLSession: configuration, delegate,
+// delegate queue, session description and the
+// task list held as real values in-process,
+// tasks recorded as the factories make them.
+// Plain init and a nil configuration hold the
+// default configuration, the same object each
+// call. A non-string session description, a
+// nil or non-NSURL URL, a nil or
+// non-NSURLRequest request, nil or non-NSData
+// resume or upload data, a nil or non-NSURL
+// file URL, a non-string stream host, a stream
+// port outside 0-65535, non-array-of-strings
+// protocols, or a non-NSURLSessionConfiguration
+// configuration raises
+// NSInvalidArgumentException; nothing is
+// coerced and no task is recorded. Nil session
+// description is held as none. Equality and
+// hash are by identity; there is no copy.
+@class NSURL;
+@class NSURLRequest;
+@class NSURLSessionTask;
+@class NSURLSessionDataTask;
+@class NSURLSessionDownloadTask;
+@class NSURLSessionUploadTask;
+@class NSURLSessionStreamTask;
+@class NSURLSessionWebSocketTask;
+@interface NSURLSession : NSObject
++ (NSURLSession *)sharedSession;
++ (NSURLSession *)sessionWithConfiguration:
+    (NSURLSessionConfiguration *)configuration;
++ (NSURLSession *)sessionWithConfiguration:
+        (NSURLSessionConfiguration *)configuration
+    delegate:(id)delegate delegateQueue:(id)queue;
+- (NSURLSessionConfiguration *)configuration;
+- (id)delegate;
+- (id)delegateQueue;
+- (NSString *)sessionDescription;
+- (void)setSessionDescription:(NSString *)description;
+- (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url;
+- (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url
+    completionHandler:(id)completionHandler;
+- (NSURLSessionDataTask *)dataTaskWithRequest:
+    (NSURLRequest *)request;
+- (NSURLSessionDataTask *)dataTaskWithRequest:
+        (NSURLRequest *)request
+    completionHandler:(id)completionHandler;
+- (NSURLSessionDownloadTask *)downloadTaskWithURL:
+    (NSURL *)url;
+- (NSURLSessionDownloadTask *)downloadTaskWithURL:
+        (NSURL *)url
+    completionHandler:(id)completionHandler;
+- (NSURLSessionDownloadTask *)downloadTaskWithRequest:
+    (NSURLRequest *)request;
+- (NSURLSessionDownloadTask *)downloadTaskWithRequest:
+        (NSURLRequest *)request
+    completionHandler:(id)completionHandler;
+- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:
+    (NSData *)resumeData;
+- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:
+        (NSData *)resumeData
+    completionHandler:(id)completionHandler;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:
+        (NSURLRequest *)request
+    fromData:(NSData *)bodyData;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:
+        (NSURLRequest *)request
+    fromData:(NSData *)bodyData
+    completionHandler:(id)completionHandler;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:
+        (NSURLRequest *)request
+    fromFile:(NSURL *)fileURL;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:
+        (NSURLRequest *)request
+    fromFile:(NSURL *)fileURL
+    completionHandler:(id)completionHandler;
+- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:
+    (NSURLRequest *)request;
+- (NSURLSessionStreamTask *)streamTaskWithHostName:
+        (NSString *)hostname
+    port:(NSInteger)port;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:
+    (NSURL *)url;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:
+        (NSURL *)url
+    protocols:(NSArray *)protocols;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithRequest:
+    (NSURLRequest *)request;
+- (void)getTasksWithCompletionHandler:(id)completionHandler;
+- (void)getAllTasksWithCompletionHandler:(id)completionHandler;
+- (void)finishTasksAndInvalidate;
+- (void)invalidateAndCancel;
+- (void)resetWithCompletionHandler:(id)completionHandler;
+- (void)flushWithCompletionHandler:(id)completionHandler;
+@end
+
 // NSURLSessionTask: identifier, request,
 // response, error, state, byte counts,
 // description, priority, earliest begin date,
