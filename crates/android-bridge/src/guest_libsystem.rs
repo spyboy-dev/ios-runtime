@@ -6355,7 +6355,7 @@ fn glob_unescape(comp: &[u8], noescape: bool) -> Vec<u8> {
 /// cwd this bridge reports, and results keep the
 /// pattern's form.
 fn glob_expand_one(
-    state: &mut LibsysState,
+    state: &mut LibSysState,
     pattern: &[u8],
     flags: i32,
 ) -> (Vec<String>, bool) {
@@ -14122,7 +14122,7 @@ pub fn call_libsys_fn(
                     let pathv =
                         core.read_u64(pglob + 32).unwrap_or(0);
                     for k in 0..count.min(1 << 20) {
-                        if let Some(ptr) =
+                        if let Ok(ptr) =
                             core.read_u64(pathv + 8 * (offs + k))
                         {
                             state.libsys.heap_free_block(ptr);
@@ -36880,6 +36880,197 @@ mod tests {
         assert_eq!(only(&mut core, &mut call), i64::from(b'V'));
         assert_eq!(only(&mut core, &mut call), -1);
         assert_eq!(read_i32(&core, optind), 8);
+    }
+    #[test]
+    fn glob_regex_guest_round_trip() {
+        for (name, index) in [
+            ("_glob", libsys_fn::GLOB),
+            ("_globfree", libsys_fn::GLOBFREE),
+            ("_regcomp", libsys_fn::REGCOMP),
+            ("_regexec", libsys_fn::REGEXEC),
+            ("_regfree", libsys_fn::REGFREE),
+            ("_regerror", libsys_fn::REGERROR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::REGERROR);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // Guest sandbox tree for glob.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-glob-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        for name in ["a.txt", "b.txt", "c.md", ".hidden", "sub/d.txt", "sub/e.md"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        cell.borrow_mut().libsys.sandbox_dir = Some(root.clone());
+        let pglob = core.data_alloc(96, 8);
+        let glob = |core: &mut BridgeCore,
+                    call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                    pattern: &str, flags: u64| -> i64 {
+            let pat = write_cstr(core, pattern);
+            call(core, libsys_fn::GLOB,
+                 [pat, flags, 0, pglob, 0, 0, 0, 0, 0]) as i64
+        };
+        let paths = |core: &BridgeCore| -> Vec<String> {
+            let count = core.read_u64(pglob).unwrap();
+            let offs = core.read_u64(pglob + 16).unwrap();
+            let pathv = core.read_u64(pglob + 32).unwrap();
+            (0..count)
+                .map(|k| {
+                    let ptr =
+                        core.read_u64(pathv + 8 * (offs + k)).unwrap();
+                    String::from_utf8_lossy(
+                        &read_cstr_bytes(core, ptr, usize::MAX),
+                    )
+                    .to_string()
+                })
+                .collect()
+        };
+        // Sorted matches, dotfiles need a literal dot,
+        // gl_matchc and GLOB_MAGCHAR (0x0100) reported.
+        assert_eq!(glob(&mut core, &mut call, "*.txt", 0), 0);
+        assert_eq!(paths(&core), ["a.txt", "b.txt"]);
+        assert_eq!(core.read_u64(pglob + 8).unwrap(), 2);
+        let shown = i32::from_le_bytes(
+            core.read_bytes(pglob + 24, 4).unwrap().try_into().unwrap(),
+        );
+        assert_eq!(shown & 0x0100, 0x0100);
+        assert_eq!(glob(&mut core, &mut call, ".*", 0), 0);
+        assert_eq!(paths(&core), [".hidden"]);
+        assert_eq!(glob(&mut core, &mut call, "sub/*.md", 0), 0);
+        assert_eq!(paths(&core), ["sub/e.md"]);
+        assert_eq!(glob(&mut core, &mut call, "/a.txt", 0), 0);
+        assert_eq!(paths(&core), ["/a.txt"]);
+        // No match: GLOB_NOMATCH -3; NOCHECK 0x10 and
+        // NOMAGIC 0x200 return the pattern.
+        assert_eq!(glob(&mut core, &mut call, "zzz*", 0), -3);
+        assert_eq!(core.read_u64(pglob).unwrap(), 0);
+        assert_eq!(glob(&mut core, &mut call, "zzz*", 0x10), 0);
+        assert_eq!(paths(&core), ["zzz*"]);
+        assert_eq!(glob(&mut core, &mut call, "zzz", 0x200), 0);
+        assert_eq!(paths(&core), ["zzz"]);
+        // BRACE 0x80, MARK 0x08, literal directory.
+        assert_eq!(glob(&mut core, &mut call, "{a,c}.{txt,md}", 0x80), 0);
+        assert_eq!(paths(&core), ["a.txt", "c.md"]);
+        assert_eq!(glob(&mut core, &mut call, "sub", 0x08), 0);
+        assert_eq!(paths(&core), ["sub/"]);
+        // DOOFFS 0x02 reserves leading NULL slots,
+        // APPEND 0x01 keeps earlier results.
+        core.write_u64(pglob + 16, 2);
+        assert_eq!(glob(&mut core, &mut call, "a.txt", 0x02), 0);
+        let pathv = core.read_u64(pglob + 32).unwrap();
+        assert_eq!(core.read_u64(pathv).unwrap(), 0);
+        assert_eq!(core.read_u64(pathv + 8).unwrap(), 0);
+        assert_eq!(paths(&core), ["a.txt"]);
+        assert_eq!(glob(&mut core, &mut call, "c.md", 0x01), 0);
+        assert_eq!(paths(&core), ["a.txt", "c.md"]);
+        assert_eq!(core.read_u64(pglob + 8).unwrap(), 1);
+        // globfree zeroes the counts and vector.
+        call(&mut core, libsys_fn::GLOBFREE,
+             [pglob, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(pglob).unwrap(), 0);
+        assert_eq!(core.read_u64(pglob + 32).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Regex: ERE groups, longest overall match,
+        // intervals, classes, ICASE.
+        let preg = core.data_alloc(64, 8);
+        let pmatch = core.data_alloc(16 * 4, 8);
+        let compile = |core: &mut BridgeCore,
+                       call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                       pattern: &str, cflags: u64| -> i64 {
+            let pat = write_cstr(core, pattern);
+            call(core, libsys_fn::REGCOMP,
+                 [preg, pat, cflags, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        let exec = |core: &mut BridgeCore,
+                    call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                    text: &str, eflags: u64| -> i64 {
+            let s = write_cstr(core, text);
+            call(core, libsys_fn::REGEXEC,
+                 [preg, s, 4, pmatch, eflags, 0, 0, 0, 0]) as i64
+        };
+        let span = |core: &BridgeCore, k: u64| -> (i64, i64) {
+            (
+                core.read_u64(pmatch + 16 * k).unwrap() as i64,
+                core.read_u64(pmatch + 16 * k + 8).unwrap() as i64,
+            )
+        };
+        assert_eq!(compile(&mut core, &mut call, "^(a+)(b*)$", 1), 0);
+        assert_eq!(core.read_u64(preg + 8).unwrap(), 2);
+        assert_eq!(exec(&mut core, &mut call, "aab", 0), 0);
+        assert_eq!(span(&core, 0), (0, 3));
+        assert_eq!(span(&core, 1), (0, 2));
+        assert_eq!(span(&core, 2), (2, 3));
+        assert_eq!(span(&core, 3), (-1, -1));
+        assert_eq!(exec(&mut core, &mut call, "aabx", 0), 1);
+        // Leftmost-longest overall: a|ab takes "ab".
+        assert_eq!(compile(&mut core, &mut call, "a|ab", 1), 0);
+        assert_eq!(exec(&mut core, &mut call, "xab", 0), 0);
+        assert_eq!(span(&core, 0), (1, 3));
+        assert_eq!(compile(&mut core, &mut call, "a{2,3}", 1), 0);
+        assert_eq!(exec(&mut core, &mut call, "aaaa", 0), 0);
+        assert_eq!(span(&core, 0), (0, 3));
+        assert_eq!(
+            compile(&mut core, &mut call, "[[:digit:]]+", 1),
+            0
+        );
+        assert_eq!(exec(&mut core, &mut call, "ab123c", 0), 0);
+        assert_eq!(span(&core, 0), (2, 5));
+        // REG_ICASE 2, REG_NOSUB 4 leaves pmatch.
+        assert_eq!(compile(&mut core, &mut call, "AbC", 1 | 2), 0);
+        assert_eq!(exec(&mut core, &mut call, "xaBc", 0), 0);
+        assert_eq!(span(&core, 0), (1, 4));
+        core.write_u64(pmatch, 77);
+        assert_eq!(compile(&mut core, &mut call, "abc", 1 | 4), 0);
+        assert_eq!(exec(&mut core, &mut call, "abc", 0), 0);
+        assert_eq!(core.read_u64(pmatch).unwrap(), 77);
+        // BRE groups and backreference.
+        assert_eq!(compile(&mut core, &mut call, r"\(ab\)\1", 0), 0);
+        assert_eq!(core.read_u64(preg + 8).unwrap(), 1);
+        assert_eq!(exec(&mut core, &mut call, "xababy", 0), 0);
+        assert_eq!(span(&core, 0), (1, 5));
+        assert_eq!(span(&core, 1), (1, 3));
+        // REG_NEWLINE 8: ^ after a newline, dot stops.
+        assert_eq!(compile(&mut core, &mut call, "^b", 1 | 8), 0);
+        assert_eq!(exec(&mut core, &mut call, "a\nb", 0), 0);
+        assert_eq!(span(&core, 0), (2, 3));
+        assert_eq!(compile(&mut core, &mut call, "a.b", 1 | 8), 0);
+        assert_eq!(exec(&mut core, &mut call, "a\nb", 0), 1);
+        // REG_NOTBOL 1.
+        assert_eq!(compile(&mut core, &mut call, "^a", 1), 0);
+        assert_eq!(exec(&mut core, &mut call, "a", 1), 1);
+        // Compile errors and regerror text.
+        assert_eq!(compile(&mut core, &mut call, "(a", 1), 8);
+        assert_eq!(compile(&mut core, &mut call, "[a", 1), 7);
+        assert_eq!(compile(&mut core, &mut call, "*a", 1), 13);
+        let buf = core.data_alloc(64, 1);
+        let needed = call(&mut core, libsys_fn::REGERROR,
+                          [8, preg, buf, 64, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            read_cstr_bytes(&core, buf, usize::MAX),
+            b"parentheses (( )) not balanced"
+        );
+        assert_eq!(needed, 31);
+        // regfree drops the compiled pattern.
+        assert_eq!(compile(&mut core, &mut call, "a", 1), 0);
+        call(&mut core, libsys_fn::REGFREE,
+             [preg, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(exec(&mut core, &mut call, "a", 0), 2);
     }
 
 }
