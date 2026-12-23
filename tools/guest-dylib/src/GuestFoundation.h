@@ -4158,6 +4158,43 @@ enum {
     testObject:(id)testObject;
 @end
 
+// NSIndexSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and integer
+// index as real values in-process.
+// Plain init holds no index (index
+// answers 0, description index: none).
+// The index init holds the validated
+// values, negative index as given, and
+// links as the container specifier's
+// child. No object graph is evaluated,
+// so evaluation answers nil with an
+// error text and error number 0; no
+// Apple Event is built or sent. Nil
+// class description, non-object
+// container, nil, non-string or empty
+// key, or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and index. Index selectors do
+// not leak onto the base specifier or
+// other objects and their selectors do
+// not leak onto it. Equality and hash
+// are by identity; no copy. Usable as
+// an NSSpecifierTest specifier.
+@interface NSIndexSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    index:(NSInteger)index;
+- (NSInteger)index;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
