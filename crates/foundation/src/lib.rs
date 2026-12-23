@@ -19672,6 +19672,177 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn script_object_specifier_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSScriptObjectSpecifier";
+        let ov = FoundationValue::Object;
+        let spec = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", spec, &[]).unwrap();
+        for sel in ["containerClassDescription",
+            "container", "child", "key",
+            "keyClassDescription", "descriptor",
+            "evaluationError"] {
+            assert_eq!(rt.send_message(cls, sel, spec,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        for sel in ["containerIsObjectBeingTested",
+            "containerIsRangeContainerObject"] {
+            assert_eq!(rt.send_message(cls, sel, spec,
+                &[]).unwrap(),
+                FoundationValue::Bool(false));
+        }
+        assert_eq!(rt.send_message(cls,
+            "evaluationErrorNumber", spec, &[])
+            .unwrap(), FoundationValue::Int(0));
+        // Full init holds validated values
+        // and links the parent child.
+        let parent = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", parent, &[])
+            .unwrap();
+        let class_desc = rt
+            .alloc_default("NSScriptClassDescription")
+            .unwrap();
+        rt.send_message("NSScriptClassDescription",
+            "init", class_desc, &[]).unwrap();
+        let key = rt.nsstring("documents");
+        rt.send_message(cls,
+            "initWithContainerClassDescription:containerSpecifier:key:",
+            spec,
+            &[ov(class_desc), ov(parent), ov(key)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "containerClassDescription", spec, &[])
+            .unwrap(), ov(class_desc));
+        assert_eq!(rt.send_message(cls, "container",
+            spec, &[]).unwrap(), ov(parent));
+        assert_eq!(rt.send_message(cls, "key", spec,
+            &[]).unwrap(), ov(key));
+        assert_eq!(rt.send_message(cls, "child",
+            parent, &[]).unwrap(), ov(spec));
+        assert_eq!(rt.send_message(cls,
+            "keyClassDescription", spec, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "descriptor",
+            spec, &[]).unwrap(),
+            FoundationValue::Null);
+        let desc = rt.send_message(cls, "description",
+            spec, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("key: documents"));
+        // Execution context values are read
+        // for real.
+        let ctx = send_class(&mut rt,
+            "NSScriptExecutionContext",
+            "sharedScriptExecutionContext", &[])
+            .as_object().unwrap();
+        rt.send_message("NSScriptExecutionContext",
+            "setObjectBeingTested:", ctx,
+            &[ov(parent)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "containerIsObjectBeingTested", spec, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "containerIsRangeContainerObject", spec,
+            &[]).unwrap(),
+            FoundationValue::Bool(false));
+        rt.send_message("NSScriptExecutionContext",
+            "setRangeContainerObject:", ctx,
+            &[ov(parent)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "containerIsRangeContainerObject", spec,
+            &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // Evaluation is honestly nil with
+        // an error text, number stays 0.
+        assert_eq!(rt.send_message(cls,
+            "objectsByEvaluatingSpecifier", spec, &[])
+            .unwrap(), FoundationValue::Null);
+        let err = rt.send_message(cls,
+            "evaluationError", spec, &[])
+            .unwrap().as_object().unwrap();
+        assert!(rt.string_value(err).unwrap()
+            .contains("unavailable in-process"));
+        assert_eq!(rt.send_message(cls,
+            "evaluationErrorNumber", spec, &[])
+            .unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "objectsByEvaluatingWithContainers:",
+            spec, &[ov(key)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "indicesOfObjectsByEvaluatingWithContainer:count:",
+            spec,
+            &[ov(parent), FoundationValue::Int(0)])
+            .unwrap(), FoundationValue::Null);
+        // Invalid values raise, old stay.
+        let empty = rt.nsstring("");
+        let five = rt.nsnumber_int(5);
+        assert!(rt.send_message(cls,
+            "initWithContainerSpecifier:key:", spec,
+            &[ov(parent), ov(empty)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithContainerSpecifier:key:", spec,
+            &[ov(parent), FoundationValue::Null])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithContainerSpecifier:key:", spec,
+            &[ov(parent), ov(five)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithContainerClassDescription:containerSpecifier:key:",
+            spec,
+            &[FoundationValue::Null, ov(parent),
+              ov(key)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithContainerSpecifier:key:", spec,
+            &[FoundationValue::Int(3), ov(key)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithDescriptor:", spec,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            spec, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "objectsByEvaluatingWithContainers:",
+            spec, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "key", spec,
+            &[]).unwrap(), ov(key));
+        // Descriptor init holds it opaque.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithDescriptor:",
+            other, &[ov(key)]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptor",
+            other, &[]).unwrap(), ov(key));
+        assert_eq!(rt.send_message(cls, "key", other,
+            &[]).unwrap(), FoundationValue::Null);
+        // Re-init clears and unlinks child.
+        rt.send_message(cls, "init", spec, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "key", spec,
+            &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "child",
+            parent, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "evaluationError", spec, &[]).unwrap(),
+            FoundationValue::Null);
+        // Selectors do not leak either way.
+        assert!(rt.send_message("NSNumber", "key",
+            five, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", spec,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            spec, &[ov(spec)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            spec, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", spec,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     #[test]
     #[test]
     fn script_execution_context_holds_real_values() {
