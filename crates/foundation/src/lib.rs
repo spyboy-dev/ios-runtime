@@ -17379,6 +17379,79 @@ mod tests {
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
     }
     #[test]
+    fn exception_holds_real_values_and_raises() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSException";
+        let key = rt.nsstring("index");
+        let value = rt.nsnumber_int(7);
+        let info = rt.nsdictionary(&[(key, value)]).unwrap();
+        let name = rt.nsstring("NSRangeException");
+        let reason = rt.nsstring("index 7 out of bounds");
+        let exc = rt.send_class_message(cls, "exceptionWithName:reason:userInfo:", &[FoundationValue::Object(name), FoundationValue::Object(reason), FoundationValue::Object(info)]).unwrap().as_object().unwrap();
+        let got_name = rt.send_message(cls, "name", exc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got_name).unwrap(), "NSRangeException");
+        let got_reason = rt.send_message(cls, "reason", exc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got_reason).unwrap(), "index 7 out of bounds");
+        assert_eq!(rt.send_message(cls, "userInfo", exc, &[]).unwrap(), FoundationValue::Object(info));
+        // No guest stack is captured: empty, not fabricated.
+        for sel in ["callStackReturnAddresses", "callStackSymbols"] {
+            let stack = rt.send_message(cls, sel, exc, &[]).unwrap().as_object().unwrap();
+            assert_eq!(rt.send_message("NSArray", "count", stack, &[]).unwrap(), FoundationValue::Int(0));
+        }
+        // Copy/equality/hash by held values.
+        let copy = rt.send_message(cls, "copy", exc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", exc, &[FoundationValue::Object(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", exc, &[]).unwrap(), rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let desc = rt.send_message(cls, "description", exc, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap().contains("NSRangeException"));
+        // raise: Cocoa error named by the exception.
+        match rt.send_message(cls, "raise", exc, &[]) {
+            Err(FoundationError::Cocoa { domain, description, .. }) => {
+                assert_eq!(domain, "NSRangeException");
+                assert_eq!(description, "index 7 out of bounds");
+            }
+            other => panic!("raise must err, got {other:?}"),
+        }
+        // Class raise:format: expands expanded values.
+        let fmt = rt.nsstring("bad index %d for %@");
+        let what = rt.nsstring("row");
+        match rt.send_class_message(cls, "raise:format:", &[FoundationValue::Object(name), FoundationValue::Object(fmt), FoundationValue::Int(3), FoundationValue::Object(what)]) {
+            Err(FoundationError::Cocoa { domain, description, .. }) => {
+                assert_eq!(domain, "NSRangeException");
+                assert_eq!(description, "bad index 3 for row");
+            }
+            other => panic!("raise:format: must err, got {other:?}"),
+        }
+        // Plain init: empty name, nil reason and userInfo.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        let plain_name = rt.send_message(cls, "name", plain, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(plain_name).unwrap(), "");
+        assert_eq!(rt.send_message(cls, "reason", plain, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "userInfo", plain, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isEqual:", plain, &[FoundationValue::Object(exc)]).unwrap(), FoundationValue::Bool(false));
+        // initWithName: on a plain instance holds values.
+        rt.send_message(cls, "initWithName:reason:userInfo:", plain, &[FoundationValue::Object(name), FoundationValue::Null, FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "reason", plain, &[]).unwrap(), FoundationValue::Null);
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        for args in [
+            vec![FoundationValue::Null, FoundationValue::Null, FoundationValue::Null],
+            vec![FoundationValue::Object(rt.nsstring("")), FoundationValue::Null, FoundationValue::Null],
+            vec![FoundationValue::Object(value), FoundationValue::Null, FoundationValue::Null],
+            vec![FoundationValue::Object(name), FoundationValue::Object(value), FoundationValue::Null],
+            vec![FoundationValue::Object(name), FoundationValue::Null, FoundationValue::Object(value)],
+        ] {
+            let err = rt.send_class_message(cls, "exceptionWithName:reason:userInfo:", &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        assert!(rt.send_message(cls, "initWithCoder:", plain, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls, "raise:format:", &[FoundationValue::Null, FoundationValue::Object(fmt)]).is_err());
+    }
+    #[test]
     fn decimal_number_handler_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSDecimalNumberHandler";

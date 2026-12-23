@@ -3415,6 +3415,7 @@ impl FoundationRuntime {
             | "NSBackgroundActivityScheduler"
             | "NSAttributedStringMarkdownSourcePosition"
             | "NSDecimalNumberHandler"
+            | "NSException"
         ) {
             return None;
         }
@@ -3492,6 +3493,7 @@ impl FoundationRuntime {
             | "NSBackgroundActivityScheduler"
             | "NSAttributedStringMarkdownSourcePosition"
             | "NSDecimalNumberHandler"
+            | "NSException"
         ) {
             return None;
         }

@@ -1317,6 +1317,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSBackgroundActivityScheduler" => "NSObject",
         "NSAttributedStringMarkdownSourcePosition" => "NSObject",
         "NSDecimalNumberHandler" => "NSObject",
+        "NSException" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -6608,6 +6609,20 @@ fn foundation_interception(
         let mut cursor = ValueCursor::va_list(core, ints[1]);
         return Some(finish_predicate_format(state, core, call, &mut cursor));
     }
+    // NSException raise:format: carries the name in
+    // ints[0] and the format in ints[1]; variadic values
+    // are on the stack. The arguments: form carries a
+    // va_list in ints[2]. Both expand here and dispatch
+    // as raise:format: with the formatted reason, which
+    // raises the named exception on the host.
+    if class == "NSException" && selector == "raise:format:" {
+        let mut cursor = ValueCursor::stack(call);
+        return Some(finish_exception_raise(state, core, call, &mut cursor));
+    }
+    if class == "NSException" && selector == "raise:format:arguments:" {
+        let mut cursor = ValueCursor::va_list(core, ints[2]);
+        return Some(finish_exception_raise(state, core, call, &mut cursor));
+    }
 
     // Fast string contents: Swift String bridging reads the
     // NSString's internal buffers through these. Return a
@@ -7826,6 +7841,51 @@ fn finish_format_call(
     let formatted_id = state.foundation.nsstring(&formatted);
     let args = vec![FoundationValue::Object(formatted_id)];
     dispatch_foundation_args(state, core, class, call, &args, None)
+}
+
+fn finish_exception_raise(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    call: &MsgCall,
+    cursor: &mut ValueCursor,
+) -> Result<MsgSendResult, BridgeError> {
+    let name_id = match state.foundation_id_of(core, call.args.ints[0]) {
+        Some(id) => id,
+        None => return Err(BridgeError::BadSelectorString),
+    };
+    let format = match state.foundation_id_of(core, call.args.ints[1]) {
+        Some(id) => state.foundation.string_value(id).unwrap_or_default(),
+        None => return Err(BridgeError::BadSelectorString),
+    };
+    let values = expand_format_values(state, core, &format, cursor);
+    let formatted = state
+        .foundation
+        .format_string(&format, &values)
+        .unwrap_or_default();
+    let formatted_id = state.foundation.nsstring(&formatted);
+    let result = state.foundation.send_class_message(
+        "NSException",
+        "raise:format:",
+        &[
+            FoundationValue::Object(name_id),
+            FoundationValue::Object(formatted_id),
+        ],
+    );
+    match result {
+        Ok(value) => Ok(foundation_result(state, core, value, None, call)),
+        Err(foundation::FoundationError::Cocoa {
+            domain,
+            code,
+            description,
+        }) => Err(BridgeError::Dispatch(format!(
+            "foundation NSException {}: {domain} error {code}: {description}",
+            call.selector
+        ))),
+        Err(e) => Err(BridgeError::Dispatch(format!(
+            "foundation NSException {}: {e}",
+            call.selector
+        ))),
+    }
 }
 
 fn finish_predicate_format(

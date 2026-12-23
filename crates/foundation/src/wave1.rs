@@ -3822,13 +3822,22 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSException", &[
             ("exceptionWithName:reason:userInfo:", "@@:@ @@"),
             ("raise:format:", "v@:@ @"),
+            ("raise:format:arguments:", "v@:@ @^v"),
+            ("init", "@@:"),
             ("initWithName:reason:userInfo:", "@@:@ @@"),
+            ("initWithCoder:", "@@:@"),
+            ("encodeWithCoder:", "v@:@"),
             ("name", "@@:"),
             ("reason", "@@:"),
             ("userInfo", "@@:"),
             ("raise", "v@:"),
             ("callStackReturnAddresses", "@@:"),
             ("callStackSymbols", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSThread", &[
             ("mainThread", "@@:"),
@@ -22700,26 +22709,49 @@ impl FoundationRuntime {
             },
             "NSException" => match selector {
                 "exceptionWithName:reason:userInfo:" => {
-                    let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                    let reason = a_opt_obj(args, 1)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?;
-                    let user_info = a_opt_obj(args, 2);
+                    let (name, reason, user_info) =
+                        self.exception_fields(args, selector)?;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Exception {
                         name,
                         reason,
                         user_info,
                     })))
                 }
-                "raise:format:" => {
-                    let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                    let reason = a_opt_obj(args, 1)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?;
+                "raise:format:" | "raise:format:arguments:" => {
+                    // The bridge expands guest varargs and
+                    // va_list into raise:format: with the
+                    // formatted reason as argument 1 (plus
+                    // any values already expanded). A direct
+                    // foundation raise:format:arguments:
+                    // cannot read a va_list here, so its
+                    // format is the reason verbatim; the
+                    // named exception still raises.
+                    let name_id = a_opt_obj(args, 0).ok_or_else(|| {
+                        provider_invalid("raise:format: requires a name")
+                    })?;
+                    let name = self.string_value(name_id).ok_or_else(|| {
+                        provider_invalid("raise:format: name must be an NSString")
+                    })?;
+                    if name.is_empty() {
+                        return Err(provider_invalid(
+                            "raise:format: name must not be empty",
+                        ));
+                    }
+                    let format_id = a_opt_obj(args, 1).ok_or_else(|| {
+                        provider_invalid("raise:format: requires a format")
+                    })?;
+                    let format = self.string_value(format_id).ok_or_else(|| {
+                        provider_invalid("raise:format: format must be an NSString")
+                    })?;
+                    let reason = if selector == "raise:format:" && args.len() > 2 {
+                        self.format_string(&format, &args[2..])?
+                    } else {
+                        format
+                    };
                     Err(FoundationError::Cocoa {
                         domain: name,
                         code: 0,
-                        description: reason.unwrap_or_default(),
+                        description: reason,
                     })
                 }
                 _ => Err(no_method(class, selector)),
@@ -25769,6 +25801,59 @@ impl FoundationRuntime {
         }
     }
 
+    // --- NSException ---
+    // Gate widening 91. Name, reason and userInfo are
+    // real values held in-process. raise and the class
+    // raise:format: forms raise a Cocoa error whose
+    // domain is the exception name and whose
+    // description is the reason, which is how this
+    // runtime surfaces Foundation exceptions to the
+    // bridge; no guest @try unwinding is faked. No
+    // guest call stack is captured at creation, so
+    // callStackReturnAddresses and callStackSymbols
+    // answer empty arrays rather than fabricated
+    // frames. A nil or empty or non-string name, a
+    // non-string reason, and a non-dictionary
+    // userInfo raise NSInvalidArgumentException.
+    // Plain init holds an empty name and nil reason
+    // and userInfo.
+    fn exception_fields(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<(String, Option<String>, Option<ObjectId>), FoundationError> {
+        let name_id = a_opt_obj(args, 0).ok_or_else(|| {
+            provider_invalid("NSException requires a name")
+        })?;
+        let name = self.string_value(name_id).ok_or_else(|| {
+            provider_invalid("NSException name must be an NSString")
+        })?;
+        if name.is_empty() {
+            return Err(provider_invalid(
+                "NSException name must not be empty",
+            ));
+        }
+        let reason = match a_opt_obj(args, 1) {
+            Some(id) => Some(self.string_value(id).ok_or_else(|| {
+                provider_invalid("NSException reason must be an NSString")
+            })?),
+            None => None,
+        };
+        let user_info = a_opt_obj(args, 2);
+        if let Some(id) = user_info {
+            if !matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::Dictionary { .. })
+            ) {
+                return Err(provider_invalid(
+                    "NSException userInfo must be an NSDictionary",
+                ));
+            }
+        }
+        let _ = selector;
+        Ok((name, reason, user_info))
+    }
+
     fn exception_send(
         &mut self,
         selector: &str,
@@ -25781,7 +25866,45 @@ impl FoundationRuntime {
             }
             _ => return Err(missing("NSException")),
         };
+        let store = |rt: &mut Self,
+                     name: String,
+                     reason: Option<String>,
+                     user_info: Option<ObjectId>| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::Exception { name, reason, user_info };
+            }
+        };
         match selector {
+            "init" => {
+                store(self, String::new(), None, None);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                // No host archive exists here; a real coder
+                // is required and the exception starts empty.
+                let coder = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("initWithCoder: requires a coder")
+                })?;
+                if !self.extension_item_is_a(coder, "NSCoder") {
+                    return Err(provider_invalid(
+                        "initWithCoder: requires an NSCoder",
+                    ));
+                }
+                store(self, String::new(), None, None);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "encodeWithCoder:" => {
+                let coder = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("encodeWithCoder: requires a coder")
+                })?;
+                if !self.extension_item_is_a(coder, "NSCoder") {
+                    return Err(provider_invalid(
+                        "encodeWithCoder: requires an NSCoder",
+                    ));
+                }
+                self.encode_object_into(coder, receiver)?;
+                Ok(FoundationValue::Void)
+            }
             "name" => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::String(name)),
             )),
@@ -25799,16 +25922,47 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(Vec::new()))))
             }
             "initWithName:reason:userInfo:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let reason = a_opt_obj(args, 1)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
-                let user_info = a_opt_obj(args, 2);
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Exception { name, reason, user_info };
-                }
+                let (name, reason, user_info) =
+                    self.exception_fields(args, selector)?;
+                store(self, name, reason, user_info);
                 Ok(FoundationValue::Object(receiver))
             }
+            "isEqual:" => {
+                let eq = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(FoundationObject::Exception {
+                            name: other_name,
+                            reason: other_reason,
+                            user_info: other_user_info,
+                        }) => {
+                            name == *other_name
+                                && reason == *other_reason
+                                && user_info == *other_user_info
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in name.bytes().chain(reason.as_deref().unwrap_or("").bytes()) {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                hash ^= user_info.map(|id| id.0).unwrap_or(0);
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::Exception { name, reason, user_info },
+            ))),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSException: {} {}>",
+                name,
+                reason.as_deref().unwrap_or("")
+            )))),
             _ => Err(no_method("NSException", selector)),
         }
     }
