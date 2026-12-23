@@ -2921,6 +2921,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSUndoManager", "undoActionIsDiscardable"),
     ("NSUndoManager", "undoRegistrationEnabled"),
     ("NSUndoManager", "undoing"),
+    ("NSUniqueIDSpecifier", "initWithCoder:"),
     ("NSUniqueIDSpecifier", "initWithContainerClassDescription:containerSpecifier:key:uniqueID:"),
     ("NSUniqueIDSpecifier", "uniqueID"),
     ("NSUnitAcceleration", "gravity"),
@@ -3473,6 +3474,7 @@ impl FoundationRuntime {
             | "NSNameSpecifier"
             | "NSPropertySpecifier"
             | "NSRangeSpecifier"
+            | "NSUniqueIDSpecifier"
         ) {
             return None;
         }
@@ -3601,6 +3603,7 @@ impl FoundationRuntime {
             | "NSNameSpecifier"
             | "NSPropertySpecifier"
             | "NSRangeSpecifier"
+            | "NSUniqueIDSpecifier"
         ) {
             return None;
         }
