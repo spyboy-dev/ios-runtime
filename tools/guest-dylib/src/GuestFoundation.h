@@ -3190,6 +3190,42 @@ enum {
 - (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
 @end
 
+// NSURLDownload: request, delegate, resume
+// data, destination, allow-overwrite,
+// deletes-file-upon-failure and cancel state
+// held as real values in-process, with no
+// download and no delegate callbacks. Plain
+// init holds no request, resume data or
+// destination and deletes file upon failure;
+// resume init holds data and path with no
+// request. No encoding MIME type can resume
+// decoded in-process. A nil or
+// non-NSURLRequest request, nil or non-NSData
+// resume data, or a nil, non-string or empty
+// path raises NSInvalidArgumentException;
+// nothing is coerced or stored and old values
+// stay. Equality and hash are by identity;
+// there is no copy.
+@class NSURLRequest;
+@protocol NSURLDownloadDelegate
+@end
+@interface NSURLDownload : NSObject
++ (BOOL)canResumeDownloadDecodedWithEncodingMIMEType:
+        (NSString *)MIMEType;
+- (id)initWithRequest:(NSURLRequest *)request
+    delegate:(id)delegate;
+- (id)initWithResumeData:(NSData *)resumeData
+    delegate:(id)delegate
+    path:(NSString *)path;
+- (NSURLRequest *)request;
+- (NSData *)resumeData;
+- (void)setDestination:(NSString *)path
+    allowOverwrite:(BOOL)allowOverwrite;
+- (BOOL)deletesFileUponFailure;
+- (void)setDeletesFileUponFailure:(BOOL)deletes;
+- (void)cancel;
+@end
+
 // NSURLConnection: request, delegate,
 // delegate queue, start/cancel state and
 // scheduled run-loop modes held as real
