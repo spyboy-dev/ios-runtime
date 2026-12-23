@@ -18841,6 +18841,103 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn protocol_checker_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSProtocolChecker";
+        let ov = FoundationValue::Object;
+        // Plain init: no target, no protocol.
+        let checker = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", checker, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "target",
+            checker, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "protocol",
+            checker, &[]).unwrap(),
+            FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            checker, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSProtocolChecker"));
+        assert!(desc.contains("target: none"));
+        assert!(desc.contains("protocol: none"));
+        // Target init holds both values; nil or
+        // non-object values raise with old
+        // values staying.
+        let target = rt.alloc_default("NSNumber").unwrap();
+        let proto = rt.alloc_default("NSNumber").unwrap();
+        rt.send_message(cls, "initWithTarget:protocol:",
+            checker, &[ov(target), ov(proto)]).unwrap();
+        assert_eq!(rt.send_message(cls, "target",
+            checker, &[]).unwrap(), ov(target));
+        assert_eq!(rt.send_message(cls, "protocol",
+            checker, &[]).unwrap(), ov(proto));
+        assert!(rt.send_message(cls,
+            "initWithTarget:protocol:", checker,
+            &[FoundationValue::Null, ov(proto)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:protocol:", checker,
+            &[ov(target), FoundationValue::Null])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:protocol:", checker,
+            &[FoundationValue::Int(1), ov(proto)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:protocol:", checker,
+            &[ov(target), FoundationValue::Int(1)])
+            .is_err());
+        assert_eq!(rt.send_message(cls, "target",
+            checker, &[]).unwrap(), ov(target));
+        assert_eq!(rt.send_message(cls, "protocol",
+            checker, &[]).unwrap(), ov(proto));
+        let desc_id = rt.send_message(cls, "description",
+            checker, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("target: held"));
+        assert!(desc.contains("protocol: held"));
+        // Factory holds its values; bad values
+        // raise.
+        let made = rt.send_class_message(cls,
+            "protocolCheckerWithTarget:protocol:",
+            &[ov(proto), ov(target)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(made, checker);
+        assert_eq!(rt.send_message(cls, "target",
+            made, &[]).unwrap(), ov(proto));
+        assert_eq!(rt.send_message(cls, "protocol",
+            made, &[]).unwrap(), ov(target));
+        assert!(rt.send_class_message(cls,
+            "protocolCheckerWithTarget:protocol:",
+            &[FoundationValue::Null, ov(proto)])
+            .is_err());
+        // Re-init clears both values.
+        rt.send_message(cls, "init", checker, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "target",
+            checker, &[]).unwrap(),
+            FoundationValue::Null);
+        // Checker selectors do not leak onto a
+        // number; number selectors do not leak
+        // onto the checker.
+        assert!(rt.send_message("NSNumber", "target",
+            target, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue",
+            checker, &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            checker, &[ov(checker)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            checker, &[ov(made)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", checker,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", made, &[])
+                .unwrap());
+    }
+    #[test]
     fn connection_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSConnection";
