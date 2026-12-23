@@ -1336,7 +1336,33 @@ pub mod libsys_fn {
     pub const PROCESSOR_SET_INFO: u32 = 1358;
     pub const PROCESSOR_SET_TASKS: u32 = 1359;
     pub const PROCESSOR_SET_THREADS: u32 = 1360;
-    pub const LAST: u32 = 1360;
+    // Mach policy/priority past processor-set so no
+    // existing index moves: task_policy/thread_policy
+    // and task_priority/thread_priority had no symbol
+    // alias and answered ENOSYS, while the sched_*/
+    // pthread sched family already owns the guest
+    // policy/priority state (timeshare, band 15..=47,
+    // start 31) and processor_set_info publishes
+    // POLICY_TIMESHARE (1) as the only policy. The
+    // Mach pair moves that same state, so
+    // sched_getparam reads back what task_policy set.
+    // policy_base is one word for timeshare
+    // (base_priority, count 1); POLICY_RR (2) and
+    // POLICY_FIFO (3) are not in the set's policies,
+    // so KERN_FAILURE, the XNU task_policy shape for
+    // a policy the processor set does not offer; any
+    // other policy, a null/short base, or a priority
+    // outside the band is KERN_INVALID_ARGUMENT. A
+    // non-self task is KERN_INVALID_TASK, a non-self
+    // thread KERN_INVALID_ARGUMENT (thread_info
+    // rule). set_limit/change/set_max have no
+    // separate limit state to move: the band top 47
+    // is already the published max_priority.
+    pub const TASK_POLICY: u32 = 1361;
+    pub const THREAD_POLICY: u32 = 1362;
+    pub const TASK_PRIORITY: u32 = 1363;
+    pub const THREAD_PRIORITY: u32 = 1364;
+    pub const LAST: u32 = 1364;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1867,6 +1893,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_processor_set_info" => f::PROCESSOR_SET_INFO,
         "_processor_set_tasks" => f::PROCESSOR_SET_TASKS,
         "_processor_set_threads" => f::PROCESSOR_SET_THREADS,
+        "_task_policy" => f::TASK_POLICY,
+        "_thread_policy" => f::THREAD_POLICY,
+        "_task_priority" => f::TASK_PRIORITY,
+        "_thread_priority" => f::THREAD_PRIORITY,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -15117,6 +15147,55 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::TASK_POLICY | f::THREAD_POLICY | f::TASK_PRIORITY
+        | f::THREAD_PRIORITY => {
+            // task_policy(task, policy, base, count,
+            // set_limit, change); thread_policy drops
+            // change; task/thread_priority(port,
+            // priority, change/set_max).
+            // kern_return_t return.
+            let is_task = matches!(
+                index,
+                f::TASK_POLICY | f::TASK_PRIORITY
+            );
+            let want_port = if is_task {
+                darwin_kernel::mach_ipc::TASK_SELF_PORT
+            } else {
+                darwin_kernel::mach_ipc::THREAD_SELF_PORT
+            };
+            let is_policy = matches!(
+                index,
+                f::TASK_POLICY | f::THREAD_POLICY
+            );
+            let kr: u32 = if x[0] as u32 != want_port {
+                if is_task { 16 } else { 4 }
+            } else if is_policy && matches!(x[1] as u32, 2 | 3) {
+                5 // KERN_FAILURE: not offered by pset0
+            } else if is_policy && x[1] as u32 != 1 {
+                4 // unknown policy
+            } else if is_policy && (x[2] == 0 || x[3] as u32 == 0) {
+                4 // null/short policy_base
+            } else {
+                let prio = if is_policy {
+                    i32::from_le_bytes(
+                        guest_bytes(core, x[2], 4)
+                            .try_into()
+                            .unwrap_or([0; 4]),
+                    )
+                } else {
+                    x[1] as i32
+                };
+                if !(15..=47).contains(&prio) {
+                    4 // outside the published band
+                } else {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.sched_policy = 1;
+                    state.libsys.sched_priority = prio;
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -25091,5 +25170,99 @@ mod tests {
         }
         // Priv failure wrote 0 to the out port.
         assert_eq!(rd32(&core, portp), 0);
+    }
+
+    #[test]
+    fn mach_policy_priority_moves_sched_state() {
+        for (name, index) in [
+            ("_task_policy", libsys_fn::TASK_POLICY),
+            ("_thread_policy", libsys_fn::THREAD_POLICY),
+            ("_task_priority", libsys_fn::TASK_PRIORITY),
+            ("_thread_priority", libsys_fn::THREAD_PRIORITY),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let base = core.data_alloc(8, 8);
+        let out = core.data_alloc(8, 8);
+        let sched_prio = |core: &mut BridgeCore| -> i32 {
+            assert_eq!(
+                call(core, libsys_fn::SCHED_GETPARAM,
+                     [0, out, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            i32::from_le_bytes(
+                guest_bytes(core, out, 4).try_into().unwrap(),
+            )
+        };
+        assert_eq!(sched_prio(&mut core), 31);
+        // task_policy timeshare base_priority 40.
+        core.write_bytes(base, &40i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_POLICY,
+                 [1, 1, base, 1, 0, 1, 0, 0, 0]),
+            0
+        );
+        assert_eq!(sched_prio(&mut core), 40);
+        // thread_policy / priorities move the same state.
+        core.write_bytes(base, &20i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_POLICY,
+                 [2, 1, base, 1, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(sched_prio(&mut core), 20);
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_PRIORITY,
+                 [1, 47, 1, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_PRIORITY,
+                 [2, 15, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(sched_prio(&mut core), 15);
+        // RR/FIFO not offered by pset0: KERN_FAILURE,
+        // state unmoved. Unknown/short/null/out-of-band
+        // and wrong ports invalid, state unmoved.
+        for (index, x, want) in [
+            (libsys_fn::TASK_POLICY, [1, 2, base, 2, 0, 0, 0, 0, 0], 5),
+            (libsys_fn::THREAD_POLICY, [2, 3, base, 1, 0, 0, 0, 0, 0], 5),
+            (libsys_fn::TASK_POLICY, [1, 99, base, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_POLICY, [1, 1, 0, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_POLICY, [2, 1, base, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_POLICY, [9999, 1, base, 1, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::THREAD_POLICY, [1, 1, base, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_PRIORITY, [2, 31, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::THREAD_PRIORITY, [1, 31, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_PRIORITY, [1, 48, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_PRIORITY,
+             [2, (-1i32) as u32 as u64, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        core.write_bytes(base, &14i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_POLICY,
+                 [1, 1, base, 1, 0, 0, 0, 0, 0]),
+            4
+        );
+        assert_eq!(sched_prio(&mut core), 15);
     }
 }
