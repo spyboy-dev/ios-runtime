@@ -3416,6 +3416,7 @@ impl FoundationRuntime {
             | "NSAttributedStringMarkdownSourcePosition"
             | "NSDecimalNumberHandler"
             | "NSException"
+            | "NSAssertionHandler"
         ) {
             return None;
         }
@@ -3494,6 +3495,7 @@ impl FoundationRuntime {
             | "NSAttributedStringMarkdownSourcePosition"
             | "NSDecimalNumberHandler"
             | "NSException"
+            | "NSAssertionHandler"
         ) {
             return None;
         }

@@ -1318,6 +1318,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSAttributedStringMarkdownSourcePosition" => "NSObject",
         "NSDecimalNumberHandler" => "NSObject",
         "NSException" => "NSObject",
+        "NSAssertionHandler" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -6623,6 +6624,23 @@ fn foundation_interception(
         let mut cursor = ValueCursor::va_list(core, ints[2]);
         return Some(finish_exception_raise(state, core, call, &mut cursor));
     }
+    // NSAssertionHandler handleFailure...description: is
+    // variadic; the format is the last fixed argument
+    // (ints[4] for the method form, ints[3] for the
+    // function form) and values are on the stack. Expand
+    // here and dispatch with the formatted description,
+    // which raises NSInternalInconsistencyException.
+    if class == "NSAssertionHandler"
+        && matches!(
+            selector,
+            "handleFailureInMethod:object:file:lineNumber:description:"
+                | "handleFailureInFunction:file:lineNumber:description:"
+        )
+        && !call.is_class_method
+    {
+        let mut cursor = ValueCursor::stack(call);
+        return Some(finish_assertion_failure(state, core, call, &mut cursor));
+    }
 
     // Fast string contents: Swift String bridging reads the
     // NSString's internal buffers through these. Return a
@@ -7886,6 +7904,53 @@ fn finish_exception_raise(
             call.selector
         ))),
     }
+}
+
+fn finish_assertion_failure(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    call: &MsgCall,
+    cursor: &mut ValueCursor,
+) -> Result<MsgSendResult, BridgeError> {
+    let ints = &call.args.ints;
+    let method_form =
+        call.selector.starts_with("handleFailureInMethod:");
+    let format_index = if method_form { 4 } else { 3 };
+    let format = match state.foundation_id_of(core, ints[format_index]) {
+        Some(id) => state.foundation.string_value(id).unwrap_or_default(),
+        None => return Err(BridgeError::BadSelectorString),
+    };
+    let values = expand_format_values(state, core, &format, cursor);
+    let formatted = state
+        .foundation
+        .format_string(&format, &values)
+        .unwrap_or_default();
+    let formatted_id = state.foundation.nsstring(&formatted);
+    let object_value = |state: &mut HleState, core: &mut BridgeCore, addr: u64| {
+        match state.foundation_id_or_external(core, addr) {
+            Some(id) => FoundationValue::Object(id),
+            None => FoundationValue::Null,
+        }
+    };
+    let args = if method_form {
+        vec![
+            FoundationValue::String(
+                core.selector_name(ints[0]).unwrap_or_default(),
+            ),
+            object_value(state, core, ints[1]),
+            object_value(state, core, ints[2]),
+            FoundationValue::Int(ints[3] as i64),
+            FoundationValue::Object(formatted_id),
+        ]
+    } else {
+        vec![
+            object_value(state, core, ints[0]),
+            object_value(state, core, ints[1]),
+            FoundationValue::Int(ints[2] as i64),
+            FoundationValue::Object(formatted_id),
+        ]
+    };
+    dispatch_foundation_args(state, core, "NSAssertionHandler", call, &args, None)
 }
 
 fn finish_predicate_format(

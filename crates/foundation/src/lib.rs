@@ -17379,6 +17379,78 @@ mod tests {
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
     }
     #[test]
+    fn assertion_handler_current_and_failure() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAssertionHandler";
+        // currentHandler is stable and held in the current
+        // thread's threadDictionary under the handler key.
+        let current = rt.send_class_message(cls, "currentHandler", &[]).unwrap().as_object().unwrap();
+        let again = rt.send_class_message(cls, "currentHandler", &[]).unwrap().as_object().unwrap();
+        assert_eq!(current, again);
+        let thread = rt.send_class_message("NSThread", "currentThread", &[]).unwrap().as_object().unwrap();
+        let dict = rt.send_message("NSThread", "threadDictionary", thread, &[]).unwrap().as_object().unwrap();
+        let key = rt.nsstring("NSAssertionHandler");
+        let held = rt.send_message("NSDictionary", "objectForKey:", dict, &[FoundationValue::Object(key)]).unwrap();
+        assert_eq!(held, FoundationValue::Object(current));
+        // A guest-installed custom handler is returned as-is.
+        let custom = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", custom, &[]).unwrap();
+        assert_ne!(custom, current);
+        rt.send_message("NSMutableDictionary", "setObject:forKey:", dict, &[FoundationValue::Object(custom), FoundationValue::Object(key)]).unwrap();
+        assert_eq!(rt.send_class_message(cls, "currentHandler", &[]).unwrap(), FoundationValue::Object(custom));
+        // Removing it makes the next call create a fresh one.
+        rt.send_message("NSMutableDictionary", "removeObjectForKey:", dict, &[FoundationValue::Object(key)]).unwrap();
+        let fresh = rt.send_class_message(cls, "currentHandler", &[]).unwrap().as_object().unwrap();
+        assert_ne!(fresh, custom);
+        assert_eq!(rt.send_class_message(cls, "currentHandler", &[]).unwrap(), FoundationValue::Object(fresh));
+        // Identity equality/hash and description.
+        assert_eq!(rt.send_message(cls, "isEqual:", fresh, &[FoundationValue::Object(fresh)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", fresh, &[FoundationValue::Object(custom)]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "hash", fresh, &[]).unwrap(), FoundationValue::Int(fresh.0 as i64));
+        let desc = rt.send_message(cls, "description", fresh, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap().contains("NSAssertionHandler"));
+        // Method failure: composed reason, format expanded.
+        let file = rt.nsstring("/tmp/Gate.m");
+        let fmt = rt.nsstring("bad row %d for %@");
+        let what = rt.nsstring("index");
+        let object = rt.nsstring("receiver");
+        match rt.send_message(cls, "handleFailureInMethod:object:file:lineNumber:description:", fresh, &[FoundationValue::String("runTapped:".to_string()), FoundationValue::Object(object), FoundationValue::Object(file), FoundationValue::Int(42), FoundationValue::Object(fmt), FoundationValue::Int(7), FoundationValue::Object(what)]) {
+            Err(FoundationError::Cocoa { domain, description, .. }) => {
+                assert_eq!(domain, "NSInternalInconsistencyException");
+                assert_eq!(description, "*** Assertion failure in -[NSString runTapped:], /tmp/Gate.m:42: bad row 7 for index");
+            }
+            other => panic!("handleFailureInMethod must err, got {other:?}"),
+        }
+        // Function failure: literal description, no extras.
+        let function = rt.nsstring("gateCheck");
+        let plain = rt.nsstring("plain failure");
+        match rt.send_message(cls, "handleFailureInFunction:file:lineNumber:description:", fresh, &[FoundationValue::Object(function), FoundationValue::Object(file), FoundationValue::Int(9), FoundationValue::Object(plain)]) {
+            Err(FoundationError::Cocoa { domain, description, .. }) => {
+                assert_eq!(domain, "NSInternalInconsistencyException");
+                assert_eq!(description, "*** Assertion failure in gateCheck(), /tmp/Gate.m:9: plain failure");
+            }
+            other => panic!("handleFailureInFunction must err, got {other:?}"),
+        }
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let number = rt.nsnumber_int(3);
+        for args in [
+            vec![FoundationValue::String(String::new()), FoundationValue::Object(object), FoundationValue::Object(file), FoundationValue::Int(1), FoundationValue::Object(plain)],
+            vec![FoundationValue::String("run".to_string()), FoundationValue::Object(object), FoundationValue::Null, FoundationValue::Int(1), FoundationValue::Object(plain)],
+            vec![FoundationValue::String("run".to_string()), FoundationValue::Object(object), FoundationValue::Object(file), FoundationValue::Int(-1), FoundationValue::Object(plain)],
+            vec![FoundationValue::String("run".to_string()), FoundationValue::Object(object), FoundationValue::Object(file), FoundationValue::Int(1), FoundationValue::Null],
+            vec![FoundationValue::String("run".to_string()), FoundationValue::Object(object), FoundationValue::Object(number), FoundationValue::Int(1), FoundationValue::Object(plain)],
+        ] {
+            let err = rt.send_message(cls, "handleFailureInMethod:object:file:lineNumber:description:", fresh, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        let err = rt.send_message(cls, "handleFailureInFunction:file:lineNumber:description:", fresh, &[FoundationValue::Null, FoundationValue::Object(file), FoundationValue::Int(1), FoundationValue::Object(plain)]).unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+    }
+    #[test]
     fn exception_holds_real_values_and_raises() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSException";

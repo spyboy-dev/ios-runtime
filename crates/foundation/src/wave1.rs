@@ -3898,8 +3898,12 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSAssertionHandler", &[
             ("currentHandler", "@@:"),
-            ("handleFailureInMethod:object:file:lineNumber:description:", "v@::@@@@q@"),
-            ("handleFailureInFunction:file:lineNumber:description:", "v@:@ @@q@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("handleFailureInMethod:object:file:lineNumber:description:", "v@::@@q@"),
+            ("handleFailureInFunction:file:lineNumber:description:", "v@:@@q@"),
         ]),
         cls("NSPointerFunctions", &[
             ("pointerFunctionsWithOptions:", "@@:Q"),
@@ -22194,31 +22198,9 @@ impl FoundationRuntime {
                 "init" => Ok(FoundationValue::Object(receiver)),
                 _ => Err(no_method(class, selector)),
             },
-            "NSAssertionHandler" => match selector {
-                "handleFailureInMethod:object:file:lineNumber:description:" => {
-                    let description = a_opt_obj(args, 4)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?
-                        .unwrap_or_default();
-                    Err(FoundationError::Cocoa {
-                        domain: "NSInternalInconsistencyException".to_string(),
-                        code: 0,
-                        description,
-                    })
-                }
-                "handleFailureInFunction:file:lineNumber:description:" => {
-                    let description = a_opt_obj(args, 3)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?
-                        .unwrap_or_default();
-                    Err(FoundationError::Cocoa {
-                        domain: "NSInternalInconsistencyException".to_string(),
-                        code: 0,
-                        description,
-                    })
-                }
-                _ => Err(no_method(class, selector)),
-            },
+            "NSAssertionHandler" => {
+                self.assertion_handler_send(selector, receiver, args)
+            }
             "NSPointerFunctions" => self.pointer_functions_send(selector, receiver, args),
             "NSKeyedArchiver" | "NSArchiver" => self.archiver_send(selector, receiver, args),
             "NSKeyedUnarchiver" | "NSUnarchiver" => {
@@ -22666,10 +22648,7 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSAssertionHandler" => match selector {
-                "currentHandler" => Ok(FoundationValue::Object(self.get_or_make_singleton(
-                    "assertionHandler",
-                    FoundationObject::AssertionHandler,
-                ))),
+                "currentHandler" => self.current_assertion_handler(),
                 _ => Err(no_method(class, selector)),
             },
             "NSPointerFunctions" => match selector {
@@ -25964,6 +25943,161 @@ impl FoundationRuntime {
                 reason.as_deref().unwrap_or("")
             )))),
             _ => Err(no_method("NSException", selector)),
+        }
+    }
+
+    /// +currentHandler: the handler held in the current
+    /// thread's threadDictionary under NSAssertionHandlerKey
+    /// (@"NSAssertionHandler"), created and stored there on
+    /// first use. A guest-installed custom handler in that
+    /// dictionary is returned as-is; removing it makes the
+    /// next call create a fresh handler.
+    fn current_assertion_handler(&mut self) -> FResult {
+        let thread = self
+            .send_class_message("NSThread", "currentThread", &[])?
+            .as_object()
+            .ok_or_else(|| missing("NSThread"))?;
+        let dictionary = self
+            .send_message("NSThread", "threadDictionary", thread, &[])?
+            .as_object()
+            .ok_or_else(|| missing("threadDictionary"))?;
+        if let Some(FoundationObject::Dictionary { entries, .. }) =
+            self.objects.get(&dictionary)
+        {
+            for (key, value) in entries.clone() {
+                if self.string_value(key).as_deref()
+                    == Some("NSAssertionHandler")
+                {
+                    return Ok(FoundationValue::Object(value));
+                }
+            }
+        }
+        let handler = self.alloc(FoundationObject::AssertionHandler);
+        let key = self.nsstring("NSAssertionHandler");
+        if let Some(FoundationObject::Dictionary { entries, .. }) =
+            self.objects.get_mut(&dictionary)
+        {
+            entries.push((key, handler));
+        }
+        Ok(FoundationValue::Object(handler))
+    }
+
+    fn assertion_failure(
+        &mut self,
+        head: String,
+        file: Option<ObjectId>,
+        line: i64,
+        description: Option<ObjectId>,
+        extra: &[FoundationValue],
+    ) -> FResult {
+        let file = file
+            .and_then(|id| self.string_value(id))
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSAssertionHandler file must be a non-empty NSString",
+                )
+            })?;
+        if line < 0 {
+            return Err(provider_invalid(
+                "NSAssertionHandler lineNumber must not be negative",
+            ));
+        }
+        let format = description
+            .and_then(|id| self.string_value(id))
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSAssertionHandler description must be an NSString",
+                )
+            })?;
+        // Extra values are the variadic format arguments
+        // (foundation-internal callers); the bridge expands
+        // guest varargs itself and passes the formatted
+        // string with no extras, taken literally.
+        let text = if extra.is_empty() {
+            format
+        } else {
+            self.format_string(&format, extra)?
+        };
+        let reason = if text.is_empty() {
+            format!("*** Assertion failure in {head}, {file}:{line}")
+        } else {
+            format!("*** Assertion failure in {head}, {file}:{line}: {text}")
+        };
+        Err(FoundationError::Cocoa {
+            domain: "NSInternalInconsistencyException".to_string(),
+            code: 0,
+            description: reason,
+        })
+    }
+
+    fn assertion_handler_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if !matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::AssertionHandler)
+        ) {
+            return Err(missing("NSAssertionHandler"));
+        }
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(receiver.0 as i64)),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!("<NSAssertionHandler: {:#x}>", receiver.0),
+            ))),
+            "handleFailureInMethod:object:file:lineNumber:description:" => {
+                let method = self.selector_arg(args, 0, selector)?;
+                if method.is_empty() {
+                    return Err(provider_invalid(
+                        "NSAssertionHandler method must not be empty",
+                    ));
+                }
+                let class = match a_opt_obj(args, 1) {
+                    Some(id) => self
+                        .class_name_of(id)
+                        .unwrap_or_else(|_| "NSObject".to_string()),
+                    None => "(null)".to_string(),
+                };
+                let line = a_int(args, 3, selector)?;
+                self.assertion_failure(
+                    format!("-[{class} {method}]"),
+                    a_opt_obj(args, 2),
+                    line,
+                    a_opt_obj(args, 4),
+                    args.get(5..).unwrap_or(&[]),
+                )
+            }
+            "handleFailureInFunction:file:lineNumber:description:" => {
+                let function = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_value(id))
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        provider_invalid(
+                            "NSAssertionHandler function must be a non-empty NSString",
+                        )
+                    })?;
+                let head = if function.ends_with(')') {
+                    function
+                } else {
+                    format!("{function}()")
+                };
+                let line = a_int(args, 2, selector)?;
+                self.assertion_failure(
+                    head,
+                    a_opt_obj(args, 1),
+                    line,
+                    a_opt_obj(args, 3),
+                    args.get(4..).unwrap_or(&[]),
+                )
+            }
+            _ => Err(no_method("NSAssertionHandler", selector)),
         }
     }
 
