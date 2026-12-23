@@ -866,7 +866,23 @@ pub mod libsys_fn {
     // 88-byte Darwin struct statvfs layout.
     pub const STATVFS: u32 = 1274;
     pub const FSTATVFS: u32 = 1275;
-    pub const LAST: u32 = 1275;
+    // libproc process listing past statvfs so no
+    // existing index moves: proc_name and
+    // proc_listpids had no symbol alias and
+    // answered ENOSYS, while proc_pidinfo already
+    // answered for the one guest process. Both
+    // now share that model: the guest pid is the
+    // host pid getpid/proc_pidinfo report, its
+    // name is the progname, and it is the only
+    // process any list type can match.
+    // proc_pidpath stays unmapped: the bridge
+    // holds no guest executable path, so it keeps
+    // answering ENOSYS rather than inventing one,
+    // as does proc_pidfdinfo (fd flavors
+    // unmodelled in the core).
+    pub const PROC_NAME: u32 = 1276;
+    pub const PROC_LISTPIDS: u32 = 1277;
+    pub const LAST: u32 = 1277;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1312,6 +1328,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_times" => f::TIMES,
         "_statvfs" => f::STATVFS,
         "_fstatvfs" => f::FSTATVFS,
+        "_proc_name" => f::PROC_NAME,
+        "_proc_listpids" => f::PROC_LISTPIDS,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -5559,6 +5577,85 @@ fn proc_pidinfo_guest(
     core.write_bytes(x[3], &buf[..written])
         .map_err(|_| EFAULT)?;
     Ok(written as i64)
+}
+
+/// proc_name(pid, buffer, buffersize): copies the
+/// short process name, NUL-terminated and truncated
+/// to the buffer, and returns its length. The one
+/// guest process is the host pid getpid reports and
+/// its name is the progname (GuestApp until set),
+/// agreeing with getprogname. Any other pid is
+/// ESRCH; a NULL buffer or non-positive size is
+/// EINVAL; an unmapped buffer is EFAULT. Errors
+/// return 0 with errno set, as libproc does.
+fn proc_name_guest(
+    state: &HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    if x[0] as i32 != std::process::id() as i32 {
+        return Err(ESRCH);
+    }
+    let size = x[2] as i32;
+    if x[1] == 0 || size <= 0 {
+        return Err(EINVAL);
+    }
+    let name = if state.libsys.progname.is_empty() {
+        "GuestApp".to_string()
+    } else {
+        state.libsys.progname.clone()
+    };
+    let n = name.len().min(size as usize - 1);
+    core.read_bytes(x[1], n + 1).map_err(|_| EFAULT)?;
+    core.write_bytes(x[1], &name.as_bytes()[..n])
+        .map_err(|_| EFAULT)?;
+    core.write_bytes(x[1] + n as u64, &[0])
+        .map_err(|_| EFAULT)?;
+    Ok(n as i64)
+}
+
+/// proc_listpids(type, typeinfo, buffer,
+/// buffersize): fills the buffer with matching
+/// pids as i32s and returns the byte count. The
+/// guest is the only process, so ALL_PIDS, its
+/// process group, uid/ruid 501, and ppid 1 match
+/// it; TTY/KDBG and any other group/uid/ppid
+/// match nothing and return 0. An unknown type is
+/// EINVAL. A NULL buffer returns the needed byte
+/// count without writing; a buffer too small for
+/// the one pid also returns the needed count and
+/// writes nothing. Errors return -1 with errno.
+fn proc_listpids_guest(
+    state: &HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    let pid = std::process::id() as i32;
+    let pgid = state
+        .libsys
+        .session_table
+        .getpgid10(1)
+        .unwrap_or(1);
+    // proc_info.h PROC_*_ONLY selectors.
+    let matches = match x[0] as u32 {
+        1 => true,                    // PROC_ALL_PIDS
+        2 => x[1] as i32 == pgid,    // PROC_PGRP_ONLY
+        3 | 7 => false,               // TTY / KDBG: none
+        4 | 5 => x[1] as u32 == 501, // UID / RUID
+        6 => x[1] as i32 == 1,       // PROC_PPID_ONLY
+        _ => return Err(EINVAL),
+    };
+    if !matches {
+        return Ok(0);
+    }
+    let size = x[3] as i32;
+    if x[2] == 0 || size < 4 {
+        return Ok(4);
+    }
+    core.read_bytes(x[2], 4).map_err(|_| EFAULT)?;
+    core.write_bytes(x[2], &pid.to_le_bytes())
+        .map_err(|_| EFAULT)?;
+    Ok(4)
 }
 
 /// memorystatus_get_level(level): writes the
@@ -12385,6 +12482,24 @@ fn call_libsys_fn_tail(
                     Ok(()) => ret(gate, 0),
                     Err(e) => fail(core, &mut state, gate, e),
                 }
+            }
+        }
+        f::PROC_NAME => {
+            // libproc errors return 0, not -1.
+            let mut state = cell.borrow_mut();
+            match proc_name_guest(&state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => {
+                    state.libsys.set_errno(core, e);
+                    ret_i64(gate, 0);
+                }
+            }
+        }
+        f::PROC_LISTPIDS => {
+            let mut state = cell.borrow_mut();
+            match proc_listpids_guest(&state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
             }
         }
         f::SIGNAL => ret(gate, 0),
@@ -19541,5 +19656,118 @@ mod tests {
             -1
         );
         assert_eq!(errno(&cell, &mut core), EBADF);
+    }
+
+    #[test]
+    fn proc_list_symbols_and_guest_round_trip() {
+        // proc_name/proc_listpids had no alias and
+        // answered ENOSYS while proc_pidinfo answered
+        // for the one guest process; both share that
+        // model now. proc_pidpath/proc_pidfdinfo
+        // stay ENOSYS: no guest executable path or
+        // fd flavor is modelled.
+        for (symbol, index) in [
+            ("_proc_name", libsys_fn::PROC_NAME),
+            ("_proc_listpids", libsys_fn::PROC_LISTPIDS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in ["proc_pidpath", "proc_pidfdinfo", "ledger"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let pid = std::process::id() as u64;
+        let buf = {
+            let mut state = cell.borrow_mut();
+            state.libsys.heap_alloc(&core, 64, 16)
+        };
+
+        // Default progname, full and truncated.
+        put_bytes(&mut core, buf, &[0xa5; 64]);
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_NAME, [pid, buf, 64, 0, 0, 0, 0, 0, 0]),
+            8
+        );
+        assert_eq!(guest_bytes(&core, buf, 9), b"GuestApp\0");
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_NAME, [pid, buf, 4, 0, 0, 0, 0, 0, 0]),
+            3
+        );
+        assert_eq!(guest_bytes(&core, buf, 4), b"Gue\0");
+
+        // Errors return 0 with errno.
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_NAME, [pid + 1, buf, 64, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), ESRCH);
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_NAME, [pid, 0, 64, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_NAME, [pid, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+
+        // Listing: all/uid match, tty/other-uid do not.
+        put_bytes(&mut core, buf, &[0xa5; 64]);
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_LISTPIDS, [1, 0, buf, 64, 0, 0, 0, 0, 0]),
+            4
+        );
+        assert_eq!(
+            i32::from_le_bytes(guest_bytes(&core, buf, 4).try_into().unwrap()),
+            pid as i32
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_LISTPIDS, [4, 501, buf, 64, 0, 0, 0, 0, 0]),
+            4
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_LISTPIDS, [4, 502, buf, 64, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_LISTPIDS, [3, 0, buf, 64, 0, 0, 0, 0, 0]),
+            0
+        );
+        // NULL buffer reports the needed count.
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_LISTPIDS, [1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            4
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::PROC_LISTPIDS, [99, 0, buf, 64, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
     }
 }
