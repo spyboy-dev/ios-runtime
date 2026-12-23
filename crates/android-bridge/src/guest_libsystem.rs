@@ -1929,7 +1929,28 @@ pub mod libsys_fn {
     // semaphore being waited on therefore succeeds
     // at once, as in XNU.
     pub const SEMAPHORE_TIMEDWAIT_SIGNAL: u32 = 1443;
-    pub const LAST: u32 = 1443;
+    // Host UND server + ATM diagnostic flag past
+    // semaphore_timedwait_signal so no existing
+    // index moves: none of the four had a symbol
+    // alias and all answered ENOSYS. Both pairs
+    // are plain host state in XNU: the UND
+    // (user notification daemon) server port
+    // starts MACH_PORT_NULL and host_set_UNDServer
+    // replaces it (0 clears it again), get hands
+    // the stored name back with a fresh send
+    // reference when the name holds one in this
+    // namespace; the ATM diagnostic flag is a
+    // stored uint32_t, 0 until set (no ATM runs
+    // here, the task_set_info rule, so the flag
+    // moves nothing else). The host port serves
+    // as host_priv, the host_processors rule; a
+    // non-host port is KERN_INVALID_HOST (22), a
+    // null out KERN_INVALID_ARGUMENT (4).
+    pub const HOST_GET_UND_SERVER: u32 = 1444;
+    pub const HOST_SET_UND_SERVER: u32 = 1445;
+    pub const HOST_GET_ATM_DIAGNOSTIC_FLAG: u32 = 1446;
+    pub const HOST_SET_ATM_DIAGNOSTIC_FLAG: u32 = 1447;
+    pub const LAST: u32 = 1447;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2467,6 +2488,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_host_get_clock_service" => f::HOST_GET_CLOCK_SERVICE,
         "_host_get_clock_control" =>
             f::HOST_GET_CLOCK_CONTROL,
+        "_host_get_UNDServer" => f::HOST_GET_UND_SERVER,
+        "_host_set_UNDServer" => f::HOST_SET_UND_SERVER,
+        "_host_get_atm_diagnostic_flag" => {
+            f::HOST_GET_ATM_DIAGNOSTIC_FLAG
+        }
+        "_host_set_atm_diagnostic_flag" => {
+            f::HOST_SET_ATM_DIAGNOSTIC_FLAG
+        }
         "_clock_set_time" => f::CLOCK_SET_TIME,
         "_clock_get_res" => f::CLOCK_GET_RES,
         "_clock_set_res" => f::CLOCK_SET_RES,
@@ -3467,6 +3496,12 @@ pub struct LibSysState {
     /// Clock control ports by clock id, distinct
     /// from the service ports, 0 until handed out.
     clock_ctrl_ports: [u32; 2],
+    /// UND server port name set through
+    /// host_set_UNDServer, 0 (MACH_PORT_NULL)
+    /// until set.
+    und_server_port: u32,
+    /// ATM diagnostic flag word, 0 until set.
+    atm_diagnostic_flag: u32,
     /// Mach lock sets by namespace name: held
     /// flag per lock id.
     lock_sets: HashMap<u32, Vec<bool>>,
@@ -3766,6 +3801,8 @@ impl LibSysState {
             processor_set_port: 0,
             clock_ports: [0; 2],
             clock_ctrl_ports: [0; 2],
+            und_server_port: 0,
+            atm_diagnostic_flag: 0,
             lock_sets: HashMap::new(),
             exception_ports: [Vec::new(), Vec::new(), Vec::new()],
             port_contexts: HashMap::new(),
@@ -16393,6 +16430,61 @@ fn call_libsys_fn_tail(
                     .err()
                     .unwrap_or(0),
                 Err(kr) => kr,
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_GET_UND_SERVER | f::HOST_SET_UND_SERVER
+        | f::HOST_GET_ATM_DIAGNOSTIC_FLAG
+        | f::HOST_SET_ATM_DIAGNOSTIC_FLAG => {
+            // get_UNDServer(host_priv, &server);
+            // set_UNDServer(host_priv, server);
+            // get_atm_diagnostic_flag(host, &flag);
+            // set_atm_diagnostic_flag(host_priv, flag).
+            let host = x[0] as u32;
+            let getter = matches!(
+                index,
+                f::HOST_GET_UND_SERVER
+                    | f::HOST_GET_ATM_DIAGNOSTIC_FLAG
+            );
+            let kr: u32 = if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if getter && x[1] == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let mut state = cell.borrow_mut();
+                let libsys = &mut state.libsys;
+                match index {
+                    f::HOST_GET_UND_SERVER => {
+                        let name = libsys.und_server_port;
+                        if name != 0 {
+                            let _ = libsys
+                                .mach_ipc
+                                .mod_refs(name, 0, 1);
+                        }
+                        put_bytes(
+                            core, x[1], &name.to_le_bytes(),
+                        );
+                    }
+                    f::HOST_SET_UND_SERVER => {
+                        libsys.und_server_port = x[1] as u32;
+                    }
+                    f::HOST_GET_ATM_DIAGNOSTIC_FLAG => {
+                        put_bytes(
+                            core,
+                            x[1],
+                            &libsys
+                                .atm_diagnostic_flag
+                                .to_le_bytes(),
+                        );
+                    }
+                    _ => {
+                        libsys.atm_diagnostic_flag =
+                            x[1] as u32;
+                    }
+                }
+                0
             };
             ret(gate, u64::from(kr));
         }
@@ -30271,7 +30363,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1443);
+        assert_eq!(libsys_fn::LAST, 1447);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30386,7 +30478,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL));
-        assert_eq!(libsys_fn::LAST, 1443);
+        assert_eq!(libsys_fn::LAST, 1447);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30455,5 +30547,89 @@ mod tests {
         assert_ne!(kr, 49);
         assert_eq!(call(&mut core, libsys_fn::SEMAPHORE_WAIT,
                         [signal_sem, 0, 0, 0, 0, 0, 0, 0, 0]), 49);
+    }
+
+    #[test]
+    fn host_und_atm_family() {
+        for (name, index) in [
+            ("_host_get_UNDServer",
+             libsys_fn::HOST_GET_UND_SERVER),
+            ("_host_set_UNDServer",
+             libsys_fn::HOST_SET_UND_SERVER),
+            ("_host_get_atm_diagnostic_flag",
+             libsys_fn::HOST_GET_ATM_DIAGNOSTIC_FLAG),
+            ("_host_set_atm_diagnostic_flag",
+             libsys_fn::HOST_SET_ATM_DIAGNOSTIC_FLAG),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1447);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(64, 8);
+        // Defaults: UND server MACH_PORT_NULL, flag 0.
+        assert_eq!(call(&mut core, libsys_fn::HOST_GET_UND_SERVER,
+                        [3, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::HOST_GET_ATM_DIAGNOSTIC_FLAG,
+                        [3, out + 4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 4), 0);
+        // Set both, read both back. The UND name is a
+        // real allocated port so the fresh send
+        // reference lands.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                        [1, 1, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        let server = u64::from(rd32(&core, out + 8));
+        assert_ne!(server, 0);
+        assert_eq!(call(&mut core, libsys_fn::HOST_SET_UND_SERVER,
+                        [3, server, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::HOST_GET_UND_SERVER,
+                        [3, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u64::from(rd32(&core, out)), server);
+        assert_eq!(call(&mut core,
+                        libsys_fn::HOST_SET_ATM_DIAGNOSTIC_FLAG,
+                        [3, 0x5a, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::HOST_GET_ATM_DIAGNOSTIC_FLAG,
+                        [3, out + 4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 4), 0x5a);
+        // Clearing the UND server stores the null again.
+        assert_eq!(call(&mut core, libsys_fn::HOST_SET_UND_SERVER,
+                        [3, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::HOST_GET_UND_SERVER,
+                        [3, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 0);
+        // Errors: non-host port, null outs.
+        for (index, x, want) in [
+            (libsys_fn::HOST_GET_UND_SERVER,
+             [1, out, 0, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_SET_UND_SERVER,
+             [1, server, 0, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_GET_ATM_DIAGNOSTIC_FLAG,
+             [1, out, 0, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_SET_ATM_DIAGNOSTIC_FLAG,
+             [1, 1, 0, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_GET_UND_SERVER,
+             [3, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_GET_ATM_DIAGNOSTIC_FLAG,
+             [3, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
     }
 }
