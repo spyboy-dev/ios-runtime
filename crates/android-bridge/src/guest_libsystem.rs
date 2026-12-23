@@ -23361,4 +23361,121 @@ mod tests {
         assert_eq!(read_i32(&core, policy), 1);
         assert_eq!(read_i32(&core, param), 40);
     }
+
+    #[test]
+    fn host_task_info_symbols_and_sysctl_consistent_values() {
+        for (symbol, index) in [
+            ("_host_info", libsys_fn::HOST_INFO),
+            ("_task_info", libsys_fn::TASK_INFO),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        for name in ["_host_statistics", "_task_threads"] {
+            assert_eq!(libsys_fn_for_symbol(name), None, "{name} ENOSYS");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(48, 8);
+        let countp = core.data_alloc(4, 4);
+        let set_count = |core: &mut BridgeCore, n: u32| {
+            core.write_bytes(countp, &n.to_le_bytes()).unwrap();
+        };
+        let count = |core: &BridgeCore| -> u32 {
+            u32::from_le_bytes(guest_bytes(core, countp, 4).try_into().unwrap())
+        };
+        let word = |core: &BridgeCore, i: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, out + i * 4, 4).try_into().unwrap(),
+            )
+        };
+        // HOST_BASIC_INFO full form: sysctl model
+        // 4 cpus / 8 GiB, ARM64E, memory_size the
+        // 32-bit truncation (0), max_mem exact.
+        set_count(&mut core, 12);
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_INFO,
+                 [3, 1, out, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(count(&core), 12);
+        let words: Vec<u32> = (0..10).map(|i| word(&core, i)).collect();
+        assert_eq!(
+            words,
+            vec![4, 4, 0, 0x0100_000c, 2, 0, 4, 4, 4, 4]
+        );
+        assert_eq!(
+            u64::from_le_bytes(
+                guest_bytes(&core, out + 40, 8).try_into().unwrap()
+            ),
+            8 * 1024 * 1024 * 1024
+        );
+        // Old 5-word form, then short-count failure.
+        set_count(&mut core, 5);
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_INFO,
+                 [3, 1, out, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(count(&core), 5);
+        set_count(&mut core, 4);
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_INFO,
+                 [3, 1, out, countp, 0, 0, 0, 0, 0]),
+            5
+        );
+        // Bad port/flavor/nulls.
+        set_count(&mut core, 12);
+        for (index, x, want) in [
+            (libsys_fn::HOST_INFO, [0, 1, out, countp, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_INFO, [1, 1, out, countp, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_INFO, [3, 2, out, countp, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_INFO, [3, 1, 0, countp, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_INFO, [3, 1, out, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_INFO, [0, 20, out, countp, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_INFO, [3, 20, out, countp, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::TASK_INFO, [1, 5, out, countp, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_INFO, [1, 20, 0, countp, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        set_count(&mut core, 11);
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_INFO,
+                 [1, 20, out, countp, 0, 0, 0, 0, 0]),
+            4
+        );
+        // MACH_TASK_BASIC_INFO: real /proc sizes,
+        // resident within virtual, policy/suspend 0.
+        set_count(&mut core, 12);
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_INFO,
+                 [1, 20, out, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(count(&core), 12);
+        let size = |core: &BridgeCore, off: u64| -> u64 {
+            u64::from_le_bytes(
+                guest_bytes(core, out + off, 8).try_into().unwrap(),
+            )
+        };
+        assert!(size(&core, 0) >= size(&core, 8));
+        assert!(size(&core, 8) > 0);
+        assert!(size(&core, 16) >= size(&core, 8));
+        assert_eq!(word(&core, 10), 0);
+        assert_eq!(word(&core, 11), 0);
+    }
 }
