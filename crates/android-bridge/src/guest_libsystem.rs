@@ -1395,7 +1395,45 @@ pub mod libsys_fn {
     pub const CLOCK_GET_TIME: u32 = 1366;
     pub const MACH_PORT_NAMES: u32 = 1367;
     pub const MACH_PORT_GET_SET_STATUS: u32 = 1368;
-    pub const LAST: u32 = 1368;
+    // Clock attributes/sleep + port kobject past
+    // clock service/port listing so no existing
+    // index moves: clock_get_attributes,
+    // clock_sleep, mach_port_kobject and
+    // mach_port_kobject_description had no symbol
+    // alias and answered ENOSYS (mach_port_get_
+    // attributes was already wired earlier).
+    // clock_get_attributes flavors 1..=4
+    // (CLOCK_GET_TIME_RES, CLOCK_ALARM_CURRES/
+    // MINRES/MAXRES) each write one clock_res_t
+    // word: time values here are ns-quantised
+    // (1), alarm wakeup is thread sleep, modelled
+    // at 1 ms cur/min/max, no finer promise.
+    // clock_sleep takes mach_timespec_t by value
+    // (sec low word, nsec high), TIME_ABSOLUTE 0
+    // against that clock's own now or
+    // TIME_RELATIVE 1; the actual sleep caps at
+    // 10 s like nanosleep/usleep/sleep here, a
+    // capped sleep answers KERN_ABORTED (14) with
+    // the real wakeup time written, never a fake
+    // full sleep. Unknown clock/flavor/type or
+    // nsec >= 1e9 is KERN_INVALID_ARGUMENT.
+    // mach_port_kobject{,_description} report the
+    // IKOT type of the modelled kernel objects
+    // behind a name (task 1, thread 2, host 3,
+    // processor 5, processor set name 7, clock
+    // 23); an ordinary allocated port/set is
+    // IKOT_NONE (0). No kernel address exists to
+    // hand out, so object_addr writes 0 and the
+    // description variant writes our own short
+    // name for the object (empty for IKOT_NONE).
+    // Non-self task KERN_INVALID_TASK, unknown
+    // name KERN_INVALID_NAME, null outs
+    // KERN_INVALID_ARGUMENT.
+    pub const CLOCK_GET_ATTRIBUTES: u32 = 1369;
+    pub const CLOCK_SLEEP: u32 = 1370;
+    pub const MACH_PORT_KOBJECT: u32 = 1371;
+    pub const MACH_PORT_KOBJECT_DESCRIPTION: u32 = 1372;
+    pub const LAST: u32 = 1372;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1934,6 +1972,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_clock_get_time" => f::CLOCK_GET_TIME,
         "_mach_port_names" => f::MACH_PORT_NAMES,
         "_mach_port_get_set_status" => f::MACH_PORT_GET_SET_STATUS,
+        "_clock_get_attributes" => f::CLOCK_GET_ATTRIBUTES,
+        "_clock_sleep" => f::CLOCK_SLEEP,
+        "_mach_port_kobject" => f::MACH_PORT_KOBJECT,
+        "_mach_port_kobject_description" =>
+            f::MACH_PORT_KOBJECT_DESCRIPTION,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -4947,6 +4990,49 @@ fn clock_service_port(state: &mut LibSysState, id: usize) -> u32 {
         let _ = state.mach_ipc.mod_refs(name, 0, 1);
     }
     name
+}
+
+/// Clock id behind a handed-out clock service
+/// port, `None` for any other name.
+fn clock_id_of(state: &LibSysState, port: u32) -> Option<usize> {
+    if port != 0 && port == state.clock_ports[0] {
+        Some(0)
+    } else if port != 0 && port == state.clock_ports[1] {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// `(IKOT type, description)` for the modelled
+/// kernel object behind a live port name, `None`
+/// for a name the registry does not hold. An
+/// ordinary allocated port or set has no kernel
+/// object: IKOT_NONE with an empty description.
+fn kobject_of(
+    state: &LibSysState, name: u32,
+) -> Option<(u32, &'static str)> {
+    use darwin_kernel::mach_ipc::{
+        HOST_SELF_PORT, TASK_SELF_PORT, THREAD_SELF_PORT,
+    };
+    if !state.mach_ipc.rights().port_names().contains(&name) {
+        return None;
+    }
+    Some(match name {
+        TASK_SELF_PORT => (1, "task"),       // IKOT_TASK
+        THREAD_SELF_PORT => (2, "thread"),   // IKOT_THREAD
+        HOST_SELF_PORT => (3, "host"),       // IKOT_HOST
+        _ if state.processor_ports.contains(&name) => {
+            (5, "processor") // IKOT_PROCESSOR
+        }
+        _ if name != 0 && name == state.processor_set_port => {
+            (7, "processor set name") // IKOT_PSET_NAME
+        }
+        _ if clock_id_of(state, name).is_some() => {
+            (23, "clock") // IKOT_CLOCK
+        }
+        _ => (0, ""), // IKOT_NONE
+    })
 }
 
 /// Per-processor info words for the 4-cpu guest model
@@ -15409,6 +15495,139 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::CLOCK_GET_ATTRIBUTES => {
+            // (clock_serv, flavor, attr, &count).
+            let (port, flavor, attrp, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let known = {
+                let state = cell.borrow();
+                clock_id_of(&state.libsys, port).is_some()
+            };
+            let in_count = if countp == 0 {
+                0
+            } else {
+                u32::from_le_bytes(
+                    guest_bytes(core, countp, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                )
+            };
+            let kr: u32 = if attrp == 0 || countp == 0
+                || in_count == 0 || !known
+                || !(1..=4).contains(&flavor)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                // CLOCK_GET_TIME_RES is ns-quantised;
+                // alarm flavors promise only 1 ms.
+                let res: i32 =
+                    if flavor == 1 { 1 } else { 1_000_000 };
+                put_bytes(core, attrp, &res.to_le_bytes());
+                put_bytes(core, countp, &1u32.to_le_bytes());
+                0
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::CLOCK_SLEEP => {
+            // (clock_serv, sleep_type, mach_timespec_t
+            // by value in one register, &wakeup_time).
+            let (port, sleep_type, packed, wakeupp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let (sec, nsec) =
+                (packed as u32 as i128, (packed >> 32) as u32);
+            let id = {
+                let state = cell.borrow();
+                clock_id_of(&state.libsys, port)
+            };
+            let kr: u32 = if id.is_none()
+                || sleep_type > 1
+                || nsec >= 1_000_000_000
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let id = id.unwrap();
+                let now_ns = |state: &LibSysState| -> i128 {
+                    let (s, n) = if id == 0 {
+                        state.clock.monotonic_timespec()
+                    } else {
+                        guest_wall_now(state)
+                    };
+                    i128::from(s) * 1_000_000_000 + i128::from(n)
+                };
+                let want_ns: i128 = if sleep_type == 1 {
+                    sec * 1_000_000_000 + i128::from(nsec)
+                } else {
+                    let state = cell.borrow();
+                    sec * 1_000_000_000 + i128::from(nsec)
+                        - now_ns(&state.libsys)
+                };
+                // Same 10 s bridge cap as nanosleep;
+                // a capped sleep is KERN_ABORTED with
+                // the real wakeup time, not success.
+                let capped = want_ns > 10_000_000_000;
+                if want_ns > 0 {
+                    std::thread::sleep(
+                        std::time::Duration::from_nanos(
+                            want_ns.min(10_000_000_000) as u64,
+                        ),
+                    );
+                }
+                if wakeupp != 0 {
+                    let (s, n) = {
+                        let state = cell.borrow();
+                        if id == 0 {
+                            state.libsys.clock.monotonic_timespec()
+                        } else {
+                            guest_wall_now(&state.libsys)
+                        }
+                    };
+                    put_bytes(
+                        core, wakeupp, &(s as u32).to_le_bytes(),
+                    );
+                    put_bytes(
+                        core, wakeupp + 4,
+                        &(n as u32).to_le_bytes(),
+                    );
+                }
+                if capped { 14 } else { 0 } // KERN_ABORTED
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_KOBJECT
+        | f::MACH_PORT_KOBJECT_DESCRIPTION => {
+            // (task, name, &object_type, &object_addr
+            // [, description char[512]]).
+            let describe =
+                index == f::MACH_PORT_KOBJECT_DESCRIPTION;
+            let (task, name, typep, addrp, descp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3], x[4]);
+            let found = {
+                let state = cell.borrow();
+                kobject_of(&state.libsys, name)
+            };
+            let kr: u32 = if typep == 0 || addrp == 0
+                || (describe && descp == 0)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if let Some((ty, desc)) = found {
+                put_bytes(core, typep, &ty.to_le_bytes());
+                // No kernel address to hand out.
+                put_bytes(core, addrp, &0u64.to_le_bytes());
+                if describe {
+                    let mut buf = [0u8; 512];
+                    buf[..desc.len()].copy_from_slice(desc.as_bytes());
+                    put_bytes(core, descp, &buf);
+                }
+                0
+            } else {
+                15 // KERN_INVALID_NAME
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -25664,6 +25883,173 @@ mod tests {
              [1, 9999, slots, slots + 8, 0, 0, 0, 0, 0], 15),
             (libsys_fn::MACH_PORT_GET_SET_STATUS,
              [1, u64::from(set), 0, slots + 8, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn mach_clock_attrs_sleep_and_kobject() {
+        for (name, index) in [
+            ("_clock_get_attributes",
+             libsys_fn::CLOCK_GET_ATTRIBUTES),
+            ("_clock_sleep", libsys_fn::CLOCK_SLEEP),
+            ("_mach_port_kobject", libsys_fn::MACH_PORT_KOBJECT),
+            ("_mach_port_kobject_description",
+             libsys_fn::MACH_PORT_KOBJECT_DESCRIPTION),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(1024, 8);
+        // Hand out the system clock first.
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_GET_CLOCK_SERVICE,
+                 [3, 0, out, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let sys_clock = u64::from(rd32(&core, out));
+        // Attributes: flavor 1 res 1 ns, alarm
+        // flavors 2..=4 res 1 ms, count written 1.
+        for (flavor, want) in
+            [(1u64, 1u32), (2, 1_000_000), (3, 1_000_000), (4, 1_000_000)]
+        {
+            core.write_bytes(out + 16, &8u32.to_le_bytes()).unwrap();
+            assert_eq!(
+                call(&mut core, libsys_fn::CLOCK_GET_ATTRIBUTES,
+                     [sys_clock, flavor, out + 8, out + 16,
+                      0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(rd32(&core, out + 8), want);
+            assert_eq!(rd32(&core, out + 16), 1);
+        }
+        // Bad flavor/unknown clock/null/short count.
+        core.write_bytes(out + 16, &0u32.to_le_bytes()).unwrap();
+        for x in [
+            [sys_clock, 0, out + 8, out + 16, 0, 0, 0, 0, 0],
+            [sys_clock, 5, out + 8, out + 16, 0, 0, 0, 0, 0],
+            [9999, 1, out + 8, out + 16, 0, 0, 0, 0, 0],
+            [sys_clock, 1, 0, out + 16, 0, 0, 0, 0, 0],
+            [sys_clock, 1, out + 8, 0, 0, 0, 0, 0, 0],
+        ] {
+            // Restore a valid in-count except the
+            // short-count row runs last below.
+            core.write_bytes(out + 16, &8u32.to_le_bytes()).unwrap();
+            assert_eq!(
+                call(&mut core, libsys_fn::CLOCK_GET_ATTRIBUTES, x), 4
+            );
+        }
+        core.write_bytes(out + 16, &0u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::CLOCK_GET_ATTRIBUTES,
+                 [sys_clock, 1, out + 8, out + 16, 0, 0, 0, 0, 0]),
+            4
+        );
+        // clock_sleep relative 2 ms: wakeup at or
+        // after start+2ms on the system clock.
+        let ts = out + 32;
+        assert_eq!(
+            call(&mut core, libsys_fn::CLOCK_GET_TIME,
+                 [sys_clock, ts, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let total = |core: &BridgeCore, a: u64| -> u64 {
+            u64::from(rd32(core, a)) * 1_000_000_000
+                + u64::from(rd32(core, a + 4))
+        };
+        let before = total(&core, ts);
+        let packed = 2_000_000u64 << 32; // 0 sec, 2 ms
+        assert_eq!(
+            call(&mut core, libsys_fn::CLOCK_SLEEP,
+                 [sys_clock, 1, packed, ts, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(total(&core, ts) >= before + 2_000_000);
+        // Absolute in the past returns at once;
+        // null wakeup pointer is allowed.
+        assert_eq!(
+            call(&mut core, libsys_fn::CLOCK_SLEEP,
+                 [sys_clock, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Bad type/nsec/unknown clock.
+        for x in [
+            [sys_clock, 2, packed, ts, 0, 0, 0, 0, 0],
+            [sys_clock, 1, 1_000_000_000u64 << 32, ts, 0, 0, 0, 0, 0],
+            [9999, 1, packed, ts, 0, 0, 0, 0, 0],
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::CLOCK_SLEEP, x), 4);
+        }
+        // Kobject: task/thread/host/clock types,
+        // ordinary port IKOT_NONE, addr 0.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                 [1, 1, out, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let plain = u64::from(rd32(&core, out));
+        for (name, want_ty, want_desc) in [
+            (1u64, 1u32, "task"),
+            (2, 2, "thread"),
+            (3, 3, "host"),
+            (sys_clock, 23, "clock"),
+            (plain, 0, ""),
+        ] {
+            assert_eq!(
+                call(&mut core, libsys_fn::MACH_PORT_KOBJECT_DESCRIPTION,
+                     [1, name, out + 8, out + 16, out + 64,
+                      0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(rd32(&core, out + 8), want_ty);
+            assert_eq!(
+                u64::from_le_bytes(
+                    guest_bytes(&core, out + 16, 8).try_into().unwrap()
+                ),
+                0
+            );
+            let desc = guest_bytes(&core, out + 64, 512);
+            let end = desc.iter().position(|b| *b == 0).unwrap();
+            assert_eq!(&desc[..end], want_desc.as_bytes());
+        }
+        // Plain kobject without description too.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_KOBJECT,
+                 [1, 1, out + 8, out + 16, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd32(&core, out + 8), 1);
+        // Non-self task, unknown name, null outs.
+        for (index, x, want) in [
+            (libsys_fn::MACH_PORT_KOBJECT,
+             [9999, 1, out + 8, out + 16, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::MACH_PORT_KOBJECT,
+             [1, 9999, out + 8, out + 16, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::MACH_PORT_KOBJECT,
+             [1, 1, 0, out + 16, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_KOBJECT_DESCRIPTION,
+             [1, 1, out + 8, out + 16, 0, 0, 0, 0, 0], 4),
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
