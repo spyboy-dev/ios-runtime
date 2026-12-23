@@ -465,6 +465,15 @@ pub struct HleState {
     /// stale snapshots for reused guest slots.
     materialize_cache: HashMap<u64, ObjectId>,
     materialize_depth: usize,
+    /// Materialized immutable guest objects: snapshot id to
+    /// the guest address it came from. A host property that
+    /// stored the snapshot (rootObject, attachments, data)
+    /// must answer the original guest object, not a fresh
+    /// bridge object, or pointer identity breaks. Ids are
+    /// never reused, so the reverse map cannot alias a
+    /// different host object. Mutable classes are excluded:
+    /// host mutation of their snapshot must stay visible.
+    materialized_guest: HashMap<ObjectId, u64>,
     /// Reentrancy depth of drain_foundation_pending.
     drain_depth: usize,
     /// Guest address of the [NSNull null] singleton, learned
@@ -697,6 +706,7 @@ impl HleState {
             cf_ids: HashMap::new(),
             materialize_cache: HashMap::new(),
             materialize_depth: 0,
+            materialized_guest: HashMap::new(),
             drain_depth: 0,
             guest_null_addr: 0,
             cstr_cache: HashMap::new(),
@@ -816,13 +826,19 @@ impl HleState {
                 }
             }
         }
+        // Static corrections win over the API registry
+        // (NSFilePromiseProvider is an NSItemProvider, not
+        // the NSObject the AppKit registry row names).
+        if let Some(superclass) = static_superclass(name) {
+            return Some(superclass.to_string());
+        }
         // The API registry names the real superclass for the
         // full SDK surface, so placeholder classes keep their
         // true hierarchy (WKWebView is a UIView, and so on).
         if let Some(superclass) = api_registry::class_superclass(name) {
             return Some(superclass.to_string());
         }
-        Some(static_superclass(name).unwrap_or("NSObject").to_string())
+        Some("NSObject".to_string())
     }
 
     /// Foundation object id for a guest object address: bridge
@@ -842,6 +858,7 @@ impl HleState {
             }
             let id = self.foundation.nsstring(&value);
             self.cf_ids.insert(addr, id);
+            self.materialized_guest.insert(id, addr);
             return Some(id);
         }
         // Guest-defined Foundation objects (guest NSString /
@@ -890,11 +907,31 @@ impl HleState {
                     Some(self.foundation.nsnull())
                 }
                 "NSSet" | "NSMutableSet" => self.materialize_guest_set(core, addr),
+                "NSNotification" => {
+                    self.materialize_guest_notification(core, addr)
+                }
+                "NSError" => self.materialize_guest_error(core, addr),
                 _ => None,
             };
             self.materialize_depth -= 1;
             if let Some(id) = materialized {
                 self.materialize_cache.insert(addr, id);
+                if matches!(
+                    class.as_str(),
+                    "NSString"
+                        | "NSDictionary"
+                        | "NSArray"
+                        | "NSNumber"
+                        | "NSData"
+                        | "NSUUID"
+                        | "NSIndexSet"
+                        | "NSIndexPath"
+                        | "NSSet"
+                        | "NSNotification"
+                        | "NSError"
+                ) {
+                    self.materialized_guest.insert(id, addr);
+                }
                 return Some(id);
             }
         }
@@ -1178,6 +1215,92 @@ impl HleState {
         Some(self.foundation.nsuuid(&text))
     }
 
+    /// Guest object/string address read through a no-arg
+    /// guest IMP, for materializing guest NSNotification
+    /// and NSError values host code validates by variant.
+    fn guest_imp_addr(
+        &mut self,
+        core: &mut BridgeCore,
+        class: &str,
+        selector: &str,
+        addr: u64,
+    ) -> Option<u64> {
+        let imp = core.guest_imp(class, selector, false)?.imp;
+        let sel = core.intern_selector(selector);
+        let empty = MsgSendArgs {
+            ints: [0; 6],
+            floats: [0; 8],
+            stack: [0; 32],
+        };
+        Some(core.call_guest_method(imp, addr, sel, &empty, 0).ok()?.x0)
+    }
+
+    fn guest_imp_string(
+        &mut self,
+        core: &mut BridgeCore,
+        class: &str,
+        selector: &str,
+        addr: u64,
+    ) -> Option<String> {
+        let text_addr = self.guest_imp_addr(core, class, selector, addr)?;
+        if text_addr == 0 {
+            return None;
+        }
+        core.cf_string_value(text_addr)
+            .or_else(|| guest_string_value(core, text_addr))
+            .or_else(|| self.nsstring_value_of(core, text_addr))
+    }
+
+    fn materialize_guest_notification(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let name =
+            self.guest_imp_string(core, "NSNotification", "name", addr)?;
+        let object_addr =
+            self.guest_imp_addr(core, "NSNotification", "object", addr)
+                .unwrap_or(0);
+        let user_info_addr = self
+            .guest_imp_addr(core, "NSNotification", "userInfo", addr)
+            .unwrap_or(0);
+        let object = if object_addr == 0 {
+            None
+        } else {
+            self.foundation_id_or_external(core, object_addr)
+        };
+        let user_info = if user_info_addr == 0 {
+            None
+        } else {
+            self.foundation_id_or_external(core, user_info_addr)
+        };
+        Some(self.foundation.make_notification(&name, object, user_info))
+    }
+
+    fn materialize_guest_error(
+        &mut self,
+        core: &mut BridgeCore,
+        addr: u64,
+    ) -> Option<ObjectId> {
+        let domain =
+            self.guest_imp_string(core, "NSError", "domain", addr)?;
+        let code = self
+            .guest_imp_addr(core, "NSError", "code", addr)
+            .unwrap_or(0) as i64;
+        let user_info_addr = self
+            .guest_imp_addr(core, "NSError", "userInfo", addr)
+            .unwrap_or(0);
+        let user_info = if user_info_addr == 0 {
+            None
+        } else {
+            self.foundation_id_or_external(core, user_info_addr)
+        };
+        Some(
+            self.foundation
+                .make_error_with_user_info(&domain, code, user_info),
+        )
+    }
+
     /// The Foundation id for any guest object address: bridge
     /// Foundation objects map to their handle; guest and UIKit
     /// objects become External stand-ins so Foundation code
@@ -1234,6 +1357,9 @@ impl HleState {
     /// placeholders return the guest object built for them.
     pub(crate) fn object_result(&mut self, core: &mut BridgeCore, id: ObjectId) -> MsgSendResult {
         if let Some(&addr) = self.unarchived_guest.get(&id) {
+            return MsgSendResult::Value(addr);
+        }
+        if let Some(&addr) = self.materialized_guest.get(&id) {
             return MsgSendResult::Value(addr);
         }
         if let Some(addr) = self.foundation.external_addr(id) {
@@ -1424,7 +1550,11 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "CALayer" => "NSObject",
         "CAGradientLayer" => "CALayer",
         "CAAnimation" => "NSObject",
-        "CABasicAnimation" => "CAAnimation",
+        "CAPropertyAnimation" => "CAAnimation",
+        "CABasicAnimation" => "CAPropertyAnimation",
+        "CAKeyframeAnimation" => "CAPropertyAnimation",
+        "CAAnimationGroup" => "CAAnimation",
+        "CATransition" => "CAAnimation",
         "UIImage" => "NSObject",
         "NSLayoutConstraint" => "NSObject",
         "UIVisualEffect" => "NSObject",
@@ -2090,8 +2220,27 @@ pub(crate) fn dispatch_call(
                 };
                 (text, attrs)
             };
+            // At init, dump the argument object's isa name
+            // and first words: names the exact string
+            // layout (SwiftString inline vs CFString
+            // pointer) if decoding still yields empty.
+            let arg_probe = if call.selector.starts_with("initWithString") {
+                let isa = core.read_u64(sub_addr).unwrap_or(0) & !7;
+                let name = core
+                    .name_from_class_struct(isa)
+                    .unwrap_or_default();
+                format!(
+                    " x2cls={name} x2w=[{:#x},{:#x},{:#x},{:#x}]",
+                    core.read_u64(sub_addr + 8).unwrap_or(0),
+                    core.read_u64(sub_addr + 16).unwrap_or(0),
+                    core.read_u64(sub_addr + 24).unwrap_or(0),
+                    core.read_u64(sub_addr + 32).unwrap_or(0)
+                )
+            } else {
+                String::new()
+            };
             tap_diag(format!(
-                "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x} text={text:?} attrs=[{attrs}]",
+                "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x} text={text:?} attrs=[{attrs}]{arg_probe}",
                 call.class,
                 call.selector,
                 call.object_addr,
@@ -3361,8 +3510,8 @@ fn basics(
                 core.class_object(&call.class).unwrap_or(call.object_addr),
             )),
             "superclass" => Ok(MsgSendResult::Value(
-                core.superclass_name(&call.class)
-                    .map(|name| name.to_string())
+                state
+                    .superclass_of(&call.class)
                     .map(|name| state.ensure_class(core, &name))
                     .unwrap_or(0),
             )),
@@ -3434,7 +3583,12 @@ fn basics(
                         found = true;
                         break;
                     }
-                    class = core.superclass_name(&name).map(|s| s.to_string());
+                    class = state
+                        .superclass_of(&name)
+                        .or_else(|| {
+                            core.superclass_name(&name)
+                                .map(|s| s.to_string())
+                        });
                 }
                 if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
                     eprintln!(
@@ -4087,6 +4241,52 @@ fn swift_string_layout(core: &BridgeCore, addr: u64) -> Option<String> {
         n.contains("SwiftString") || n.contains("NSCFString")
     });
     let cfinfo = core.read_u64(addr + 8).unwrap_or(0);
+    // Heap __NSCFString uses the CFString layout, not the
+    // __SwiftString inline layout: isa, flags, cstr pointer,
+    // length. Reading length at +16 gets the cstr pointer,
+    // which fails the bound below and drops the string
+    // entirely (v0.237.0 tester: the Button label
+    // NSMutableAttributedString initWithString:attributes:
+    // argument decoded empty while the five plain-Text
+    // __SwiftString arguments decoded, so the label
+    // attributed string stayed empty and never drew).
+    // cf_string_value only covers constant strings whose
+    // isa is the registered cfstring isa.
+    let cf_layout = ro_name
+        .as_deref()
+        .is_some_and(|n| n.contains("NSCFString"))
+        || (cfinfo & 0x7c0) == 0x7c0;
+    if cf_layout {
+        let cstr = core.read_u64(addr + 16).unwrap_or(0);
+        let len = core.read_u64(addr + 24).unwrap_or(0) as usize;
+        if cstr != 0 && len <= (1 << 20) {
+            // Flags bit 4 (kCFStringIsUnicode): UTF-16
+            // code units; otherwise bytes. Len counts
+            // characters in both forms.
+            let value = if cfinfo & 0x10 != 0 {
+                core.read_bytes(cstr, len * 2).ok().and_then(|bytes| {
+                    let units: Vec<u16> = bytes
+                        .chunks_exact(2)
+                        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                        .collect();
+                    String::from_utf16(&units).ok()
+                })
+            } else {
+                core.read_bytes(cstr, len)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+            };
+            if value.is_some() {
+                return value;
+            }
+        }
+        if ro_name
+            .as_deref()
+            .is_some_and(|n| n.contains("NSCFString"))
+        {
+            return None;
+        }
+    }
     let length = core.read_u64(addr + 16).unwrap_or(0) as usize;
     if length > (1 << 20) {
         return None;
@@ -6438,6 +6638,7 @@ fn foundation_state_dispatch(
         }
     }
     let args = convert_foundation_args(state, core, call, types.as_deref());
+    let mut receiver_id = None;
     let result = if call.is_class_method {
         state.foundation.send_class_message(class, selector, &args)
     } else {
@@ -6448,6 +6649,7 @@ fn foundation_state_dispatch(
                 None => return Err(unknown_selector(&call.class, selector)),
             },
         };
+        receiver_id = Some(id);
         state.foundation.send_message(class, selector, id, &args)
     };
     match result {
@@ -6519,12 +6721,18 @@ fn foundation_state_dispatch(
             // the guest object itself, except NSData: host
             // initWithData:/base64/file state lives in the
             // materialized host object, so the bridge result
-            // is the initialized data.
-            if is_init_selector(selector)
-                && is_guest_receiver(core, call)
-                && !matches!(class, "NSData" | "NSMutableData")
-            {
-                return Ok(MsgSendResult::Value(call.object_addr));
+            // is the initialized data. The snapshot no longer
+            // mirrors the guest alloc, so its materialized
+            // identity mapping must drop or object_result
+            // answers the empty guest object again.
+            if is_init_selector(selector) && is_guest_receiver(core, call) {
+                if matches!(class, "NSData" | "NSMutableData") {
+                    if let Some(id) = receiver_id {
+                        state.materialized_guest.remove(&id);
+                    }
+                } else {
+                    return Ok(MsgSendResult::Value(call.object_addr));
+                }
             }
             Ok(foundation_result(state, core, value, types.as_deref(), call))
         }
@@ -11284,7 +11492,7 @@ struct DrainBatch {
     blocks: Vec<foundation::wave1::PendingBlock>,
     presenter_events: Vec<foundation::wave1::PendingNetEvent>,
     cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
-    center_posts: Vec<(String, Option<ObjectId>)>,
+    center_posts: Vec<(String, Option<ObjectId>, Option<ObjectId>)>,
 }
 
 impl DrainBatch {
@@ -11360,8 +11568,8 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
         }
         // Center posts before performs so a WillUndo post
         // reaches observers before the undo action runs.
-        for (name, object) in batch.center_posts {
-            deliver_center_post(cell, core, &name, object);
+        for (name, object, user_info) in batch.center_posts {
+            deliver_center_post(cell, core, &name, object, user_info);
         }
         for item in batch.performs {
             deliver_perform(cell, core, item);
@@ -11637,6 +11845,7 @@ fn deliver_center_post(
     core: &mut BridgeCore,
     name: &str,
     object: Option<ObjectId>,
+    user_info: Option<ObjectId>,
 ) {
     if !core.is_guest_class("NSNotificationCenter") {
         return;
@@ -11696,12 +11905,15 @@ fn deliver_center_post(
         state.addr_of(core, id)
     });
     let object_addr = object.map(|id| addr_of_id(cell, core, id)).unwrap_or(0);
+    let user_info_addr = user_info
+        .map(|id| addr_of_id(cell, core, id))
+        .unwrap_or(0);
     let _ = guest_call(
         cell,
         core,
         center_addr,
-        "postNotificationName:object:",
-        &[name_addr, object_addr],
+        "postNotificationName:object:userInfo:",
+        &[name_addr, object_addr, user_info_addr],
     );
 }
 
