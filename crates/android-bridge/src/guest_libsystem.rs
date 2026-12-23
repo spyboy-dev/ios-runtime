@@ -39524,4 +39524,311 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn netdb_host_service_guest_round_trip() {
+        for (name, index) in [
+            ("_gethostbyname", libsys_fn::GETHOSTBYNAME),
+            ("_gethostbyname2", libsys_fn::GETHOSTBYNAME2),
+            ("_gethostbyaddr", libsys_fn::GETHOSTBYADDR),
+            ("_gethostent", libsys_fn::GETHOSTENT),
+            ("_sethostent", libsys_fn::SETHOSTENT),
+            ("_getservbyname", libsys_fn::GETSERVBYNAME),
+            ("_getservbyport", libsys_fn::GETSERVBYPORT),
+            ("_getservent", libsys_fn::GETSERVENT),
+            ("_setservent", libsys_fn::SETSERVENT),
+            ("_endservent", libsys_fn::ENDSERVENT),
+            ("_hstrerror", libsys_fn::HSTRERROR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let cstr = |core: &BridgeCore, ptr: u64| -> String {
+            String::from_utf8_lossy(&read_cstr_bytes(core, ptr, 256))
+                .to_string()
+        };
+        let i32_at = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let h_errno_slot = {
+            let mut state = cell.borrow_mut();
+            data_symbol(&mut core, &mut state, "_h_errno").unwrap()
+        };
+        assert_ne!(h_errno_slot, 0);
+        let hostent = |core: &BridgeCore, buf: u64|
+         -> (String, i32, i32, Vec<Vec<u8>>) {
+            let name = cstr(core, core.read_u64(buf).unwrap());
+            let addrtype = i32_at(core, buf + 16);
+            let length = i32_at(core, buf + 20);
+            let list = core.read_u64(buf + 24).unwrap();
+            let mut addrs = Vec::new();
+            let mut k = 0u64;
+            loop {
+                let ptr = core.read_u64(list + 8 * k).unwrap();
+                if ptr == 0 {
+                    break;
+                }
+                addrs.push(
+                    core.read_bytes(ptr, length as usize).unwrap(),
+                );
+                k += 1;
+            }
+            (name, addrtype, length, addrs)
+        };
+        // Modelled hosts table, static buffer reused.
+        let localhost = write_cstr(&mut core, "localhost");
+        let buf = call(&mut core, libsys_fn::GETHOSTBYNAME,
+                       [localhost, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(buf, 0);
+        assert_eq!(
+            hostent(&core, buf),
+            ("localhost".to_string(), 2, 4, vec![vec![127, 0, 0, 1]])
+        );
+        let aliases = core.read_u64(buf + 8).unwrap();
+        assert_eq!(core.read_u64(aliases).unwrap(), 0);
+        assert_eq!(i32_at(&core, h_errno_slot), 0);
+        let broadcast = write_cstr(&mut core, "broadcasthost");
+        let buf2 = call(&mut core, libsys_fn::GETHOSTBYNAME,
+                        [broadcast, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(buf2, buf);
+        assert_eq!(
+            hostent(&core, buf),
+            ("broadcasthost".to_string(), 2, 4,
+             vec![vec![255, 255, 255, 255]])
+        );
+        // Family selection and NO_DATA / bad family.
+        let buf = call(&mut core, libsys_fn::GETHOSTBYNAME2,
+                       [localhost, 30, 0, 0, 0, 0, 0, 0, 0]);
+        let (name, addrtype, length, addrs) = hostent(&core, buf);
+        assert_eq!((name.as_str(), addrtype, length),
+                   ("localhost", 30, 16));
+        assert_eq!(addrs[0][15], 1);
+        assert!(addrs[0][..15].iter().all(|b| *b == 0));
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME2,
+                 [broadcast, 30, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 4);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME2,
+                 [localhost, 99, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), -1);
+        // Numeric literals; gethostbyname is IPv4-only.
+        let numeric = write_cstr(&mut core, "127.0.0.1");
+        let buf = call(&mut core, libsys_fn::GETHOSTBYNAME,
+                       [numeric, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "localhost");
+        assert_eq!(i32_at(&core, h_errno_slot), 0);
+        let numeric = write_cstr(&mut core, "192.0.2.1");
+        let buf = call(&mut core, libsys_fn::GETHOSTBYNAME,
+                       [numeric, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            hostent(&core, buf),
+            ("192.0.2.1".to_string(), 2, 4, vec![vec![192, 0, 2, 1]])
+        );
+        let numeric6 = write_cstr(&mut core, "::1");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME,
+                 [numeric6, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 4);
+        // NULL and unknown names: HOST_NOT_FOUND.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 1);
+        // Empty label: rejected by the resolver
+        // locally. (A .invalid name is not used:
+        // this VM's resolver wildcards it, and
+        // gethostbyname follows the host resolver
+        // exactly like getaddrinfo.)
+        let unknown = write_cstr(&mut core, "a..b");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME,
+                 [unknown, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 1);
+        // Reverse lookups: modelled name or numeric.
+        let addr_buf = core.data_alloc(16, 8);
+        put_bytes(&mut core, addr_buf, &[127, 0, 0, 1]);
+        let buf = call(&mut core, libsys_fn::GETHOSTBYADDR,
+                       [addr_buf, 4, 2, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "localhost");
+        put_bytes(&mut core, addr_buf, &[8, 8, 8, 8]);
+        let buf = call(&mut core, libsys_fn::GETHOSTBYADDR,
+                       [addr_buf, 4, 2, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "8.8.8.8");
+        let mut v6 = [0u8; 16];
+        v6[15] = 1;
+        put_bytes(&mut core, addr_buf, &v6);
+        let buf = call(&mut core, libsys_fn::GETHOSTBYADDR,
+                       [addr_buf, 16, 30, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "localhost");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYADDR,
+                 [addr_buf, 3, 2, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 3);
+        // Hosts iteration and rewind.
+        call(&mut core, libsys_fn::SETHOSTENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut seen = Vec::new();
+        loop {
+            let buf = call(&mut core, libsys_fn::GETHOSTENT,
+                           [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if buf == 0 {
+                break;
+            }
+            let (name, addrtype, _, _) = hostent(&core, buf);
+            seen.push((name, addrtype));
+        }
+        assert_eq!(
+            seen,
+            [
+                ("localhost".to_string(), 2),
+                ("broadcasthost".to_string(), 2),
+                ("localhost".to_string(), 30),
+            ]
+        );
+        call(&mut core, libsys_fn::SETHOSTENT,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let buf = call(&mut core, libsys_fn::GETHOSTENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "localhost");
+        // Services by name, alias and protocol.
+        let servent = |core: &BridgeCore, buf: u64|
+         -> (String, i32, String, Vec<String>) {
+            let name = cstr(core, core.read_u64(buf).unwrap());
+            let port = i32_at(core, buf + 16);
+            let proto = cstr(core, core.read_u64(buf + 24).unwrap());
+            let aliases = core.read_u64(buf + 8).unwrap();
+            let mut out = Vec::new();
+            let mut k = 0u64;
+            loop {
+                let ptr = core.read_u64(aliases + 8 * k).unwrap();
+                if ptr == 0 {
+                    break;
+                }
+                out.push(cstr(core, ptr));
+                k += 1;
+            }
+            (name, port, proto, out)
+        };
+        let http = write_cstr(&mut core, "http");
+        let buf = call(&mut core, libsys_fn::GETSERVBYNAME,
+                       [http, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(buf, 0);
+        assert_eq!(
+            servent(&core, buf),
+            ("http".to_string(), 80u16.to_be() as i32,
+             "tcp".to_string(),
+             vec!["www".to_string(), "www-http".to_string()])
+        );
+        let www = write_cstr(&mut core, "www");
+        let udp = write_cstr(&mut core, "udp");
+        let buf = call(&mut core, libsys_fn::GETSERVBYNAME,
+                       [www, udp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(servent(&core, buf).2, "udp");
+        let sctp = write_cstr(&mut core, "sctp");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSERVBYNAME,
+                 [http, sctp, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let no_service = write_cstr(&mut core, "no-such-service");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSERVBYNAME,
+                 [no_service, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let numeric_service = write_cstr(&mut core, "80");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSERVBYNAME,
+                 [numeric_service, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Services by port, network byte order in.
+        let tcp = write_cstr(&mut core, "tcp");
+        let buf = call(
+            &mut core,
+            libsys_fn::GETSERVBYPORT,
+            [443u16.to_be() as u64, tcp, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(servent(&core, buf).0, "https");
+        let buf = call(
+            &mut core,
+            libsys_fn::GETSERVBYPORT,
+            [53u16.to_be() as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let entry = servent(&core, buf);
+        assert_eq!((entry.0.as_str(), entry.2.as_str()),
+                   ("domain", "udp"));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETSERVBYPORT,
+                [9u16.to_be() as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
+            0
+        );
+        // Services iteration, end and reopen.
+        call(&mut core, libsys_fn::SETSERVENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut count = 0;
+        let mut first = String::new();
+        loop {
+            let buf = call(&mut core, libsys_fn::GETSERVENT,
+                           [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if buf == 0 {
+                break;
+            }
+            if count == 0 {
+                first = servent(&core, buf).0;
+            }
+            count += 1;
+        }
+        assert_eq!((first.as_str(), count), ("ftp", 19));
+        call(&mut core, libsys_fn::ENDSERVENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let buf = call(&mut core, libsys_fn::GETSERVENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(servent(&core, buf).0, "ftp");
+        // hstrerror names every code set above.
+        for (code, text) in [
+            (0i32, "Resolver Error 0 (no error)"),
+            (1, "Unknown host"),
+            (2, "Host name lookup failure"),
+            (3, "Unknown server error"),
+            (4, "No address associated with name"),
+            (-1, "Resolver internal error"),
+            (9999, "Unknown resolver error"),
+        ] {
+            let ptr = call(&mut core, libsys_fn::HSTRERROR,
+                           [code as i64 as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(ptr, 0);
+            assert_eq!(cstr(&core, ptr), text);
+        }
+    }
+
 }
