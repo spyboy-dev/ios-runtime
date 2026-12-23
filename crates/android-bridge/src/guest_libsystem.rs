@@ -2174,7 +2174,28 @@ pub mod libsys_fn {
     // so a validated call is complete (the vm_inherit
     // rule, stated plainly).
     pub const MINHERIT: u32 = 1483;
-    pub const LAST: u32 = 1483;
+    // Integer abs/div past minherit so no existing
+    // index moves: none of the seven had a symbol
+    // alias and all answered ENOSYS, while div
+    // already answers its packed div_t. Widths
+    // follow Darwin LP64: abs reads 32 bits, labs/
+    // llabs/imaxabs the full 64-bit register, all
+    // wrapping at the minimum (the neg instruction
+    // shape, C leaves it undefined). ldiv/lldiv/
+    // imaxdiv answer the 16-byte struct in x0/x1
+    // (quot, rem), truncating toward zero with the
+    // remainder taking the dividend's sign, the div
+    // rule; a zero divisor answers quot/rem 0, also
+    // the div rule, and MIN/-1 wraps (sdiv shape).
+    // Pure functions, no errno path.
+    pub const ABS: u32 = 1484;
+    pub const LABS: u32 = 1485;
+    pub const LLABS: u32 = 1486;
+    pub const IMAXABS: u32 = 1487;
+    pub const LDIV: u32 = 1488;
+    pub const LLDIV: u32 = 1489;
+    pub const IMAXDIV: u32 = 1490;
+    pub const LAST: u32 = 1490;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2284,6 +2305,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fls" => f::FLS,
         "_flsl" => f::FLSL,
         "_flsll" => f::FLSLL,
+        "_abs" => f::ABS,
+        "_labs" => f::LABS,
+        "_llabs" => f::LLABS,
+        "_imaxabs" => f::IMAXABS,
+        "_ldiv" => f::LDIV,
+        "_lldiv" => f::LLDIV,
+        "_imaxdiv" => f::IMAXDIV,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -10855,6 +10883,23 @@ pub fn call_libsys_fn(
         f::FLSL | f::FLSLL => {
             let v = x[0];
             ret(gate, if v == 0 { 0 } else { 64 - v.leading_zeros() as u64 });
+        }
+        f::ABS => {
+            ret(gate, (x[0] as i32).wrapping_abs() as u32 as u64);
+        }
+        f::LABS | f::LLABS | f::IMAXABS => {
+            ret(gate, (x[0] as i64).wrapping_abs() as u64);
+        }
+        f::LDIV | f::LLDIV | f::IMAXDIV => {
+            // 16-byte struct return: quot in x0, rem x1.
+            let (a, b) = (x[0] as i64, x[1] as i64);
+            if b == 0 {
+                gate.x[0] = 0;
+                gate.x[1] = 0;
+            } else {
+                gate.x[0] = a.wrapping_div(b) as u64;
+                gate.x[1] = a.wrapping_rem(b) as u64;
+            }
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -31673,7 +31718,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31723,7 +31768,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31799,7 +31844,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31879,7 +31924,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31964,7 +32009,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32021,7 +32066,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32065,7 +32110,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32105,7 +32150,7 @@ mod tests {
                    Some(libsys_fn::MINHERIT));
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::MINHERIT));
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32150,5 +32195,73 @@ mod tests {
                         [addr, 8192, 0, 0, 0, 0, 0, 0, 0]),
                    u64::MAX);
         assert_eq!(errno(&cell, &mut core), ENOMEM);
+    }
+
+    #[test]
+    fn abs_ldiv_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_abs", libsys_fn::ABS),
+            ("_labs", libsys_fn::LABS),
+            ("_llabs", libsys_fn::LLABS),
+            ("_imaxabs", libsys_fn::IMAXABS),
+            ("_ldiv", libsys_fn::LDIV),
+            ("_lldiv", libsys_fn::LLDIV),
+            ("_imaxdiv", libsys_fn::IMAXDIV),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> (u64, u64) {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            (gate.x[0], gate.x[1])
+        };
+        let one = |v: i64| [v as u64, 0, 0, 0, 0, 0, 0, 0, 0];
+        // abs is 32-bit: high bits dropped, MIN wraps.
+        assert_eq!(call(&mut core, libsys_fn::ABS, one(-5)).0, 5);
+        assert_eq!(call(&mut core, libsys_fn::ABS, one(5)).0, 5);
+        assert_eq!(call(&mut core, libsys_fn::ABS, one(0)).0, 0);
+        assert_eq!(call(&mut core, libsys_fn::ABS,
+                        one(i32::MIN as i64)).0, 0x8000_0000);
+        assert_eq!(call(&mut core, libsys_fn::ABS,
+                        [0xffff_ffff_0000_0005, 0, 0, 0, 0, 0, 0, 0, 0]).0,
+                   5);
+        // labs/llabs/imaxabs are 64-bit on LP64.
+        for index in [libsys_fn::LABS, libsys_fn::LLABS,
+                      libsys_fn::IMAXABS] {
+            assert_eq!(call(&mut core, index, one(-5)).0, 5);
+            assert_eq!(call(&mut core, index, one(1 << 40)).0, 1 << 40);
+            assert_eq!(call(&mut core, index, one(-(1 << 40))).0,
+                       1 << 40);
+            assert_eq!(call(&mut core, index, one(i64::MIN)).0,
+                       i64::MIN as u64);
+        }
+        // ldiv/lldiv/imaxdiv: quot x0, rem x1, truncating,
+        // remainder takes the dividend's sign.
+        for index in [libsys_fn::LDIV, libsys_fn::LLDIV,
+                      libsys_fn::IMAXDIV] {
+            let two = |a: i64, b: i64|
+                [a as u64, b as u64, 0, 0, 0, 0, 0, 0, 0];
+            assert_eq!(call(&mut core, index, two(17, 5)), (3, 2));
+            assert_eq!(call(&mut core, index, two(-17, 5)),
+                       (-3i64 as u64, -2i64 as u64));
+            assert_eq!(call(&mut core, index, two(17, -5)),
+                       (-3i64 as u64, 2));
+            assert_eq!(call(&mut core, index, two(-17, -5)),
+                       (3, -2i64 as u64));
+            assert_eq!(call(&mut core, index, two(1 << 40, 3)),
+                       (((1i64 << 40) / 3) as u64, 1));
+            // Zero divisor and MIN/-1: the div/sdiv rules.
+            assert_eq!(call(&mut core, index, two(17, 0)), (0, 0));
+            assert_eq!(call(&mut core, index, two(i64::MIN, -1)),
+                       (i64::MIN as u64, 0));
+        }
     }
 }
