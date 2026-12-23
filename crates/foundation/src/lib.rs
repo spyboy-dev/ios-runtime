@@ -809,6 +809,15 @@ enum FoundationObject {
         target: Option<u64>,
         protocol: Option<u64>,
     },
+    /// NSDistantObjectRequest (gate widening
+    /// 125). Reply exception held as a real
+    /// value in-process; no connection,
+    /// conversation, or invocation is created
+    /// and no reply is sent anywhere.
+    DistantObjectRequest {
+        reply_exception: Option<u64>,
+        replied: bool,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1860,6 +1869,9 @@ impl FoundationRuntime {
             FoundationObject::ProtocolChecker { .. } => {
                 "NSProtocolChecker".to_string()
             }
+            FoundationObject::DistantObjectRequest {
+                ..
+            } => "NSDistantObjectRequest".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

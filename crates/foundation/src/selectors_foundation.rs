@@ -3449,6 +3449,7 @@ impl FoundationRuntime {
             | "NSDistantObject"
             | "NSConnection"
             | "NSProtocolChecker"
+            | "NSDistantObjectRequest"
         ) {
             return None;
         }
@@ -3560,6 +3561,7 @@ impl FoundationRuntime {
             | "NSDistantObject"
             | "NSConnection"
             | "NSProtocolChecker"
+            | "NSDistantObjectRequest"
         ) {
             return None;
         }

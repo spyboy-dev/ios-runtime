@@ -4159,6 +4159,16 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSDistantObjectRequest", &[
+            ("init", "@@:"),
+            ("connection", "@@:"),
+            ("conversation", "@@:"),
+            ("invocation", "@@:"),
+            ("replyWithException:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22410,6 +22420,12 @@ impl FoundationRuntime {
                     protocol: None,
                 }
             }
+            "NSDistantObjectRequest" => {
+                FoundationObject::DistantObjectRequest {
+                    reply_exception: None,
+                    replied: false,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22717,6 +22733,10 @@ impl FoundationRuntime {
             }
             "NSProtocolChecker" => {
                 self.protocol_checker_send(
+                    selector, receiver, args)
+            }
+            "NSDistantObjectRequest" => {
+                self.distant_object_request_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -49696,6 +49716,118 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSProtocolChecker", selector)),
+        }
+    }
+
+    fn distant_object_request_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 125. Plain init holds
+        // no reply exception and has not
+        // replied; connection, conversation,
+        // and invocation answer nil with no
+        // connection or invocation created
+        // in-process. replyWithException:
+        // holds a nil or object exception as
+        // a real value and marks the request
+        // replied, with no reply sent
+        // anywhere; a non-object exception
+        // raises NSInvalidArgumentException
+        // with old values staying. Request
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the request. Identity
+        // equality and hash, no copy.
+        let (reply_exception, replied) =
+            match self.objects.get(&receiver) {
+                Some(
+                    FoundationObject::DistantObjectRequest {
+                        reply_exception,
+                        replied,
+                    },
+                ) => (*reply_exception, *replied),
+                _ => {
+                    return Err(missing(
+                        "NSDistantObjectRequest",
+                    ))
+                }
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::DistantObjectRequest {
+                        reply_exception: None,
+                        replied: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "connection" | "conversation"
+            | "invocation" => {
+                Ok(FoundationValue::Null)
+            }
+            "replyWithException:" => {
+                let exception = match args.get(0) {
+                    None
+                    | Some(FoundationValue::Null) => {
+                        None
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        Some(id.0)
+                    }
+                    Some(FoundationValue::Object(_)) => {
+                        None
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => Some(*addr),
+                    Some(FoundationValue::GuestAddr(
+                        _,
+                    )) => None,
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "NSDistantObjectRequest exception must be an object",
+                        ))
+                    }
+                };
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::DistantObjectRequest {
+                        reply_exception: exception,
+                        replied: true,
+                    };
+                }
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSDistantObjectRequest: {:#x}> {{ connection: none, conversation: none, invocation: none, replied: {}, exception: {} }}",
+                    receiver.0,
+                    replied,
+                    if reply_exception.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSDistantObjectRequest", selector)),
         }
     }
 
