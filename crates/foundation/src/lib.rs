@@ -963,7 +963,8 @@ enum FoundationObject {
         evaluation_error_number: i64,
         /// 0 base, 1 NSIndexSpecifier
         /// (gate widening 138),
-        /// 2 NSNameSpecifier (139).
+        /// 2 NSNameSpecifier (139),
+        /// 3 NSPropertySpecifier (140).
         specifier_kind: i64,
         index_value: i64,
         has_index: bool,
@@ -1456,6 +1457,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSFileCoordinator" => "NSObject",
         "NSIndexSpecifier" => "NSScriptObjectSpecifier",
         "NSNameSpecifier" => "NSScriptObjectSpecifier",
+        "NSPropertySpecifier" => "NSScriptObjectSpecifier",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2141,6 +2143,7 @@ impl FoundationRuntime {
             } => match specifier_kind {
                 1 => "NSIndexSpecifier".to_string(),
                 2 => "NSNameSpecifier".to_string(),
+                3 => "NSPropertySpecifier".to_string(),
                 _ => "NSScriptObjectSpecifier".to_string(),
             },
             FoundationObject::ScriptSuiteRegistry {

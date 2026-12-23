@@ -4449,6 +4449,29 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSPropertySpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22852,6 +22875,29 @@ impl FoundationRuntime {
                     specifier_name_text: None,
                 }
             }
+            "NSPropertySpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 3,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                }
+            }
             "NSScriptSuiteRegistry" => {
                 FoundationObject::ScriptSuiteRegistry {
                     suites: Vec::new(),
@@ -23227,7 +23273,8 @@ impl FoundationRuntime {
             }
             "NSScriptObjectSpecifier"
             | "NSIndexSpecifier"
-            | "NSNameSpecifier" => {
+            | "NSNameSpecifier"
+            | "NSPropertySpecifier" => {
                 self.script_object_specifier_send(
                     selector, receiver, args)
             }
@@ -53240,6 +53287,7 @@ impl FoundationRuntime {
         let class_name = match specifier_kind {
             1 => "NSIndexSpecifier",
             2 => "NSNameSpecifier",
+            3 => "NSPropertySpecifier",
             _ => "NSScriptObjectSpecifier",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -53649,7 +53697,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {} }}",
+                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {}, property: {} }}",
                     class_name,
                     receiver.0,
                     key_text.as_deref().unwrap_or(
@@ -53692,6 +53740,19 @@ impl FoundationRuntime {
                                 "none"
                             },
                         ),
+                    if specifier_kind == 3 {
+                        key_text.as_deref().unwrap_or(
+                            if key.is_some()
+                                || key_addr != 0
+                            {
+                                "held"
+                            } else {
+                                "none"
+                            },
+                        )
+                    } else {
+                        "none"
+                    },
                 )),
             )),
             _ => Err(no_method(

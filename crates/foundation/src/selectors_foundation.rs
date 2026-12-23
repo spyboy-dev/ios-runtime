@@ -2184,6 +2184,8 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSProgressReporting", "progress"),
     ("NSPropertyListSerialization", "dataFromPropertyList:format:errorDescription:"),
     ("NSPropertyListSerialization", "propertyListFromData:mutabilityOption:format:errorDescription:"),
+    ("NSPropertySpecifier", "initWithCoder:"),
+    ("NSPropertySpecifier", "initWithContainerClassDescription:containerSpecifier:key:"),
     ("NSProtocolChecker", "initWithTarget:protocol:"),
     ("NSProtocolChecker", "protocol"),
     ("NSProtocolChecker", "protocolCheckerWithTarget:protocol:"),
@@ -3468,6 +3470,7 @@ impl FoundationRuntime {
             | "NSSpecifierTest"
             | "NSIndexSpecifier"
             | "NSNameSpecifier"
+            | "NSPropertySpecifier"
         ) {
             return None;
         }
@@ -3594,6 +3597,7 @@ impl FoundationRuntime {
             | "NSSpecifierTest"
             | "NSIndexSpecifier"
             | "NSNameSpecifier"
+            | "NSPropertySpecifier"
         ) {
             return None;
         }
