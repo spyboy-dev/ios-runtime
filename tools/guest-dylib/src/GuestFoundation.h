@@ -3849,6 +3849,53 @@ enum {
 - (void)setScriptErrorExpectedTypeDescriptor:(id)descriptor;
 @end
 
+// NSScriptCommandDescription: suite
+// name, command name and suite
+// dictionary held as real values
+// in-process. Plain init holds none;
+// initWithSuiteName:commandName:
+// dictionary: holds the validated names
+// and dictionary. Command class, Apple
+// event codes, argument and return
+// queries read the held dictionary for
+// real; a guest dictionary is held
+// opaque and queries answer empty,
+// zero, false or nil.
+// createCommandInstance makes a real
+// NSScriptCommand holding this
+// description. No scripting suite is
+// loaded and no Apple Event is sent.
+// Nil, non-string or empty names or
+// argument names, a nil or non-object
+// dictionary or coder, or a non-object
+// zone raises NSInvalidArgumentException
+// with old values staying. Re-init
+// clears all held values. Description
+// selectors do not leak onto other
+// objects and their selectors do not
+// leak onto the description. Equality
+// and hash are by identity; no copy.
+@interface NSScriptCommandDescription : NSObject
+- (id)initWithSuiteName:(NSString *)suiteName
+    commandName:(NSString *)commandName
+    dictionary:(NSDictionary *)dictionary;
+- (NSString *)suiteName;
+- (NSString *)commandName;
+- (NSString *)commandClassName;
+- (unsigned int)appleEventClassCode;
+- (unsigned int)appleEventCode;
+- (NSArray *)argumentNames;
+- (unsigned int)appleEventCodeForArgumentWithName:
+    (NSString *)name;
+- (NSString *)typeForArgumentWithName:(NSString *)name;
+- (BOOL)isOptionalArgumentWithName:(NSString *)name;
+- (NSString *)returnType;
+- (unsigned int)appleEventCodeForReturnType;
+- (NSScriptCommand *)createCommandInstance;
+- (NSScriptCommand *)createCommandInstanceWithZone:
+    (id)zone;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values

@@ -200,6 +200,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSScriptClassDescription, _OBJC_METACLASS_$_NSScriptClassDescription, "
          "_OBJC_CLASS_$_NSScriptCoercionHandler, _OBJC_METACLASS_$_NSScriptCoercionHandler, "
          "_OBJC_CLASS_$_NSScriptCommand, _OBJC_METACLASS_$_NSScriptCommand, "
+         "_OBJC_CLASS_$_NSScriptCommandDescription, _OBJC_METACLASS_$_NSScriptCommandDescription, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -413,3 +414,4 @@ build_one classdescription GateClassDescriptionApp com.example.gate.classdescrip
 build_one scriptclassdescription GateScriptClassDescriptionApp com.example.gate.scriptclassdescription
 build_one scriptcoercionhandler GateScriptCoercionHandlerApp com.example.gate.scriptcoercionhandler
 build_one scriptcommand GateScriptCommandApp com.example.gate.scriptcommand
+build_one scriptcommanddescription GateScriptCommandDescriptionApp com.example.gate.scriptcommanddescription
