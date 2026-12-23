@@ -3791,6 +3791,64 @@ enum {
 - (id)coerceValue:(id)value toClass:(Class)toClass;
 @end
 
+// NSScriptCommand: command description,
+// arguments, direct parameter, receivers
+// specifier, Apple event and script error
+// state held as real values in-process.
+// Plain init holds none and is not well
+// formed; initWithCommandDescription:
+// holds the validated description.
+// evaluatedArguments answers the held
+// dictionary or an empty one;
+// evaluatedReceivers the held specifier
+// in an array or an empty array. The base
+// command has no verb implementation
+// in-process, so executeCommand and
+// performDefaultImplementation answer nil
+// and no Apple Event is sent or received.
+// suspendExecution marks suspended and
+// resumeExecutionWithResult: holds the
+// result and clears it. The current
+// command is nil outside execute. A nil
+// or non-object description or coder, a
+// non-object held value, a non-integer
+// error number or a non-string error
+// string raises NSInvalidArgumentException
+// with old values staying; nil clears the
+// object setters. Re-init clears all held
+// values. Command selectors do not leak
+// onto other objects and their selectors
+// do not leak onto the command. Equality
+// and hash are by identity; no copy.
+@interface NSScriptCommand : NSObject
++ (NSScriptCommand *)currentCommand;
+- (id)initWithCommandDescription:(id)description;
+- (id)commandDescription;
+- (id)appleEvent;
+- (void)setAppleEvent:(id)event;
+- (NSDictionary *)arguments;
+- (void)setArguments:(NSDictionary *)arguments;
+- (id)directParameter;
+- (void)setDirectParameter:(id)parameter;
+- (id)receiversSpecifier;
+- (void)setReceiversSpecifier:(id)specifier;
+- (NSDictionary *)evaluatedArguments;
+- (NSArray *)evaluatedReceivers;
+- (BOOL)isWellFormed;
+- (id)executeCommand;
+- (id)performDefaultImplementation;
+- (BOOL)suspendExecution;
+- (void)resumeExecutionWithResult:(id)result;
+- (NSInteger)scriptErrorNumber;
+- (void)setScriptErrorNumber:(NSInteger)number;
+- (NSString *)scriptErrorString;
+- (void)setScriptErrorString:(NSString *)string;
+- (id)scriptErrorOffendingObjectDescriptor;
+- (void)setScriptErrorOffendingObjectDescriptor:(id)descriptor;
+- (id)scriptErrorExpectedTypeDescriptor;
+- (void)setScriptErrorExpectedTypeDescriptor:(id)descriptor;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
