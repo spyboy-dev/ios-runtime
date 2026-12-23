@@ -2623,7 +2623,34 @@ pub mod libsys_fn {
     pub const SETNETGRENT: u32 = 1575;
     pub const ENDNETGRENT: u32 = 1576;
     pub const INNETGR: u32 = 1577;
-    pub const LAST: u32 = 1577;
+    // gethostuuid past innetgr so no existing
+    // index moves: it had no symbol alias and
+    // answered ENOSYS (registry symbol and the
+    // darwin-kernel syscall table only). There
+    // is no per-install device identity source
+    // in the bridge (no Android ID, no hardware
+    // serial), so the UUID is deterministic:
+    // an FNV-1a name hash (version-5 shape, the
+    // identifierForVendor style) over the
+    // modelled host identity gethostname,
+    // uname and gethostid already publish
+    // (hostname iphone plus host_id). It is
+    // stable across calls and runs, and the
+    // same on every install of this guest host;
+    // that limit is stated, nothing per-device
+    // is invented. The UUID is always available
+    // at once, so the wait timeout never
+    // expires and never sleeps: a NULL wait
+    // (wait indefinitely on Darwin) and a zero
+    // wait (poll) both succeed immediately. A
+    // non-NULL wait is validated as Darwin
+    // does: unreadable is EFAULT, a negative
+    // tv_sec/tv_nsec or tv_nsec >= 1e9 is
+    // EINVAL. A NULL or unwritable id buffer
+    // is EFAULT. Success returns 0, failure
+    // -1 with errno set.
+    pub const GETHOSTUUID: u32 = 1578;
+    pub const LAST: u32 = 1578;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2825,6 +2852,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setnetgrent" => f::SETNETGRENT,
         "_endnetgrent" => f::ENDNETGRENT,
         "_innetgr" => f::INNETGR,
+        "_gethostuuid" => f::GETHOSTUUID,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -20224,6 +20252,55 @@ fn call_libsys_fn_tail(
             // no tuple matches, NULL wildcards and
             // a NULL group included.
             ret(gate, 0);
+        }
+        f::GETHOSTUUID => {
+            // gethostuuid(id, wait): the modelled
+            // host UUID is always available, so
+            // no wait ever happens; validate the
+            // timeout, then write the stable
+            // name-derived UUID (see the index
+            // comment for the model and limit).
+            let mut state = cell.borrow_mut();
+            if x[1] != 0 {
+                match core.read_bytes(x[1], 16) {
+                    Ok(bytes) => {
+                        let sec = i64::from_le_bytes(
+                            bytes[0..8].try_into().unwrap(),
+                        );
+                        let nsec = i64::from_le_bytes(
+                            bytes[8..16].try_into().unwrap(),
+                        );
+                        if sec < 0 || !(0..1_000_000_000).contains(&nsec) {
+                            fail(core, &mut state, gate, EINVAL);
+                            return Ok(());
+                        }
+                    }
+                    Err(_) => {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                }
+            }
+            if x[0] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let mut hash: u128 = 0xcbf2_9ce4_8422_2325;
+            for byte in b"gethostuuid:"
+                .iter()
+                .chain(state.libsys.hostname.as_bytes())
+                .chain(state.libsys.host_id.to_le_bytes().iter())
+            {
+                hash ^= u128::from(*byte);
+                hash = hash.wrapping_mul(0x100_0000_01b3);
+            }
+            let mut uuid = hash.to_le_bytes();
+            uuid[6] = (uuid[6] & 0x0f) | 0x50;
+            uuid[8] = (uuid[8] & 0x3f) | 0x80;
+            match core.write_bytes(x[0], &uuid) {
+                Ok(()) => ret(gate, 0),
+                Err(_) => fail(core, &mut state, gate, EFAULT),
+            }
         }
         // --- sockets (network-egress slice) ---
         f::SOCKET => {
@@ -39285,7 +39362,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39473,7 +39550,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39577,7 +39654,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39766,7 +39843,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39905,7 +39982,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40211,7 +40288,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40423,7 +40500,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
