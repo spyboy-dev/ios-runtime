@@ -3190,6 +3190,44 @@ enum {
 - (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
 @end
 
+// NSBundleResourceRequest: tags, bundle,
+// loading priority, accessing state and
+// progress held as real values in-process.
+// Plain init holds no tags, no bundle,
+// priority 0.5 and not accessing; tags init
+// deduplicates by name; bundle init holds
+// the real bundle, with the main bundle
+// when none held. There is no on-demand
+// pack download in-process, so begin and
+// conditionally-begin only move accessing
+// state and answer completion at once, and
+// end clears it. A nil or non-NSSet tags
+// argument, a non-string or empty tag, a
+// non-NSBundle bundle, or a non-finite or
+// out-of-range loading priority raises
+// NSInvalidArgumentException; nothing is
+// coerced or stored and old values stay.
+// Equality and hash are by identity; there
+// is no copy.
+@class NSSet;
+@class NSBundle;
+@class NSProgress;
+@interface NSBundleResourceRequest : NSObject
+- (id)initWithTags:(NSSet *)tags;
+- (id)initWithTags:(NSSet *)tags
+    bundle:(NSBundle *)bundle;
+- (NSSet *)tags;
+- (double)loadingPriority;
+- (void)setLoadingPriority:(double)priority;
+- (void)beginAccessingResourcesWithCompletionHandler:
+    (void (^)(NSError *error))handler;
+- (void)conditionallyBeginAccessingResourcesWithCompletionHandler:
+    (void (^)(BOOL resourcesAvailable))handler;
+- (void)endAccessingResources;
+- (NSProgress *)progress;
+- (NSBundle *)bundle;
+@end
+
 // NSPort: validity, delegate and scheduled
 // run-loop modes held as real values
 // in-process. Plain init and the port factory
