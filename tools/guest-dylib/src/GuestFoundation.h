@@ -2865,6 +2865,38 @@ typedef NSString *NSExceptionName;
 - (NSArray *)callStackSymbols;
 @end
 
+// NSAssertionHandler: +currentHandler is the handler
+// held in the current thread's threadDictionary under
+// NSAssertionHandlerKey (@"NSAssertionHandler"),
+// created and stored there on first use; a custom
+// handler installed under that key is returned as-is.
+// handleFailure... raises
+// NSInternalInconsistencyException on the host with a
+// composed reason (method or function, file, line and
+// the bridge-expanded description format); no guest
+// @try unwinding is faked, so an uncaught failure ends
+// the guest call. Empty method or function, nil or
+// non-string file, negative line, and nil or
+// non-string description raise
+// NSInvalidArgumentException.
+@interface NSThread : NSObject
++ (NSThread *)currentThread;
+- (NSMutableDictionary *)threadDictionary;
+@end
+
+@interface NSAssertionHandler : NSObject
++ (NSAssertionHandler *)currentHandler;
+- (void)handleFailureInMethod:(SEL)selector
+    object:(id)object
+    file:(NSString *)fileName
+    lineNumber:(NSInteger)line
+    description:(NSString *)format, ...;
+- (void)handleFailureInFunction:(NSString *)functionName
+    file:(NSString *)fileName
+    lineNumber:(NSInteger)line
+    description:(NSString *)format, ...;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;
