@@ -3935,9 +3935,14 @@ fn service_classes() -> Vec<ObjCClass> {
             ("invalidate", "v@:"),
             ("delegate", "@@:"),
             ("setDelegate:", "v@:@"),
-            ("scheduleInRunLoop:forMode:", "v@:@ @"),
-            ("removeFromRunLoop:forMode:", "v@:@ @"),
-            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@ Q@@Q"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("removeFromRunLoop:forMode:", "v@:@@"),
+            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@Q@@Q"),
+            ("reservedSpaceLength", "Q@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSMachPort", &[
             ("machPort", "I@:"),
@@ -22109,6 +22114,7 @@ impl FoundationRuntime {
                     "NSMessagePort" => "NSMessagePort",
                     _ => "NSPort",
                 },
+                scheduled: Vec::new(),
             },
             "NSMachBootstrapServer" | "NSMessagePortNameServer" => FoundationObject::Port {
                 name: None,
@@ -22117,6 +22123,7 @@ impl FoundationRuntime {
                 delegate_addr: 0,
                 mach_port: 0,
                 kind: "NSPortNameServer",
+                scheduled: Vec::new(),
             },
             "NSLinguisticTagger" => FoundationObject::LinguisticTagger {
                 schemes: Vec::new(),
@@ -22895,6 +22902,7 @@ impl FoundationRuntime {
                         "NSMessagePort" => "NSMessagePort",
                         _ => "NSPort",
                     },
+                    scheduled: Vec::new(),
                 }))),
                 _ => Err(no_method(class, selector)),
             },
@@ -22907,6 +22915,7 @@ impl FoundationRuntime {
                         delegate_addr: 0,
                         mach_port: 0,
                         kind: "NSPortNameServer",
+                        scheduled: Vec::new(),
                     })))
                 }
                 _ => Err(no_method(class, selector)),
@@ -26559,58 +26568,237 @@ impl FoundationRuntime {
         }
     }
 
+    fn port_string_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) => self.string_of(id, selector).map_err(|_| {
+                provider_invalid(
+                    "NSPort argument must be an NSString",
+                )
+            }),
+            None => Err(provider_invalid(
+                "NSPort argument must be an NSString",
+            )),
+        }
+    }
+
     fn port_send(
         &mut self,
         selector: &str,
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 111. Validity, delegate
+        // and scheduled run-loop modes held as
+        // real values in-process; plain init and
+        // the port factory hold a valid port with
+        // no delegate and no scheduled modes.
+        // There is no port transport in-process,
+        // so a send delivers nothing, fires no
+        // delegate callback and answers false,
+        // and reserved space is zero. A nil or
+        // non-NSRunLoop run loop, a nil,
+        // non-string or empty mode, a nil or
+        // non-NSDate date, non-array components,
+        // a non-NSPort sender, or a negative
+        // reserved length raises
+        // NSInvalidArgumentException; nothing is
+        // coerced or stored and old values stay.
+        // Identity equality and hash, no copy.
+        let (valid, delegate_addr, kind, scheduled) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::Port {
+                    valid, delegate_addr, kind,
+                    scheduled, ..
+                }) => (*valid, *delegate_addr, *kind,
+                       scheduled.clone()),
+                _ => return Err(missing("NSPort")),
+            };
         match selector {
-            "isValid" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Port { valid, .. }) => Ok(FoundationValue::Bool(*valid)),
-                _ => Err(missing("NSPort")),
-            },
+            "init" => {
+                for (run_loop, _) in &scheduled {
+                    if let Some(FoundationObject::RunLoop(
+                        state,
+                    )) = self.objects.get_mut(run_loop)
+                    {
+                        state.ports.retain(|p| *p != receiver);
+                    }
+                }
+                if let Some(FoundationObject::Port {
+                    valid, delegate_addr, scheduled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *valid = true;
+                    *delegate_addr = 0;
+                    scheduled.clear();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<{kind}: {:#x}> {{ valid: {}, delegate: {}, scheduledModes: {} }}",
+                    receiver.0, valid,
+                    if delegate_addr != 0 {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    scheduled.len(),
+                )),
+            )),
+            "isValid" => Ok(FoundationValue::Bool(valid)),
             "invalidate" => {
-                if let Some(FoundationObject::Port { valid, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(FoundationObject::Port {
+                    valid, ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *valid = false;
                 }
                 Ok(FoundationValue::Void)
             }
             "setDelegate:" => {
-                let delegate = a_opt_obj(args, 0);
-                let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
-                if let Some(FoundationObject::Port { delegate_addr, .. }) =
-                    self.objects.get_mut(&receiver)
+                let addr = match args.first() {
+                    Some(FoundationValue::GuestAddr(a)) => *a,
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        self.external_addr(*id).unwrap_or(0)
+                    }
+                    _ => 0,
+                };
+                if let Some(FoundationObject::Port {
+                    delegate_addr, ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *delegate_addr = addr;
                 }
                 Ok(FoundationValue::Void)
             }
-            "delegate" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Port { delegate_addr, .. }) => {
-                    Ok(FoundationValue::GuestAddr(*delegate_addr))
+            "delegate" => {
+                Ok(FoundationValue::GuestAddr(delegate_addr))
+            }
+            "scheduleInRunLoop:forMode:"
+            | "removeFromRunLoop:forMode:" => {
+                let run_loop = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::RunLoop(_))
+                    ) => id,
+                    _ => return Err(provider_invalid(
+                        "NSPort run loop must be an NSRunLoop",
+                    )),
+                };
+                let mode = self.port_string_arg(args, 1, selector)?;
+                if mode.is_empty() {
+                    return Err(provider_invalid(
+                        "NSPort mode must not be empty",
+                    ));
                 }
-                _ => Err(missing("NSPort")),
-            },
-            "scheduleInRunLoop:forMode:" => {
-                let run_loop = a_obj(args, 0, selector)?;
-                if let Some(FoundationObject::RunLoop(state)) = self.objects.get_mut(&run_loop) {
-                    if !state.ports.contains(&receiver) {
-                        state.ports.push(receiver);
+                let scheduling =
+                    selector == "scheduleInRunLoop:forMode:";
+                if let Some(FoundationObject::Port {
+                    scheduled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    if scheduling {
+                        if !scheduled
+                            .contains(&(run_loop, mode.clone()))
+                        {
+                            scheduled.push((run_loop, mode));
+                        }
+                    } else {
+                        scheduled.retain(|entry| {
+                            entry != &(run_loop, mode.clone())
+                        });
+                    }
+                }
+                let still_scheduled = match self.objects
+                    .get(&receiver)
+                {
+                    Some(FoundationObject::Port {
+                        scheduled, ..
+                    }) => scheduled
+                        .iter()
+                        .any(|(rl, _)| *rl == run_loop),
+                    _ => false,
+                };
+                if let Some(FoundationObject::RunLoop(state)) =
+                    self.objects.get_mut(&run_loop)
+                {
+                    if still_scheduled {
+                        if !state.ports.contains(&receiver) {
+                            state.ports.push(receiver);
+                        }
+                    } else {
+                        state.ports.retain(|p| *p != receiver);
                     }
                 }
                 Ok(FoundationValue::Void)
             }
-            "removeFromRunLoop:forMode:" => {
-                let run_loop = a_obj(args, 0, selector)?;
-                if let Some(FoundationObject::RunLoop(state)) = self.objects.get_mut(&run_loop) {
-                    state.ports.retain(|p| *p != receiver);
+            "sendBeforeDate:msgid:components:from:reserved:" => {
+                match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Date(_))
+                    ) => {}
+                    _ => return Err(provider_invalid(
+                        "NSPort date must be an NSDate",
+                    )),
                 }
-                Ok(FoundationValue::Void)
+                a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSPort msgid must be an integer",
+                    )
+                })?;
+                if let Some(id) = a_opt_obj(args, 2) {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Array(_))
+                            | Some(FoundationObject::MutableArray(_))
+                    ) {
+                        return Err(provider_invalid(
+                            "NSPort components must be an NSArray",
+                        ));
+                    }
+                }
+                if let Some(id) = a_opt_obj(args, 3) {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Port { .. })
+                    ) {
+                        return Err(provider_invalid(
+                            "NSPort sender must be an NSPort",
+                        ));
+                    }
+                }
+                let reserved =
+                    a_int(args, 4, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSPort reserved must be an integer",
+                        )
+                    })?;
+                if reserved < 0 {
+                    return Err(provider_invalid(
+                        "NSPort reserved must not be negative",
+                    ));
+                }
+                // No transport in-process: nothing is
+                // delivered and no callback fires.
+                Ok(FoundationValue::Bool(false))
             }
-            "sendBeforeDate:msgid:components:from:reserved:" => Ok(FoundationValue::Bool(true)),
+            "reservedSpaceLength" => {
+                Ok(FoundationValue::Int(0))
+            }
             "machPort" => match self.objects.get(&receiver) {
                 Some(FoundationObject::Port { mach_port, .. }) => {
                     Ok(FoundationValue::Int(*mach_port))

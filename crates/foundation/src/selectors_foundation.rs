@@ -3435,6 +3435,7 @@ impl FoundationRuntime {
             | "NSURLProtocol"
             | "NSURLConnection"
             | "NSURLDownload"
+            | "NSPort"
         ) {
             return None;
         }
@@ -3532,6 +3533,7 @@ impl FoundationRuntime {
             | "NSURLProtocol"
             | "NSURLConnection"
             | "NSURLDownload"
+            | "NSPort"
         ) {
             return None;
         }
