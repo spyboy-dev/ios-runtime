@@ -4449,6 +4449,39 @@ enum {
 - (NSInteger)endSubelementIndex;
 @end
 
+// NSMiddleSpecifier: subclass of
+// NSScriptObjectSpecifier with no
+// extra selectors of its own; the
+// held key names the middle element
+// collection. Container class
+// description, container specifier
+// and non-empty key held as real
+// values in-process; a guest key is
+// held opaque by address. Plain init
+// holds no key. The container init
+// holds the validated values and
+// links as the container specifier's
+// child. No object graph is
+// evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key, or nil
+// coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and key. Index, name,
+// property, range, unique ID,
+// relative, whose and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by identity;
+// no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSMiddleSpecifier
+    : NSScriptObjectSpecifier
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
