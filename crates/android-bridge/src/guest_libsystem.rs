@@ -1595,7 +1595,30 @@ pub mod libsys_fn {
     // running thread, stated plainly.
     pub const THREAD_GET_STATE: u32 = 1397;
     pub const THREAD_SET_STATE: u32 = 1398;
-    pub const LAST: u32 = 1398;
+    // mach_vm_region + mach_vm_read_overwrite past
+    // thread state so no existing index moves: both
+    // (and the legacy vm_region/vm_read_overwrite
+    // spellings) had no symbol alias and answered
+    // ENOSYS. Region serves VM_REGION_BASIC_INFO_64
+    // (9, 10 words) only; other flavors are
+    // KERN_INVALID_ARGUMENT, as are null outs and a
+    // short count (needed 10 written). A mapped
+    // address reports its mapped range exactly
+    // (start by binary search over the core's span
+    // map, end from the span), protection from the
+    // image segment table when the address is in a
+    // segment, else RW when writable, R when not;
+    // inheritance COPY, shared/behavior/wired 0,
+    // offset the segment file offset, object_name
+    // MACH_PORT_NULL. An unmapped address reports
+    // the next region: image segments plus a 64 MiB
+    // page probe for non-image ranges; none found
+    // is KERN_INVALID_ADDRESS. Read_overwrite copies
+    // into the caller's buffer and writes the byte
+    // count out, the mach_vm_read validation rules.
+    pub const MACH_VM_REGION: u32 = 1399;
+    pub const MACH_VM_READ_OVERWRITE: u32 = 1400;
+    pub const LAST: u32 = 1400;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2170,6 +2193,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_vm_write" | "_vm_write" => f::MACH_VM_WRITE,
         "_thread_get_state" => f::THREAD_GET_STATE,
         "_thread_set_state" => f::THREAD_SET_STATE,
+        "_mach_vm_region" | "_vm_region" => f::MACH_VM_REGION,
+        "_mach_vm_read_overwrite" | "_vm_read_overwrite" =>
+            f::MACH_VM_READ_OVERWRITE,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -16523,6 +16549,193 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+
+        f::MACH_VM_REGION => {
+            // region(task, &address, &size, flavor,
+            // info, &count, &object_name).
+            let (task, addrp, sizep, flavor, info, countp, objp) =
+                (x[0] as u32, x[1], x[2], x[3] as u32, x[4], x[5], x[6]);
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if addrp == 0
+                || sizep == 0
+                || info == 0
+                || countp == 0
+                || objp == 0
+                || flavor != 9
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let cap = u32::from_le_bytes(
+                    guest_bytes(core, countp, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                );
+                if cap < 10 {
+                    put_bytes(core, countp, &10u32.to_le_bytes());
+                    4
+                } else {
+                    let addr = u64::from_le_bytes(
+                        guest_bytes(core, addrp, 8)
+                            .try_into()
+                            .unwrap_or([0; 8]),
+                    );
+                    let segs: Vec<(u64, u64, u64, u32)> = cell
+                        .borrow()
+                        .libsys
+                        .segments
+                        .values()
+                        .map(|&(a, sz, off, prot, _)| (a, sz, off, prot))
+                        .collect();
+                    // Exact mapped range holding `at`:
+                    // end from the span, start by
+                    // binary search (predicate: span
+                    // at mid reaches `at`).
+                    let region_at = |at: u64, lo_bound: u64| {
+                        let span = core.guest_span(at)?;
+                        let end = at + span.len() as u64;
+                        let (mut lo, mut hi) = (lo_bound, at);
+                        while lo + 1 < hi {
+                            let mid = lo + (hi - lo) / 2;
+                            let reaches = core
+                                .guest_span(mid)
+                                .map(|sp| {
+                                    mid + sp.len() as u64 >= at
+                                })
+                                .unwrap_or(false);
+                            if reaches {
+                                hi = mid;
+                            } else {
+                                lo = mid;
+                            }
+                        }
+                        Some((hi, end))
+                    };
+                    let mut found = region_at(addr, 0);
+                    if found.is_none() {
+                        let next_seg = segs
+                            .iter()
+                            .filter(|&&(a, sz, _, _)| a > addr && sz > 0)
+                            .min_by_key(|&&(a, _, _, _)| a)
+                            .copied();
+                        let limit = next_seg
+                            .map(|(a, _, _, _)| a)
+                            .unwrap_or(u64::MAX)
+                            .min(addr.saturating_add(64 * 1024 * 1024));
+                        let mut probe =
+                            (addr & !0x3fff).saturating_add(0x4000);
+                        while probe < limit {
+                            if core.guest_span(probe).is_some() {
+                                found = region_at(probe, addr);
+                                break;
+                            }
+                            probe += 0x4000;
+                        }
+                        if found.is_none() {
+                            if let Some((a, sz, _, _)) = next_seg {
+                                found = region_at(a, addr)
+                                    .or(Some((a, a + sz)));
+                            }
+                        }
+                    }
+                    match found {
+                        None => 1, // KERN_INVALID_ADDRESS
+                        Some((start, end)) => {
+                            let seg = segs.iter().find(|&&(a, sz, _, _)| {
+                                start < a + sz && a < end
+                            });
+                            let (prot, offset) = match seg {
+                                Some(&(a, _, off, p)) => (
+                                    p,
+                                    (off as i128 + start as i128
+                                        - a as i128)
+                                        .max(0) as u64,
+                                ),
+                                None => (
+                                    if core.writable_room(start) > 0 {
+                                        3
+                                    } else {
+                                        1
+                                    },
+                                    0,
+                                ),
+                            };
+                            let mut buf = [0u8; 40];
+                            buf[0..4].copy_from_slice(
+                                &prot.to_le_bytes(),
+                            );
+                            buf[4..8].copy_from_slice(
+                                &prot.to_le_bytes(),
+                            );
+                            // inheritance VM_INHERIT_COPY.
+                            buf[8..12].copy_from_slice(
+                                &1u32.to_le_bytes(),
+                            );
+                            buf[24..32].copy_from_slice(
+                                &offset.to_le_bytes(),
+                            );
+                            put_bytes(core, info, &buf);
+                            put_bytes(
+                                core,
+                                addrp,
+                                &start.to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                sizep,
+                                &(end - start).to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                countp,
+                                &10u32.to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                objp,
+                                &0u32.to_le_bytes(),
+                            );
+                            0
+                        }
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_VM_READ_OVERWRITE => {
+            // read_overwrite(task, addr, size, data,
+            // &out_size): copy into caller's buffer.
+            let (task, addr, size, data, outp) =
+                (x[0] as u32, x[1], x[2], x[3], x[4]);
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if outp == 0 || (size > 0 && data == 0) {
+                4 // KERN_INVALID_ARGUMENT
+            } else if size == 0 {
+                put_bytes(core, outp, &0u64.to_le_bytes());
+                0
+            } else if size > 256 * 1024 * 1024
+                || addr.checked_add(size).is_none()
+                || data.checked_add(size).is_none()
+            {
+                4
+            } else {
+                let bytes = guest_bytes(core, addr, size as usize);
+                if bytes.len() as u64 != size {
+                    1 // KERN_INVALID_ADDRESS
+                } else if core.write_bytes(data, &bytes).is_err() {
+                    1
+                } else {
+                    put_bytes(core, outp, &size.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -27046,7 +27259,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1398);
+        assert_eq!(libsys_fn::LAST, 1400);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27297,7 +27510,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1398);
+        assert_eq!(libsys_fn::LAST, 1400);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27506,7 +27719,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1398);
+        assert_eq!(libsys_fn::LAST, 1400);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27663,4 +27876,121 @@ mod tests {
             assert_eq!(call(&mut core, index, x), 4);
         }
     }
+    #[test]
+    fn mach_vm_region_and_read_overwrite() {
+        for (name, index) in [
+            ("_mach_vm_region", libsys_fn::MACH_VM_REGION),
+            ("_vm_region", libsys_fn::MACH_VM_REGION),
+            ("_mach_vm_read_overwrite", libsys_fn::MACH_VM_READ_OVERWRITE),
+            ("_vm_read_overwrite", libsys_fn::MACH_VM_READ_OVERWRITE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1400);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0x5eed_0000,
+                lr: 0x1000_4000,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(guest_bytes(core, addr, 4).try_into().unwrap())
+        };
+        let rd64 = |core: &BridgeCore, addr: u64| -> u64 {
+            u64::from_le_bytes(guest_bytes(core, addr, 8).try_into().unwrap())
+        };
+        let out = core.data_alloc(8192, 8);
+        let src = out + 512;
+        core.write_bytes(src, b"kernel-c14!").unwrap();
+        // read_overwrite into caller buffer + out size.
+        let dst = out + 1024;
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_VM_READ_OVERWRITE,
+                 [1, src, 11, dst, out + 16, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(guest_bytes(&core, dst, 11), b"kernel-c14!");
+        assert_eq!(rd64(&core, out + 16), 11);
+        for (x, want) in [
+            ([1, src, 0, dst, out + 16, 0, 0, 0, 0], 0),
+            ([9999, src, 11, dst, out + 16, 0, 0, 0, 0], 16),
+            ([1, src, 11, 0, out + 16, 0, 0, 0, 0], 4),
+            ([1, src, 11, dst, 0, 0, 0, 0, 0], 4),
+            ([1, 0xdead_0000, 11, dst, out + 16, 0, 0, 0, 0], 1),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::MACH_VM_READ_OVERWRITE, x), want);
+        }
+        assert_eq!(rd64(&core, out + 16), 0);
+        // region holding src: exact mapped range, RW,
+        // inheritance COPY, count 10, object null.
+        let (addrp, sizep, info, countp, objp) =
+            (out + 2048, out + 2056, out + 2064, out + 2112, out + 2120);
+        core.write_bytes(addrp, &src.to_le_bytes()).unwrap();
+        core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
+        core.write_bytes(objp, &777u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_VM_REGION,
+                 [1, addrp, sizep, 9, info, countp, objp, 0, 0]),
+            0
+        );
+        let (start, size) = (rd64(&core, addrp), rd64(&core, sizep));
+        assert!(start <= src && src < start + size, "{start:#x}+{size:#x}");
+        assert!(size >= 8192);
+        assert_eq!(rd32(&core, info), 3);
+        assert_eq!(rd32(&core, info + 4), 3);
+        assert_eq!(rd32(&core, info + 8), 1);
+        assert_eq!(rd64(&core, info + 24), 0);
+        assert_eq!(rd32(&core, countp), 10);
+        assert_eq!(rd32(&core, objp), 0);
+        // Query at region start is stable (walk step).
+        core.write_bytes(addrp, &start.to_le_bytes()).unwrap();
+        core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_VM_REGION,
+                 [1, addrp, sizep, 9, info, countp, objp, 0, 0]),
+            0
+        );
+        assert_eq!(rd64(&core, addrp), start);
+        assert_eq!(rd64(&core, sizep), size);
+        // Past the end: next region or invalid address,
+        // never a region overlapping the previous one.
+        core.write_bytes(addrp, &(start + size).to_le_bytes()).unwrap();
+        core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
+        let kr = call(&mut core, libsys_fn::MACH_VM_REGION,
+                      [1, addrp, sizep, 9, info, countp, objp, 0, 0]);
+        assert!(kr == 0 || kr == 1, "{kr}");
+        if kr == 0 {
+            assert!(rd64(&core, addrp) >= start + size);
+        }
+        // Bad task/flavor/nulls/short count.
+        for (x, want) in [
+            ([9999, addrp, sizep, 9, info, countp, objp, 0, 0], 16),
+            ([1, addrp, sizep, 11, info, countp, objp, 0, 0], 4),
+            ([1, 0, sizep, 9, info, countp, objp, 0, 0], 4),
+            ([1, addrp, sizep, 9, 0, countp, objp, 0, 0], 4),
+            ([1, addrp, sizep, 9, info, countp, 0, 0, 0], 4),
+        ] {
+            core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core, libsys_fn::MACH_VM_REGION, x), want);
+        }
+        core.write_bytes(addrp, &src.to_le_bytes()).unwrap();
+        core.write_bytes(countp, &4u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_VM_REGION,
+                 [1, addrp, sizep, 9, info, countp, objp, 0, 0]),
+            4
+        );
+        assert_eq!(rd32(&core, countp), 10);
+    }
+
 }
