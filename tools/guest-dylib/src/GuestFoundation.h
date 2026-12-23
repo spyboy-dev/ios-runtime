@@ -1933,6 +1933,20 @@ enum {
         (NSString *)containerItemIdentifier
     completionHandler:(void (^)(id error))completionHandler;
 @end
+// NSFileProviderService: a named service handle in this
+// guest process only. There is no file-provider daemon
+// or extension host here to vend an NSXPCConnection and
+// none is faked: asking for the connection answers a
+// nil connection plus NSFileProviderErrorDomain
+// server-unreachable (-1003). Nil or empty name and a
+// nil completion block raise
+// NSInvalidArgumentException.
+@interface NSFileProviderService : NSObject
+- (instancetype)initWithName:(NSString *)name;
+- (NSString *)name;
+- (void)getFileProviderConnectionWithCompletionHandler:
+    (void (^)(id connection, id error))completionHandler;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

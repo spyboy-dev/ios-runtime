@@ -3405,6 +3405,7 @@ impl FoundationRuntime {
             | "NSFilePromiseProvider"
             | "NSFileProviderDomain"
             | "NSFileProviderManager"
+            | "NSFileProviderService"
         ) {
             return None;
         }
@@ -3472,6 +3473,7 @@ impl FoundationRuntime {
             | "NSFilePromiseProvider"
             | "NSFileProviderDomain"
             | "NSFileProviderManager"
+            | "NSFileProviderService"
         ) {
             return None;
         }

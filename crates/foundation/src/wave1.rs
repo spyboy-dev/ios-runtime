@@ -3964,6 +3964,18 @@ fn service_classes() -> Vec<ObjCClass> {
             ("signalEnumeratorForContainerItemIdentifier:completionHandler:", "v@:@@?"),
             ("description", "@@:"),
         ]),
+        cls("NSFileProviderService", &[
+            ("init", "@@:"),
+            ("initWithName:", "@@:@"),
+            ("name", "@@:"),
+            ("getFileProviderConnectionWithCompletionHandler:", "v@:@?"),
+            ("getFileProviderConnectionCompletionHandler:", "v@:@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
         cls("NSOrthography", &[
             ("orthographyWithDominantScript:languageMap:", "@@:@ @"),
             ("defaultOrthographyForLanguage:", "@@:@"),
@@ -21781,6 +21793,9 @@ impl FoundationRuntime {
             "NSFileProviderManager" => {
                 FoundationObject::FileProviderManager { domain: None }
             }
+            "NSFileProviderService" => {
+                FoundationObject::FileProviderService { name: None }
+            }
             "NSCalendar" => FoundationObject::Calendar(CalendarState::default()),
             "NSDateComponents" => {
                 FoundationObject::DateComponents(DateComponentsState::default())
@@ -22040,6 +22055,9 @@ impl FoundationRuntime {
             }
             "NSFileProviderManager" => {
                 self.file_provider_manager_send(selector, receiver, args)
+            }
+            "NSFileProviderService" => {
+                self.file_provider_service_send(selector, receiver, args)
             }
             _ => {
                 if is_network_class(class) {
@@ -46732,6 +46750,87 @@ impl FoundationRuntime {
                 ))))
             }
             _ => Err(no_method("NSFileProviderManager", selector)),
+        }
+    }
+
+    // --- NSFileProviderService ---
+    // Gate widening 82. Single guest process only: a
+    // service handle carries its name here, but there is
+    // no file-provider daemon or extension host on the
+    // other side to vend an NSXPCConnection, and none is
+    // faked. Asking for the connection answers
+    // NSFileProviderErrorDomain server-unreachable
+    // (-1003) with a nil connection, never a fake one.
+    fn file_provider_service_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let name = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileProviderService { name }) => name.clone(),
+            _ => return Err(missing("NSFileProviderService")),
+        };
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "initWithName:" => {
+                let value = self.fp_string_arg(args, 0, selector, "name")?;
+                if let Some(FoundationObject::FileProviderService { name: slot }) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(value);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "name" => Ok(match name {
+                Some(value) => FoundationValue::Object(self.nsstring(&value)),
+                None => FoundationValue::Null,
+            }),
+            "getFileProviderConnectionWithCompletionHandler:"
+            | "getFileProviderConnectionCompletionHandler:" => {
+                let block = provider_block_arg(args, 0, selector)?;
+                // No daemon or extension host exists here
+                // to vend a connection; say so, never fake
+                // one. Completion: (nil connection, error).
+                let error = self.fp_error(-1003);
+                let null = self.nsnull();
+                self.pending_blocks.push(PendingBlock {
+                    block,
+                    objects: vec![null, error],
+                    ints: Vec::new(),
+                    ordered: Vec::new(),
+                });
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(FoundationObject::FileProviderService {
+                            name: theirs,
+                        }) => name.is_some() && &name == theirs,
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in name.unwrap_or_default().bytes() {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::FileProviderService { name }),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSFileProviderService: {}>",
+                name.unwrap_or_default()
+            )))),
+            _ => Err(no_method("NSFileProviderService", selector)),
         }
     }
 

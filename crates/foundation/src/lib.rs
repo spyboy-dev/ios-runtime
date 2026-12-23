@@ -726,6 +726,13 @@ enum FoundationObject {
     FileProviderManager {
         domain: Option<ObjectId>,
     },
+    /// NSFileProviderService (gate widening 82). A named
+    /// service handle in this guest process only: there
+    /// is no file-provider daemon or extension host to
+    /// vend a connection, and none is faked.
+    FileProviderService {
+        name: Option<String>,
+    },
     TaskMetrics(crate::wave1::TaskMetricsState),
     TransactionMetrics(crate::wave1::TransactionMetricsState),
     WebSocketMessage {
@@ -1019,6 +1026,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSFilePromiseProvider" => "NSItemProvider",
         "NSFileProviderDomain" => "NSObject",
         "NSFileProviderManager" => "NSObject",
+        "NSFileProviderService" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1613,6 +1621,9 @@ impl FoundationRuntime {
             }
             FoundationObject::FileProviderManager { .. } => {
                 "NSFileProviderManager".to_string()
+            }
+            FoundationObject::FileProviderService { .. } => {
+                "NSFileProviderService".to_string()
             }
             FoundationObject::TaskMetrics(_) => "NSURLSessionTaskMetrics".to_string(),
             FoundationObject::TransactionMetrics(_) => {
@@ -14345,6 +14356,115 @@ mod tests {
                 None => rt.send_class_message(class, selector, &args),
             };
             let err = result.expect_err("validation must raise");
+            assert_eq!(domain_of(&err), "NSInvalidArgumentException", "{selector}");
+        }
+    }
+
+    #[test]
+    fn file_provider_service_name_connection_unavailable_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(
+            foundation_superclass("NSFileProviderService"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let block = FoundationValue::GuestAddr(4242);
+        let domain_of = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let make = |rt: &mut FoundationRuntime, name: &str| {
+            let svc = rt.alloc_default("NSFileProviderService").unwrap();
+            let label = rt.nsstring(name);
+            send(
+                rt,
+                "NSFileProviderService",
+                "initWithName:",
+                svc,
+                &[ov(label)],
+            );
+            svc
+        };
+        let svc = make(&mut rt, "com.example.service");
+        assert_eq!(rt.class_name_of(svc).unwrap(), "NSFileProviderService");
+        let got = obj(send(&mut rt, "NSFileProviderService", "name", svc, &[]));
+        assert_eq!(text(&rt, got), "com.example.service");
+        // Plain init carries no name.
+        let bare = rt.alloc_default("NSFileProviderService").unwrap();
+        send(&mut rt, "NSFileProviderService", "init", bare, &[]);
+        assert!(matches!(
+            send(&mut rt, "NSFileProviderService", "name", bare, &[]),
+            FoundationValue::Null
+        ));
+        // Equal by name, hash agrees, copy is equal.
+        let again = make(&mut rt, "com.example.service");
+        let other = make(&mut rt, "com.example.other");
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderService",
+                "isEqual:",
+                svc,
+                &[ov(again)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderService",
+                "isEqual:",
+                svc,
+                &[ov(other)]
+            ),
+            FoundationValue::Bool(false)
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSFileProviderService", "hash", svc, &[])),
+            int(send(&mut rt, "NSFileProviderService", "hash", again, &[]))
+        );
+        let copy = obj(send(&mut rt, "NSFileProviderService", "copy", svc, &[]));
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderService",
+                "isEqual:",
+                svc,
+                &[ov(copy)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        // No daemon or extension host here: the connection
+        // request answers nil plus server-unreachable
+        // -1003, never a fake connection.
+        send(
+            &mut rt,
+            "NSFileProviderService",
+            "getFileProviderConnectionWithCompletionHandler:",
+            svc,
+            &[block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].objects.len(), 2);
+        assert_eq!(rt.class_name_of(blocks[0].objects[0]).unwrap(), "NSNull");
+        let error = blocks[0].objects[1];
+        let got = obj(send(&mut rt, "NSError", "domain", error, &[]));
+        assert_eq!(text(&rt, got), "NSFileProviderErrorDomain");
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), -1003);
+        // Validation raises NSInvalidArgumentException.
+        let empty = rt.nsstring("");
+        for (selector, args) in [
+            ("initWithName:", vec![FoundationValue::Null]),
+            ("initWithName:", vec![ov(empty)]),
+            (
+                "getFileProviderConnectionWithCompletionHandler:",
+                vec![FoundationValue::GuestAddr(0)],
+            ),
+        ] {
+            let err = rt
+                .send_message("NSFileProviderService", selector, bare, &args)
+                .expect_err("validation must raise");
             assert_eq!(domain_of(&err), "NSInvalidArgumentException", "{selector}");
         }
     }
