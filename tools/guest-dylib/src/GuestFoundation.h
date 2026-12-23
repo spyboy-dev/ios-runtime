@@ -3321,6 +3321,34 @@ enum {
 - (NSUInteger)reservedSpaceLength;
 @end
 
+// NSMachPort: mach port name, validity,
+// delegate and scheduled run-loop modes
+// held as real values in-process. Plain
+// init holds valid with no mach name;
+// initWithMachPort and the factories hold
+// the real mach_port_t name, name 0 holds
+// invalid, deallocate options 0 to 3. No
+// kernel port is minted or looked up and
+// there is no port transport in-process,
+// so sendBeforeDate delivers nothing and
+// reserved space is zero. Invalidate is
+// idempotent and keeps the name. A
+// negative or over-mach_port_t name, a
+// non-integer name, or options outside
+// 0 to 3 raises NSInvalidArgumentException;
+// nothing is coerced or stored and old
+// values stay. Equality and hash are by
+// identity; there is no copy.
+@interface NSMachPort : NSPort
++ (NSMachPort *)portWithMachPort:(unsigned int)machPort;
++ (NSMachPort *)portWithMachPort:(unsigned int)machPort
+    options:(NSUInteger)options;
+- (id)initWithMachPort:(unsigned int)machPort;
+- (id)initWithMachPort:(unsigned int)machPort
+    options:(NSUInteger)options;
+- (unsigned int)machPort;
+@end
+
 // NSURLDownload: request, delegate, resume
 // data, destination, allow-overwrite,
 // deletes-file-upon-failure and cancel state
