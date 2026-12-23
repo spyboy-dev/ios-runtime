@@ -1794,7 +1794,31 @@ pub mod libsys_fn {
     pub const MACH_TASK_IS_SELF: u32 = 1421;
     pub const MACH_ERROR_STRING: u32 = 1422;
     pub const MACH_ERROR_TYPE: u32 = 1423;
-    pub const LAST: u32 = 1423;
+    // vm_behavior_set/vm_inherit/vm_msync (and
+    // the mach_vm_ spellings) past mach_error_type:
+    // none had a symbol alias. All take
+    // (task, address, size, value): a non-self
+    // task is KERN_INVALID_TASK (16, vm_region
+    // rule), size 0 or an overflowing range
+    // KERN_INVALID_ARGUMENT (4), an unmapped
+    // range endpoint KERN_INVALID_ADDRESS (1;
+    // holes inside the range are not detected,
+    // bridge limit). Values: behavior
+    // VM_BEHAVIOR_DEFAULT..CAN_REUSE (0..=10),
+    // inheritance VM_INHERIT_SHARE..DONATE_COPY
+    // (0..=3), sync flags within
+    // VM_SYNC_ASYNCHRONOUS..REUSE (0x01..0x80);
+    // outside those bands is 4. Success is a
+    // no-op: behavior is a paging hint and
+    // inheritance only matters at fork, neither
+    // exists here, and there is no pager for
+    // msync to flush to, so INVALIDATE/KILLPAGES
+    // do not discard guest pages (bridge limit,
+    // stated plainly).
+    pub const VM_BEHAVIOR_SET: u32 = 1424;
+    pub const VM_INHERIT: u32 = 1425;
+    pub const VM_MSYNC: u32 = 1426;
+    pub const LAST: u32 = 1426;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2404,6 +2428,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_task_is_self" => f::MACH_TASK_IS_SELF,
         "_mach_error_string" => f::MACH_ERROR_STRING,
         "_mach_error_type" => f::MACH_ERROR_TYPE,
+        "_vm_behavior_set" | "_mach_vm_behavior_set" =>
+            f::VM_BEHAVIOR_SET,
+        "_vm_inherit" | "_mach_vm_inherit" =>
+            f::VM_INHERIT,
+        "_vm_msync" | "_mach_vm_msync" => f::VM_MSYNC,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -17231,6 +17260,34 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::VM_BEHAVIOR_SET | f::VM_INHERIT
+        | f::VM_MSYNC => {
+            // vm_*(task, address, size, value).
+            let (task, addr, size, value) =
+                (x[0] as u32, x[1], x[2], x[3] as u32);
+            let value_ok = match index {
+                f::VM_BEHAVIOR_SET => value <= 10,
+                f::VM_INHERIT => value <= 3,
+                _ => value & !0xff == 0,
+            };
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if size == 0
+                || addr.checked_add(size).is_none()
+                || !value_ok
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if core.guest_span(addr).is_none()
+                || core.guest_span(addr + size - 1).is_none()
+            {
+                1 // KERN_INVALID_ADDRESS
+            } else {
+                0 // hint/inherit/sync: no-op here
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_IS_SELF | f::MACH_ERROR_STRING
         | f::MACH_ERROR_TYPE => {
             // mach_task_is_self(task);
@@ -29485,7 +29542,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1423);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::MACH_ERROR_TYPE));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -29523,6 +29581,70 @@ mod tests {
                             [arg, 0, 0, 0, 0, 0, 0, 0, 0]);
             assert_ne!(addr, 0);
             assert_eq!(core.read_cstr(addr).unwrap(), want);
+        }
+    }
+
+    #[test]
+    fn vm_behavior_set_inherit_and_msync() {
+        for (name, index) in [
+            ("_vm_behavior_set", libsys_fn::VM_BEHAVIOR_SET),
+            ("_mach_vm_behavior_set", libsys_fn::VM_BEHAVIOR_SET),
+            ("_vm_inherit", libsys_fn::VM_INHERIT),
+            ("_mach_vm_inherit", libsys_fn::VM_INHERIT),
+            ("_vm_msync", libsys_fn::VM_MSYNC),
+            ("_mach_vm_msync", libsys_fn::VM_MSYNC),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1426);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(1024, 8);
+        assert_ne!(out, 0);
+        for (index, x, want) in [
+            // Mapped range, every value band edge.
+            (libsys_fn::VM_BEHAVIOR_SET,
+             [1, out, 64, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::VM_BEHAVIOR_SET,
+             [1, out, 64, 10, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::VM_BEHAVIOR_SET,
+             [1, out, 64, 11, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::VM_INHERIT,
+             [1, out, 64, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::VM_INHERIT,
+             [1, out, 64, 3, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::VM_INHERIT,
+             [1, out, 64, 4, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::VM_MSYNC,
+             [1, out, 64, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::VM_MSYNC,
+             [1, out, 64, 0xff, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::VM_MSYNC,
+             [1, out, 64, 0x100, 0, 0, 0, 0, 0], 4),
+            // Task, size, overflow, unmapped.
+            (libsys_fn::VM_BEHAVIOR_SET,
+             [0, out, 64, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::VM_INHERIT,
+             [9999, out, 64, 1, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::VM_MSYNC,
+             [1, out, 0, 2, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::VM_MSYNC,
+             [1, u64::MAX - 8, 64, 2, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::VM_BEHAVIOR_SET,
+             [1, 0x10, 64, 0, 0, 0, 0, 0, 0], 1),
+            (libsys_fn::VM_INHERIT,
+             [1, out, 1 << 40, 1, 0, 0, 0, 0, 0], 1),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
         }
     }
 }
