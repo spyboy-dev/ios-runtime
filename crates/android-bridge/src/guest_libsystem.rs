@@ -2470,7 +2470,33 @@ pub mod libsys_fn {
     // like qsort, not a -1 return.
     pub const SCANDIR: u32 = 1547;
     pub const ALPHASORT: u32 = 1548;
-    pub const LAST: u32 = 1548;
+    // wordexp/wordfree past alphasort so no existing
+    // index moves: neither had a symbol alias and both
+    // answered ENOSYS (registry symbols only).
+    // wordexp does tilde (~/HOME, ~user literal: no
+    // passwd model), parameter expansion ($VAR,
+    // ${VAR} with -/:-/=/:=/?/:?/+/:+ and ${#VAR},
+    // $$/$?/$#/$0..$9/$*/$@/$-/$!), integer
+    // arithmetic $(( )), single/double quotes and
+    // backslash, IFS field splitting of unquoted
+    // expansions, and pathname expansion over the
+    // guest sandbox/system view (no match stays
+    // literal, POSIX). WRDE_DOOFFS/APPEND/REUSE/
+    // UNDEF honoured; allocations tracked in
+    // glob_allocs keyed by the wordexp_t address.
+    // Limits: there is no shell in the bridge, so
+    // command substitution ($( ) and backquotes)
+    // always answers WRDE_CMDSUB, with or without
+    // WRDE_NOCMD, instead of faking output;
+    // ${VAR#pat}-style pattern removal and
+    // ${VAR/pat/rep} answer WRDE_SYNTAX; on error
+    // the wordexp_t is left untouched (POSIX leaves
+    // it unspecified). gai_strerror was already
+    // wired at 1053 with a handler covering every
+    // EAI code getaddrinfo/getnameinfo return here.
+    pub const WORDEXP: u32 = 1549;
+    pub const WORDFREE: u32 = 1550;
+    pub const LAST: u32 = 1550;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2643,6 +2669,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_regerror" => f::REGERROR,
         "_scandir" => f::SCANDIR,
         "_alphasort" => f::ALPHASORT,
+        "_wordexp" => f::WORDEXP,
+        "_wordfree" => f::WORDFREE,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -6529,6 +6557,770 @@ fn join_guest(dir: &str, name: &str) -> String {
     } else {
         format!("{dir}/{name}")
     }
+}
+
+// --- wordexp/wordfree ---
+
+const WRDE_NOSPACE: i32 = 1;
+const WRDE_BADCHAR: i32 = 2;
+const WRDE_BADVAL: i32 = 3;
+const WRDE_CMDSUB: i32 = 4;
+const WRDE_SYNTAX: i32 = 5;
+const WRDE_DOOFFS: i32 = 0x01;
+const WRDE_APPEND: i32 = 0x02;
+const WRDE_NOCMD: i32 = 0x04;
+const WRDE_REUSE: i32 = 0x08;
+const WRDE_SHOWERR: i32 = 0x10;
+const WRDE_UNDEF: i32 = 0x20;
+
+/// One wordexp field under construction: bytes with
+/// a per-byte flag for pathname-expansion magic.
+/// Only unquoted literal text carries active magic;
+/// quoted text and expansion results never glob.
+type WordField = Vec<(u8, bool)>;
+
+struct WordExpander<'a> {
+    state: &'a mut LibSysState,
+    flags: i32,
+    ifs: Vec<u8>,
+    fields: Vec<WordField>,
+    current: Option<WordField>,
+}
+
+impl WordExpander<'_> {
+    fn push_byte(&mut self, b: u8, magic: bool) {
+        self.current
+            .get_or_insert_with(Vec::new)
+            .push((b, magic));
+    }
+
+    fn end_field(&mut self) {
+        if let Some(field) = self.current.take() {
+            self.fields.push(field);
+        }
+    }
+
+    /// Append an expansion result. Quoted results
+    /// join the current field whole; unquoted
+    /// results split on IFS (runs of IFS whitespace
+    /// collapse, other IFS bytes delimit singly,
+    /// matching shell field splitting closely
+    /// enough for the fixed guest environment).
+    fn append_expansion(&mut self, text: &[u8], quoted: bool) {
+        if quoted {
+            if self.current.is_none() {
+                self.current = Some(Vec::new());
+            }
+            for &b in text {
+                self.push_byte(b, false);
+            }
+            return;
+        }
+        for &b in text {
+            if self.ifs.contains(&b) {
+                self.end_field();
+            } else {
+                self.push_byte(b, false);
+            }
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<String> {
+        self.state.env.get(name).cloned()
+    }
+
+    /// Expand a $-construct starting at input[*i]
+    /// (the '$'), appending to the current field.
+    /// `quoted` is true inside double quotes.
+    fn expand_dollar(
+        &mut self,
+        input: &[u8],
+        i: &mut usize,
+        quoted: bool,
+    ) -> Result<(), i32> {
+        let rest = &input[*i + 1..];
+        if rest.is_empty() {
+            self.push_byte(b'$', false);
+            *i += 1;
+            return Ok(());
+        }
+        match rest[0] {
+            b'(' => {
+                if rest.get(1) == Some(&b'(') {
+                    // Arithmetic $(( expr )): find the
+                    // closing )) at paren depth zero.
+                    let start = *i + 3;
+                    let mut depth = 0i32;
+                    let mut j = start;
+                    let mut end = None;
+                    while j < input.len() {
+                        match input[j] {
+                            b'(' => depth += 1,
+                            b')' => {
+                                if depth == 0
+                                    && input.get(j + 1)
+                                        == Some(&b')')
+                                {
+                                    end = Some(j);
+                                    break;
+                                }
+                                depth -= 1;
+                                if depth < 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    let Some(end) = end else {
+                        return Err(WRDE_SYNTAX);
+                    };
+                    let value = self.eval_arith(
+                        &input[start..end],
+                    )?;
+                    self.append_expansion(
+                        value.to_string().as_bytes(),
+                        quoted,
+                    );
+                    *i = end + 2;
+                    Ok(())
+                } else {
+                    // Command substitution: no shell
+                    // in the bridge, never faked.
+                    Err(WRDE_CMDSUB)
+                }
+            }
+            b'{' => {
+                let start = *i + 2;
+                let mut depth = 1i32;
+                let mut j = start;
+                while j < input.len() && depth > 0 {
+                    match input[j] {
+                        b'{' => depth += 1,
+                        b'}' => depth -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if depth != 0 {
+                    return Err(WRDE_SYNTAX);
+                }
+                let inner = &input[start..j - 1];
+                let value = self.expand_braced(inner)?;
+                self.append_expansion(
+                    value.as_bytes(),
+                    quoted,
+                );
+                *i = j;
+                Ok(())
+            }
+            b'$' | b'?' | b'#' | b'*' | b'@' | b'-'
+            | b'!' | b'0'..=b'9' => {
+                let value = match rest[0] {
+                    b'$' => std::process::id().to_string(),
+                    b'?' | b'#' => "0".to_string(),
+                    _ => String::new(),
+                };
+                self.append_expansion(
+                    value.as_bytes(),
+                    quoted,
+                );
+                *i += 2;
+                Ok(())
+            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'_' => {
+                let mut j = *i + 1;
+                while j < input.len()
+                    && (input[j].is_ascii_alphanumeric()
+                        || input[j] == b'_')
+                {
+                    j += 1;
+                }
+                let name =
+                    String::from_utf8_lossy(&input[*i + 1..j])
+                        .to_string();
+                match self.lookup(&name) {
+                    Some(value) => self.append_expansion(
+                        value.as_bytes(),
+                        quoted,
+                    ),
+                    None => {
+                        if self.flags & WRDE_UNDEF != 0 {
+                            return Err(WRDE_BADVAL);
+                        }
+                        self.append_expansion(b"", quoted);
+                    }
+                }
+                *i = j;
+                Ok(())
+            }
+            _ => {
+                self.push_byte(b'$', false);
+                *i += 1;
+                Ok(())
+            }
+        }
+    }
+
+    /// ${...} body: NAME, #NAME, and NAME with one
+    /// of -/:-/=/:=/?/:?/+/:+ plus a word that is
+    /// itself expanded (no field splitting or
+    /// globbing inside, as in the shell).
+    fn expand_braced(
+        &mut self,
+        inner: &[u8],
+    ) -> Result<String, i32> {
+        if inner.first() == Some(&b'#')
+            && inner.len() > 1
+            && inner[1..]
+                .iter()
+                .all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            let name =
+                String::from_utf8_lossy(&inner[1..]).to_string();
+            return match self.lookup(&name) {
+                Some(value) => Ok(value.len().to_string()),
+                None => {
+                    if self.flags & WRDE_UNDEF != 0 {
+                        Err(WRDE_BADVAL)
+                    } else {
+                        Ok("0".to_string())
+                    }
+                }
+            };
+        }
+        let mut j = 0usize;
+        while j < inner.len()
+            && (inner[j].is_ascii_alphanumeric()
+                || inner[j] == b'_')
+        {
+            j += 1;
+        }
+        if j == 0 {
+            return Err(WRDE_SYNTAX);
+        }
+        let name =
+            String::from_utf8_lossy(&inner[..j]).to_string();
+        let value = self.lookup(&name);
+        if j == inner.len() {
+            return match value {
+                Some(value) => Ok(value),
+                None => {
+                    if self.flags & WRDE_UNDEF != 0 {
+                        Err(WRDE_BADVAL)
+                    } else {
+                        Ok(String::new())
+                    }
+                }
+            };
+        }
+        let (colon, op, word) = if inner[j] == b':'
+            && j + 1 < inner.len()
+            && b"-=?+".contains(&inner[j + 1])
+        {
+            (true, inner[j + 1], &inner[j + 2..])
+        } else if b"-=?+".contains(&inner[j]) {
+            (false, inner[j], &inner[j + 1..])
+        } else {
+            // Pattern removal/substitution and
+            // friends are not implemented; say so
+            // instead of expanding wrongly.
+            return Err(WRDE_SYNTAX);
+        };
+        let set = value.is_some();
+        let nonempty =
+            value.as_deref().is_some_and(|v| !v.is_empty());
+        let triggered = if colon { !nonempty } else { !set };
+        match op {
+            b'-' => {
+                if triggered {
+                    self.expand_word(word)
+                } else {
+                    Ok(value.unwrap_or_default())
+                }
+            }
+            b'=' => {
+                if triggered {
+                    let expanded = self.expand_word(word)?;
+                    self.state
+                        .env
+                        .insert(name, expanded.clone());
+                    self.state.environ_slot = 0;
+                    self.state.envp_addr = 0;
+                    Ok(expanded)
+                } else {
+                    Ok(value.unwrap_or_default())
+                }
+            }
+            b'?' => {
+                if triggered {
+                    Err(WRDE_BADVAL)
+                } else {
+                    Ok(value.unwrap_or_default())
+                }
+            }
+            b'+' => {
+                if triggered {
+                    Ok(String::new())
+                } else {
+                    self.expand_word(word)
+                }
+            }
+            _ => Err(WRDE_SYNTAX),
+        }
+    }
+
+    /// Expand a ${...} word part to a plain string:
+    /// quotes, escapes and nested $ constructs, no
+    /// splitting, no globbing, no bad-char rule.
+    fn expand_word(
+        &mut self,
+        input: &[u8],
+    ) -> Result<String, i32> {
+        let saved_fields = std::mem::take(&mut self.fields);
+        let saved_current = self.current.take();
+        self.current = Some(Vec::new());
+        let result = self.scan(input, false);
+        let field = self.current.take().unwrap_or_default();
+        self.fields = saved_fields;
+        self.current = saved_current;
+        result?;
+        Ok(String::from_utf8_lossy(
+            &field.iter().map(|&(b, _)| b).collect::<Vec<u8>>(),
+        )
+        .to_string())
+    }
+
+    /// Integer arithmetic for $(( )): + - * / %
+    /// << >> comparisons, bitwise and logical ops,
+    /// unary ! ~ + -, parentheses, decimal/octal/
+    /// hex literals, bare names read from the
+    /// environment (unset is 0, shell rule).
+    fn eval_arith(&mut self, input: &[u8]) -> Result<i64, i32> {
+        struct Parser<'a> {
+            input: &'a [u8],
+            pos: usize,
+            env: &'a HashMap<String, String>,
+        }
+        impl Parser<'_> {
+            fn skip_ws(&mut self) {
+                while self.pos < self.input.len()
+                    && self.input[self.pos].is_ascii_whitespace()
+                {
+                    self.pos += 1;
+                }
+            }
+            fn eat(&mut self, tok: &[u8]) -> bool {
+                self.skip_ws();
+                if self.input[self.pos..].starts_with(tok) {
+                    self.pos += tok.len();
+                    true
+                } else {
+                    false
+                }
+            }
+            fn expr(&mut self) -> Result<i64, i32> {
+                self.logic_or()
+            }
+            fn logic_or(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.logic_and()?;
+                while self.eat(b"||") {
+                    let rhs = self.logic_and()?;
+                    lhs = i64::from(lhs != 0 || rhs != 0);
+                }
+                Ok(lhs)
+            }
+            fn logic_and(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.bit_or()?;
+                while self.eat(b"&&") {
+                    let rhs = self.bit_or()?;
+                    lhs = i64::from(lhs != 0 && rhs != 0);
+                }
+                Ok(lhs)
+            }
+            fn bit_or(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.bit_xor()?;
+                while self.eat(b"|") {
+                    lhs |= self.bit_xor()?;
+                }
+                Ok(lhs)
+            }
+            fn bit_xor(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.bit_and()?;
+                while self.eat(b"^") {
+                    lhs ^= self.bit_and()?;
+                }
+                Ok(lhs)
+            }
+            fn bit_and(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.equality()?;
+                while !self.input[self.pos..].starts_with(b"&&")
+                    && self.eat(b"&")
+                {
+                    lhs &= self.equality()?;
+                }
+                Ok(lhs)
+            }
+            fn equality(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.relational()?;
+                loop {
+                    if self.eat(b"==") {
+                        lhs = i64::from(lhs == self.relational()?);
+                    } else if self.eat(b"!=") {
+                        lhs = i64::from(lhs != self.relational()?);
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn relational(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.shift()?;
+                loop {
+                    if self.eat(b"<=") {
+                        lhs = i64::from(lhs <= self.shift()?);
+                    } else if self.eat(b">=") {
+                        lhs = i64::from(lhs >= self.shift()?);
+                    } else if self.eat(b"<") {
+                        lhs = i64::from(lhs < self.shift()?);
+                    } else if self.eat(b">") {
+                        lhs = i64::from(lhs > self.shift()?);
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn shift(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.additive()?;
+                loop {
+                    if self.eat(b"<<") {
+                        let rhs = self.additive()?;
+                        lhs = lhs
+                            .checked_shl(rhs as u32)
+                            .ok_or(WRDE_SYNTAX)?;
+                    } else if self.eat(b">>") {
+                        let rhs = self.additive()?;
+                        lhs = lhs
+                            .checked_shr(rhs as u32)
+                            .ok_or(WRDE_SYNTAX)?;
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn additive(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.term()?;
+                loop {
+                    if self.eat(b"+") {
+                        lhs = lhs.wrapping_add(self.term()?);
+                    } else if self.eat(b"-") {
+                        lhs = lhs.wrapping_sub(self.term()?);
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn term(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.unary()?;
+                loop {
+                    if self.eat(b"*") {
+                        lhs = lhs.wrapping_mul(self.unary()?);
+                    } else if self.eat(b"/") {
+                        let rhs = self.unary()?;
+                        if rhs == 0 {
+                            return Err(WRDE_SYNTAX);
+                        }
+                        lhs = lhs.wrapping_div(rhs);
+                    } else if self.eat(b"%") {
+                        let rhs = self.unary()?;
+                        if rhs == 0 {
+                            return Err(WRDE_SYNTAX);
+                        }
+                        lhs = lhs.wrapping_rem(rhs);
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn unary(&mut self) -> Result<i64, i32> {
+                if self.eat(b"!") {
+                    Ok(i64::from(self.unary()? == 0))
+                } else if self.eat(b"~") {
+                    Ok(!self.unary()?)
+                } else if self.eat(b"-") {
+                    Ok(self.unary()?.wrapping_neg())
+                } else if self.eat(b"+") {
+                    self.unary()
+                } else {
+                    self.atom()
+                }
+            }
+            fn atom(&mut self) -> Result<i64, i32> {
+                self.skip_ws();
+                if self.pos >= self.input.len() {
+                    return Err(WRDE_SYNTAX);
+                }
+                let c = self.input[self.pos];
+                if c == b'(' {
+                    self.pos += 1;
+                    let value = self.expr()?;
+                    if !self.eat(b")") {
+                        return Err(WRDE_SYNTAX);
+                    }
+                    Ok(value)
+                } else if c == b'$' {
+                    // $name inside arithmetic.
+                    self.pos += 1;
+                    self.atom()
+                } else if c.is_ascii_digit() {
+                    let start = self.pos;
+                    while self.pos < self.input.len()
+                        && (self.input[self.pos]
+                            .is_ascii_alphanumeric())
+                    {
+                        self.pos += 1;
+                    }
+                    let text = String::from_utf8_lossy(
+                        &self.input[start..self.pos],
+                    )
+                    .to_string();
+                    let parsed =
+                        if let Some(hex) = text
+                            .strip_prefix("0x")
+                            .or_else(|| text.strip_prefix("0X"))
+                        {
+                            i64::from_str_radix(hex, 16)
+                        } else if text.len() > 1
+                            && text.starts_with('0')
+                        {
+                            i64::from_str_radix(&text, 8)
+                        } else {
+                            text.parse::<i64>()
+                        };
+                    parsed.map_err(|_| WRDE_SYNTAX)
+                } else if c.is_ascii_alphabetic() || c == b'_' {
+                    let start = self.pos;
+                    while self.pos < self.input.len()
+                        && (self.input[self.pos]
+                            .is_ascii_alphanumeric()
+                            || self.input[self.pos] == b'_')
+                    {
+                        self.pos += 1;
+                    }
+                    let name = String::from_utf8_lossy(
+                        &self.input[start..self.pos],
+                    )
+                    .to_string();
+                    Ok(self
+                        .env
+                        .get(&name)
+                        .and_then(|v| {
+                            v.trim().parse::<i64>().ok()
+                        })
+                        .unwrap_or(0))
+                } else {
+                    Err(WRDE_SYNTAX)
+                }
+            }
+        }
+        let mut parser = Parser {
+            input,
+            pos: 0,
+            env: &self.state.env,
+        };
+        let value = parser.expr()?;
+        parser.skip_ws();
+        if parser.pos != input.len() {
+            return Err(WRDE_SYNTAX);
+        }
+        Ok(value)
+    }
+
+    /// Scan one word string. `top` is true for the
+    /// wordexp input itself (field splitting on
+    /// unquoted blanks, bad-char rule, tilde at
+    /// field start); false inside ${...} words.
+    fn scan(
+        &mut self,
+        input: &[u8],
+        top: bool,
+    ) -> Result<(), i32> {
+        let mut i = 0usize;
+        while i < input.len() {
+            let c = input[i];
+            match c {
+                b' ' | b'\t' if top => {
+                    self.end_field();
+                    i += 1;
+                }
+                b'\n' if top => return Err(WRDE_BADCHAR),
+                b'|' | b'&' | b';' | b'<' | b'>' | b'('
+                | b')' if top => {
+                    return Err(WRDE_BADCHAR);
+                }
+                b'~' if top
+                    && self.current.is_none()
+                    && (i + 1 == input.len()
+                        || input[i + 1] == b'/'
+                        || input[i + 1] == b' '
+                        || input[i + 1] == b'\t') =>
+                {
+                    let home = self
+                        .lookup("HOME")
+                        .unwrap_or_else(|| "/".to_string());
+                    self.append_expansion(
+                        home.trim_end_matches('/').as_bytes(),
+                        true,
+                    );
+                    i += 1;
+                }
+                b'\'' => {
+                    let start = i + 1;
+                    let mut j = start;
+                    while j < input.len() && input[j] != b'\'' {
+                        j += 1;
+                    }
+                    if j >= input.len() {
+                        return Err(WRDE_SYNTAX);
+                    }
+                    if self.current.is_none() {
+                        self.current = Some(Vec::new());
+                    }
+                    for &b in &input[start..j] {
+                        self.push_byte(b, false);
+                    }
+                    i = j + 1;
+                }
+                b'"' => {
+                    if self.current.is_none() {
+                        self.current = Some(Vec::new());
+                    }
+                    i += 1;
+                    loop {
+                        if i >= input.len() {
+                            return Err(WRDE_SYNTAX);
+                        }
+                        match input[i] {
+                            b'"' => {
+                                i += 1;
+                                break;
+                            }
+                            b'\\'
+                                if i + 1 < input.len()
+                                    && b"$`\"\\\n"
+                                        .contains(&input[i + 1]) =>
+                            {
+                                if input[i + 1] != b'\n' {
+                                    self.push_byte(
+                                        input[i + 1],
+                                        false,
+                                    );
+                                }
+                                i += 2;
+                            }
+                            b'`' => {
+                                return Err(WRDE_CMDSUB);
+                            }
+                            b'$' => {
+                                self.expand_dollar(
+                                    input, &mut i, true,
+                                )?;
+                            }
+                            _ => {
+                                self.push_byte(input[i], false);
+                                i += 1;
+                            }
+                        }
+                    }
+                }
+                b'`' => return Err(WRDE_CMDSUB),
+                b'\\' => {
+                    if i + 1 < input.len() {
+                        if input[i + 1] != b'\n' {
+                            self.push_byte(input[i + 1], false);
+                        }
+                        i += 2;
+                    } else {
+                        self.push_byte(b'\\', false);
+                        i += 1;
+                    }
+                }
+                b'$' => {
+                    self.expand_dollar(input, &mut i, false)?;
+                }
+                _ => {
+                    self.push_byte(c, top);
+                    i += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// wordexp expansion over the guest environment and
+/// filesystem view; see the index comment for the
+/// command-substitution and pattern-removal limits.
+fn wordexp_expand(
+    state: &mut LibSysState,
+    input: &[u8],
+    flags: i32,
+) -> Result<Vec<String>, i32> {
+    let ifs = state
+        .env
+        .get("IFS")
+        .map(|v| v.as_bytes().to_vec())
+        .unwrap_or_else(|| b" \t\n".to_vec());
+    let mut expander = WordExpander {
+        state,
+        flags,
+        ifs,
+        fields: Vec::new(),
+        current: None,
+    };
+    expander.scan(input, true)?;
+    expander.end_field();
+    let fields = std::mem::take(&mut expander.fields);
+    let state = expander.state;
+    let mut out: Vec<String> = Vec::new();
+    for field in fields {
+        let magic = field.iter().enumerate().any(|(k, &(b, active))| {
+            active
+                && (b == b'*'
+                    || b == b'?'
+                    || (b == b'['
+                        && field[k + 1..]
+                            .iter()
+                            .any(|&(c, _)| c == b']')))
+        });
+        let literal: Vec<u8> =
+            field.iter().map(|&(b, _)| b).collect();
+        if magic {
+            // Escape inactive magic so only the
+            // unquoted literal part globs.
+            let mut pattern: Vec<u8> = Vec::new();
+            for &(b, active) in &field {
+                if !active && b"*?[]\\".contains(&b) {
+                    pattern.push(b'\\');
+                }
+                pattern.push(b);
+            }
+            let (matches, _) =
+                glob_expand_one(state, &pattern, 0);
+            if matches.is_empty() {
+                out.push(
+                    String::from_utf8_lossy(&literal).to_string(),
+                );
+            } else {
+                out.extend(matches);
+            }
+        } else {
+            out.push(
+                String::from_utf8_lossy(&literal).to_string(),
+            );
+        }
+    }
+    Ok(out)
 }
 
 // --- regex (regcomp/regexec/regfree/regerror) ---
@@ -14154,6 +14946,183 @@ pub fn call_libsys_fn(
                 put_bytes(core, pglob, &0u64.to_le_bytes());
                 put_bytes(core, pglob + 8, &0u64.to_le_bytes());
                 put_bytes(core, pglob + 32, &0u64.to_le_bytes());
+            }
+            ret(gate, 0);
+        }
+        f::WORDEXP => {
+            // wordexp(words, pwordexp, flags):
+            // wordexp_t is we_wordc 0, we_wordv 8,
+            // we_offs 16. NULL pointers answer
+            // WRDE_BADVAL with errno EFAULT first.
+            let pwordexp = x[1];
+            let flags = x[2] as i32;
+            if x[0] == 0 || pwordexp == 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, i64::from(WRDE_BADVAL));
+                return Ok(());
+            }
+            let input = read_cstr_bytes(core, x[0], usize::MAX);
+            let mut state = cell.borrow_mut();
+            if flags & WRDE_REUSE != 0 {
+                if let Some((vector, strings, _)) =
+                    state.libsys.glob_allocs.remove(&pwordexp)
+                {
+                    for addr in strings {
+                        state.libsys.heap_free_block(addr);
+                    }
+                    state.libsys.heap_free_block(vector);
+                }
+            }
+            let words = match wordexp_expand(
+                &mut state.libsys,
+                &input,
+                flags,
+            ) {
+                Ok(words) => words,
+                Err(code) => {
+                    ret_i64(gate, i64::from(code));
+                    return Ok(());
+                }
+            };
+            // Previous results under APPEND keep
+            // their string blocks; the vector is
+            // replaced, like glob APPEND.
+            let (old_ptrs, old_offs) =
+                if flags & WRDE_APPEND != 0 {
+                    match state.libsys.glob_allocs.get(&pwordexp)
+                    {
+                        Some((_, strings, offs)) => {
+                            (strings.clone(), *offs)
+                        }
+                        None => {
+                            let count =
+                                core.read_u64(pwordexp).unwrap_or(0);
+                            let offs = core
+                                .read_u64(pwordexp + 16)
+                                .unwrap_or(0);
+                            let wordv = core
+                                .read_u64(pwordexp + 8)
+                                .unwrap_or(0);
+                            let mut ptrs = Vec::new();
+                            for k in 0..count.min(1 << 20) {
+                                ptrs.push(
+                                    core.read_u64(
+                                        wordv + 8 * (offs + k),
+                                    )
+                                    .unwrap_or(0),
+                                );
+                            }
+                            (ptrs, offs)
+                        }
+                    }
+                } else {
+                    (Vec::new(), 0)
+                };
+            let offs = if flags & WRDE_DOOFFS != 0 {
+                core.read_u64(pwordexp + 16)
+                    .unwrap_or(0)
+                    .min(1024)
+            } else if flags & WRDE_APPEND != 0 {
+                old_offs
+            } else {
+                0
+            };
+            let total = old_ptrs.len() + words.len();
+            let vector = state.libsys.heap_alloc(
+                core,
+                8 * (offs + total as u64 + 1),
+                8,
+            );
+            if vector == 0 {
+                ret_i64(gate, i64::from(WRDE_NOSPACE));
+                return Ok(());
+            }
+            let mut strings: Vec<u64> = old_ptrs.clone();
+            for (k, ptr) in old_ptrs.iter().enumerate() {
+                put_bytes(
+                    core,
+                    vector + 8 * (offs + k as u64),
+                    &ptr.to_le_bytes(),
+                );
+            }
+            let mut nospace = false;
+            for (k, word) in words.iter().enumerate() {
+                let addr = state
+                    .libsys
+                    .heap_alloc(core, word.len() as u64 + 1, 1);
+                if addr == 0 {
+                    nospace = true;
+                    break;
+                }
+                put_bytes(core, addr, word.as_bytes());
+                put_bytes(core, addr + word.len() as u64, &[0]);
+                strings.push(addr);
+                put_bytes(
+                    core,
+                    vector
+                        + 8 * (offs
+                            + (old_ptrs.len() + k) as u64),
+                    &addr.to_le_bytes(),
+                );
+            }
+            if nospace {
+                ret_i64(gate, i64::from(WRDE_NOSPACE));
+                return Ok(());
+            }
+            put_bytes(
+                core,
+                vector + 8 * (offs + total as u64),
+                &0u64.to_le_bytes(),
+            );
+            if flags & WRDE_APPEND != 0 {
+                if let Some((old_vector, _, _)) =
+                    state.libsys.glob_allocs.remove(&pwordexp)
+                {
+                    state.libsys.heap_free_block(old_vector);
+                }
+            }
+            state
+                .libsys
+                .glob_allocs
+                .insert(pwordexp, (vector, strings, offs));
+            put_bytes(core, pwordexp, &(total as u64).to_le_bytes());
+            put_bytes(core, pwordexp + 8, &vector.to_le_bytes());
+            put_bytes(core, pwordexp + 16, &offs.to_le_bytes());
+            ret_i64(gate, 0);
+        }
+        f::WORDFREE => {
+            let pwordexp = x[0];
+            if pwordexp != 0 {
+                let mut state = cell.borrow_mut();
+                if let Some((vector, strings, _)) =
+                    state.libsys.glob_allocs.remove(&pwordexp)
+                {
+                    for addr in strings {
+                        state.libsys.heap_free_block(addr);
+                    }
+                    state.libsys.heap_free_block(vector);
+                } else {
+                    // Not allocated by this wordexp:
+                    // free only blocks the heap knows.
+                    let count =
+                        core.read_u64(pwordexp).unwrap_or(0);
+                    let offs =
+                        core.read_u64(pwordexp + 16).unwrap_or(0);
+                    let wordv =
+                        core.read_u64(pwordexp + 8).unwrap_or(0);
+                    for k in 0..count.min(1 << 20) {
+                        if let Ok(ptr) =
+                            core.read_u64(wordv + 8 * (offs + k))
+                        {
+                            state.libsys.heap_free_block(ptr);
+                        }
+                    }
+                    state.libsys.heap_free_block(wordv);
+                }
+                put_bytes(core, pwordexp, &0u64.to_le_bytes());
+                put_bytes(core, pwordexp + 8, &0u64.to_le_bytes());
+                put_bytes(core, pwordexp + 16, &0u64.to_le_bytes());
             }
             ret(gate, 0);
         }
@@ -37095,7 +38064,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ALPHASORT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WORDFREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -37283,7 +38252,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ALPHASORT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WORDFREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -37371,6 +38340,199 @@ mod tests {
                  [missing, namelist, 0, 0, 0, 0, 0, 0, 0]) as i64,
             -1
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wordexp_wordfree_guest_round_trip() {
+        for (name, index) in [
+            ("_wordexp", libsys_fn::WORDEXP),
+            ("_wordfree", libsys_fn::WORDFREE),
+            // Already wired at 1053 before this
+            // slice; pinned here so the record is
+            // checked, not assumed.
+            ("_gai_strerror", libsys_fn::GAI_STRERROR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::WORDFREE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-wordexp-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["b.txt", "a.txt", "c.log"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.sandbox_dir = Some(root.clone());
+            state.libsys.env.insert(
+                "HOME".to_string(),
+                "/home/guest".to_string(),
+            );
+            state.libsys.env.insert(
+                "GREETING".to_string(),
+                "hello wide world".to_string(),
+            );
+            state.libsys.env.insert(
+                "EMPTY".to_string(),
+                String::new(),
+            );
+        }
+        let pwordexp = core.data_alloc(24, 8);
+        let expand_cell = cell.clone();
+        let mut expand = |core: &mut BridgeCore,
+                          text: &str,
+                          flags: u64|
+         -> (i64, Vec<String>) {
+            let words = write_cstr(core, text);
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: libsys_fn::WORDEXP as u64,
+                x: [words, pwordexp, flags, 0, 0, 0, 0, 0, 0],
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(
+                &expand_cell,
+                core,
+                libsys_fn::WORDEXP,
+                &mut gate,
+            )
+            .unwrap();
+            let code = gate.x[0] as i64;
+            if code != 0 {
+                return (code, Vec::new());
+            }
+            let count = core.read_u64(pwordexp).unwrap();
+            let vector = core.read_u64(pwordexp + 8).unwrap();
+            let offs = core.read_u64(pwordexp + 16).unwrap();
+            assert_eq!(
+                core.read_u64(vector + 8 * (offs + count)).unwrap(),
+                0
+            );
+            let mut out = Vec::new();
+            for k in 0..count {
+                let ptr =
+                    core.read_u64(vector + 8 * (offs + k)).unwrap();
+                out.push(
+                    String::from_utf8_lossy(&read_cstr_bytes(
+                        core, ptr, 4096,
+                    ))
+                    .to_string(),
+                );
+            }
+            (code, out)
+        };
+        // Tilde, quotes, escapes, splitting.
+        let (code, words) = expand(
+            &mut core,
+            "~/docs 'two words' \"pre $GREETING\" $GREETING a\\ b",
+            0,
+        );
+        assert_eq!(code, 0);
+        assert_eq!(
+            words,
+            [
+                "/home/guest/docs",
+                "two words",
+                "pre hello wide world",
+                "hello",
+                "wide",
+                "world",
+                "a b",
+            ]
+        );
+        // Parameter operators and arithmetic.
+        let (code, words) = expand(
+            &mut core,
+            "${MISSING:-fallback} ${EMPTY:-wasempty} \
+             ${GREETING:+set} ${#GREETING} $((2 + 3 * 4)) \
+             $(( (1 << 4) | 3 )) $?",
+            0,
+        );
+        assert_eq!(code, 0);
+        assert_eq!(
+            words,
+            ["fallback", "wasempty", "set", "16", "14", "19", "0"]
+        );
+        // Pathname expansion: sorted matches, quoted
+        // magic and no-match stay literal.
+        let (code, words) =
+            expand(&mut core, "*.txt '*.txt' *.zzz", 0);
+        assert_eq!(code, 0);
+        assert_eq!(words, ["a.txt", "b.txt", "*.txt", "*.zzz"]);
+        // Errors: bad char, command substitution
+        // (no shell, even without WRDE_NOCMD),
+        // undefined under WRDE_UNDEF, syntax.
+        assert_eq!(expand(&mut core, "a | b", 0).0, 2);
+        assert_eq!(expand(&mut core, "$(echo hi)", 0).0, 4);
+        assert_eq!(expand(&mut core, "`echo hi`", 4).0, 4);
+        assert_eq!(expand(&mut core, "$MISSING", 0x20).0, 3);
+        assert_eq!(expand(&mut core, "$MISSING", 0).1.len(), 0);
+        assert_eq!(expand(&mut core, "'unterminated", 0).0, 5);
+        assert_eq!(expand(&mut core, "${MISSING:?need}", 0).0, 3);
+        // NULL words: WRDE_BADVAL.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::WORDEXP,
+                [0, pwordexp, 0, 0, 0, 0, 0, 0, 0]
+            ) as i64,
+            3
+        );
+        // APPEND keeps earlier words; DOOFFS leaves
+        // leading slots; wordfree zeroes the struct.
+        let (code, words) = expand(&mut core, "one", 0);
+        assert_eq!((code, words.len()), (0, 1));
+        let (code, words) = expand(&mut core, "two", 0x02);
+        assert_eq!(code, 0);
+        assert_eq!(words, ["one", "two"]);
+        core.write_u64(pwordexp + 16, 2);
+        let (code, words) = expand(&mut core, "three", 0x01);
+        assert_eq!(code, 0);
+        assert_eq!(words, ["three"]);
+        assert_eq!(core.read_u64(pwordexp + 16).unwrap(), 2);
+        call(
+            &mut core,
+            libsys_fn::WORDFREE,
+            [pwordexp, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(core.read_u64(pwordexp).unwrap(), 0);
+        assert_eq!(core.read_u64(pwordexp + 8).unwrap(), 0);
+        // gai_strerror: every code getaddrinfo can
+        // return here, plus unknown.
+        for (eai, text) in [
+            (crate::guest_sockets::EAI_NONAME, "Name or service not known"),
+            (crate::guest_sockets::EAI_AGAIN, "Temporary failure in name resolution"),
+            (9999, "Unknown error"),
+        ] {
+            let ptr = call(
+                &mut core,
+                libsys_fn::GAI_STRERROR,
+                [eai as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
+            assert_ne!(ptr, 0);
+            assert_eq!(
+                String::from_utf8_lossy(&read_cstr_bytes(
+                    &core, ptr, 256
+                )),
+                text
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
