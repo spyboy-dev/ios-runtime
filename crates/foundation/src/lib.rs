@@ -19629,6 +19629,207 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    #[test]
+    fn script_command_description_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSScriptCommandDescription";
+        let ov = FoundationValue::Object;
+        let text = |rt: &FoundationRuntime,
+                    v: FoundationValue| {
+            rt.string_value(v.as_object().unwrap())
+                .unwrap()
+        };
+        // Plain init: nothing held, empty
+        // queries.
+        let desc = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", desc, &[]).unwrap();
+        for sel in ["suiteName", "commandName",
+            "commandClassName", "returnType"] {
+            assert_eq!(rt.send_message(cls, sel, desc,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        for sel in ["appleEventClassCode",
+            "appleEventCode",
+            "appleEventCodeForReturnType"] {
+            assert_eq!(rt.send_message(cls, sel, desc,
+                &[]).unwrap(), FoundationValue::Int(0));
+        }
+        let names = rt.send_message(cls,
+            "argumentNames", desc, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 0);
+        // Suite dictionary held and read real.
+        let s = |rt: &mut FoundationRuntime, v: &str| {
+            rt.nsstring(v)
+        };
+        let count_arg = {
+            let k1 = s(&mut rt, "AppleEventCode");
+            let v1 = s(&mut rt, "cnt ");
+            let k2 = s(&mut rt, "Type");
+            let v2 = s(&mut rt, "integer");
+            let k3 = s(&mut rt, "Optional");
+            let v3 = s(&mut rt, "YES");
+            rt.nsdictionary(&[(k1, v1), (k2, v2),
+                (k3, v3)]).unwrap()
+        };
+        let arguments = {
+            let k = s(&mut rt, "count");
+            rt.nsdictionary(&[(k, count_arg)]).unwrap()
+        };
+        let result = {
+            let k1 = s(&mut rt, "Type");
+            let v1 = s(&mut rt, "text");
+            let k2 = s(&mut rt, "AppleEventCode");
+            let v2 = s(&mut rt, "ctxt");
+            rt.nsdictionary(&[(k1, v1), (k2, v2)])
+                .unwrap()
+        };
+        let dict = {
+            let pairs = [
+                ("CommandClass", "MyCountCommand"),
+                ("AppleEventClassCode", "core"),
+                ("AppleEventCode", "getd"),
+            ];
+            let mut entries: Vec<(ObjectId, ObjectId)> =
+                Vec::new();
+            for (k, v) in pairs {
+                let key = s(&mut rt, k);
+                let val = s(&mut rt, v);
+                entries.push((key, val));
+            }
+            let ka = s(&mut rt, "Arguments");
+            entries.push((ka, arguments));
+            let kr = s(&mut rt, "Result");
+            entries.push((kr, result));
+            rt.nsdictionary(&entries).unwrap()
+        };
+        let suite = s(&mut rt, "Standard Suite");
+        let command = s(&mut rt, "count");
+        rt.send_message(cls,
+            "initWithSuiteName:commandName:dictionary:",
+            desc, &[ov(suite), ov(command), ov(dict)])
+            .unwrap();
+        assert_eq!({ let v = rt.send_message(cls,
+            "suiteName", desc, &[]).unwrap(); text(&rt, v) },
+            "Standard Suite");
+        assert_eq!({ let v = rt.send_message(cls,
+            "commandName", desc, &[]).unwrap(); text(&rt, v) },
+            "count");
+        assert_eq!({ let v = rt.send_message(cls,
+            "commandClassName", desc, &[]).unwrap(); text(&rt, v) },
+            "MyCountCommand");
+        let four = |v: &str| {
+            let b = v.as_bytes();
+            ((b[0] as i64) << 24)
+                | ((b[1] as i64) << 16)
+                | ((b[2] as i64) << 8) | b[3] as i64
+        };
+        assert_eq!(rt.send_message(cls,
+            "appleEventClassCode", desc, &[]).unwrap(),
+            FoundationValue::Int(four("core")));
+        assert_eq!(rt.send_message(cls,
+            "appleEventCode", desc, &[]).unwrap(),
+            FoundationValue::Int(four("getd")));
+        let names = rt.send_message(cls,
+            "argumentNames", desc, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 1);
+        let first = rt.nsarray_object_at(names, 0)
+            .unwrap();
+        assert_eq!(rt.string_value(first).unwrap(),
+            "count");
+        let count_name = s(&mut rt, "count");
+        assert_eq!(rt.send_message(cls,
+            "appleEventCodeForArgumentWithName:", desc,
+            &[ov(count_name)]).unwrap(),
+            FoundationValue::Int(four("cnt ")));
+        assert_eq!({ let v = rt.send_message(cls,
+            "typeForArgumentWithName:", desc,
+            &[ov(count_name)]).unwrap(); text(&rt, v) }, "integer");
+        assert_eq!(rt.send_message(cls,
+            "isOptionalArgumentWithName:", desc,
+            &[ov(count_name)]).unwrap(),
+            FoundationValue::Bool(true));
+        let missing_name = s(&mut rt, "nope");
+        assert_eq!(rt.send_message(cls,
+            "appleEventCodeForArgumentWithName:", desc,
+            &[ov(missing_name)]).unwrap(),
+            FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "typeForArgumentWithName:", desc,
+            &[ov(missing_name)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!({ let v = rt.send_message(cls,
+            "returnType", desc, &[]).unwrap(); text(&rt, v) }, "text");
+        assert_eq!(rt.send_message(cls,
+            "appleEventCodeForReturnType", desc, &[])
+            .unwrap(),
+            FoundationValue::Int(four("ctxt")));
+        // createCommandInstance: real command
+        // holding this description.
+        let cmd = rt.send_message(cls,
+            "createCommandInstance", desc, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSScriptCommand",
+            "commandDescription", cmd, &[]).unwrap(),
+            ov(desc));
+        assert_eq!(rt.send_message("NSScriptCommand",
+            "isWellFormed", cmd, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // Invalid values raise, old stay.
+        let empty = s(&mut rt, "");
+        let five = rt.nsnumber_int(5);
+        assert!(rt.send_message(cls,
+            "initWithSuiteName:commandName:dictionary:",
+            desc, &[ov(empty), ov(command), ov(dict)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithSuiteName:commandName:dictionary:",
+            desc, &[ov(suite), ov(five), ov(dict)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithSuiteName:commandName:dictionary:",
+            desc, &[ov(suite), ov(command),
+            FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "typeForArgumentWithName:", desc,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "createCommandInstanceWith:", desc,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            desc, &[FoundationValue::Null]).is_err());
+        assert_eq!({ let v = rt.send_message(cls,
+            "suiteName", desc, &[]).unwrap(); text(&rt, v) },
+            "Standard Suite");
+        // Re-init clears everything.
+        rt.send_message(cls, "init", desc, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "suiteName",
+            desc, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "appleEventCode", desc, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Selectors do not leak either way.
+        assert!(rt.send_message("NSNumber",
+            "argumentNames", five, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", desc,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            desc, &[ov(desc)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            desc, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", desc,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn script_command_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSScriptCommand";
