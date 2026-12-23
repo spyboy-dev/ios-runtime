@@ -17398,6 +17398,94 @@ mod tests {
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
     }
     #[test]
+    fn url_response_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLResponse";
+        let ov = FoundationValue::Object;
+        let url = rt.nsurl("https://example.com/files/report%20final");
+        let mime = rt.nsstring("application/pdf");
+        let encoding = rt.nsstring("utf-8");
+        let response = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            response, &[ov(url), ov(mime), FoundationValue::Int(4096), ov(encoding)]).unwrap();
+        assert_eq!(rt.class_name_of(response).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "URL", response, &[]).unwrap(), ov(url));
+        let value = rt.send_message(cls, "MIMEType", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "application/pdf");
+        assert_eq!(rt.send_message(cls, "expectedContentLength", response, &[]).unwrap(),
+            FoundationValue::Int(4096));
+        let value = rt.send_message(cls, "textEncodingName", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "utf-8");
+        // Percent-decoded last component, MIME extension
+        // appended because it carries none.
+        let value = rt.send_message(cls, "suggestedFilename", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "report final.pdf");
+        // A component with an extension is left alone.
+        let url2 = rt.nsurl("https://example.com/a/archive.zip?dl=1");
+        let named = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            named, &[ov(url2), FoundationValue::Null, FoundationValue::Int(-1),
+            FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "MIMEType", named, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "expectedContentLength", named, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        let value = rt.send_message(cls, "suggestedFilename", named, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "archive.zip");
+        // Equality, hash and copy by held values; a twin
+        // with a distinct NSURL of the same string matches.
+        let twin_url = rt.nsurl("https://example.com/files/report%20final");
+        let twin = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            twin, &[ov(twin_url), ov(mime), FoundationValue::Int(4096), ov(encoding)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[ov(twin)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[ov(named)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "hash", response, &[]).unwrap(),
+            rt.send_message(cls, "hash", twin, &[]).unwrap());
+        let copy = rt.send_message(cls, "copy", response, &[]).unwrap().as_object().unwrap();
+        assert_ne!(copy, response);
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[ov(copy)]).unwrap(),
+            FoundationValue::Bool(true));
+        let desc = rt.send_message(cls, "description", response, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap().contains("NSURLResponse"));
+        assert!(rt.string_value(desc).unwrap().contains("application/pdf"));
+        // Plain init: nil URL/MIME/encoding, unknown length.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "URL", plain, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "MIMEType", plain, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "textEncodingName", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "expectedContentLength", plain, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        let value = rt.send_message(cls, "suggestedFilename", plain, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "Unknown");
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let empty = rt.nsstring("");
+        let number = rt.nsnumber_int(3);
+        for args in [
+            vec![ov(mime), ov(mime), FoundationValue::Int(1), FoundationValue::Null],
+            vec![ov(url), ov(empty), FoundationValue::Int(1), FoundationValue::Null],
+            vec![ov(url), ov(number), FoundationValue::Int(1), FoundationValue::Null],
+            vec![ov(url), ov(mime), FoundationValue::Int(-2), FoundationValue::Null],
+            vec![ov(url), ov(mime), FoundationValue::Int(1), ov(empty)],
+            vec![ov(url), ov(mime), FoundationValue::Int(1), ov(number)],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+                bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+    }
+    #[test]
     fn process_info_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSProcessInfo";

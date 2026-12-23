@@ -5192,12 +5192,18 @@ fn network_classes() -> Vec<ObjCClass> {
             ("setAssumesHTTP3Capable:", "v@:c"),
         ]),
         cls("NSURLResponse", &[
+            ("init", "@@:"),
             ("initWithURL:MIMEType:expectedContentLength:textEncodingName:", "@@:@ @q@"),
             ("URL", "@@:"),
             ("MIMEType", "@@:"),
             ("expectedContentLength", "q@:"),
             ("textEncodingName", "@@:"),
             ("suggestedFilename", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSHTTPURLResponse", &[
             ("localizedStringForStatusCode:", "@@:q"),
@@ -51321,16 +51327,55 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 94. URL, MIME type, expected
+        // length and text encoding are real values held
+        // in-process; suggestedFilename derives from the
+        // Content-Disposition header, else the URL's
+        // last path component (percent-decoded, MIME
+        // extension appended when it has none), else
+        // "Unknown". A non-NSURL URL, empty or
+        // non-string MIME type or text encoding, and an
+        // expected length below -1 (NSURLResponseUnknownLength)
+        // raise NSInvalidArgumentException. Plain init
+        // holds nil URL/MIME/encoding and unknown length.
         match selector {
+            "init" => {
+                let http = self.response_state(receiver).map(|s| s.http).unwrap_or(false);
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    let mut state = UrlResponseState::default();
+                    state.http = http;
+                    *slot = FoundationObject::UrlResponse(state);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "initWithURL:MIMEType:expectedContentLength:textEncodingName:" => {
                 let url = a_opt_obj(args, 0);
-                let mime_type = a_opt_obj(args, 1)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                if let Some(id) = url {
+                    if !matches!(self.objects.get(&id), Some(FoundationObject::Url(_))) {
+                        return Err(provider_invalid(
+                            "NSURLResponse initWithURL: URL is not an NSURL",
+                        ));
+                    }
+                }
+                let held_string = |rt: &Self, index: usize, what: &str| {
+                    match a_opt_obj(args, index) {
+                        None => Ok(None),
+                        Some(id) => match rt.string_of(id, selector) {
+                            Ok(value) if !value.trim().is_empty() => Ok(Some(value)),
+                            _ => Err(provider_invalid(&format!(
+                                "NSURLResponse initWithURL: {what} must be a non-empty NSString"
+                            ))),
+                        },
+                    }
+                };
+                let mime_type = held_string(self, 1, "MIMEType")?;
                 let expected_length = a_int(args, 2, selector)?;
-                let text_encoding = a_opt_obj(args, 3)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                if expected_length < -1 {
+                    return Err(provider_invalid(
+                        "NSURLResponse initWithURL: expectedContentLength below NSURLResponseUnknownLength",
+                    ));
+                }
+                let text_encoding = held_string(self, 3, "textEncodingName")?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlResponse(UrlResponseState {
                         url,
@@ -51415,6 +51460,15 @@ impl FoundationRuntime {
                                     let decoded = percent_decode(&last);
                                     if decoded.is_empty() {
                                         "Unknown".to_string()
+                                    } else if !decoded.contains('.') {
+                                        match state
+                                            .mime_type
+                                            .as_deref()
+                                            .and_then(mime_type_extension)
+                                        {
+                                            Some(ext) => format!("{decoded}.{ext}"),
+                                            None => decoded,
+                                        }
                                     } else {
                                         decoded
                                     }
@@ -51425,6 +51479,76 @@ impl FoundationRuntime {
                     }
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(filename))))
+            }
+            "isEqual:" => {
+                let state = self.response_state(receiver)?;
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlResponse(other_state)) => {
+                        let url_string = |rt: &Self, st: &UrlResponseState| {
+                            st.url.and_then(|id| match rt.objects.get(&id) {
+                                Some(FoundationObject::Url(parts)) => {
+                                    Some(parts.string.clone())
+                                }
+                                _ => None,
+                            })
+                        };
+                        url_string(self, &state) == url_string(self, other_state)
+                            && state.mime_type == other_state.mime_type
+                            && state.expected_length == other_state.expected_length
+                            && state.text_encoding == other_state.text_encoding
+                            && state.http == other_state.http
+                            && state.status_code == other_state.status_code
+                            && state.header_fields == other_state.header_fields
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let state = self.response_state(receiver)?;
+                let url_string = state.url.and_then(|id| match self.objects.get(&id) {
+                    Some(FoundationObject::Url(parts)) => Some(parts.string.clone()),
+                    _ => None,
+                });
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                let mut mix = |bytes: &[u8]| {
+                    for b in bytes {
+                        hash = (hash ^ *b as i64).wrapping_mul(1099511628211);
+                    }
+                };
+                mix(url_string.as_deref().unwrap_or_default().as_bytes());
+                mix(state.mime_type.as_deref().unwrap_or_default().as_bytes());
+                mix(&state.expected_length.to_le_bytes());
+                mix(state.text_encoding.as_deref().unwrap_or_default().as_bytes());
+                mix(&[state.http as u8]);
+                mix(&state.status_code.to_le_bytes());
+                for (name, value) in &state.header_fields {
+                    mix(name.as_bytes());
+                    mix(value.as_bytes());
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => {
+                let state = self.response_state(receiver)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlResponse(state)),
+                ))
+            }
+            "description" => {
+                let state = self.response_state(receiver)?;
+                let url_string = state.url.and_then(|id| match self.objects.get(&id) {
+                    Some(FoundationObject::Url(parts)) => Some(parts.string.clone()),
+                    _ => None,
+                });
+                let class = if state.http { "NSHTTPURLResponse" } else { "NSURLResponse" };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<{class}: {:#x}> {{ URL: {} }} {{ MIMEType: {}, expectedContentLength: {} }}",
+                    receiver.0,
+                    url_string.as_deref().unwrap_or("(null)"),
+                    state.mime_type.as_deref().unwrap_or("(null)"),
+                    state.expected_length
+                ))))
             }
             "statusCode" => Ok(FoundationValue::Int(self.response_state(receiver)?.status_code)),
             "allHeaderFields" => {
@@ -52277,6 +52401,30 @@ pub(crate) fn http_status_text(code: i64) -> &'static str {
         505 => "HTTP Version Not Supported",
         _ => "Unknown",
     }
+}
+
+/// File extension for the common MIME types
+/// NSURLResponse suggestedFilename appends when the
+/// URL's last path component carries none. Unknown
+/// types answer None; no extension is invented.
+pub(crate) fn mime_type_extension(mime: &str) -> Option<&'static str> {
+    Some(match mime.trim().to_ascii_lowercase().as_str() {
+        "text/html" => "html",
+        "text/plain" => "txt",
+        "text/css" => "css",
+        "text/csv" => "csv",
+        "application/json" => "json",
+        "application/pdf" => "pdf",
+        "application/zip" => "zip",
+        "application/xml" | "text/xml" => "xml",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/svg+xml" => "svg",
+        "audio/mpeg" => "mp3",
+        "video/mp4" => "mp4",
+        _ => return None,
+    })
 }
 
 pub(crate) fn content_disposition_filename(value: &str) -> Option<String> {

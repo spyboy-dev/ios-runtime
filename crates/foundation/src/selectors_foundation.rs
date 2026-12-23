@@ -3418,6 +3418,7 @@ impl FoundationRuntime {
             | "NSException"
             | "NSAssertionHandler"
             | "NSProcessInfo"
+            | "NSURLResponse"
         ) {
             return None;
         }
@@ -3498,6 +3499,7 @@ impl FoundationRuntime {
             | "NSException"
             | "NSAssertionHandler"
             | "NSProcessInfo"
+            | "NSURLResponse"
         ) {
             return None;
         }
