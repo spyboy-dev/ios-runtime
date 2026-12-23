@@ -3349,6 +3349,31 @@ enum {
 - (unsigned int)machPort;
 @end
 
+// NSMessagePort: validity, delegate and
+// scheduled run-loop modes held as real
+// values in-process. Plain init and the
+// port factory hold a valid port with no
+// delegate and no scheduled modes;
+// scheduling is deduplicated, removing
+// clears the entry, and invalidate is
+// idempotent. There is no port transport
+// in-process, so sendBeforeDate delivers
+// nothing, fires no delegate callback and
+// answers NO, and reserved space is zero.
+// A nil or non-NSRunLoop run loop, a nil,
+// non-string or empty mode, a nil or
+// non-NSDate date, non-array components, a
+// non-NSPort sender, or a negative reserved
+// length raises NSInvalidArgumentException;
+// nothing is coerced or stored and old
+// values stay. machPort and the name-server
+// selectors are not NSMessagePort selectors.
+// Equality and hash are by identity; there
+// is no copy.
+@interface NSMessagePort : NSPort
++ (NSMessagePort *)port;
+@end
+
 // NSURLDownload: request, delegate, resume
 // data, destination, allow-overwrite,
 // deletes-file-upon-failure and cancel state
