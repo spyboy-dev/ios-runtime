@@ -18954,6 +18954,126 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn markdown_parsing_options_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls =
+            "NSAttributedStringMarkdownParsingOptions";
+        let ov = FoundationValue::Object;
+        // Plain init: Apple defaults, flags
+        // off, policy 0, syntax 0, no language.
+        let opts = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", opts, &[]).unwrap();
+        for sel in ["allowsExtendedAttributes",
+            "appliesSourcePositionAttributes"] {
+            assert_eq!(rt.send_message(cls, sel, opts,
+                &[]).unwrap(),
+                FoundationValue::Bool(false));
+        }
+        for sel in ["failurePolicy",
+            "interpretedSyntax"] {
+            assert_eq!(rt.send_message(cls, sel, opts,
+                &[]).unwrap(),
+                FoundationValue::Int(0));
+        }
+        assert_eq!(rt.send_message(cls, "languageCode",
+            opts, &[]).unwrap(),
+            FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            opts, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains(
+            "NSAttributedStringMarkdownParsingOptions"));
+        assert!(desc.contains(
+            "allowsExtendedAttributes: false"));
+        assert!(desc.contains("failurePolicy: 0"));
+        assert!(desc.contains("interpretedSyntax: 0"));
+        assert!(desc.contains("languageCode: none"));
+        // Setters hold validated real values.
+        rt.send_message(cls,
+            "setAllowsExtendedAttributes:", opts,
+            &[FoundationValue::Bool(true)]).unwrap();
+        rt.send_message(cls,
+            "setAppliesSourcePositionAttributes:", opts,
+            &[FoundationValue::Bool(true)]).unwrap();
+        rt.send_message(cls, "setFailurePolicy:", opts,
+            &[FoundationValue::Int(1)]).unwrap();
+        rt.send_message(cls, "setInterpretedSyntax:",
+            opts, &[FoundationValue::Int(2)]).unwrap();
+        let lang = rt.nsstring("en");
+        rt.send_message(cls, "setLanguageCode:", opts,
+            &[ov(lang)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "allowsExtendedAttributes", opts, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "failurePolicy",
+            opts, &[]).unwrap(),
+            FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls,
+            "interpretedSyntax", opts, &[]).unwrap(),
+            FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "languageCode",
+            opts, &[]).unwrap(), ov(lang));
+        // Invalid values raise, old values stay.
+        assert!(rt.send_message(cls,
+            "setFailurePolicy:", opts,
+            &[FoundationValue::Int(2)]).is_err());
+        assert!(rt.send_message(cls,
+            "setInterpretedSyntax:", opts,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls,
+            "setAllowsExtendedAttributes:", opts,
+            &[ov(lang)]).is_err());
+        let num = rt.alloc_default("NSNumber").unwrap();
+        assert!(rt.send_message(cls,
+            "setLanguageCode:", opts,
+            &[ov(num)]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "setLanguageCode:", opts,
+            &[ov(empty)]).is_err());
+        assert_eq!(rt.send_message(cls, "failurePolicy",
+            opts, &[]).unwrap(),
+            FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "languageCode",
+            opts, &[]).unwrap(), ov(lang));
+        // Nil language code clears; re-init
+        // restores defaults.
+        rt.send_message(cls, "setLanguageCode:", opts,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "languageCode",
+            opts, &[]).unwrap(),
+            FoundationValue::Null);
+        rt.send_message(cls, "init", opts, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "allowsExtendedAttributes", opts, &[])
+            .unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "interpretedSyntax", opts, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Option selectors do not leak onto a
+        // number; number selectors do not leak
+        // onto the options.
+        assert!(rt.send_message("NSNumber",
+            "setFailurePolicy:", num,
+            &[FoundationValue::Int(1)]).is_err());
+        assert!(rt.send_message(cls, "intValue", opts,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            opts, &[ov(opts)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            opts, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", opts,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn protocol_checker_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSProtocolChecker";
