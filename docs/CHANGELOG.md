@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.227.0 (2026-12-23)
+
+SwiftUI SIGSEGV fix: past the v0.226.0 launch-hang fix, the tester SwiftUI fixture crashed at guest pc 0x5803102b8 in a dict lookup helper dereferencing tagged dictionary storage (x20=0x4000000f02024000) raw. The dict-header patch now masks the tagged storage into x16 at 28 sites (crash helper, its sibling, and the mutation helper base-x20 derefs) via plain-b caves, replaying each load with rn=x16 so x20 keeps its tag and x30 is preserved. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.226.0 (2026-12-23)
 
 SwiftUI launch hang fix: the v0.224.0 enum-box mask at the _swift_isUniquelyReferenced native entries masked x0 in place, so callers continuing with x0 lost the enum-box tag in bits 63:62 and could write the untagged storage back into the box, corrupting the attribute graph the SwiftUI launch walks (v0.224.0/v0.225.0 tester launch froze before setBody, earlier than v0.223.0). The cave is now a wrapper that saves x0/x30, masks x0, calls the original body, and restores x0 tag-intact with only w0 carrying the result. The launch watchdog also dumps the last guest entries (LAUNCHRING) once when the entry sequence freezes. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
