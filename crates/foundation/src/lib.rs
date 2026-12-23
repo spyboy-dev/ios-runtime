@@ -17411,7 +17411,7 @@ mod tests {
                 // the real implementation; the unimplemented
                 // remainder answers NoMethod by design.
                 if crate::selectors_foundation::batch_excluded(class)
-                    && crate::selectors_foundation::batch_contains(
+                    && crate::selectors_foundation::batch_declared(
                         class, selector,
                     )
                 {

@@ -3157,9 +3157,22 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSXPCProxyCreating", "synchronousRemoteObjectProxyWithErrorHandler:"),
 ];
 
-/// True when this batch wires (class, selector).
-pub fn batch_contains(class: &str, selector: &str) -> bool {
+/// True when the batch table declares (class, selector),
+/// including dispatch-excluded real wave1 classes whose
+/// selectors stay declared for guest binding.
+pub fn batch_declared(class: &str, selector: &str) -> bool {
     BATCH.binary_search(&(class, selector)).is_ok()
+}
+
+/// True when this batch wires (class, selector) in
+/// dispatch. Real wave1 classes are excluded: the bridge
+/// completion/methods batches cover their remaining
+/// registry selectors, and treating the batch declaration
+/// as coverage there dropped that behavior (app_gate
+/// stream/kvstore/itemprovider and 14 more, run
+/// 51363853472).
+pub fn batch_contains(class: &str, selector: &str) -> bool {
+    !BATCH_EXCLUDED_CLASSES.contains(&class) && batch_declared(class, selector)
 }
 
 /// True when the class has a real wave1 implementation and
@@ -3173,9 +3186,10 @@ pub(crate) fn batch_excluded(class: &str) -> bool {
 
 /// True when the batch routes this class at all.
 pub fn batch_class(class: &str) -> bool {
-    BATCH
-        .binary_search_by(|(owner, _)| (*owner).cmp(class))
-        .is_ok()
+    !BATCH_EXCLUDED_CLASSES.contains(&class)
+        && BATCH
+            .binary_search_by(|(owner, _)| (*owner).cmp(class))
+            .is_ok()
 }
 
 /// A fresh instance object for a batch-only class.
@@ -3838,12 +3852,17 @@ mod tests {
         assert_eq!(sorted.len(), BATCH.len());
         assert_eq!(sorted.as_slice(), BATCH);
         assert!(batch_contains("NSString", "appendingPathComponent:"));
-        assert!(batch_contains(
+        assert!(batch_declared(
             "NSConnection",
             "initWithReceivePort:sendPort:"
         ));
         // Declared through the batch, but dispatch-excluded:
-        // the real wave1 implementation answers instead.
+        // the real wave1 implementation answers instead, and
+        // bridge batches still cover its other selectors.
+        assert!(!batch_contains(
+            "NSConnection",
+            "initWithReceivePort:sendPort:"
+        ));
         assert!(batch_excluded("NSConnection"));
         assert!(!batch_excluded("NSAppleEventManager"));
         assert!(!batch_contains("NSString", "length"));
