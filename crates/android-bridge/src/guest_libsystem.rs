@@ -882,7 +882,27 @@ pub mod libsys_fn {
     // unmodelled in the core).
     pub const PROC_NAME: u32 = 1276;
     pub const PROC_LISTPIDS: u32 = 1277;
-    pub const LAST: u32 = 1277;
+    // Credential setters past proc listing so no
+    // existing index moves: setuid/seteuid/setreuid
+    // and setgid/setegid/setregid had no symbol
+    // alias and answered ENOSYS, while getuid/
+    // geteuid/getgid/getegid already answer the
+    // one guest identity (uid/euid 501, gid/egid
+    // 20, saved ids the same). The guest is not
+    // the superuser, so a setter naming that same
+    // identity succeeds as a no-op and any other
+    // id is EPERM, the same honest shape as
+    // setgroups/setauid. initgroups and chroot
+    // stay unmapped ENOSYS: no group database or
+    // root-directory model exists to answer from,
+    // and setresuid/setresgid are not Darwin calls.
+    pub const SETUID: u32 = 1278;
+    pub const SETEUID: u32 = 1279;
+    pub const SETREUID: u32 = 1280;
+    pub const SETGID: u32 = 1281;
+    pub const SETEGID: u32 = 1282;
+    pub const SETREGID: u32 = 1283;
+    pub const LAST: u32 = 1283;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1330,6 +1350,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fstatvfs" => f::FSTATVFS,
         "_proc_name" => f::PROC_NAME,
         "_proc_listpids" => f::PROC_LISTPIDS,
+        "_setuid" => f::SETUID,
+        "_seteuid" => f::SETEUID,
+        "_setreuid" => f::SETREUID,
+        "_setgid" => f::SETGID,
+        "_setegid" => f::SETEGID,
+        "_setregid" => f::SETREGID,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -5656,6 +5682,46 @@ fn proc_listpids_guest(
     core.write_bytes(x[2], &pid.to_le_bytes())
         .map_err(|_| EFAULT)?;
     Ok(4)
+}
+
+/// Credential setters: setuid/seteuid/setreuid
+/// and setgid/setegid/setregid over the one guest
+/// identity getuid/geteuid/getgid/getegid report
+/// (real, effective, and saved uid all 501; gid
+/// all 20). The guest is not the superuser, so
+/// POSIX lets it move an id only to a value it
+/// already holds: naming the current id succeeds
+/// as a no-op, any other id is EPERM and nothing
+/// moves. In the setre* pair, -1 leaves that half
+/// unchanged. There is no mutable credential
+/// state to update because no permitted call can
+/// change the identity.
+fn setid_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
+    use libsys_fn as f;
+    // (current id, first arg, second arg or None
+    // for the single-id setters).
+    let (current, first, second): (u32, u32, Option<u32>) = match index {
+        f::SETUID | f::SETEUID => (501, x[0] as u32, None),
+        f::SETGID | f::SETEGID => (20, x[0] as u32, None),
+        f::SETREUID => (501, x[0] as u32, Some(x[1] as u32)),
+        f::SETREGID => (20, x[0] as u32, Some(x[1] as u32)),
+        _ => return Err(ENOSYS),
+    };
+    let allowed = |id: u32| id == current;
+    let ok = match second {
+        None => allowed(first),
+        // setreuid/setregid: -1 (u32::MAX) means
+        // leave that half unchanged.
+        Some(second) => {
+            (first == u32::MAX || allowed(first))
+                && (second == u32::MAX || allowed(second))
+        }
+    };
+    if ok {
+        Ok(0)
+    } else {
+        Err(EPERM)
+    }
 }
 
 /// memorystatus_get_level(level): writes the
@@ -12498,6 +12564,14 @@ fn call_libsys_fn_tail(
         f::PROC_LISTPIDS => {
             let mut state = cell.borrow_mut();
             match proc_listpids_guest(&state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::SETUID | f::SETEUID | f::SETREUID | f::SETGID
+        | f::SETEGID | f::SETREGID => {
+            let mut state = cell.borrow_mut();
+            match setid_guest(index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -19769,5 +19843,121 @@ mod tests {
             -1
         );
         assert_eq!(errno(&cell, &mut core), EINVAL);
+    }
+
+    #[test]
+    fn setid_family_symbols_and_guest_round_trip() {
+        // setuid/seteuid/setreuid/setgid/setegid/
+        // setregid had no alias and answered ENOSYS
+        // while the getters answer uid/euid 501 and
+        // gid/egid 20. Non-root setters naming the
+        // current id succeed; any other id is EPERM.
+        // initgroups/chroot stay ENOSYS (no group
+        // database or root-directory model), as do
+        // the non-Darwin setresuid/setresgid.
+        for (symbol, index) in [
+            ("_setuid", libsys_fn::SETUID),
+            ("_seteuid", libsys_fn::SETEUID),
+            ("_setreuid", libsys_fn::SETREUID),
+            ("_setgid", libsys_fn::SETGID),
+            ("_setegid", libsys_fn::SETEGID),
+            ("_setregid", libsys_fn::SETREGID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in ["initgroups", "chroot", "setresuid", "setresgid"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let minus_one = u32::MAX as u64;
+
+        // Same-id setters succeed as no-ops.
+        for (index, id) in [
+            (libsys_fn::SETUID, 501),
+            (libsys_fn::SETEUID, 501),
+            (libsys_fn::SETGID, 20),
+            (libsys_fn::SETEGID, 20),
+        ] {
+            assert_eq!(
+                call(&mut core, index, [id, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+        }
+        // setre* pairs: current ids and -1 halves.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETREUID,
+                [501, 501, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETREUID,
+                [minus_one, minus_one, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETREGID,
+                [minus_one, 20, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+
+        // Any other id is EPERM, including root and
+        // a bare -1 to a single-id setter.
+        for (index, x) in [
+            (libsys_fn::SETUID, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::SETEUID, [502, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::SETUID, [minus_one, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::SETGID, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::SETEGID, [21, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::SETREUID, [501, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::SETREUID, [0, minus_one, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::SETREGID, [20, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x), -1);
+            assert_eq!(errno(&cell, &mut core), EPERM);
+        }
+
+        // Identity is unmoved after every attempt.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETUID, [0; 9]),
+            501
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETEGID, [0; 9]),
+            20
+        );
     }
 }
