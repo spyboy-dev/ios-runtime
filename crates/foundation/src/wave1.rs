@@ -5627,12 +5627,19 @@ fn network_classes() -> Vec<ObjCClass> {
             ("propertyForKey:inRequest:", "@@:@ @"),
             ("setProperty:forKey:inRequest:", "v@:@ @@"),
             ("removePropertyForKey:inRequest:", "v@:@ @"),
+            ("canInitWithTask:", "c@:@"),
             ("initWithRequest:cachedResponse:client:", "@@:@ @@"),
+            ("initWithTask:cachedResponse:client:", "@@:@ @@"),
             ("request", "@@:"),
             ("cachedResponse", "@@:"),
             ("client", "@@:"),
+            ("task", "@@:"),
             ("startLoading", "v@:"),
             ("stopLoading", "v@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
     ]
 }
@@ -21976,6 +21983,7 @@ impl FoundationRuntime {
                 request: None,
                 cached: None,
                 client_addr: 0,
+                task: None,
             },
             "NSMeasurement" => FoundationObject::Measurement {
                 value: 0.0,
@@ -51011,13 +51019,34 @@ impl FoundationRuntime {
             ("NSNetService", "dictionaryFromTXTRecordData:") => {
                 self.net_txt_dictionary_from_data(args, selector)
             }
-            ("NSURLProtocol", "canInitWithRequest:") => Ok(FoundationValue::Bool(false)),
+            // Gate widening 108. The base class
+            // claims no request or task, canonical
+            // request is the request itself, cache
+            // equivalence is by held URL, registered
+            // guest subclasses are recorded by
+            // address, and properties are real
+            // values held per request and key. A nil
+            // or non-NSURLRequest request, a nil or
+            // non-NSURLSessionTask task, a nil or
+            // non-string key, or a nil property value
+            // raises NSInvalidArgumentException;
+            // nothing is coerced or stored.
+            ("NSURLProtocol", "canInitWithRequest:") => {
+                self.protocol_request_arg(args, 0)?;
+                Ok(FoundationValue::Bool(false))
+            }
+            ("NSURLProtocol", "canInitWithTask:") => {
+                self.protocol_task_arg(args, 0)?;
+                Ok(FoundationValue::Bool(false))
+            }
             ("NSURLProtocol", "canonicalRequestForRequest:") => {
-                Ok(FoundationValue::Object(a_obj(args, 0, selector)?))
+                Ok(FoundationValue::Object(
+                    self.protocol_request_arg(args, 0)?,
+                ))
             }
             ("NSURLProtocol", "requestIsCacheEquivalent:toRequest:") => {
-                let a = a_obj(args, 0, selector)?;
-                let b = a_obj(args, 1, selector)?;
+                let a = self.protocol_request_arg(args, 0)?;
+                let b = self.protocol_request_arg(args, 1)?;
                 let url_a = self.request_url_string(a);
                 let url_b = self.request_url_string(b);
                 Ok(FoundationValue::Bool(url_a == url_b && url_a.is_some()))
@@ -51027,16 +51056,46 @@ impl FoundationRuntime {
                 if addr != 0 && !self.registered_protocol_classes.contains(&addr) {
                     self.registered_protocol_classes.push(addr);
                 }
-                Ok(FoundationValue::Bool(true))
+                Ok(FoundationValue::Bool(addr != 0))
             }
             ("NSURLProtocol", "unregisterClass:") => {
                 let addr = a_addr(args, 0);
                 self.registered_protocol_classes.retain(|a| *a != addr);
                 Ok(FoundationValue::Void)
             }
-            ("NSURLProtocol", "propertyForKey:inRequest:") => Ok(FoundationValue::Null),
-            ("NSURLProtocol", "setProperty:forKey:inRequest:")
-            | ("NSURLProtocol", "removePropertyForKey:inRequest:") => Ok(FoundationValue::Void),
+            ("NSURLProtocol", "propertyForKey:inRequest:") => {
+                let key = self.protocol_key_arg(args, 0, selector)?;
+                let request = self.protocol_request_arg(args, 1)?;
+                Ok(match self.protocol_properties.iter().find(|(r, k, _)| {
+                    *r == request && *k == key
+                }) {
+                    Some((_, _, value)) => FoundationValue::Object(*value),
+                    None => FoundationValue::Null,
+                })
+            }
+            ("NSURLProtocol", "setProperty:forKey:inRequest:") => {
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSURLProtocol property value must not be nil",
+                        ))
+                    }
+                };
+                let key = self.protocol_key_arg(args, 1, selector)?;
+                let request = self.protocol_request_arg(args, 2)?;
+                self.protocol_properties
+                    .retain(|(r, k, _)| !(*r == request && *k == key));
+                self.protocol_properties.push((request, key, value));
+                Ok(FoundationValue::Void)
+            }
+            ("NSURLProtocol", "removePropertyForKey:inRequest:") => {
+                let key = self.protocol_key_arg(args, 0, selector)?;
+                let request = self.protocol_request_arg(args, 1)?;
+                self.protocol_properties
+                    .retain(|(r, k, _)| !(*r == request && *k == key));
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method(class, selector)),
         }
     }
@@ -55854,53 +55913,151 @@ impl FoundationRuntime {
         }
     }
 
+    fn protocol_request_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::UrlRequest(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLProtocol request must be an NSURLRequest",
+            )),
+        }
+    }
+
+    fn protocol_task_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::UrlSessionTask(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLProtocol task must be an NSURLSessionTask",
+            )),
+        }
+    }
+
+    fn protocol_key_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) => self.string_of(id, selector).map_err(|_| {
+                provider_invalid("NSURLProtocol key must be an NSString")
+            }),
+            None => Err(provider_invalid(
+                "NSURLProtocol key must be an NSString",
+            )),
+        }
+    }
+
     fn url_protocol_send(
         &mut self,
         selector: &str,
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 108. Request, cached
+        // response, client and task are real values
+        // held in-process. Plain init holds none. A
+        // nil or non-NSURLRequest request, a nil or
+        // non-NSURLSessionTask task, or a non-nil
+        // non-NSCachedURLResponse cached response
+        // raises NSInvalidArgumentException and the
+        // old values stay; nil cached response is
+        // held as none. Equality and hash are by
+        // identity; there is no copy.
+        let (request, cached, client_addr, task) = match self.objects.get(&receiver) {
+            Some(FoundationObject::UrlProtocol {
+                request,
+                cached,
+                client_addr,
+                task,
+            }) => (*request, *cached, *client_addr, *task),
+            _ => return Err(missing("NSURLProtocol")),
+        };
+        let cached_arg = |this: &Self| -> Result<Option<ObjectId>, FoundationError> {
+            match a_opt_obj(args, 1) {
+                Some(id) if matches!(
+                    this.objects.get(&id),
+                    Some(FoundationObject::CachedUrlResponse(_))
+                ) => Ok(Some(id)),
+                Some(_) => Err(provider_invalid(
+                    "NSURLProtocol cachedResponse must be an NSCachedURLResponse",
+                )),
+                None => Ok(None),
+            }
+        };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLProtocol: {:#x}> {{ request: {}, cachedResponse: {}, task: {} }}",
+                receiver.0,
+                if request.is_some() { "set" } else { "none" },
+                if cached.is_some() { "set" } else { "none" },
+                if task.is_some() { "set" } else { "none" },
+            )))),
             "initWithRequest:cachedResponse:client:" => {
-                let request = a_opt_obj(args, 0);
-                let cached = a_opt_obj(args, 1);
+                let request = self.protocol_request_arg(args, 0)?;
+                let cached = cached_arg(self)?;
                 let client = a_addr(args, 2);
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlProtocol {
+                        request: Some(request),
+                        cached,
+                        client_addr: client,
+                        task: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTask:cachedResponse:client:" => {
+                let task = self.protocol_task_arg(args, 0)?;
+                let cached = cached_arg(self)?;
+                let client = a_addr(args, 2);
+                let request = match self.objects.get(&task) {
+                    Some(FoundationObject::UrlSessionTask(state)) => state.request,
+                    _ => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlProtocol {
                         request,
                         cached,
                         client_addr: client,
+                        task: Some(task),
                     };
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "request" => {
-                let request = match self.objects.get(&receiver) {
-                    Some(FoundationObject::UrlProtocol { request, .. }) => *request,
-                    _ => return Err(missing("NSURLProtocol")),
-                };
-                Ok(match request {
-                    Some(id) => FoundationValue::Object(id),
-                    None => FoundationValue::Null,
-                })
-            }
-            "cachedResponse" => {
-                let cached = match self.objects.get(&receiver) {
-                    Some(FoundationObject::UrlProtocol { cached, .. }) => *cached,
-                    _ => return Err(missing("NSURLProtocol")),
-                };
-                Ok(match cached {
-                    Some(id) => FoundationValue::Object(id),
-                    None => FoundationValue::Null,
-                })
-            }
-            "client" => {
-                let client = match self.objects.get(&receiver) {
-                    Some(FoundationObject::UrlProtocol { client_addr, .. }) => *client_addr,
-                    _ => return Err(missing("NSURLProtocol")),
-                };
-                Ok(FoundationValue::GuestAddr(client))
-            }
+            "request" => Ok(match request {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "cachedResponse" => Ok(match cached {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "client" => Ok(FoundationValue::GuestAddr(client_addr)),
+            "task" => Ok(match task {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
             "startLoading" | "stopLoading" => Ok(FoundationValue::Void),
             _ => Err(no_method("NSURLProtocol", selector)),
         }

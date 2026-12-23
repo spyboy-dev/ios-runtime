@@ -848,6 +848,7 @@ enum FoundationObject {
         request: Option<ObjectId>,
         cached: Option<ObjectId>,
         client_addr: u64,
+        task: Option<ObjectId>,
     },
     AssertionHandler,
     PointerFunctions {
@@ -1312,6 +1313,8 @@ pub struct FoundationRuntime {
     pub(crate) next_activity_id: u64,
     /// Guest NSURLProtocol subclasses registered by address.
     pub(crate) registered_protocol_classes: Vec<u64>,
+    /// NSURLProtocol properties by request, key and value.
+    pub(crate) protocol_properties: Vec<(ObjectId, String, ObjectId)>,
     /// The default time zone name (setDefaultTimeZone:).
     pub(crate) default_time_zone: Option<String>,
     /// The shared NSURLCache override (setSharedURLCache:).
@@ -1419,6 +1422,7 @@ impl FoundationRuntime {
             mutation_counters: HashMap::new(),
             next_activity_id: 1,
             registered_protocol_classes: Vec::new(),
+            protocol_properties: Vec::new(),
             default_time_zone: None,
             shared_url_cache: None,
             archived_fields: Vec::new(),
@@ -17952,6 +17956,128 @@ mod tests {
             assert_eq!(domain_of(err),
                 "NSInvalidArgumentException");
         }
+    }
+    #[test]
+    #[test]
+    fn url_protocol_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLProtocol";
+        let ov = FoundationValue::Object;
+        // Plain init holds no request, cached
+        // response, client or task.
+        let proto = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", proto, &[]).unwrap();
+        for selector in ["request", "cachedResponse", "task"] {
+            assert_eq!(rt.send_message(cls, selector, proto, &[])
+                .unwrap(), FoundationValue::Null, "{selector}");
+        }
+        // Request, cached response and client held.
+        let url_text = rt.nsstring("https://example.com/");
+        let url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(url_text)])
+            .unwrap().as_object().unwrap();
+        let request = rt.send_class_message("NSURLRequest",
+            "requestWithURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        let cached = rt.alloc_default("NSCachedURLResponse").unwrap();
+        rt.send_message(cls,
+            "initWithRequest:cachedResponse:client:", proto,
+            &[ov(request), ov(cached),
+              FoundationValue::GuestAddr(0x1234)]).unwrap();
+        assert_eq!(rt.send_message(cls, "request", proto, &[])
+            .unwrap(), ov(request));
+        assert_eq!(rt.send_message(cls, "cachedResponse", proto, &[])
+            .unwrap(), ov(cached));
+        assert_eq!(rt.send_message(cls, "client", proto, &[])
+            .unwrap(), FoundationValue::GuestAddr(0x1234));
+        // Base class claims nothing; canonical is
+        // the request; cache equivalence by URL.
+        assert_eq!(rt.send_class_message(cls,
+            "canInitWithRequest:", &[ov(request)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_class_message(cls,
+            "canonicalRequestForRequest:", &[ov(request)]).unwrap(),
+            ov(request));
+        assert_eq!(rt.send_class_message(cls,
+            "requestIsCacheEquivalent:toRequest:",
+            &[ov(request), ov(request)]).unwrap(),
+            FoundationValue::Bool(true));
+        // Properties are real per request and key.
+        let key = rt.nsstring("gate-108");
+        let value = rt.nsstring("held");
+        assert_eq!(rt.send_class_message(cls,
+            "propertyForKey:inRequest:", &[ov(key), ov(request)])
+            .unwrap(), FoundationValue::Null);
+        rt.send_class_message(cls,
+            "setProperty:forKey:inRequest:",
+            &[ov(value), ov(key), ov(request)]).unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "propertyForKey:inRequest:", &[ov(key), ov(request)])
+            .unwrap(), ov(value));
+        rt.send_class_message(cls,
+            "removePropertyForKey:inRequest:",
+            &[ov(key), ov(request)]).unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "propertyForKey:inRequest:", &[ov(key), ov(request)])
+            .unwrap(), FoundationValue::Null);
+        // Task init holds task and its request.
+        let task = rt.alloc_default("NSURLSessionDataTask").unwrap();
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithTask:cachedResponse:client:", other,
+            &[ov(task), FoundationValue::Null,
+              FoundationValue::GuestAddr(0)]).unwrap();
+        assert_eq!(rt.send_message(cls, "task", other, &[])
+            .unwrap(), ov(task));
+        assert_eq!(rt.send_message(cls, "cachedResponse", other, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_class_message(cls,
+            "canInitWithTask:", &[ov(task)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalid values raise, nothing stored, old
+        // values stay.
+        for (selector, arg) in [
+            ("canInitWithRequest:", ov(url)),
+            ("canInitWithRequest:", FoundationValue::Null),
+            ("canonicalRequestForRequest:", ov(url)),
+            ("canInitWithTask:", ov(request)),
+        ] {
+            assert!(rt.send_class_message(cls, selector, &[arg])
+                .is_err(), "{selector} must raise");
+        }
+        assert!(rt.send_class_message(cls,
+            "setProperty:forKey:inRequest:",
+            &[FoundationValue::Null, ov(key), ov(request)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "setProperty:forKey:inRequest:",
+            &[ov(value), ov(url), ov(request)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "propertyForKey:inRequest:",
+            &[ov(key), ov(url)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithRequest:cachedResponse:client:", proto,
+            &[ov(url), ov(cached),
+              FoundationValue::GuestAddr(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithRequest:cachedResponse:client:", proto,
+            &[ov(request), ov(url),
+              FoundationValue::GuestAddr(0)]).is_err());
+        assert_eq!(rt.send_message(cls, "request", proto, &[])
+            .unwrap(), ov(request));
+        // Identity equality and hash; description
+        // names the class and held values.
+        assert_eq!(rt.send_message(cls, "isEqual:", proto,
+            &[ov(proto)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", proto,
+            &[ov(other)]).unwrap(), FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", proto, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
+        let desc_id = rt.send_message(cls, "description", proto, &[])
+            .unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSURLProtocol"));
+        assert!(desc.contains("request: set"));
     }
     #[test]
     fn url_session_holds_real_values() {

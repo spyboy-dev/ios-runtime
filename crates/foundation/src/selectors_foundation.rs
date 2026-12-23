@@ -3432,6 +3432,7 @@ impl FoundationRuntime {
             | "NSURLSessionConfiguration"
             | "NSURLSessionTask"
             | "NSURLSession"
+            | "NSURLProtocol"
         ) {
             return None;
         }
@@ -3526,6 +3527,7 @@ impl FoundationRuntime {
             | "NSURLSessionConfiguration"
             | "NSURLSessionTask"
             | "NSURLSession"
+            | "NSURLProtocol"
         ) {
             return None;
         }
