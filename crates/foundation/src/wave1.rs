@@ -4472,6 +4472,33 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSRangeSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:start:end:", "@@:@@@@@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:", "@@:@@@@@"),
+            ("startSpecifier", "@@:"),
+            ("endSpecifier", "@@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22827,6 +22854,10 @@ impl FoundationRuntime {
                     specifier_name: None,
                     specifier_name_addr: 0,
                     specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
                 }
             }
             "NSIndexSpecifier" => {
@@ -22850,6 +22881,10 @@ impl FoundationRuntime {
                     specifier_name: None,
                     specifier_name_addr: 0,
                     specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
                 }
             }
             "NSNameSpecifier" => {
@@ -22873,6 +22908,10 @@ impl FoundationRuntime {
                     specifier_name: None,
                     specifier_name_addr: 0,
                     specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
                 }
             }
             "NSPropertySpecifier" => {
@@ -22896,6 +22935,37 @@ impl FoundationRuntime {
                     specifier_name: None,
                     specifier_name_addr: 0,
                     specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                }
+            }
+"NSRangeSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 4,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
                 }
             }
             "NSScriptSuiteRegistry" => {
@@ -23274,7 +23344,8 @@ impl FoundationRuntime {
             "NSScriptObjectSpecifier"
             | "NSIndexSpecifier"
             | "NSNameSpecifier"
-            | "NSPropertySpecifier" => {
+            | "NSPropertySpecifier"
+            | "NSRangeSpecifier" => {
                 self.script_object_specifier_send(
                     selector, receiver, args)
             }
@@ -53243,6 +53314,10 @@ impl FoundationRuntime {
                     specifier_name,
                     specifier_name_addr,
                     specifier_name_text,
+                    range_start,
+                    range_start_addr,
+                    range_end,
+                    range_end_addr,
                 },
             ) => (
                 *container_class_description,
@@ -53264,6 +53339,10 @@ impl FoundationRuntime {
                 *specifier_name,
                 *specifier_name_addr,
                 specifier_name_text.clone(),
+                *range_start,
+                *range_start_addr,
+                *range_end,
+                *range_end_addr,
             ),
             _ => {
                 return Err(missing(
@@ -53283,11 +53362,14 @@ impl FoundationRuntime {
             specifier_kind, index_value,
             has_index, specifier_name,
             specifier_name_addr,
-            specifier_name_text) = state;
+            specifier_name_text, range_start,
+            range_start_addr, range_end,
+            range_end_addr) = state;
         let class_name = match specifier_kind {
             1 => "NSIndexSpecifier",
             2 => "NSNameSpecifier",
             3 => "NSPropertySpecifier",
+            4 => "NSRangeSpecifier",
             _ => "NSScriptObjectSpecifier",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -53367,7 +53449,9 @@ impl FoundationRuntime {
             | "initWithContainerSpecifier:key:"
             | "initWithContainerClassDescription:containerSpecifier:key:"
             | "initWithContainerClassDescription:containerSpecifier:key:index:"
-            | "initWithContainerClassDescription:containerSpecifier:key:name:" => {
+            | "initWithContainerClassDescription:containerSpecifier:key:name:"
+            | "initWithContainerClassDescription:containerSpecifier:key:start:end:"
+            | "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:" => {
                 let (mut class_desc, mut class_addr) =
                     (None, 0u64);
                 let (mut container, mut cont_addr) =
@@ -53382,6 +53466,10 @@ impl FoundationRuntime {
                 let (mut new_name, mut new_name_addr,
                     mut new_name_text) =
                     (None, 0u64, None);
+                let (mut new_start, mut new_start_addr) =
+                    (None, 0u64);
+                let (mut new_end, mut new_end_addr) =
+                    (None, 0u64);
                 match selector {
                     "init" => {}
                     "initWithCoder:" => {
@@ -53408,7 +53496,9 @@ impl FoundationRuntime {
                     }
                     "initWithContainerClassDescription:containerSpecifier:key:"
                     | "initWithContainerClassDescription:containerSpecifier:key:index:"
-                    | "initWithContainerClassDescription:containerSpecifier:key:name:" => {
+                    | "initWithContainerClassDescription:containerSpecifier:key:name:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:start:end:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:" => {
                         if selector.ends_with(":index:")
                             && specifier_kind != 1
                         {
@@ -53417,6 +53507,14 @@ impl FoundationRuntime {
                         }
                         if selector.ends_with(":name:")
                             && specifier_kind != 2
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        if (selector.ends_with(":end:")
+                            || selector
+                                .ends_with(":endSpecifier:"))
+                            && specifier_kind != 4
                         {
                             return Err(no_method(
                                 class_name, selector));
@@ -53487,6 +53585,26 @@ impl FoundationRuntime {
                                 }
                             }
                         }
+                        if selector.ends_with(":end:")
+                            || selector
+                                .ends_with(":endSpecifier:")
+                        {
+                            // Start and end
+                            // specifiers held as
+                            // given; guest values
+                            // opaque by address,
+                            // never evaluated.
+                            let v = object_arg(args, 3,
+                                true,
+                                "NSRangeSpecifier start specifier must be an object")?;
+                            new_start = v.0;
+                            new_start_addr = v.1;
+                            let v = object_arg(args, 4,
+                                true,
+                                "NSRangeSpecifier end specifier must be an object")?;
+                            new_end = v.0;
+                            new_end_addr = v.1;
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -53555,6 +53673,10 @@ impl FoundationRuntime {
                         specifier_name: new_name,
                         specifier_name_addr: new_name_addr,
                         specifier_name_text: new_name_text,
+                        range_start: new_start,
+                        range_start_addr: new_start_addr,
+                        range_end: new_end,
+                        range_end_addr: new_end_addr,
                     };
                 }
                 // Link as the new container
@@ -53602,6 +53724,21 @@ impl FoundationRuntime {
                 }
                 Ok(held(specifier_name,
                     specifier_name_addr))
+            }
+            "startSpecifier" => {
+                if specifier_kind != 4 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(range_start,
+                    range_start_addr))
+            }
+            "endSpecifier" => {
+                if specifier_kind != 4 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(range_end, range_end_addr))
             }
             "keyClassDescription" => {
                 Ok(FoundationValue::Null)
@@ -53697,7 +53834,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {}, property: {} }}",
+                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {}, property: {}, start: {}, end: {} }}",
                     class_name,
                     receiver.0,
                     key_text.as_deref().unwrap_or(
@@ -53750,6 +53887,20 @@ impl FoundationRuntime {
                                 "none"
                             },
                         )
+                    } else {
+                        "none"
+                    },
+                    if range_start.is_some()
+                        || range_start_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if range_end.is_some()
+                        || range_end_addr != 0
+                    {
+                        "held"
                     } else {
                         "none"
                     },

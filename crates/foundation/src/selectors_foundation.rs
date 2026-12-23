@@ -2201,6 +2201,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSProxy", "retainWeakReference"),
     ("NSQuitCommand", "saveOptions"),
     ("NSRangeSpecifier", "endSpecifier"),
+    ("NSRangeSpecifier", "initWithCoder:"),
     ("NSRangeSpecifier", "initWithContainerClassDescription:containerSpecifier:key:start:end:"),
     ("NSRangeSpecifier", "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:"),
     ("NSRangeSpecifier", "startSpecifier"),
@@ -3471,6 +3472,7 @@ impl FoundationRuntime {
             | "NSIndexSpecifier"
             | "NSNameSpecifier"
             | "NSPropertySpecifier"
+            | "NSRangeSpecifier"
         ) {
             return None;
         }
@@ -3598,6 +3600,7 @@ impl FoundationRuntime {
             | "NSIndexSpecifier"
             | "NSNameSpecifier"
             | "NSPropertySpecifier"
+            | "NSRangeSpecifier"
         ) {
             return None;
         }

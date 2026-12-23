@@ -964,13 +964,18 @@ enum FoundationObject {
         /// 0 base, 1 NSIndexSpecifier
         /// (gate widening 138),
         /// 2 NSNameSpecifier (139),
-        /// 3 NSPropertySpecifier (140).
+        /// 3 NSPropertySpecifier (140),
+        /// 4 NSRangeSpecifier (141).
         specifier_kind: i64,
         index_value: i64,
         has_index: bool,
         specifier_name: Option<ObjectId>,
         specifier_name_addr: u64,
         specifier_name_text: Option<String>,
+        range_start: Option<ObjectId>,
+        range_start_addr: u64,
+        range_end: Option<ObjectId>,
+        range_end_addr: u64,
     },
     /// NSScriptSuiteRegistry (gate
     /// widening 134). Loaded suites
@@ -1458,6 +1463,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSIndexSpecifier" => "NSScriptObjectSpecifier",
         "NSNameSpecifier" => "NSScriptObjectSpecifier",
         "NSPropertySpecifier" => "NSScriptObjectSpecifier",
+        "NSRangeSpecifier" => "NSScriptObjectSpecifier",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2144,6 +2150,7 @@ impl FoundationRuntime {
                 1 => "NSIndexSpecifier".to_string(),
                 2 => "NSNameSpecifier".to_string(),
                 3 => "NSPropertySpecifier".to_string(),
+                4 => "NSRangeSpecifier".to_string(),
                 _ => "NSScriptObjectSpecifier".to_string(),
             },
             FoundationObject::ScriptSuiteRegistry {
