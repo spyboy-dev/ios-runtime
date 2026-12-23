@@ -21687,4 +21687,213 @@ mod tests {
         );
         assert_eq!(errno(&cell, &mut core), EINVAL);
     }
+
+    #[test]
+    fn ttyname_ctermid_fchdir_getwd_symbols_and_guest_round_trip() {
+        // ttyname/ttyname_r/ctermid/ctermid_r and
+        // fchdir/getwd had no alias and answered
+        // ENOSYS. No fd is a terminal and there is
+        // no controlling terminal, so the tty names
+        // are ENOTTY, never a fabricated /dev/tty.
+        for (symbol, index) in [
+            ("_ttyname", libsys_fn::TTYNAME),
+            ("_ttyname_r", libsys_fn::TTYNAME_R),
+            ("_ctermid", libsys_fn::CTERMID),
+            ("_ctermid_r", libsys_fn::CTERMID_R),
+            ("_fchdir", libsys_fn::FCHDIR),
+            ("_getwd", libsys_fn::GETWD),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(256, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+
+        // ttyname: stdio is open but not a terminal.
+        for fd in [0u64, 1, 2] {
+            assert_eq!(
+                call(&mut core, libsys_fn::TTYNAME, [fd, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(errno(&cell, &mut core), ENOTTY);
+        }
+        // Unknown and negative fds are EBADF.
+        for fd in [9999u64, u64::MAX] {
+            assert_eq!(
+                call(&mut core, libsys_fn::TTYNAME, [fd, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(errno(&cell, &mut core), EBADF);
+        }
+        // ttyname_r returns the error number itself,
+        // leaves errno and the buffer alone.
+        let buf = core.data_alloc(64, 8);
+        core.write_bytes(buf, b"untouched\0").unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TTYNAME_R,
+                [1, buf, 64, 0, 0, 0, 0, 0, 0]
+            ),
+            i64::from(ENOTTY)
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(read_cstr_lossy(&core, buf), "untouched");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TTYNAME_R,
+                [9999, buf, 64, 0, 0, 0, 0, 0, 0]
+            ),
+            i64::from(EBADF)
+        );
+
+        // ctermid/ctermid_r: no controlling terminal,
+        // NULL with ENOTTY, buffer untouched.
+        for index in [libsys_fn::CTERMID, libsys_fn::CTERMID_R] {
+            assert_eq!(call(&mut core, index, [0; 9]), 0);
+            assert_eq!(errno(&cell, &mut core), ENOTTY);
+            assert_eq!(
+                call(&mut core, index, [buf, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(errno(&cell, &mut core), ENOTTY);
+            assert_eq!(read_cstr_lossy(&core, buf), "untouched");
+        }
+
+        // fchdir: directory fd succeeds, file and
+        // stdio are ENOTDIR, unknown is EBADF.
+        let tmp = put(&mut core, "/tmp");
+        let dirfd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [tmp, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(dirfd >= 0, "open /tmp {dirfd}");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCHDIR,
+                [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        // ttyname on the directory fd is still ENOTTY.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TTYNAME,
+                [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTTY);
+        let name = put(&mut core, "/tmp/ttyname-fchdir-test");
+        // Darwin O_RDWR|O_CREAT = 0x0002|0x0200.
+        let filefd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [name, 0x0202, 0o600, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(filefd >= 0, "open file {filefd}");
+        for fd in [filefd as u64, 1] {
+            assert_eq!(
+                call(&mut core, libsys_fn::FCHDIR, [fd, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), ENOTDIR);
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::FCHDIR, [9999, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        // Closed fd is EBADF for both families.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CLOSE,
+                [filefd as u64, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCHDIR,
+                [filefd as u64, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TTYNAME,
+                [filefd as u64, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        call(
+            &mut core,
+            libsys_fn::UNLINK,
+            [name, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        call(
+            &mut core,
+            libsys_fn::CLOSE,
+            [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+
+        // getwd: same cwd getcwd reports (fchdir
+        // moved nothing, the chdir model), returns
+        // the buffer; NULL is NULL with EINVAL.
+        let cwd_buf = core.data_alloc(1024, 8);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETCWD,
+                [cwd_buf, 1024, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            cwd_buf as i64
+        );
+        let wd_buf = core.data_alloc(1024, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETWD, [wd_buf, 0, 0, 0, 0, 0, 0, 0, 0]),
+            wd_buf as i64
+        );
+        assert_eq!(
+            read_cstr_lossy(&core, wd_buf),
+            read_cstr_lossy(&core, cwd_buf)
+        );
+        assert!(!read_cstr_lossy(&core, wd_buf).is_empty());
+        assert_eq!(call(&mut core, libsys_fn::GETWD, [0; 9]), 0);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+    }
 }
