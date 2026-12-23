@@ -3185,6 +3185,33 @@ authenticationMethod:(NSString *)authenticationMethod;
 - (id)sender;
 @end
 
+// NSURLCredentialStorage: credentials and defaults
+// held as real values in-process keyed by
+// protection space equality and credential user.
+// A nil or non-NSURLProtectionSpace space, a nil
+// or non-NSURLCredential credential, or
+// non-dictionary remove options raises
+// NSInvalidArgumentException; nothing is coerced.
+// A nil default credential clears the default.
+// Plain init is empty storage.
+@interface NSURLCredentialStorage : NSObject
++ (NSURLCredentialStorage *)sharedCredentialStorage;
+- (NSDictionary *)credentialsForProtectionSpace:
+    (NSURLProtectionSpace *)space;
+- (void)setCredential:(NSURLCredential *)credential
+    forProtectionSpace:(NSURLProtectionSpace *)space;
+- (void)removeCredential:(NSURLCredential *)credential
+    forProtectionSpace:(NSURLProtectionSpace *)space;
+- (void)removeCredential:(NSURLCredential *)credential
+    forProtectionSpace:(NSURLProtectionSpace *)space
+                 options:(NSDictionary *)options;
+- (NSURLCredential *)defaultCredentialForProtectionSpace:
+    (NSURLProtectionSpace *)space;
+- (void)setDefaultCredential:(NSURLCredential *)credential
+    forProtectionSpace:(NSURLProtectionSpace *)space;
+- (NSDictionary *)allCredentials;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;
