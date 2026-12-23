@@ -4233,6 +4233,36 @@ enum {
 - (NSString *)name;
 @end
 
+// NSPropertySpecifier: subclass of
+// NSScriptObjectSpecifier with no
+// extra selectors of its own; the
+// held key is the property. Container
+// class description, container
+// specifier and non-empty property
+// key held as real values in-process;
+// a guest key is held opaque by
+// address. Plain init holds no
+// property. The container init holds
+// the validated values and links as
+// the container specifier's child. No
+// object graph is evaluated, so
+// evaluation answers nil with an
+// error text and error number 0; no
+// Apple Event is built or sent. Nil
+// class description, non-object
+// container, nil, non-string or empty
+// key, or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and property. Index, name
+// and other objects' selectors do not
+// leak onto it. Equality and hash are
+// by identity; no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSPropertySpecifier
+    : NSScriptObjectSpecifier
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
