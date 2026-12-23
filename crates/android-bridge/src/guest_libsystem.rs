@@ -1966,7 +1966,20 @@ pub mod libsys_fn {
     // mach_error stays unwired: its buffer format is
     // not verified against a local header.
     pub const CLOCK_GETTIME_NSEC_NP: u32 = 1448;
-    pub const LAST: u32 = 1448;
+    // Legacy vm_region_64 + mach_vm_region_info(_64)
+    // past clock_gettime_nsec_np so no existing index
+    // moves: none had a symbol alias and all answered
+    // ENOSYS, while mach_vm_region/vm_region already
+    // walk the mapped ranges. vm_region_64 is the
+    // same 64-bit shape as mach_vm_region on arm64,
+    // so it aliases that handler. region_info is the
+    // object-name-free form (task, flavor, &address,
+    // &size, info, &count) sharing the same walk and
+    // the same VM_REGION_BASIC_INFO_64 (9, count 10)
+    // answer; any other flavor is
+    // KERN_INVALID_ARGUMENT, the region rule.
+    pub const MACH_VM_REGION_INFO: u32 = 1449;
+    pub const LAST: u32 = 1449;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2557,7 +2570,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_vm_write" | "_vm_write" => f::MACH_VM_WRITE,
         "_thread_get_state" => f::THREAD_GET_STATE,
         "_thread_set_state" => f::THREAD_SET_STATE,
-        "_mach_vm_region" | "_vm_region" => f::MACH_VM_REGION,
+        "_mach_vm_region" | "_vm_region" | "_vm_region_64" =>
+            f::MACH_VM_REGION,
+        "_mach_vm_region_info" | "_mach_vm_region_info_64" =>
+            f::MACH_VM_REGION_INFO,
         "_mach_vm_read_overwrite" | "_vm_read_overwrite" =>
             f::MACH_VM_READ_OVERWRITE,
         "_thread_abort" | "_thread_abort_safely" =>
@@ -18007,15 +18023,25 @@ fn call_libsys_fn_tail(
                 ret(gate, u64::from(kr));
             }
         }
-        f::MACH_VM_REGION | f::MACH_VM_REGION_RECURSE => {
+        f::MACH_VM_REGION | f::MACH_VM_REGION_RECURSE
+        | f::MACH_VM_REGION_INFO => {
             // region(task, &address, &size, flavor,
             // info, &count, &object_name);
             // recurse(task, &address, &size, &depth,
-            // info, &count).
+            // info, &count);
+            // region_info(task, flavor, &address,
+            // &size, info, &count).
             let recurse = index == f::MACH_VM_REGION_RECURSE;
+            let info_form = index == f::MACH_VM_REGION_INFO;
             let (task, addrp, sizep, flavor, info, countp, objp) =
-                (x[0] as u32, x[1], x[2], x[3] as u32, x[4], x[5],
-                 if recurse { 0 } else { x[6] });
+                if info_form {
+                    (x[0] as u32, x[2], x[3], x[1] as u32,
+                     x[4], x[5], 0)
+                } else {
+                    (x[0] as u32, x[1], x[2], x[3] as u32,
+                     x[4], x[5],
+                     if recurse { 0 } else { x[6] })
+                };
             let need: u32 = if recurse { 19 } else { 10 };
             let kr: u32 = if task
                 != darwin_kernel::mach_ipc::TASK_SELF_PORT
@@ -18025,7 +18051,8 @@ fn call_libsys_fn_tail(
                 || sizep == 0
                 || info == 0
                 || countp == 0
-                || (!recurse && (objp == 0 || flavor != 9))
+                || (!recurse && !info_form && objp == 0)
+                || (!recurse && flavor != 9)
                 || (recurse && x[3] == 0)
             {
                 4 // KERN_INVALID_ARGUMENT
@@ -18183,7 +18210,7 @@ fn call_libsys_fn_tail(
                                 countp,
                                 &need.to_le_bytes(),
                             );
-                            if !recurse {
+                            if !recurse && !info_form {
                                 put_bytes(
                                     core,
                                     objp,
@@ -28752,7 +28779,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29003,7 +29030,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29212,7 +29239,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29380,7 +29407,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29499,7 +29526,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29644,7 +29671,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29728,7 +29755,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30411,7 +30438,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30526,7 +30553,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL));
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30612,7 +30639,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30689,7 +30716,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::CLOCK_GETTIME_NSEC_NP));
-        assert_eq!(libsys_fn::LAST, 1448);
+        assert_eq!(libsys_fn::LAST, 1449);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -30734,5 +30761,80 @@ mod tests {
                 cell.borrow_mut().libsys.errno_value(&mut core),
                 22, "id {id}");
         }
+    }
+
+    #[test]
+    fn vm_region_64_and_region_info_family() {
+        for (name, index) in [
+            ("_vm_region_64", libsys_fn::MACH_VM_REGION),
+            ("_mach_vm_region_info",
+             libsys_fn::MACH_VM_REGION_INFO),
+            ("_mach_vm_region_info_64",
+             libsys_fn::MACH_VM_REGION_INFO),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1449);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap())
+        };
+        let rd64 = |core: &BridgeCore, addr: u64| -> u64 {
+            u64::from_le_bytes(
+                guest_bytes(core, addr, 8).try_into().unwrap())
+        };
+        let out = core.data_alloc(8192, 8);
+        let (addrp, sizep, info, countp, objp) =
+            (out, out + 8, out + 16, out + 64, out + 72);
+        // region_info form: same walk, no object name.
+        core.write_bytes(addrp, &(out + 4096).to_le_bytes()).unwrap();
+        core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MACH_VM_REGION_INFO,
+                         [1, 9, addrp, sizep, info, countp,
+                          0, 0, 0]), 0);
+        let (start, size) = (rd64(&core, addrp), rd64(&core, sizep));
+        assert!(start <= out + 4096 && out + 4096 < start + size);
+        assert_eq!(rd32(&core, info), 3); // RW
+        assert_eq!(rd32(&core, info + 8), 1); // INHERIT_COPY
+        assert_eq!(rd32(&core, countp), 10);
+        // vm_region_64 shape (region handler) agrees.
+        core.write_bytes(addrp, &(out + 4096).to_le_bytes()).unwrap();
+        core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
+        core.write_bytes(objp, &777u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MACH_VM_REGION,
+                         [1, addrp, sizep, 9, info, countp,
+                          objp, 0, 0]), 0);
+        assert_eq!(rd64(&core, addrp), start);
+        assert_eq!(rd64(&core, sizep), size);
+        assert_eq!(rd32(&core, objp), 0);
+        // Errors: bad task, flavor, nulls, short count.
+        for (x, want) in [
+            ([9999, 9, addrp, sizep, info, countp, 0, 0, 0], 16),
+            ([1, 11, addrp, sizep, info, countp, 0, 0, 0], 4),
+            ([1, 9, 0, sizep, info, countp, 0, 0, 0], 4),
+            ([1, 9, addrp, sizep, 0, countp, 0, 0, 0], 4),
+            ([1, 9, addrp, sizep, info, 0, 0, 0, 0], 4),
+        ] {
+            core.write_bytes(countp, &10u32.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core,
+                             libsys_fn::MACH_VM_REGION_INFO, x), want);
+        }
+        core.write_bytes(addrp, &(out + 4096).to_le_bytes()).unwrap();
+        core.write_bytes(countp, &4u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MACH_VM_REGION_INFO,
+                         [1, 9, addrp, sizep, info, countp,
+                          0, 0, 0]), 4);
+        assert_eq!(rd32(&core, countp), 10);
     }
 }
