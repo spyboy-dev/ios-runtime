@@ -40130,4 +40130,222 @@ mod tests {
         }
     }
 
+    #[test]
+    fn netdb_proto_net_guest_round_trip() {
+        for (name, index) in [
+            ("_getprotobyname", libsys_fn::GETPROTOBYNAME),
+            ("_getprotobynumber", libsys_fn::GETPROTOBYNUMBER),
+            ("_getprotoent", libsys_fn::GETPROTOENT),
+            ("_setprotoent", libsys_fn::SETPROTOENT),
+            ("_endprotoent", libsys_fn::ENDPROTOENT),
+            ("_getnetbyname", libsys_fn::GETNETBYNAME),
+            ("_getnetbyaddr", libsys_fn::GETNETBYADDR),
+            ("_getnetent", libsys_fn::GETNETENT),
+            ("_setnetent", libsys_fn::SETNETENT),
+            ("_endnetent", libsys_fn::ENDNETENT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let cstr = |core: &BridgeCore, ptr: u64| -> String {
+            String::from_utf8_lossy(&read_cstr_bytes(core, ptr, 256))
+                .to_string()
+        };
+        let i32_at = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let aliases_of = |core: &BridgeCore, buf: u64| -> Vec<String> {
+            let list = core.read_u64(buf + 8).unwrap();
+            let mut out = Vec::new();
+            let mut k = 0u64;
+            loop {
+                let ptr = core.read_u64(list + 8 * k).unwrap();
+                if ptr == 0 {
+                    break;
+                }
+                out.push(cstr(core, ptr));
+                k += 1;
+            }
+            out
+        };
+        let protoent = |core: &BridgeCore, buf: u64|
+         -> (String, Vec<String>, i32) {
+            (
+                cstr(core, core.read_u64(buf).unwrap()),
+                aliases_of(core, buf),
+                i32_at(core, buf + 16),
+            )
+        };
+        let netent = |core: &BridgeCore, buf: u64|
+         -> (String, Vec<String>, i32, u32) {
+            (
+                cstr(core, core.read_u64(buf).unwrap()),
+                aliases_of(core, buf),
+                i32_at(core, buf + 16),
+                i32_at(core, buf + 20) as u32,
+            )
+        };
+        // Protocols by name, alias and case; the
+        // static buffer is reused across calls.
+        let tcp = write_cstr(&mut core, "tcp");
+        let buf = call(&mut core, libsys_fn::GETPROTOBYNAME,
+                       [tcp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(buf, 0);
+        assert_eq!(
+            protoent(&core, buf),
+            ("tcp".to_string(), vec!["TCP".to_string()], 6)
+        );
+        let upper = write_cstr(&mut core, "UDP");
+        let buf2 = call(&mut core, libsys_fn::GETPROTOBYNAME,
+                        [upper, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(buf2, buf);
+        assert_eq!(protoent(&core, buf).2, 17);
+        let icmp6 = write_cstr(&mut core, "IPv6-ICMP");
+        let buf = call(&mut core, libsys_fn::GETPROTOBYNAME,
+                       [icmp6, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            protoent(&core, buf),
+            ("ipv6-icmp".to_string(),
+             vec!["IPv6-ICMP".to_string()], 58)
+        );
+        // Protocols by number, including ip 0.
+        for (number, name) in
+            [(0i32, "ip"), (1, "icmp"), (6, "tcp"), (41, "ipv6"),
+             (132, "sctp")]
+        {
+            let buf = call(
+                &mut core,
+                libsys_fn::GETPROTOBYNUMBER,
+                [number as i64 as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
+            assert_ne!(buf, 0, "{number}");
+            assert_eq!(protoent(&core, buf).0, name);
+            assert_eq!(protoent(&core, buf).2, number);
+        }
+        // Unknown name/number and NULL answer NULL.
+        let unknown = write_cstr(&mut core, "nosuchproto");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPROTOBYNAME,
+                 [unknown, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPROTOBYNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        for number in [255i32, -1, 9999] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::GETPROTOBYNUMBER,
+                    [number as i64 as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+                ),
+                0,
+                "{number}"
+            );
+        }
+        // Protocols iteration, rewind, end/reopen.
+        call(&mut core, libsys_fn::SETPROTOENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut seen = Vec::new();
+        loop {
+            let buf = call(&mut core, libsys_fn::GETPROTOENT,
+                           [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if buf == 0 {
+                break;
+            }
+            seen.push(protoent(&core, buf));
+        }
+        assert_eq!(seen.len(), 39);
+        assert_eq!(seen.first().unwrap().0, "ip");
+        assert_eq!(seen.last().unwrap().0, "udplite");
+        assert!(seen.windows(2).all(|w| w[0].2 < w[1].2));
+        call(&mut core, libsys_fn::ENDPROTOENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let buf = call(&mut core, libsys_fn::GETPROTOENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(protoent(&core, buf).0, "ip");
+        // Networks by name and alias: n_net is the
+        // host-order BSD short-form number.
+        let loopback = write_cstr(&mut core, "loopback");
+        let buf = call(&mut core, libsys_fn::GETNETBYNAME,
+                       [loopback, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(buf, 0);
+        assert_eq!(
+            netent(&core, buf),
+            ("loopback".to_string(), Vec::new(), 2, 127)
+        );
+        let linklocal = write_cstr(&mut core, "linklocal");
+        let buf2 = call(&mut core, libsys_fn::GETNETBYNAME,
+                        [linklocal, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(buf2, buf);
+        assert_eq!(
+            netent(&core, buf),
+            ("link-local".to_string(),
+             vec!["linklocal".to_string()], 2, 0xa9fe)
+        );
+        // Networks by address: same number back,
+        // AF_INET only.
+        let buf = call(&mut core, libsys_fn::GETNETBYADDR,
+                       [127, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(netent(&core, buf).0, "loopback");
+        let buf = call(&mut core, libsys_fn::GETNETBYADDR,
+                       [0xa9fe, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(netent(&core, buf).0, "link-local");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETBYADDR,
+                 [127, 30, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETBYADDR,
+                 [10, 2, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let unknown = write_cstr(&mut core, "nosuchnet");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETBYNAME,
+                 [unknown, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETBYNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Networks iteration, rewind, end/reopen.
+        call(&mut core, libsys_fn::SETNETENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut seen = Vec::new();
+        loop {
+            let buf = call(&mut core, libsys_fn::GETNETENT,
+                           [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if buf == 0 {
+                break;
+            }
+            seen.push(netent(&core, buf).0);
+        }
+        assert_eq!(seen, ["loopback", "link-local"]);
+        call(&mut core, libsys_fn::ENDNETENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let buf = call(&mut core, libsys_fn::GETNETENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(netent(&core, buf).0, "loopback");
+    }
+
 }
