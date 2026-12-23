@@ -3228,6 +3228,59 @@ enum {
 - (NSBundle *)bundle;
 @end
 
+// NSFileVersion: URL, resolved, discardable
+// and removed state held as real values
+// in-process. Plain init holds no item,
+// unresolved, not discardable and not
+// removed; the current version holds the
+// real item URL, resolved, with the
+// localized name from its path. There is
+// no version store in-process, so other
+// and conflict versions list empty,
+// nonlocal versions answer empty,
+// persistent identifiers are never minted
+// and answer nil, and saving computer,
+// modification date and persistent
+// identifier are nil with no conflict.
+// Replace copies the held item contents
+// for real and remove marks removed
+// idempotently. A nil, non-URL or
+// non-file URL, a nil persistent
+// identifier, replace options other than
+// 0 or 1, or a non-BOOL resolved or
+// discardable raises
+// NSInvalidArgumentException; nothing is
+// coerced or stored and old values stay.
+// Equality and hash are by identity;
+// there is no copy.
+@class NSURL;
+@class NSDate;
+@interface NSFileVersion : NSObject
++ (NSArray *)otherVersionsOfItemAtURL:(NSURL *)url;
++ (NSArray *)unresolvedConflictVersionsOfItemAtURL:
+    (NSURL *)url;
++ (NSFileVersion *)currentVersionOfItemAtURL:
+    (NSURL *)url;
++ (NSFileVersion *)versionOfItemAtURL:(NSURL *)url
+    forPersistentIdentifier:(id)identifier;
++ (BOOL)removeOtherVersionsOfItemAtURL:(NSURL *)url
+    error:(NSError **)error;
+- (NSURL *)URL;
+- (NSString *)localizedName;
+- (NSString *)localizedNameOfSavingComputer;
+- (NSDate *)modificationDate;
+- (id)persistentIdentifier;
+- (BOOL)isResolved;
+- (void)setResolved:(BOOL)resolved;
+- (BOOL)isConflict;
+- (BOOL)isDiscardable;
+- (void)setDiscardable:(BOOL)discardable;
+- (BOOL)replaceItemAtURL:(NSURL *)url
+    options:(NSUInteger)options
+    error:(NSError **)error;
+- (BOOL)removeAndReturnError:(NSError **)error;
+@end
+
 // NSPort: validity, delegate and scheduled
 // run-loop modes held as real values
 // in-process. Plain init and the port factory

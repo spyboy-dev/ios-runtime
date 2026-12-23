@@ -183,6 +183,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSURLConnection, _OBJC_METACLASS_$_NSURLConnection, "
          "_OBJC_CLASS_$_NSURLDownload, _OBJC_METACLASS_$_NSURLDownload, "
          "_OBJC_CLASS_$_NSBundleResourceRequest, _OBJC_METACLASS_$_NSBundleResourceRequest, "
+         "_OBJC_CLASS_$_NSFileVersion, _OBJC_METACLASS_$_NSFileVersion, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
          "_OBJC_CLASS_$_NSURLSessionTask, _OBJC_METACLASS_$_NSURLSessionTask, "
@@ -377,3 +378,4 @@ build_one urlconnection GateURLConnectionApp com.example.gate.urlconnection
 build_one urldownload GateURLDownloadApp com.example.gate.urldownload
 build_one port GatePortApp com.example.gate.port
 build_one bundleresourcerequest GateBundleResourceRequestApp com.example.gate.bundleresourcerequest
+build_one fileversion GateFileVersionApp com.example.gate.fileversion
