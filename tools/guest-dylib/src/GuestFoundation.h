@@ -3074,6 +3074,22 @@ enum {
 - (void)removeAllCachedResponses;
 @end
 
+// NSURLSessionTaskMetrics: task interval,
+// redirect count and transaction metrics held
+// as real values in-process, recorded by the
+// session when a task finishes. There is no
+// public initializer or setter taking values,
+// so no argument is accepted or coerced; plain
+// init holds a zero interval, zero redirects
+// and no transactions. The interval and the
+// transaction array are fresh objects each
+// call over the held values.
+@interface NSURLSessionTaskMetrics : NSObject
+- (NSDateInterval *)taskInterval;
+- (NSUInteger)redirectCount;
+- (NSArray *)transactionMetrics;
+@end
+
 // NSURLSessionWebSocketMessage: type and payload
 // held as real values in-process, data kind 0
 // holding NSData and string kind 1 holding the
