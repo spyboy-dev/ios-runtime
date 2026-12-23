@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.233.0 (2026-12-23)
+
+SwiftUI Button insertion: the v0.232.0 tester view and layer trees showed exactly five CGDrawingViews (title, three rows, Count) and no Increment node anywhere, so the Button never materializes into the tree. The retain _xN cave now restores the enum-box tag in the x0 return value, which the cave was stripping, and a class census probe records which guest classes materialize. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.232.0 (2026-12-23)
 
 SwiftUI Button diagnostics: the v0.231.0 tester fixture still rendered Count 0 with no Increment label after three taps, guest_presses=0, and the tap landed on the Count line with the gesture recognizer failing, so the Button node never reaches screen or hit-test. TAPDIAG now prints per-view draw_probe rejection reasons, button_probe unknown dispatch pairs, and full view and layer trees with frames, hidden, alpha, opacity, and text contents, to pin whether the Increment text layer is absent, zero-frame, or hidden. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
