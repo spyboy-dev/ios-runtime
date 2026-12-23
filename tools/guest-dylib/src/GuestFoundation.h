@@ -4355,6 +4355,53 @@ enum {
 - (id)uniqueID;
 @end
 
+// NSRelativeSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key, relative
+// position and base specifier as real
+// values in-process; a guest base
+// specifier is held opaque by
+// address. Plain init holds no
+// relative position or base. The
+// relative init holds the validated
+// values and links as the container
+// specifier's child. No object graph
+// is evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key,
+// non-integer relative position, nil
+// or non-object base specifier, or
+// nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values, relative position and base.
+// Relative selectors do not leak onto
+// the base, index, name, property,
+// range or unique ID specifier or
+// other objects and their selectors
+// do not leak onto it. Equality and
+// hash are by identity; no copy.
+// Usable as an NSSpecifierTest
+// specifier.
+@interface NSRelativeSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    relativePosition:(NSInteger)relativePosition
+    baseSpecifier:
+        (NSScriptObjectSpecifier *)baseSpecifier;
+- (NSInteger)relativePosition;
+- (NSScriptObjectSpecifier *)baseSpecifier;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values

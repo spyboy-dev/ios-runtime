@@ -212,6 +212,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSPropertySpecifier, _OBJC_METACLASS_$_NSPropertySpecifier, "
          "_OBJC_CLASS_$_NSRangeSpecifier, _OBJC_METACLASS_$_NSRangeSpecifier, "
          "_OBJC_CLASS_$_NSUniqueIDSpecifier, _OBJC_METACLASS_$_NSUniqueIDSpecifier, "
+         "_OBJC_CLASS_$_NSRelativeSpecifier, _OBJC_METACLASS_$_NSRelativeSpecifier, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -437,3 +438,4 @@ build_one namespecifier GateNameSpecifierApp com.example.gate.namespecifier
 build_one propertyspecifier GatePropertySpecifierApp com.example.gate.propertyspecifier
 build_one rangespecifier GateRangeSpecifierApp com.example.gate.rangespecifier
 build_one uniqueidspecifier GateUniqueIDSpecifierApp com.example.gate.uniqueidspecifier
+build_one relativespecifier GateRelativeSpecifierApp com.example.gate.relativespecifier
