@@ -33096,4 +33096,135 @@ mod tests {
                             [made, 0, 0, 0, 0, 0, 0, 0, 0]), host);
         }
     }
+
+    #[test]
+    fn reallocf_putenv_clearenv_inet_network_guest_round_trip() {
+        for (name, index) in [
+            ("_reallocf", libsys_fn::REALLOCF),
+            ("_putenv", libsys_fn::PUTENV),
+            ("_clearenv", libsys_fn::CLEARENV),
+            ("_inet_network", libsys_fn::INET_NETWORK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        // reallocf grow keeps contents, shrink and the
+        // NULL/zero forms match realloc.
+        let ptr = call(&mut core, libsys_fn::MALLOC,
+                       [16, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(ptr, 0);
+        core.write_bytes(ptr, b"reallocf-data!").unwrap();
+        let grown = call(&mut core, libsys_fn::REALLOCF,
+                         [ptr, 64, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(grown, 0);
+        assert_eq!(core.read_bytes(grown, 14).unwrap(),
+                   b"reallocf-data!");
+        assert!(call(&mut core, libsys_fn::MALLOC_SIZE,
+                     [grown, 0, 0, 0, 0, 0, 0, 0, 0]) >= 64);
+        let shrunk = call(&mut core, libsys_fn::REALLOCF,
+                          [grown, 8, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(shrunk, grown);
+        assert_eq!(core.read_bytes(shrunk, 8).unwrap(), b"reallocf");
+        let fresh = call(&mut core, libsys_fn::REALLOCF,
+                         [0, 32, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(fresh, 0);
+        assert_eq!(call(&mut core, libsys_fn::REALLOCF,
+                        [fresh, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // A failed grow frees the original: NULL/ENOMEM
+        // and malloc_size of the old block reads 0.
+        let doomed = call(&mut core, libsys_fn::MALLOC,
+                          [16, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(doomed, 0);
+        assert_eq!(call(&mut core, libsys_fn::REALLOCF,
+                        [doomed, 1 << 40, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&cell, &mut core), ENOMEM);
+        assert_eq!(call(&mut core, libsys_fn::MALLOC_SIZE,
+                        [doomed, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // putenv sets, replaces, keeps '=' in the value,
+        // and a bare name removes.
+        let key = write_cstr(&mut core, "C31_KEY");
+        for (text, want) in [("C31_KEY=v1", "v1"),
+                             ("C31_KEY=a=b", "a=b")] {
+            let a = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core, libsys_fn::PUTENV,
+                            [a, 0, 0, 0, 0, 0, 0, 0, 0]), 0, "{text}");
+            let got = call(&mut core, libsys_fn::GETENV,
+                           [key, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(core.read_cstr(got).unwrap(), want, "{text}");
+        }
+        assert_eq!(call(&mut core, libsys_fn::PUTENV,
+                        [key, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::GETENV,
+                        [key, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Null, empty and empty-name putenv: -1/EINVAL.
+        assert_eq!(call(&mut core, libsys_fn::PUTENV, [0; 9]),
+                   u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        for bad in ["", "=x"] {
+            let a = write_cstr(&mut core, bad);
+            assert_eq!(call(&mut core, libsys_fn::PUTENV,
+                            [a, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       u64::MAX, "{bad:?}");
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        // clearenv empties everything putenv/setenv set.
+        for text in ["C31_A=1", "C31_B=2"] {
+            let a = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core, libsys_fn::PUTENV,
+                            [a, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, libsys_fn::CLEARENV, [0; 9]), 0);
+        for name in ["C31_A", "C31_B"] {
+            let a = write_cstr(&mut core, name);
+            assert_eq!(call(&mut core, libsys_fn::GETENV,
+                            [a, 0, 0, 0, 0, 0, 0, 0, 0]), 0, "{name}");
+        }
+        // inet_network folds byte parts host-order and
+        // round-trips through makeaddr/netof.
+        for (text, want) in [
+            ("10", 10u64),
+            ("172.16", 0xac10),
+            ("192.168.1", 0xc0a801),
+            ("192.168.1.20", 0xc0a80114),
+            ("127.1", 0x7f01),
+            ("0177.0.0.01", 0x7f000001),
+            ("0x7f.0.0.1", 0x7f000001),
+        ] {
+            let a = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core, libsys_fn::INET_NETWORK,
+                            [a, 0, 0, 0, 0, 0, 0, 0, 0]), want, "{text}");
+        }
+        for bad in ["256.0.0.1", "192.168.257", "0x7f000001",
+                    "1.2.3.4.5", "1..2", "x", ""] {
+            let a = write_cstr(&mut core, bad);
+            assert_eq!(call(&mut core, libsys_fn::INET_NETWORK,
+                            [a, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       0xffff_ffff, "{bad}");
+        }
+        assert_eq!(call(&mut core, libsys_fn::INET_NETWORK, [0; 9]),
+                   0xffff_ffff);
+        let net_text = write_cstr(&mut core, "192.168.1");
+        let net = call(&mut core, libsys_fn::INET_NETWORK,
+                       [net_text, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let made = call(&mut core, libsys_fn::INET_MAKEADDR,
+                        [net, 20, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(made, u32::from_le_bytes([192, 168, 1, 20]) as u64);
+        assert_eq!(call(&mut core, libsys_fn::INET_NETOF,
+                        [made, 0, 0, 0, 0, 0, 0, 0, 0]), net);
+    }
 }
