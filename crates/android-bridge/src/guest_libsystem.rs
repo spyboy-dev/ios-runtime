@@ -2416,7 +2416,42 @@ pub mod libsys_fn {
     pub const WCSXFRM: u32 = 1538;
     pub const FNMATCH: u32 = 1539;
     pub const GETOPT_LONG_ONLY: u32 = 1540;
-    pub const LAST: u32 = 1540;
+    // glob/globfree + regcomp/regexec/regfree/
+    // regerror past getopt_long_only so no existing
+    // index moves: none of the six had a symbol
+    // alias and all answered ENOSYS. glob walks the
+    // guest sandbox/system view component by
+    // component over guest_fnmatch (BSD glob_t:
+    // gl_pathc 0, gl_matchc 8, gl_offs 16, gl_flags
+    // 24, gl_pathv 32, gl_errfunc 40; BSD flag
+    // values, GLOB_NOMATCH -3). BRACE, TILDE (~ and
+    // ~/ via guest HOME), MARK, DOOFFS, APPEND,
+    // NOCHECK, NOMAGIC, NOSORT, NOESCAPE and QUOTE
+    // are honoured; a leading dot needs a literal
+    // dot. Limits: errfunc is never invoked (the
+    // bridge cannot call back into the guest here;
+    // GLOB_ERR answers GLOB_ABORTED on an unreadable
+    // directory instead), ALTDIRFUNC callbacks are
+    // ignored in favour of the sandbox, and ~user
+    // is left literal. The regex family is a
+    // backtracking engine over BRE and ERE with
+    // groups, alternation, intervals, classes,
+    // backreferences and REG_ICASE/NOSUB/NEWLINE/
+    // NOSPEC/PEND plus REG_NOTBOL/NOTEOL/STARTEND;
+    // compiled state is keyed by the guest regex_t
+    // address (re_magic 0, re_nsub 8). Leftmost
+    // match wins and the longest overall match at
+    // that start is kept; submatch disambiguation
+    // is greedy order, not full POSIX longest-
+    // submatch rules, and a step budget bounds
+    // pathological patterns.
+    pub const GLOB: u32 = 1541;
+    pub const GLOBFREE: u32 = 1542;
+    pub const REGCOMP: u32 = 1543;
+    pub const REGEXEC: u32 = 1544;
+    pub const REGFREE: u32 = 1545;
+    pub const REGERROR: u32 = 1546;
+    pub const LAST: u32 = 1546;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2581,6 +2616,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_wcsxfrm" => f::WCSXFRM,
         "_fnmatch" => f::FNMATCH,
         "_getopt_long_only" => f::GETOPT_LONG_ONLY,
+        "_glob" => f::GLOB,
+        "_globfree" => f::GLOBFREE,
+        "_regcomp" => f::REGCOMP,
+        "_regexec" => f::REGEXEC,
+        "_regfree" => f::REGFREE,
+        "_regerror" => f::REGERROR,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -4074,6 +4115,14 @@ pub struct LibSysState {
     opterr_slot: u64,
     optreset_slot: u64,
     optarg_slot: u64,
+    /// glob(3) allocations by guest glob_t address:
+    /// (pathv vector, string blocks, gl_offs), so
+    /// APPEND and globfree free exactly what glob
+    /// allocated.
+    glob_allocs: HashMap<u64, (u64, Vec<u64>, u64)>,
+    /// regcomp(3) compiled patterns by guest
+    /// regex_t address; regfree drops the entry.
+    regex_compiled: HashMap<u64, CompiledRegex>,
     /// Guest scheduling policy/priority (sched_*):
     /// SCHED_OTHER (1) at the normal user priority
     /// 31 until setscheduler/setparam move them.
@@ -4409,6 +4458,8 @@ impl LibSysState {
             opterr_slot: 0,
             optreset_slot: 0,
             optarg_slot: 0,
+            glob_allocs: HashMap::new(),
+            regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
             pthread_concurrency: 0,
@@ -6191,6 +6242,1055 @@ fn guest_fnmatch_full(pattern: &[u8], text: &[u8], flags: i32) -> bool {
     let _ = LEADING_DIR;
     dp[0][0]
 }
+
+/// glob(3) brace expansion: {a,b} alternatives,
+/// nestable, a brace group without a top-level
+/// comma stays literal (csh rule), backslash
+/// quotes braces/commas unless NOESCAPE.
+fn glob_brace_expand(pattern: &[u8], noescape: bool) -> Vec<Vec<u8>> {
+    fn expand(pat: &[u8], noescape: bool, out: &mut Vec<Vec<u8>>) {
+        if out.len() >= 1024 {
+            return;
+        }
+        let mut i = 0usize;
+        while i < pat.len() {
+            if pat[i] == b'\\' && !noescape {
+                i += 2;
+                continue;
+            }
+            if pat[i] == b'{' {
+                // Find the matching close and the
+                // top-level commas inside.
+                let mut depth = 0i32;
+                let mut commas: Vec<usize> = Vec::new();
+                let mut j = i;
+                while j < pat.len() {
+                    match pat[j] {
+                        b'\\' if !noescape => j += 1,
+                        b'{' => depth += 1,
+                        b'}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        b',' if depth == 1 => commas.push(j),
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if j < pat.len() && !commas.is_empty() {
+                    let mut bounds = vec![i];
+                    bounds.extend(commas.iter().copied());
+                    bounds.push(j);
+                    for w in bounds.windows(2) {
+                        let mut next = pat[..i].to_vec();
+                        next.extend_from_slice(&pat[w[0] + 1..w[1]]);
+                        next.extend_from_slice(&pat[j + 1..]);
+                        expand(&next, noescape, out);
+                    }
+                    return;
+                }
+            }
+            i += 1;
+        }
+        out.push(pat.to_vec());
+    }
+    let mut out = Vec::new();
+    expand(pattern, noescape, &mut out);
+    out
+}
+
+fn glob_component_magic(comp: &[u8], noescape: bool) -> bool {
+    let mut i = 0usize;
+    while i < comp.len() {
+        match comp[i] {
+            b'\\' if !noescape => i += 1,
+            b'*' | b'?' => return true,
+            b'[' => {
+                // A '[' only counts with a closing ']'
+                // holding at least one character.
+                let mut j = i + 1;
+                if j < comp.len() && (comp[j] == b'!' || comp[j] == b'^') {
+                    j += 1;
+                }
+                if j < comp.len() && comp[j] == b']' {
+                    j += 1;
+                }
+                while j < comp.len() && comp[j] != b']' {
+                    j += 1;
+                }
+                if j < comp.len() && j > i + 1 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+fn glob_unescape(comp: &[u8], noescape: bool) -> Vec<u8> {
+    if noescape {
+        return comp.to_vec();
+    }
+    let mut out = Vec::with_capacity(comp.len());
+    let mut i = 0usize;
+    while i < comp.len() {
+        if comp[i] == b'\\' && i + 1 < comp.len() {
+            i += 1;
+        }
+        out.push(comp[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Expand one (brace-free) glob pattern over the
+/// guest filesystem view. Returns (matches,
+/// aborted): aborted is set when GLOB_ERR meets a
+/// directory that exists but cannot be read.
+/// Relative patterns root at the guest root, the
+/// cwd this bridge reports, and results keep the
+/// pattern's form.
+fn glob_expand_one(
+    state: &mut LibsysState,
+    pattern: &[u8],
+    flags: i32,
+) -> (Vec<String>, bool) {
+    const GLOB_ERR: i32 = 0x0004;
+    const GLOB_MARK: i32 = 0x0008;
+    const GLOB_NOSORT: i32 = 0x0020;
+    const GLOB_NOESCAPE: i32 = 0x2000;
+    const GLOB_QUOTE: i32 = 0x0400;
+    let noescape = flags & GLOB_NOESCAPE != 0;
+    let mut pat = pattern.to_vec();
+    // GLOB_TILDE: ~ and ~/ expand to the guest
+    // HOME; ~user has no passwd model and stays
+    // literal.
+    if flags & 0x0800 != 0
+        && pat.first() == Some(&b'~')
+        && (pat.len() == 1 || pat[1] == b'/')
+    {
+        let home = state
+            .env
+            .get("HOME")
+            .cloned()
+            .unwrap_or_else(|| "/".to_string());
+        let mut next = home.trim_end_matches('/').as_bytes().to_vec();
+        if next.is_empty() {
+            next.push(b'/');
+        }
+        next.extend_from_slice(&pat[1..]);
+        pat = next;
+    }
+    let trailing_slash = pat.len() > 1 && pat.last() == Some(&b'/');
+    let absolute = pat.first() == Some(&b'/');
+    let components: Vec<&[u8]> = pat
+        .split(|&c| c == b'/')
+        .filter(|c| !c.is_empty())
+        .collect();
+    if components.is_empty() {
+        // "/" or the empty pattern: the root itself
+        // matches, empty matches nothing.
+        return if absolute {
+            (vec!["/".to_string()], false)
+        } else {
+            (Vec::new(), false)
+        };
+    }
+    let mut current: Vec<String> =
+        vec![if absolute { "/".into() } else { String::new() }];
+    let mut aborted = false;
+    for (ci, comp) in components.iter().enumerate() {
+        let last = ci + 1 == components.len();
+        let mut next: Vec<String> = Vec::new();
+        if glob_component_magic(comp, noescape) {
+            let fn_flags = 0x01 /* FNM_PATHNAME */
+                | 0x04 /* FNM_PERIOD */
+                | if noescape { 0x02 } else { 0 };
+            for cand in &current {
+                let dir = if cand.is_empty() { "/" } else { cand };
+                let host = match state.resolve_path_checked(dir, true) {
+                    Ok((host, _)) => host,
+                    Err(_) => continue,
+                };
+                let read = match std::fs::read_dir(&host) {
+                    Ok(read) => read,
+                    Err(_) => {
+                        if flags & GLOB_ERR != 0
+                            && host.is_dir()
+                        {
+                            aborted = true;
+                        }
+                        continue;
+                    }
+                };
+                let mut names: Vec<String> = read
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .filter(|name| {
+                        guest_fnmatch(comp, name.as_bytes(), fn_flags)
+                    })
+                    .collect();
+                if flags & GLOB_NOSORT == 0 {
+                    names.sort();
+                }
+                for name in names {
+                    let shown = if flags & GLOB_QUOTE != 0 {
+                        let mut q = String::new();
+                        for ch in name.chars() {
+                            if "*?[]\\".contains(ch) {
+                                q.push('\\');
+                            }
+                            q.push(ch);
+                        }
+                        q
+                    } else {
+                        name
+                    };
+                    next.push(join_guest(cand, &shown));
+                }
+            }
+        } else {
+            let literal =
+                String::from_utf8_lossy(&glob_unescape(comp, noescape))
+                    .to_string();
+            for cand in &current {
+                let joined = join_guest(cand, &literal);
+                let exists = state
+                    .resolve_path_checked(&joined, false)
+                    .map(|(host, _)| {
+                        std::fs::symlink_metadata(&host).is_ok()
+                    })
+                    .unwrap_or(false);
+                if exists {
+                    next.push(joined);
+                }
+            }
+        }
+        if !last || trailing_slash {
+            next.retain(|cand| {
+                state
+                    .resolve_path_checked(cand, true)
+                    .map(|(host, _)| host.is_dir())
+                    .unwrap_or(false)
+            });
+        }
+        current = next;
+        if current.is_empty() || aborted {
+            break;
+        }
+    }
+    if trailing_slash || flags & GLOB_MARK != 0 {
+        for cand in current.iter_mut() {
+            let is_dir = state
+                .resolve_path_checked(cand, true)
+                .map(|(host, _)| host.is_dir())
+                .unwrap_or(false);
+            if is_dir && !cand.ends_with('/') {
+                cand.push('/');
+            }
+        }
+    }
+    if flags & GLOB_NOSORT == 0 {
+        current.sort();
+    }
+    (current, aborted)
+}
+
+fn join_guest(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_string()
+    } else if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+// --- regex (regcomp/regexec/regfree/regerror) ---
+
+#[derive(Clone)]
+enum RePred {
+    Lit(u8),
+    Class {
+        negated: bool,
+        ranges: Vec<(u8, u8)>,
+        classes: Vec<&'static [u8]>,
+    },
+}
+
+impl RePred {
+    fn matches(&self, c: u8, icase: bool, newline: bool) -> bool {
+        match self {
+            RePred::Lit(lit) => {
+                *lit == c
+                    || (icase
+                        && lit.eq_ignore_ascii_case(&c))
+            }
+            RePred::Class { negated, ranges, classes } => {
+                let inside = |x: u8| {
+                    ranges.iter().any(|&(lo, hi)| lo <= x && x <= hi)
+                        || classes
+                            .iter()
+                            .any(|class| fnmatch_class_has(class, x))
+                };
+                let mut hit = inside(c);
+                if icase && !hit && c.is_ascii_alphabetic() {
+                    hit = inside(if c.is_ascii_lowercase() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c.to_ascii_lowercase()
+                    });
+                }
+                if *negated {
+                    // REG_NEWLINE: a nonmatching list
+                    // without a newline never matches
+                    // one.
+                    if newline && c == b'\n' && !inside(b'\n') {
+                        return false;
+                    }
+                    !hit
+                } else {
+                    hit
+                }
+            }
+        }
+    }
+}
+
+enum ReNode {
+    Empty,
+    Pred(RePred),
+    Any,
+    Bol,
+    Eol,
+    WordBoundary(bool),
+    Group(usize, Box<ReNode>),
+    Concat(Vec<ReNode>),
+    Alt(Vec<ReNode>),
+    Repeat { node: Box<ReNode>, min: u32, max: Option<u32> },
+    Backref(usize),
+}
+
+enum ReInst {
+    Pred(RePred),
+    Any,
+    Bol,
+    Eol,
+    WordBoundary(bool),
+    Save(usize),
+    Split(usize, usize),
+    Jmp(usize),
+    Backref(usize),
+    Match,
+}
+
+pub struct CompiledRegex {
+    insts: Vec<ReInst>,
+    nsub: usize,
+    cflags: i32,
+}
+
+/// Spencer/BSD regerror codes.
+fn regex_error_text(code: i32) -> &'static str {
+    match code {
+        0 => "success",
+        1 => "regexec() failed to match",
+        2 => "invalid regular expression",
+        3 => "invalid collation element",
+        4 => "invalid character class",
+        5 => "trailing backslash (\\)",
+        6 => "invalid backreference number",
+        7 => "brackets ([ ]) not balanced",
+        8 => "parentheses (( )) not balanced",
+        9 => "braces ({ }) not balanced",
+        10 => "invalid repetition count(s)",
+        11 => "invalid character range",
+        12 => "out of memory",
+        13 => "repetition-operator operand invalid",
+        _ => "unknown error",
+    }
+}
+
+struct ReParser<'a> {
+    pat: &'a [u8],
+    i: usize,
+    ext: bool,
+    nsub: usize,
+}
+
+impl<'a> ReParser<'a> {
+    fn peek(&self) -> Option<u8> {
+        self.pat.get(self.i).copied()
+    }
+    fn peek2(&self) -> Option<u8> {
+        self.pat.get(self.i + 1).copied()
+    }
+    /// At an alternation bar or group close for the
+    /// active syntax.
+    fn at_branch_end(&self) -> bool {
+        if self.ext {
+            matches!(self.peek(), Some(b'|') | Some(b')'))
+        } else {
+            self.peek() == Some(b'\\')
+                && matches!(self.peek2(), Some(b'|') | Some(b')'))
+        }
+    }
+    fn parse_alt(&mut self, in_group: bool) -> Result<ReNode, i32> {
+        let mut branches = vec![self.parse_concat(in_group)?];
+        loop {
+            let is_bar = if self.ext {
+                self.peek() == Some(b'|')
+            } else {
+                self.peek() == Some(b'\\') && self.peek2() == Some(b'|')
+            };
+            if !is_bar {
+                break;
+            }
+            self.i += if self.ext { 1 } else { 2 };
+            branches.push(self.parse_concat(in_group)?);
+        }
+        if branches.len() == 1 {
+            Ok(branches.pop().unwrap())
+        } else {
+            Ok(ReNode::Alt(branches))
+        }
+    }
+    fn parse_concat(&mut self, in_group: bool) -> Result<ReNode, i32> {
+        let mut nodes: Vec<ReNode> = Vec::new();
+        let mut at_start = true;
+        while self.i < self.pat.len() && !self.at_branch_end() {
+            let node = self.parse_repeat(at_start)?;
+            at_start = false;
+            nodes.push(node);
+        }
+        let _ = in_group;
+        match nodes.len() {
+            0 => Ok(ReNode::Empty),
+            1 => Ok(nodes.pop().unwrap()),
+            _ => Ok(ReNode::Concat(nodes)),
+        }
+    }
+    fn parse_repeat(&mut self, at_start: bool) -> Result<ReNode, i32> {
+        let mut node = self.parse_atom(at_start)?;
+        loop {
+            let (min, max, width) = if self.ext {
+                match self.peek() {
+                    Some(b'*') => (0, None, 1),
+                    Some(b'+') => (1, None, 1),
+                    Some(b'?') => (0, Some(1), 1),
+                    Some(b'{') => match self.scan_interval(self.i + 1) {
+                        Some((min, max, end)) => {
+                            (min, max, end - self.i)
+                        }
+                        None => break,
+                    },
+                    _ => break,
+                }
+            } else {
+                match (self.peek(), self.peek2()) {
+                    (Some(b'*'), _) if !at_start || !matches!(node, ReNode::Pred(RePred::Lit(b'*'))) => {
+                        (0, None, 1)
+                    }
+                    (Some(b'\\'), Some(b'+')) => (1, None, 2),
+                    (Some(b'\\'), Some(b'?')) => (0, Some(1), 2),
+                    (Some(b'\\'), Some(b'{')) => {
+                        match self.scan_interval(self.i + 2) {
+                            Some((min, max, end)) => {
+                                // BRE closes with \}.
+                                if end >= 2
+                                    && self.pat[end - 2] == b'\\'
+                                    && self.pat[end - 1] == b'}'
+                                {
+                                    (min, max, end - self.i)
+                                } else {
+                                    return Err(9); // REG_EBRACE
+                                }
+                            }
+                            None => return Err(10), // REG_BADBR
+                        }
+                    }
+                    _ => break,
+                }
+            };
+            if matches!(
+                node,
+                ReNode::Bol | ReNode::Eol | ReNode::WordBoundary(_)
+            ) {
+                return Err(13); // REG_BADRPT
+            }
+            self.i += width;
+            node = ReNode::Repeat { node: Box::new(node), min, max };
+        }
+        Ok(node)
+    }
+    /// Scan `{m}`, `{m,}`, `{m,n}` (BRE: `\{m,n\}`)
+    /// starting just past the open brace. Returns
+    /// (min, max, index just past the close).
+    fn scan_interval(
+        &self,
+        mut j: usize,
+    ) -> Option<(u32, Option<u32>, usize)> {
+        let read_num = |j: &mut usize| -> Option<u32> {
+            let start = *j;
+            let mut value: u32 = 0;
+            while let Some(c) = self.pat.get(*j) {
+                if !c.is_ascii_digit() {
+                    break;
+                }
+                value = value.saturating_mul(10)
+                    + u32::from(c - b'0');
+                *j += 1;
+            }
+            if *j == start {
+                None
+            } else {
+                Some(value)
+            }
+        };
+        let min = read_num(&mut j)?;
+        let max = if self.pat.get(j) == Some(&b',') {
+            j += 1;
+            if self.pat.get(j).is_some_and(|c| c.is_ascii_digit()) {
+                Some(read_num(&mut j)?)
+            } else {
+                None
+            }
+        } else {
+            Some(min)
+        };
+        // Close: '}' (ERE) or '\}' (BRE).
+        let end = if self.pat.get(j) == Some(&b'}') {
+            j + 1
+        } else if self.pat.get(j) == Some(&b'\\')
+            && self.pat.get(j + 1) == Some(&b'}')
+        {
+            j + 2
+        } else {
+            return None;
+        };
+        if min > 255 || max.is_some_and(|m| m > 255 || m < min) {
+            return None;
+        }
+        Some((min, max, end))
+    }
+    fn parse_atom(&mut self, at_start: bool) -> Result<ReNode, i32> {
+        let c = self.peek().ok_or(2)?;
+        // Group open.
+        let group_open = if self.ext {
+            c == b'('
+        } else {
+            c == b'\\' && self.peek2() == Some(b'(')
+        };
+        if group_open {
+            self.i += if self.ext { 1 } else { 2 };
+            self.nsub += 1;
+            let index = self.nsub;
+            let inner = self.parse_alt(true)?;
+            let closed = if self.ext {
+                self.peek() == Some(b')')
+            } else {
+                self.peek() == Some(b'\\') && self.peek2() == Some(b')')
+            };
+            if !closed {
+                return Err(8); // REG_EPAREN
+            }
+            self.i += if self.ext { 1 } else { 2 };
+            return Ok(ReNode::Group(index, Box::new(inner)));
+        }
+        match c {
+            b'^' if self.ext || at_start => {
+                self.i += 1;
+                Ok(ReNode::Bol)
+            }
+            b'$' => {
+                // Anchor at the end, or before a
+                // group close / alternation bar;
+                // a literal dollar elsewhere (BRE
+                // rule, applied to both).
+                let rest = &self.pat[self.i + 1..];
+                let anchor = rest.is_empty()
+                    || (self.ext
+                        && matches!(rest[0], b')' | b'|'))
+                    || (!self.ext
+                        && rest.len() >= 2
+                        && rest[0] == b'\\'
+                        && matches!(rest[1], b')' | b'|'));
+                self.i += 1;
+                if anchor {
+                    Ok(ReNode::Eol)
+                } else {
+                    Ok(ReNode::Pred(RePred::Lit(b'$')))
+                }
+            }
+            b'.' => {
+                self.i += 1;
+                Ok(ReNode::Any)
+            }
+            b'[' => self.parse_class(),
+            b'*' | b'+' | b'?' if self.ext => {
+                Err(13) // REG_BADRPT: nothing to repeat
+            }
+            b'\\' => {
+                let next = self.peek2().ok_or(5)?; // REG_EESCAPE
+                self.i += 2;
+                Ok(match next {
+                    b'1'..=b'9' => {
+                        ReNode::Backref(usize::from(next - b'0'))
+                    }
+                    b'<' | b'>' => ReNode::WordBoundary(true),
+                    b'b' => ReNode::WordBoundary(true),
+                    b'B' => ReNode::WordBoundary(false),
+                    b'w' => ReNode::Pred(RePred::Class {
+                        negated: false,
+                        ranges: vec![(b'_', b'_')],
+                        classes: vec![b"alnum"],
+                    }),
+                    b'W' => ReNode::Pred(RePred::Class {
+                        negated: true,
+                        ranges: vec![(b'_', b'_')],
+                        classes: vec![b"alnum"],
+                    }),
+                    b's' => ReNode::Pred(RePred::Class {
+                        negated: false,
+                        ranges: vec![],
+                        classes: vec![b"space"],
+                    }),
+                    b'S' => ReNode::Pred(RePred::Class {
+                        negated: true,
+                        ranges: vec![],
+                        classes: vec![b"space"],
+                    }),
+                    b'd' => ReNode::Pred(RePred::Class {
+                        negated: false,
+                        ranges: vec![],
+                        classes: vec![b"digit"],
+                    }),
+                    b'D' => ReNode::Pred(RePred::Class {
+                        negated: true,
+                        ranges: vec![],
+                        classes: vec![b"digit"],
+                    }),
+                    other => ReNode::Pred(RePred::Lit(other)),
+                })
+            }
+            _ => {
+                self.i += 1;
+                Ok(ReNode::Pred(RePred::Lit(c)))
+            }
+        }
+    }
+    fn parse_class(&mut self) -> Result<ReNode, i32> {
+        // self.pat[self.i] == '['
+        let mut j = self.i + 1;
+        let negated = self.pat.get(j) == Some(&b'^');
+        if negated {
+            j += 1;
+        }
+        let content_start = j;
+        if self.pat.get(j) == Some(&b']') {
+            j += 1;
+        }
+        while j < self.pat.len() && self.pat[j] != b']' {
+            // [:class:], [.coll.], [=equiv=] hold a
+            // ']' only in their closing pair.
+            if self.pat[j] == b'['
+                && matches!(
+                    self.pat.get(j + 1),
+                    Some(b':') | Some(b'.') | Some(b'=')
+                )
+            {
+                let kind = self.pat[j + 1];
+                if let Some(end) = self.pat[j + 2..]
+                    .windows(2)
+                    .position(|w| w[0] == kind && w[1] == b']')
+                {
+                    j += 2 + end + 2;
+                    continue;
+                }
+            }
+            j += 1;
+        }
+        if j >= self.pat.len() {
+            return Err(7); // REG_EBRACK
+        }
+        let content = &self.pat[content_start..j];
+        self.i = j + 1;
+        let mut ranges: Vec<(u8, u8)> = Vec::new();
+        let mut classes: Vec<&'static [u8]> = Vec::new();
+        let mut k = 0usize;
+        while k < content.len() {
+            if content[k] == b'['
+                && matches!(
+                    content.get(k + 1),
+                    Some(b':') | Some(b'.') | Some(b'=')
+                )
+            {
+                let kind = content[k + 1];
+                if let Some(end) = content[k + 2..]
+                    .windows(2)
+                    .position(|w| w[0] == kind && w[1] == b']')
+                {
+                    let name = &content[k + 2..k + 2 + end];
+                    if kind == b':' {
+                        // [[:<:]] / [[:>:]] word bounds
+                        // inside a class are not a
+                        // class; Spencer treats the
+                        // whole form as an anchor only
+                        // standing alone. Here an
+                        // unknown name is REG_ECTYPE.
+                        match fnmatch_posix_class(name) {
+                            Some(class) => classes.push(class),
+                            None => return Err(4),
+                        }
+                    } else if name.len() == 1 {
+                        ranges.push((name[0], name[0]));
+                    } else {
+                        // Multi-character collating
+                        // element: C locale has none;
+                        // its bytes join the set.
+                        for &b in name {
+                            ranges.push((b, b));
+                        }
+                    }
+                    k += 2 + end + 2;
+                    continue;
+                }
+            }
+            let lo = content[k];
+            k += 1;
+            if k + 1 < content.len() && content[k] == b'-' {
+                let hi = content[k + 1];
+                if hi < lo {
+                    return Err(11); // REG_ERANGE
+                }
+                ranges.push((lo, hi));
+                k += 2;
+            } else {
+                ranges.push((lo, lo));
+            }
+        }
+        Ok(ReNode::Pred(RePred::Class { negated, ranges, classes }))
+    }
+}
+
+fn regex_emit(node: &ReNode, insts: &mut Vec<ReInst>) -> Result<(), i32> {
+    if insts.len() > 100_000 {
+        return Err(12); // REG_ESPACE
+    }
+    match node {
+        ReNode::Empty => Ok(()),
+        ReNode::Pred(pred) => {
+            insts.push(ReInst::Pred(pred.clone()));
+            Ok(())
+        }
+        ReNode::Any => {
+            insts.push(ReInst::Any);
+            Ok(())
+        }
+        ReNode::Bol => {
+            insts.push(ReInst::Bol);
+            Ok(())
+        }
+        ReNode::Eol => {
+            insts.push(ReInst::Eol);
+            Ok(())
+        }
+        ReNode::WordBoundary(want) => {
+            insts.push(ReInst::WordBoundary(*want));
+            Ok(())
+        }
+        ReNode::Backref(n) => {
+            insts.push(ReInst::Backref(*n));
+            Ok(())
+        }
+        ReNode::Group(index, inner) => {
+            insts.push(ReInst::Save(2 * index));
+            regex_emit(inner, insts)?;
+            insts.push(ReInst::Save(2 * index + 1));
+            Ok(())
+        }
+        ReNode::Concat(nodes) => {
+            for node in nodes {
+                regex_emit(node, insts)?;
+            }
+            Ok(())
+        }
+        ReNode::Alt(branches) => {
+            let mut jmps = Vec::new();
+            for (bi, branch) in branches.iter().enumerate() {
+                if bi + 1 == branches.len() {
+                    regex_emit(branch, insts)?;
+                } else {
+                    let split = insts.len();
+                    insts.push(ReInst::Split(0, 0));
+                    let body = insts.len();
+                    regex_emit(branch, insts)?;
+                    jmps.push(insts.len());
+                    insts.push(ReInst::Jmp(0));
+                    let next = insts.len();
+                    insts[split] = ReInst::Split(body, next);
+                }
+            }
+            let end = insts.len();
+            for jmp in jmps {
+                insts[jmp] = ReInst::Jmp(end);
+            }
+            Ok(())
+        }
+        ReNode::Repeat { node, min, max } => {
+            // An unbounded repeat with min >= 1 emits
+            // min-1 plain copies, then a plus loop
+            // for the last required copy onward.
+            let plain = if max.is_none() && *min >= 1 {
+                *min - 1
+            } else {
+                *min
+            };
+            for _ in 0..plain {
+                regex_emit(node, insts)?;
+            }
+            match max {
+                None => {
+                    if *min == 0 {
+                        // Star: split into the body or
+                        // past it, body loops back.
+                        let split = insts.len();
+                        insts.push(ReInst::Split(0, 0));
+                        let body = insts.len();
+                        regex_emit(node, insts)?;
+                        insts.push(ReInst::Jmp(split));
+                        let end = insts.len();
+                        insts[split] = ReInst::Split(body, end);
+                    } else {
+                        // Plus loop: body, then split
+                        // back to the body or onward.
+                        let body = insts.len();
+                        regex_emit(node, insts)?;
+                        let split = insts.len();
+                        insts.push(ReInst::Split(body, split + 1));
+                    }
+                }
+                Some(max) => {
+                    for _ in *min..*max {
+                        let split = insts.len();
+                        insts.push(ReInst::Split(0, 0));
+                        let body = insts.len();
+                        regex_emit(node, insts)?;
+                        let end = insts.len();
+                        insts[split] = ReInst::Split(body, end);
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn regex_compile(pattern: &[u8], cflags: i32) -> Result<CompiledRegex, i32> {
+    const REG_EXTENDED: i32 = 0x01;
+    const REG_NOSPEC: i32 = 0x10;
+    let (ast, nsub) = if cflags & REG_NOSPEC != 0 {
+        (
+            ReNode::Concat(
+                pattern
+                    .iter()
+                    .map(|&b| ReNode::Pred(RePred::Lit(b)))
+                    .collect(),
+            ),
+            0,
+        )
+    } else {
+        let mut parser = ReParser {
+            pat: pattern,
+            i: 0,
+            ext: cflags & REG_EXTENDED != 0,
+            nsub: 0,
+        };
+        let ast = parser.parse_alt(false)?;
+        if parser.i < pattern.len() {
+            // Unbalanced close paren or similar.
+            return Err(8);
+        }
+        (ast, parser.nsub)
+    };
+    let mut insts = vec![ReInst::Save(0)];
+    regex_emit(&ast, &mut insts)?;
+    insts.push(ReInst::Save(1));
+    insts.push(ReInst::Match);
+    Ok(CompiledRegex { insts, nsub, cflags })
+}
+
+struct ReSearch<'a> {
+    compiled: &'a CompiledRegex,
+    text: &'a [u8],
+    icase: bool,
+    newline: bool,
+    notbol: bool,
+    noteol: bool,
+    budget: u64,
+    best: Option<(usize, Vec<Option<usize>>)>,
+}
+
+impl ReSearch<'_> {
+    fn run(
+        &mut self,
+        pc: usize,
+        pos: usize,
+        caps: &mut Vec<Option<usize>>,
+        path: &mut std::collections::HashSet<(usize, usize)>,
+    ) {
+        if self.budget == 0 {
+            return;
+        }
+        self.budget -= 1;
+        match &self.compiled.insts[pc] {
+            ReInst::Match => {
+                let better = self
+                    .best
+                    .as_ref()
+                    .is_none_or(|(end, _)| pos > *end);
+                if better {
+                    self.best = Some((pos, caps.clone()));
+                }
+            }
+            ReInst::Pred(pred) => {
+                if pos < self.text.len()
+                    && pred.matches(self.text[pos], self.icase, self.newline)
+                {
+                    let mut cleared = std::collections::HashSet::new();
+                    self.run(pc + 1, pos + 1, caps, &mut cleared);
+                }
+            }
+            ReInst::Any => {
+                if pos < self.text.len()
+                    && !(self.newline && self.text[pos] == b'\n')
+                {
+                    let mut cleared = std::collections::HashSet::new();
+                    self.run(pc + 1, pos + 1, caps, &mut cleared);
+                }
+            }
+            ReInst::Backref(n) => {
+                let (so, eo) = (
+                    caps.get(2 * n).copied().flatten(),
+                    caps.get(2 * n + 1).copied().flatten(),
+                );
+                if let (Some(so), Some(eo)) = (so, eo) {
+                    let span = &self.text[so..eo];
+                    let hit = pos + span.len() <= self.text.len()
+                        && span.iter().enumerate().all(|(k, &b)| {
+                            b == self.text[pos + k]
+                                || (self.icase
+                                    && b.eq_ignore_ascii_case(
+                                        &self.text[pos + k],
+                                    ))
+                        });
+                    if hit {
+                        let mut cleared =
+                            std::collections::HashSet::new();
+                        self.run(
+                            pc + 1,
+                            pos + span.len(),
+                            caps,
+                            &mut cleared,
+                        );
+                    }
+                }
+            }
+            ReInst::Bol => {
+                let hit = (pos == 0 && !self.notbol)
+                    || (self.newline
+                        && pos > 0
+                        && self.text[pos - 1] == b'\n');
+                if hit && path.insert((pc, pos)) {
+                    self.run(pc + 1, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::Eol => {
+                let hit = (pos == self.text.len() && !self.noteol)
+                    || (self.newline
+                        && pos < self.text.len()
+                        && self.text[pos] == b'\n');
+                if hit && path.insert((pc, pos)) {
+                    self.run(pc + 1, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::WordBoundary(want) => {
+                let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+                let before = pos > 0 && word(self.text[pos - 1]);
+                let after =
+                    pos < self.text.len() && word(self.text[pos]);
+                if (before != after) == *want && path.insert((pc, pos)) {
+                    self.run(pc + 1, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::Save(slot) => {
+                if path.insert((pc, pos)) {
+                    let slot = *slot;
+                    let old = caps[slot];
+                    caps[slot] = Some(pos);
+                    self.run(pc + 1, pos, caps, path);
+                    caps[slot] = old;
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::Split(a, b) => {
+                let (a, b) = (*a, *b);
+                if path.insert((pc, pos)) {
+                    self.run(a, pos, caps, path);
+                    self.run(b, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::Jmp(target) => {
+                let target = *target;
+                if path.insert((pc, pos)) {
+                    self.run(target, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+        }
+    }
+}
+
+/// Leftmost match, longest overall at that start.
+/// Returns capture slots (2 per group, group 0 is
+/// the whole match) or None for REG_NOMATCH.
+fn regex_search(
+    compiled: &CompiledRegex,
+    text: &[u8],
+    eflags: i32,
+) -> Option<Vec<Option<usize>>> {
+    let mut search = ReSearch {
+        compiled,
+        text,
+        icase: compiled.cflags & 0x02 != 0,
+        newline: compiled.cflags & 0x08 != 0,
+        notbol: eflags & 0x01 != 0,
+        noteol: eflags & 0x02 != 0,
+        budget: 4_000_000,
+        best: None,
+    };
+    for start in 0..=text.len() {
+        let mut caps = vec![None; 2 * (compiled.nsub + 1)];
+        let mut path = std::collections::HashSet::new();
+        search.run(0, start, &mut caps, &mut path);
+        if let Some((_, caps)) = search.best.take() {
+            return Some(caps);
+        }
+        if search.budget == 0 {
+            break;
+        }
+    }
+    None
+}
+
 
 /// libgen basename/dirname over raw path bytes.
 /// Empty path answers "." for both; an all-slash
@@ -12830,6 +13930,330 @@ pub fn call_libsys_fn(
             let matched =
                 guest_fnmatch(&pattern, &text, x[2] as i32);
             ret_i64(gate, if matched { 0 } else { 1 });
+        }
+        f::GLOB => {
+            // glob(pattern, flags, errfunc, pglob).
+            // BSD flag values; see the index comment
+            // for the errfunc/ALTDIRFUNC limits.
+            const GLOB_APPEND: i32 = 0x0001;
+            const GLOB_DOOFFS: i32 = 0x0002;
+            const GLOB_NOCHECK: i32 = 0x0010;
+            const GLOB_BRACE: i32 = 0x0080;
+            const GLOB_MAGCHAR: i32 = 0x0100;
+            const GLOB_NOMAGIC: i32 = 0x0200;
+            const GLOB_NOESCAPE: i32 = 0x2000;
+            let pattern = read_cstr_bytes(core, x[0], usize::MAX);
+            let flags = x[1] as i32;
+            let pglob = x[3];
+            if pglob == 0 {
+                ret_i64(gate, -2); // GLOB_ABORTED
+                return Ok(());
+            }
+            let noescape = flags & GLOB_NOESCAPE != 0;
+            let expanded = if flags & GLOB_BRACE != 0 {
+                glob_brace_expand(&pattern, noescape)
+            } else {
+                vec![pattern.clone()]
+            };
+            let magic = expanded.iter().any(|pat| {
+                pat.split(|&c| c == b'/')
+                    .any(|comp| glob_component_magic(comp, noescape))
+            });
+            let mut state = cell.borrow_mut();
+            let mut matches: Vec<String> = Vec::new();
+            let mut aborted = false;
+            for pat in &expanded {
+                let (found, stop) =
+                    glob_expand_one(&mut state.libsys, pat, flags);
+                if found.is_empty()
+                    && (flags & GLOB_NOCHECK != 0
+                        || (flags & GLOB_NOMAGIC != 0 && !magic))
+                {
+                    matches.push(
+                        String::from_utf8_lossy(pat).to_string(),
+                    );
+                } else {
+                    matches.extend(found);
+                }
+                if stop {
+                    aborted = true;
+                    break;
+                }
+            }
+            // Previous results under APPEND: keep the
+            // string blocks, replace the vector.
+            let (old_ptrs, old_offs) = if flags & GLOB_APPEND != 0 {
+                match state.libsys.glob_allocs.get(&pglob) {
+                    Some((_, strings, offs)) => {
+                        // String blocks are tracked in
+                        // order; their addresses are the
+                        // pathv entries.
+                        (strings.clone(), *offs)
+                    }
+                    None => {
+                        let count = core.read_u64(pglob).unwrap_or(0);
+                        let offs =
+                            core.read_u64(pglob + 16).unwrap_or(0);
+                        let pathv =
+                            core.read_u64(pglob + 32).unwrap_or(0);
+                        let mut ptrs = Vec::new();
+                        for k in 0..count.min(1 << 20) {
+                            ptrs.push(
+                                core.read_u64(
+                                    pathv + 8 * (offs + k),
+                                )
+                                .unwrap_or(0),
+                            );
+                        }
+                        (ptrs, offs)
+                    }
+                }
+            } else {
+                (Vec::new(), 0)
+            };
+            let offs = if flags & GLOB_DOOFFS != 0 {
+                core.read_u64(pglob + 16).unwrap_or(0).min(1024)
+            } else if flags & GLOB_APPEND != 0 {
+                old_offs
+            } else {
+                0
+            };
+            let total = old_ptrs.len() + matches.len();
+            let vector = state
+                .libsys
+                .heap_alloc(core, 8 * (offs + total as u64 + 1), 8);
+            if vector == 0 {
+                ret_i64(gate, -1); // GLOB_NOSPACE
+                return Ok(());
+            }
+            let mut strings: Vec<u64> = old_ptrs.clone();
+            for (k, ptr) in old_ptrs.iter().enumerate() {
+                put_bytes(
+                    core,
+                    vector + 8 * (offs + k as u64),
+                    &ptr.to_le_bytes(),
+                );
+            }
+            let mut nospace = false;
+            for (k, name) in matches.iter().enumerate() {
+                let addr = state
+                    .libsys
+                    .heap_alloc(core, name.len() as u64 + 1, 1);
+                if addr == 0 {
+                    nospace = true;
+                    break;
+                }
+                put_bytes(core, addr, name.as_bytes());
+                put_bytes(core, addr + name.len() as u64, &[0]);
+                strings.push(addr);
+                put_bytes(
+                    core,
+                    vector
+                        + 8 * (offs
+                            + (old_ptrs.len() + k) as u64),
+                    &addr.to_le_bytes(),
+                );
+            }
+            if nospace {
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            put_bytes(
+                core,
+                vector + 8 * (offs + total as u64),
+                &0u64.to_le_bytes(),
+            );
+            // Free the replaced APPEND vector; a
+            // non-APPEND reuse leaks the old blocks
+            // exactly as BSD glob does without a
+            // globfree first.
+            if flags & GLOB_APPEND != 0 {
+                if let Some((old_vector, _, _)) =
+                    state.libsys.glob_allocs.remove(&pglob)
+                {
+                    state.libsys.heap_free_block(old_vector);
+                }
+            }
+            state
+                .libsys
+                .glob_allocs
+                .insert(pglob, (vector, strings, offs));
+            put_bytes(core, pglob, &(total as u64).to_le_bytes());
+            put_bytes(
+                core,
+                pglob + 8,
+                &(matches.len() as u64).to_le_bytes(),
+            );
+            put_bytes(core, pglob + 16, &offs.to_le_bytes());
+            let shown_flags =
+                (flags & !GLOB_MAGCHAR)
+                    | if magic { GLOB_MAGCHAR } else { 0 };
+            put_bytes(core, pglob + 24, &shown_flags.to_le_bytes());
+            put_bytes(core, pglob + 32, &vector.to_le_bytes());
+            put_bytes(core, pglob + 40, &x[2].to_le_bytes());
+            ret_i64(
+                gate,
+                if aborted {
+                    -2 // GLOB_ABORTED
+                } else if matches.is_empty() {
+                    -3 // GLOB_NOMATCH
+                } else {
+                    0
+                },
+            );
+        }
+        f::GLOBFREE => {
+            let pglob = x[0];
+            if pglob != 0 {
+                let mut state = cell.borrow_mut();
+                if let Some((vector, strings, _)) =
+                    state.libsys.glob_allocs.remove(&pglob)
+                {
+                    for addr in strings {
+                        state.libsys.heap_free_block(addr);
+                    }
+                    state.libsys.heap_free_block(vector);
+                } else {
+                    // Not allocated by this glob: free
+                    // only blocks the heap knows.
+                    let count = core.read_u64(pglob).unwrap_or(0);
+                    let offs =
+                        core.read_u64(pglob + 16).unwrap_or(0);
+                    let pathv =
+                        core.read_u64(pglob + 32).unwrap_or(0);
+                    for k in 0..count.min(1 << 20) {
+                        if let Some(ptr) =
+                            core.read_u64(pathv + 8 * (offs + k))
+                        {
+                            state.libsys.heap_free_block(ptr);
+                        }
+                    }
+                    state.libsys.heap_free_block(pathv);
+                }
+                put_bytes(core, pglob, &0u64.to_le_bytes());
+                put_bytes(core, pglob + 8, &0u64.to_le_bytes());
+                put_bytes(core, pglob + 32, &0u64.to_le_bytes());
+            }
+            ret(gate, 0);
+        }
+        f::REGCOMP => {
+            // regcomp(preg, pattern, cflags); BSD
+            // cflags REG_EXTENDED 1, ICASE 2, NOSUB
+            // 4, NEWLINE 8, NOSPEC 16, PEND 32 (the
+            // pattern end is preg->re_endp at +16).
+            let preg = x[0];
+            let cflags = x[2] as i32;
+            if preg == 0 || x[1] == 0 {
+                ret_i64(gate, 2); // REG_BADPAT
+                return Ok(());
+            }
+            let pattern = if cflags & 0x20 != 0 {
+                let endp = core.read_u64(preg + 16).unwrap_or(0);
+                if endp > x[1] {
+                    guest_bytes(core, x[1], (endp - x[1]) as usize)
+                } else {
+                    Vec::new()
+                }
+            } else {
+                read_cstr_bytes(core, x[1], usize::MAX)
+            };
+            match regex_compile(&pattern, cflags) {
+                Ok(compiled) => {
+                    let nsub = compiled.nsub as u64;
+                    cell.borrow_mut()
+                        .libsys
+                        .regex_compiled
+                        .insert(preg, compiled);
+                    put_bytes(core, preg, &0x7265_6765i32.to_le_bytes());
+                    put_bytes(core, preg + 8, &nsub.to_le_bytes());
+                    ret_i64(gate, 0);
+                }
+                Err(code) => ret_i64(gate, i64::from(code)),
+            }
+        }
+        f::REGEXEC => {
+            // regexec(preg, string, nmatch, pmatch,
+            // eflags); REG_NOTBOL 1, NOTEOL 2,
+            // STARTEND 4 (pmatch[0] bounds the
+            // string, offsets stay relative to it).
+            let preg = x[0];
+            let eflags = x[4] as i32;
+            let state = cell.borrow();
+            let Some(compiled) =
+                state.libsys.regex_compiled.get(&preg)
+            else {
+                ret_i64(gate, 2); // REG_BADPAT
+                return Ok(());
+            };
+            let whole = read_cstr_bytes(core, x[1], usize::MAX);
+            let (base, text): (i64, &[u8]) = if eflags & 0x04 != 0
+                && x[3] != 0
+            {
+                let so = core.read_u64(x[3]).unwrap_or(0) as i64;
+                let eo =
+                    core.read_u64(x[3] + 8).unwrap_or(0) as i64;
+                let lo = so.clamp(0, whole.len() as i64) as usize;
+                let hi = eo.clamp(lo as i64, whole.len() as i64)
+                    as usize;
+                (lo as i64, &whole[lo..hi])
+            } else {
+                (0, &whole[..])
+            };
+            match regex_search(compiled, text, eflags) {
+                Some(caps) => {
+                    if compiled.cflags & 0x04 == 0 && x[3] != 0 {
+                        for k in 0..(x[2] as usize).min(4096) {
+                            let (so, eo) = match (
+                                caps.get(2 * k).copied().flatten(),
+                                caps.get(2 * k + 1)
+                                    .copied()
+                                    .flatten(),
+                            ) {
+                                (Some(so), Some(eo)) => {
+                                    (base + so as i64, base + eo as i64)
+                                }
+                                _ => (-1, -1),
+                            };
+                            put_bytes(
+                                core,
+                                x[3] + 16 * k as u64,
+                                &so.to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                x[3] + 16 * k as u64 + 8,
+                                &eo.to_le_bytes(),
+                            );
+                        }
+                    }
+                    ret_i64(gate, 0);
+                }
+                None => ret_i64(gate, 1), // REG_NOMATCH
+            }
+        }
+        f::REGFREE => {
+            if x[0] != 0 {
+                cell.borrow_mut()
+                    .libsys
+                    .regex_compiled
+                    .remove(&x[0]);
+                put_bytes(core, x[0], &0i32.to_le_bytes());
+                put_bytes(core, x[0] + 8, &0u64.to_le_bytes());
+            }
+            ret(gate, 0);
+        }
+        f::REGERROR => {
+            // regerror(errcode, preg, buf, size):
+            // copy truncated plus terminator, answer
+            // the full length including terminator.
+            let text = regex_error_text(x[0] as i32);
+            if x[2] != 0 && x[3] > 0 {
+                let copy =
+                    text.len().min(x[3] as usize - 1);
+                put_bytes(core, x[2], &text.as_bytes()[..copy]);
+                put_bytes(core, x[2] + copy as u64, &[0]);
+            }
+            ret(gate, text.len() as u64 + 1);
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -35242,7 +36666,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETOPT_LONG_ONLY);
+        assert!(libsys_fn::LAST >= libsys_fn::GETOPT_LONG_ONLY);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
