@@ -3671,6 +3671,10 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSProcessInfo", &[
             ("processInfo", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
             ("arguments", "@@:"),
             ("environment", "@@:"),
             ("processIdentifier", "i@:"),
@@ -3686,6 +3690,13 @@ fn service_classes() -> Vec<ObjCClass> {
             ("fullUserName", "@@:"),
             ("thermalState", "q@:"),
             ("isLowPowerModeEnabled", "c@:"),
+            ("lowPowerModeEnabled", "c@:"),
+            ("isMacCatalystApp", "c@:"),
+            ("macCatalystApp", "c@:"),
+            ("isiOSAppOnMac", "c@:"),
+            ("iOSAppOnMac", "c@:"),
+            ("operatingSystem", "Q@:"),
+            ("operatingSystemName", "@@:"),
             ("physicalMemory", "Q@:"),
             ("processorCount", "Q@:"),
             ("activeProcessorCount", "Q@:"),
@@ -3698,6 +3709,7 @@ fn service_classes() -> Vec<ObjCClass> {
             ("disableAutomaticTermination:", "v@:@"),
             ("enableAutomaticTermination:", "v@:@"),
             ("automaticTerminationSupportEnabled", "c@:"),
+            ("setAutomaticTerminationSupportEnabled:", "v@:c"),
         ]),
         cls("NSProgress", &[
             ("progressWithTotalUnitCount:", "@@:q"),
@@ -29204,10 +29216,47 @@ impl FoundationRuntime {
     fn process_info_send(
         &mut self,
         selector: &str,
-        _receiver: ObjectId,
+        receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // A required non-empty NSString argument (process
+        // name, activity and termination reasons).
+        let reason_arg = |this: &Self, index: usize| -> Result<String, FoundationError> {
+            a_opt_obj(args, index)
+                .and_then(|id| this.string_value(id))
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    provider_invalid(&format!(
+                        "NSProcessInfo {selector} requires a non-empty NSString"
+                    ))
+                })
+        };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(receiver.0 as i64)),
+            "description" => {
+                let name = self
+                    .process_name_override
+                    .clone()
+                    .unwrap_or_else(|| {
+                        self.process_arguments
+                            .first()
+                            .map(|a| last_path_component(a))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "App".to_string())
+                    });
+                let text = format!(
+                    "<NSProcessInfo: {:#x}> {{processName = {name}, processIdentifier = {}}}",
+                    receiver.0,
+                    std::process::id()
+                );
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(text)),
+                ))
+            }
             "arguments" => {
                 let arguments = self.process_arguments.clone();
                 let objects: Vec<ObjectId> = arguments
@@ -29239,16 +29288,31 @@ impl FoundationRuntime {
             }
             "processName" => {
                 let name = self
-                    .process_arguments
-                    .first()
-                    .map(|a| last_path_component(a))
-                    .unwrap_or_else(|| "App".to_string());
+                    .process_name_override
+                    .clone()
+                    .unwrap_or_else(|| {
+                        self.process_arguments
+                            .first()
+                            .map(|a| last_path_component(a))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "App".to_string())
+                    });
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(name))))
             }
-            "setProcessName:" => Ok(FoundationValue::Void),
-            "hostName" => Ok(FoundationValue::Object(
-                self.alloc(FoundationObject::String("localhost".to_string())),
-            )),
+            "setProcessName:" => {
+                self.process_name_override = Some(reason_arg(self, 0)?);
+                Ok(FoundationValue::Void)
+            }
+            "hostName" => {
+                let name = std::fs::read_to_string("/proc/sys/kernel/hostname")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "localhost".to_string());
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(name)),
+                ))
+            }
             "operatingSystemVersionString" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::String("Version 18.0 (Build 22A3354)".to_string()),
             ))),
@@ -29267,23 +29331,77 @@ impl FoundationRuntime {
                         };
                         (read(0), read(8), read(16))
                     }
-                    _ => (0, 0, 0),
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProcessInfo isOperatingSystemAtLeastVersion: requires an NSOperatingSystemVersion",
+                        ))
+                    }
                 };
+                if major < 0 || minor < 0 || patch < 0 {
+                    return Err(provider_invalid(
+                        "NSProcessInfo operating system version components must not be negative",
+                    ));
+                }
                 Ok(FoundationValue::Bool(
                     (18, 0, 0) >= (major, minor, patch),
                 ))
             }
-            "systemUptime" => Ok(FoundationValue::Double(self.now() - self.start_time)),
+            // NSMACHOperatingSystem, the guest OS family.
+            "operatingSystem" => Ok(FoundationValue::Int(5)),
+            "operatingSystemName" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String("NSMACHOperatingSystem".to_string()),
+            ))),
+            // The guest is an iOS app; it is neither a Mac
+            // Catalyst app nor an iOS app running on a Mac.
+            "isMacCatalystApp" | "macCatalystApp" | "isiOSAppOnMac"
+            | "iOSAppOnMac" => Ok(FoundationValue::Bool(false)),
+            "systemUptime" => {
+                let uptime = std::fs::read_to_string("/proc/uptime")
+                    .ok()
+                    .and_then(|s| {
+                        s.split_whitespace().next()?.parse::<f64>().ok()
+                    })
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or_else(|| (self.now() - self.start_time).max(0.0));
+                Ok(FoundationValue::Double(uptime))
+            }
             "globallyUniqueString" => {
                 let uuid = uuid_string(&random_uuid_bytes());
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(uuid))))
             }
-            "userName" | "fullUserName" => Ok(FoundationValue::Object(
-                self.alloc(FoundationObject::String("mobile".to_string())),
-            )),
+            "userName" | "fullUserName" => {
+                let name = ["USER", "LOGNAME"]
+                    .iter()
+                    .find_map(|key| self.process_environment.get(*key))
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| "mobile".to_string());
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(name)),
+                ))
+            }
+            // No host thermal or power-mode sensor reaches
+            // the foundation layer; nominal state is the
+            // standing answer, not a sampled reading.
             "thermalState" => Ok(FoundationValue::Int(0)),
-            "isLowPowerModeEnabled" => Ok(FoundationValue::Bool(false)),
-            "physicalMemory" => Ok(FoundationValue::Int(4 * 1024 * 1024 * 1024)),
+            "isLowPowerModeEnabled" | "lowPowerModeEnabled" => {
+                Ok(FoundationValue::Bool(false))
+            }
+            "physicalMemory" => {
+                let bytes = std::fs::read_to_string("/proc/meminfo")
+                    .ok()
+                    .and_then(|text| {
+                        text.lines().find_map(|line| {
+                            let rest = line.strip_prefix("MemTotal:")?;
+                            let kib: i64 =
+                                rest.split_whitespace().next()?.parse().ok()?;
+                            Some(kib * 1024)
+                        })
+                    })
+                    .filter(|v| *v > 0)
+                    .unwrap_or(4 * 1024 * 1024 * 1024);
+                Ok(FoundationValue::Int(bytes))
+            }
             "processorCount" | "activeProcessorCount" => {
                 let count = std::thread::available_parallelism()
                     .map(|n| n.get() as i64)
@@ -29291,14 +29409,47 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Int(count))
             }
             "beginActivityWithOptions:reason:" => {
+                let options = a_int(args, 0, selector)?;
+                let reason = reason_arg(self, 1)?;
                 self.next_activity_id += 1;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::ActivityToken {
-                    id: self.next_activity_id,
-                })))
+                let id = self.next_activity_id;
+                self.active_activities.push((id, options, reason));
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::ActivityToken { id }),
+                ))
             }
-            "endActivity:" => Ok(FoundationValue::Void),
+            "endActivity:" => {
+                let token = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "NSProcessInfo endActivity: requires an activity token",
+                    )
+                })?;
+                let id = match self.objects.get(&token) {
+                    Some(FoundationObject::ActivityToken { id }) => *id,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProcessInfo endActivity: argument is not an activity token",
+                        ))
+                    }
+                };
+                let before = self.active_activities.len();
+                self.active_activities.retain(|(live, _, _)| *live != id);
+                if self.active_activities.len() == before {
+                    return Err(provider_invalid(
+                        "NSProcessInfo endActivity: token is not a live activity",
+                    ));
+                }
+                Ok(FoundationValue::Void)
+            }
             "performActivityWithOptions:reason:usingBlock:" => {
+                let _options = a_int(args, 0, selector)?;
+                let _reason = reason_arg(self, 1)?;
                 let block = a_addr(args, 2);
+                if block == 0 {
+                    return Err(provider_invalid(
+                        "NSProcessInfo performActivityWithOptions:reason:usingBlock: requires a non-nil block",
+                    ));
+                }
                 self.pending_blocks.push(PendingBlock {
                     ordered: Vec::new(),
                     block,
@@ -29308,7 +29459,13 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "performExpiringActivityWithReason:usingBlock:" => {
+                let _reason = reason_arg(self, 0)?;
                 let block = a_addr(args, 1);
+                if block == 0 {
+                    return Err(provider_invalid(
+                        "NSProcessInfo performExpiringActivityWithReason:usingBlock: requires a non-nil block",
+                    ));
+                }
                 self.pending_blocks.push(PendingBlock {
                     ordered: Vec::new(),
                     block,
@@ -29317,11 +29474,39 @@ impl FoundationRuntime {
                 });
                 Ok(FoundationValue::Void)
             }
-            "disableSuddenTermination" | "enableSuddenTermination"
-            | "disableAutomaticTermination:" | "enableAutomaticTermination:" => {
+            "disableSuddenTermination" => {
+                self.sudden_termination_disable_count += 1;
                 Ok(FoundationValue::Void)
             }
-            "automaticTerminationSupportEnabled" => Ok(FoundationValue::Bool(true)),
+            "enableSuddenTermination" => {
+                self.sudden_termination_disable_count =
+                    (self.sudden_termination_disable_count - 1).max(0);
+                Ok(FoundationValue::Void)
+            }
+            "disableAutomaticTermination:" => {
+                let reason = reason_arg(self, 0)?;
+                self.automatic_termination_reasons.push(reason);
+                Ok(FoundationValue::Void)
+            }
+            "enableAutomaticTermination:" => {
+                let reason = reason_arg(self, 0)?;
+                if let Some(at) = self
+                    .automatic_termination_reasons
+                    .iter()
+                    .position(|held| *held == reason)
+                {
+                    self.automatic_termination_reasons.remove(at);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "automaticTerminationSupportEnabled" => Ok(FoundationValue::Bool(
+                self.automatic_termination_support_enabled,
+            )),
+            "setAutomaticTerminationSupportEnabled:" => {
+                self.automatic_termination_support_enabled =
+                    a_bool(args, 0, selector)?;
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method("NSProcessInfo", selector)),
         }
     }

@@ -1227,6 +1227,18 @@ pub struct FoundationRuntime {
     pub(crate) bundle_info: Option<ObjectId>,
     pub(crate) process_arguments: Vec<String>,
     pub(crate) process_environment: HashMap<String, String>,
+    /// NSProcessInfo setProcessName: override; None answers
+    /// the basename of argv[0].
+    pub(crate) process_name_override: Option<String>,
+    /// Live NSProcessInfo activity tokens:
+    /// (token id, options, reason), ended by endActivity:.
+    pub(crate) active_activities: Vec<(u64, i64, String)>,
+    /// NSProcessInfo disable/enableSuddenTermination count.
+    pub(crate) sudden_termination_disable_count: i64,
+    /// Reasons holding automatic termination disabled.
+    pub(crate) automatic_termination_reasons: Vec<String>,
+    /// NSProcessInfo automaticTerminationSupportEnabled.
+    pub(crate) automatic_termination_support_enabled: bool,
     /// Test clock override for NSDate/NSTimer/NSRunLoop.
     pub(crate) now_override: Option<f64>,
     pub(crate) kvo: Vec<crate::wave1::KvoEntry>,
@@ -1369,6 +1381,11 @@ impl FoundationRuntime {
             bundle_info: None,
             process_arguments: vec!["iOSRuntime".to_string()],
             process_environment: HashMap::new(),
+            process_name_override: None,
+            active_activities: Vec::new(),
+            sudden_termination_disable_count: 0,
+            automatic_termination_reasons: Vec::new(),
+            automatic_termination_support_enabled: false,
             now_override: None,
             kvo: Vec::new(),
             scheduled_performs: Vec::new(),
@@ -1449,6 +1466,8 @@ impl FoundationRuntime {
     ) {
         self.process_arguments = arguments;
         self.process_environment = environment;
+        // A new process identity drops any guest-set name.
+        self.process_name_override = None;
     }
 
     /// Pin the clock (tests); None restores the wall clock.
@@ -17377,6 +17396,137 @@ mod tests {
         let bad2 = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
         assert!(rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", bad2,
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
+    }
+    #[test]
+    fn process_info_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSProcessInfo";
+        let mut env = std::collections::HashMap::new();
+        env.insert("USER".to_string(), "gateuser".to_string());
+        env.insert("GATE_KEY".to_string(), "gate-value".to_string());
+        rt.set_process_info(
+            vec!["/var/containers/GateProcessApp".to_string(), "--gate".to_string()],
+            env,
+        );
+        // Singleton identity; plain init is distinct but
+        // shares the same process state.
+        let info = rt.send_class_message(cls, "processInfo", &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_class_message(cls, "processInfo", &[]).unwrap(), FoundationValue::Object(info));
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_ne!(plain, info);
+        assert_eq!(rt.send_message(cls, "isEqual:", info, &[FoundationValue::Object(info)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", info, &[FoundationValue::Object(plain)]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "hash", info, &[]).unwrap(), FoundationValue::Int(info.0 as i64));
+        let desc = rt.send_message(cls, "description", info, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap().contains("NSProcessInfo"));
+        // Held process name: argv[0] basename, then the
+        // setProcessName: override, seen through plain too.
+        let name = rt.send_message(cls, "processName", info, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(name).unwrap(), "GateProcessApp");
+        let renamed = rt.nsstring("RenamedGate");
+        rt.send_message(cls, "setProcessName:", info, &[FoundationValue::Object(renamed)]).unwrap();
+        let name = rt.send_message(cls, "processName", plain, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(name).unwrap(), "RenamedGate");
+        // Arguments and environment are fresh copies.
+        let args1 = rt.send_message(cls, "arguments", info, &[]).unwrap().as_object().unwrap();
+        let args2 = rt.send_message(cls, "arguments", info, &[]).unwrap().as_object().unwrap();
+        assert_ne!(args1, args2);
+        assert_eq!(rt.send_message("NSArray", "count", args1, &[]).unwrap(), FoundationValue::Int(2));
+        let first = rt.send_message("NSArray", "objectAtIndex:", args1, &[FoundationValue::Int(1)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(first).unwrap(), "--gate");
+        let environment = rt.send_message(cls, "environment", info, &[]).unwrap().as_object().unwrap();
+        let key = rt.nsstring("GATE_KEY");
+        let value = rt.send_message("NSDictionary", "objectForKey:", environment, &[FoundationValue::Object(key)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "gate-value");
+        let user = rt.send_message(cls, "userName", info, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(user).unwrap(), "gateuser");
+        // Identity and host readings.
+        let pid = rt.send_message(cls, "processIdentifier", info, &[]).unwrap();
+        assert_eq!(pid, FoundationValue::Int(std::process::id() as i64));
+        let host = rt.send_message(cls, "hostName", info, &[]).unwrap().as_object().unwrap();
+        assert!(!rt.string_value(host).unwrap().is_empty());
+        match rt.send_message(cls, "systemUptime", info, &[]).unwrap() {
+            FoundationValue::Double(v) => assert!(v > 0.0),
+            other => panic!("systemUptime must be double, got {other:?}"),
+        }
+        match rt.send_message(cls, "physicalMemory", info, &[]).unwrap() {
+            FoundationValue::Int(v) => assert!(v > 0),
+            other => panic!("physicalMemory must be int, got {other:?}"),
+        }
+        match rt.send_message(cls, "processorCount", info, &[]).unwrap() {
+            FoundationValue::Int(v) => assert!(v >= 1),
+            other => panic!("processorCount must be int, got {other:?}"),
+        }
+        assert_eq!(rt.send_message(cls, "activeProcessorCount", info, &[]).unwrap(),
+            rt.send_message(cls, "processorCount", info, &[]).unwrap());
+        // Guest OS version, held at 18.0.0.
+        let version_string = rt.send_message(cls, "operatingSystemVersionString", info, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(version_string).unwrap().contains("18.0"));
+        let struct_bytes = |major: i64, minor: i64, patch: i64| {
+            let mut bytes = Vec::new();
+            for v in [major, minor, patch] { bytes.extend_from_slice(&v.to_le_bytes()); }
+            FoundationValue::StructBytes(bytes)
+        };
+        assert_eq!(rt.send_message(cls, "operatingSystemVersion", info, &[]).unwrap(), struct_bytes(18, 0, 0));
+        for (version, want) in [((17, 9, 9), true), ((18, 0, 0), true), ((18, 0, 1), false), ((19, 0, 0), false)] {
+            assert_eq!(rt.send_message(cls, "isOperatingSystemAtLeastVersion:", info,
+                &[struct_bytes(version.0, version.1, version.2)]).unwrap(), FoundationValue::Bool(want));
+        }
+        assert_eq!(rt.send_message(cls, "operatingSystem", info, &[]).unwrap(), FoundationValue::Int(5));
+        let os_name = rt.send_message(cls, "operatingSystemName", info, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(os_name).unwrap(), "NSMACHOperatingSystem");
+        assert_eq!(rt.send_message(cls, "isMacCatalystApp", info, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isiOSAppOnMac", info, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "thermalState", info, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isLowPowerModeEnabled", info, &[]).unwrap(), FoundationValue::Bool(false));
+        // globallyUniqueString differs per call.
+        let unique1 = rt.send_message(cls, "globallyUniqueString", info, &[]).unwrap().as_object().unwrap();
+        let unique2 = rt.send_message(cls, "globallyUniqueString", info, &[]).unwrap().as_object().unwrap();
+        assert_ne!(rt.string_value(unique1).unwrap(), rt.string_value(unique2).unwrap());
+        // Activity tokens are live until ended exactly once.
+        let reason = rt.nsstring("gate activity");
+        let token = rt.send_message(cls, "beginActivityWithOptions:reason:", info,
+            &[FoundationValue::Int(0x00FFFFFF), FoundationValue::Object(reason)]).unwrap().as_object().unwrap();
+        let token2 = rt.send_message(cls, "beginActivityWithOptions:reason:", info,
+            &[FoundationValue::Int(1), FoundationValue::Object(reason)]).unwrap().as_object().unwrap();
+        assert_ne!(token, token2);
+        rt.send_message(cls, "endActivity:", info, &[FoundationValue::Object(token)]).unwrap();
+        rt.send_message(cls, "endActivity:", info, &[FoundationValue::Object(token2)]).unwrap();
+        // Termination holds and the support flag round-trip.
+        rt.send_message(cls, "disableSuddenTermination", info, &[]).unwrap();
+        rt.send_message(cls, "enableSuddenTermination", info, &[]).unwrap();
+        rt.send_message(cls, "disableAutomaticTermination:", info, &[FoundationValue::Object(reason)]).unwrap();
+        rt.send_message(cls, "enableAutomaticTermination:", info, &[FoundationValue::Object(reason)]).unwrap();
+        assert_eq!(rt.send_message(cls, "automaticTerminationSupportEnabled", info, &[]).unwrap(), FoundationValue::Bool(false));
+        rt.send_message(cls, "setAutomaticTerminationSupportEnabled:", info, &[FoundationValue::Bool(true)]).unwrap();
+        assert_eq!(rt.send_message(cls, "automaticTerminationSupportEnabled", plain, &[]).unwrap(), FoundationValue::Bool(true));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let empty = rt.nsstring("");
+        let number = rt.nsnumber_int(3);
+        for (selector, args) in [
+            ("setProcessName:", vec![FoundationValue::Null]),
+            ("setProcessName:", vec![FoundationValue::Object(empty)]),
+            ("setProcessName:", vec![FoundationValue::Object(number)]),
+            ("beginActivityWithOptions:reason:", vec![FoundationValue::Int(1), FoundationValue::Null]),
+            ("beginActivityWithOptions:reason:", vec![FoundationValue::Int(1), FoundationValue::Object(empty)]),
+            ("endActivity:", vec![FoundationValue::Null]),
+            ("endActivity:", vec![FoundationValue::Object(reason)]),
+            ("endActivity:", vec![FoundationValue::Object(token)]),
+            ("performActivityWithOptions:reason:usingBlock:", vec![FoundationValue::Int(1), FoundationValue::Object(reason), FoundationValue::Int(0)]),
+            ("performExpiringActivityWithReason:usingBlock:", vec![FoundationValue::Object(reason), FoundationValue::Int(0)]),
+            ("disableAutomaticTermination:", vec![FoundationValue::Null]),
+            ("enableAutomaticTermination:", vec![FoundationValue::Object(empty)]),
+            ("isOperatingSystemAtLeastVersion:", vec![FoundationValue::Null]),
+            ("isOperatingSystemAtLeastVersion:", vec![struct_bytes(-1, 0, 0)]),
+        ] {
+            let err = rt.send_message(cls, selector, info, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException", "{selector}");
+        }
     }
     #[test]
     fn assertion_handler_current_and_failure() {

@@ -3417,6 +3417,7 @@ impl FoundationRuntime {
             | "NSDecimalNumberHandler"
             | "NSException"
             | "NSAssertionHandler"
+            | "NSProcessInfo"
         ) {
             return None;
         }
@@ -3496,6 +3497,7 @@ impl FoundationRuntime {
             | "NSDecimalNumberHandler"
             | "NSException"
             | "NSAssertionHandler"
+            | "NSProcessInfo"
         ) {
             return None;
         }
