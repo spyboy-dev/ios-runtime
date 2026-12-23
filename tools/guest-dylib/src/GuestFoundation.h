@@ -3440,6 +3440,38 @@ enum {
 + (NSMessagePortNameServer *)sharedInstance;
 @end
 
+// NSDistributedLock: path, held state and
+// lock date held as real values in-process
+// with contention by path across lock
+// objects in this process; no lock
+// directory is created on disk and no
+// other process is arbitrated with. Plain
+// init holds no path and no lock, and
+// lock operations with no path held
+// raise. initWithPath: and lockWithPath:
+// hold the validated non-empty path
+// unlocked. tryLock holds the lock and
+// its date only when no lock object at
+// the same path holds it, answering false
+// otherwise; unlock releases this object
+// hold and breakLock breaks every hold at
+// the path. lockDate answers the held
+// date at the path or nil when unlocked.
+// Nil, non-string or empty paths raise
+// NSInvalidArgumentException with old
+// values staying. Lock selectors do not
+// leak onto ports and port selectors do
+// not leak onto the lock. Equality and
+// hash are by identity; there is no copy.
+@interface NSDistributedLock : NSObject
++ (NSDistributedLock *)lockWithPath:(NSString *)path;
+- (id)initWithPath:(NSString *)path;
+- (BOOL)tryLock;
+- (void)unlock;
+- (void)breakLock;
+- (NSDate *)lockDate;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
