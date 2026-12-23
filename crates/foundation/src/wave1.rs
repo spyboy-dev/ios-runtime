@@ -3989,6 +3989,34 @@ fn service_classes() -> Vec<ObjCClass> {
             ("copyWithZone:", "@@:@"),
             ("description", "@@:"),
         ]),
+        cls("NSMetadataQueryResultGroup", &[
+            ("init", "@@:"),
+            ("initWithAttribute:value:results:subgroups:", "@@:@ @ @ @"),
+            ("attribute", "@@:"),
+            ("value", "@@:"),
+            ("results", "@@:"),
+            ("subgroups", "@@:"),
+            ("resultCount", "Q@:"),
+            ("resultAtIndex:", "@@:Q"),
+            ("resultAt:", "@@:Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMetadataQueryAttributeValueTuple", &[
+            ("init", "@@:"),
+            ("initWithAttribute:value:count:", "@@:@ @ Q"),
+            ("attribute", "@@:"),
+            ("value", "@@:"),
+            ("count", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
         cls("NSMetadataQuery", &[
             ("init", "@@:"),
             ("delegate", "@@:"),
@@ -21857,6 +21885,21 @@ impl FoundationRuntime {
                 FoundationObject::FileProviderService { name: None }
             }
             "NSMetadataItem" => FoundationObject::MetadataItem { path: None },
+            "NSMetadataQueryResultGroup" => {
+                FoundationObject::MetadataQueryResultGroup {
+                    attribute: None,
+                    value: None,
+                    results: Vec::new(),
+                    subgroups: Vec::new(),
+                }
+            }
+            "NSMetadataQueryAttributeValueTuple" => {
+                FoundationObject::MetadataQueryAttributeValueTuple {
+                    attribute: None,
+                    value: None,
+                    count: 0,
+                }
+            }
             "NSMetadataQuery" => FoundationObject::MetadataQuery {
                 predicate: None,
                 delegate: None,
@@ -22136,6 +22179,12 @@ impl FoundationRuntime {
             }
             "NSMetadataItem" => {
                 self.metadata_item_send(selector, receiver, args)
+            }
+            "NSMetadataQueryResultGroup" => {
+                self.metadata_group_send(selector, receiver, args)
+            }
+            "NSMetadataQueryAttributeValueTuple" => {
+                self.metadata_tuple_send(selector, receiver, args)
             }
             "NSMetadataQuery" => {
                 self.metadata_query_send(selector, receiver, args)
@@ -47189,6 +47238,375 @@ impl FoundationRuntime {
                 ),
             ))),
             _ => Err(no_method("NSMetadataItem", selector)),
+        }
+    }
+
+    // --- NSMetadataQueryResultGroup + Tuple ---
+    // Gate widening 85. Single guest process only: a
+    // group (attribute, value, NSMetadataItem results,
+    // nested subgroups) and a value tuple (attribute,
+    // value, count) hold real values constructed here.
+    // There is no Spotlight index or metadata daemon
+    // and none is faked, so NSMetadataQuery never vends
+    // either (groupedResults/valueLists stay empty).
+    // Apple vends these from a query and publishes no
+    // value initializer, so initWithAttribute:... is a
+    // runtime extension, named as such in the header;
+    // plain init answers nil attribute/value, empty
+    // results/subgroups and zero counts.
+    fn metadata_group_count(&self, id: ObjectId, depth: u32) -> i64 {
+        if depth > 32 {
+            return 0;
+        }
+        match self.objects.get(&id) {
+            Some(FoundationObject::MetadataQueryResultGroup {
+                results,
+                subgroups,
+                ..
+            }) => {
+                if !results.is_empty() {
+                    results.len() as i64
+                } else {
+                    subgroups
+                        .iter()
+                        .map(|sub| {
+                            self.metadata_group_count(*sub, depth + 1)
+                        })
+                        .sum()
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    fn metadata_group_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let (attribute, value, results, subgroups) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::MetadataQueryResultGroup {
+                    attribute,
+                    value,
+                    results,
+                    subgroups,
+                }) => (
+                    attribute.clone(),
+                    *value,
+                    results.clone(),
+                    subgroups.clone(),
+                ),
+                _ => return Err(missing("NSMetadataQueryResultGroup")),
+            };
+        match selector {
+            "init" => {
+                if let Some(
+                    FoundationObject::MetadataQueryResultGroup {
+                        attribute: a,
+                        value: v,
+                        results: r,
+                        subgroups: s,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *a = None;
+                    *v = None;
+                    r.clear();
+                    s.clear();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAttribute:value:results:subgroups:" => {
+                let attribute =
+                    self.fp_string_arg(args, 0, selector, "attribute")?;
+                let value = a_opt_obj(args, 1);
+                let mut checked = Vec::new();
+                for (index, label, want_group) in
+                    [(2usize, "results", false), (3, "subgroups", true)]
+                {
+                    let mut items = Vec::new();
+                    if let Some(id) = a_opt_obj(args, index) {
+                        let elements = match self.objects.get(&id) {
+                            Some(FoundationObject::Array(items))
+                            | Some(FoundationObject::MutableArray(
+                                items,
+                            )) => items.clone(),
+                            _ => {
+                                return Err(provider_invalid(&format!(
+                                    "{selector} {label} must be an NSArray"
+                                )))
+                            }
+                        };
+                        for element in elements {
+                            let ok = match self.objects.get(&element) {
+                                Some(
+                                    FoundationObject::MetadataItem {
+                                        ..
+                                    },
+                                ) => !want_group,
+                                Some(
+                                    FoundationObject::MetadataQueryResultGroup {
+                                        ..
+                                    },
+                                ) => want_group,
+                                _ => false,
+                            };
+                            if !ok {
+                                return Err(provider_invalid(
+                                    &format!(
+                                        "{selector} {label} holds wrong-type objects"
+                                    ),
+                                ));
+                            }
+                            items.push(element);
+                        }
+                    }
+                    checked.push(items);
+                }
+                let subgroups = checked.pop().unwrap_or_default();
+                let results = checked.pop().unwrap_or_default();
+                if let Some(
+                    FoundationObject::MetadataQueryResultGroup {
+                        attribute: a,
+                        value: v,
+                        results: r,
+                        subgroups: s,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *a = Some(attribute);
+                    *v = value;
+                    *r = results;
+                    *s = subgroups;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "attribute" => Ok(match attribute {
+                Some(name) => {
+                    FoundationValue::Object(self.nsstring(&name))
+                }
+                None => FoundationValue::Null,
+            }),
+            "value" => Ok(match value {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "results" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Array(results)),
+            )),
+            "subgroups" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Array(subgroups)),
+            )),
+            "resultCount" => Ok(FoundationValue::Int(
+                self.metadata_group_count(receiver, 0),
+            )),
+            "resultAtIndex:" | "resultAt:" => {
+                let index = a_int(args, 0, selector).map_err(|_| {
+                    provider_invalid(&format!(
+                        "{selector} requires an index"
+                    ))
+                })?;
+                if index < 0 || index as usize >= results.len() {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSRangeException".to_string(),
+                        code: 0,
+                        description: format!(
+                            "{selector} index {index} out of bounds: group has {} results",
+                            results.len()
+                        ),
+                    });
+                }
+                Ok(FoundationValue::Object(results[index as usize]))
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(
+                            FoundationObject::MetadataQueryResultGroup {
+                                attribute: a,
+                                value: v,
+                                results: r,
+                                subgroups: s,
+                            },
+                        ) => {
+                            attribute.is_some()
+                                && &attribute == a
+                                && value == *v
+                                && &results == r
+                                && &subgroups == s
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in attribute
+                    .clone()
+                    .unwrap_or_default()
+                    .bytes()
+                {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                hash ^= results.len() as u64;
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(
+                    FoundationObject::MetadataQueryResultGroup {
+                        attribute,
+                        value,
+                        results,
+                        subgroups,
+                    },
+                ),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSMetadataQueryResultGroup: {} {} results>",
+                    attribute.unwrap_or_default(),
+                    results.len()
+                ),
+            ))),
+            _ => Err(no_method("NSMetadataQueryResultGroup", selector)),
+        }
+    }
+
+    fn metadata_tuple_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let (attribute, value, count) = match self.objects.get(&receiver)
+        {
+            Some(FoundationObject::MetadataQueryAttributeValueTuple {
+                attribute,
+                value,
+                count,
+            }) => (attribute.clone(), *value, *count),
+            _ => {
+                return Err(missing(
+                    "NSMetadataQueryAttributeValueTuple",
+                ))
+            }
+        };
+        match selector {
+            "init" => {
+                if let Some(
+                    FoundationObject::MetadataQueryAttributeValueTuple {
+                        attribute: a,
+                        value: v,
+                        count: c,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *a = None;
+                    *v = None;
+                    *c = 0;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAttribute:value:count:" => {
+                let attribute =
+                    self.fp_string_arg(args, 0, selector, "attribute")?;
+                let value = a_opt_obj(args, 1);
+                let count = a_int(args, 2, selector).map_err(|_| {
+                    provider_invalid(&format!(
+                        "{selector} requires a count"
+                    ))
+                })?;
+                if count < 0 {
+                    return Err(provider_invalid(&format!(
+                        "{selector} count must not be negative"
+                    )));
+                }
+                if let Some(
+                    FoundationObject::MetadataQueryAttributeValueTuple {
+                        attribute: a,
+                        value: v,
+                        count: c,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *a = Some(attribute);
+                    *v = value;
+                    *c = count;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "attribute" => Ok(match attribute {
+                Some(name) => {
+                    FoundationValue::Object(self.nsstring(&name))
+                }
+                None => FoundationValue::Null,
+            }),
+            "value" => Ok(match value {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "count" => Ok(FoundationValue::Int(count)),
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(
+                            FoundationObject::MetadataQueryAttributeValueTuple {
+                                attribute: a,
+                                value: v,
+                                count: c,
+                            },
+                        ) => {
+                            attribute.is_some()
+                                && &attribute == a
+                                && value == *v
+                                && count == *c
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in attribute
+                    .clone()
+                    .unwrap_or_default()
+                    .bytes()
+                {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                hash ^= count as u64;
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(
+                    FoundationObject::MetadataQueryAttributeValueTuple {
+                        attribute,
+                        value,
+                        count,
+                    },
+                ),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSMetadataQueryAttributeValueTuple: {} count {}>",
+                    attribute.unwrap_or_default(),
+                    count
+                ),
+            ))),
+            _ => Err(no_method(
+                "NSMetadataQueryAttributeValueTuple",
+                selector,
+            )),
         }
     }
 

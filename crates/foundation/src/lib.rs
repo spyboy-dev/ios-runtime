@@ -743,6 +743,31 @@ enum FoundationObject {
     MetadataItem {
         path: Option<String>,
     },
+    /// NSMetadataQueryResultGroup (gate widening 85).
+    /// One grouping bucket in this guest process only:
+    /// attribute, value, its NSMetadataItem results and
+    /// nested subgroups are real values held here. There
+    /// is no Spotlight index or metadata daemon and none
+    /// is faked, so NSMetadataQuery never vends a group
+    /// (its groupedResults stay empty); groups exist
+    /// only when constructed in-process.
+    MetadataQueryResultGroup {
+        attribute: Option<String>,
+        value: Option<ObjectId>,
+        results: Vec<ObjectId>,
+        subgroups: Vec<ObjectId>,
+    },
+    /// NSMetadataQueryAttributeValueTuple (gate widening
+    /// 85). One value-list row in this guest process
+    /// only: attribute, value and count are real values
+    /// held here. No Spotlight index or metadata daemon
+    /// exists and none is faked, so NSMetadataQuery
+    /// never vends a tuple (its valueLists stay empty).
+    MetadataQueryAttributeValueTuple {
+        attribute: Option<String>,
+        value: Option<ObjectId>,
+        count: i64,
+    },
     /// NSMetadataQuery (gate widening 83). Query state in
     /// this guest process only: there is no Spotlight
     /// index or metadata daemon here and none is faked,
@@ -1057,6 +1082,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSFileProviderManager" => "NSObject",
         "NSFileProviderService" => "NSObject",
         "NSMetadataItem" => "NSObject",
+        "NSMetadataQueryResultGroup" => "NSObject",
+        "NSMetadataQueryAttributeValueTuple" => "NSObject",
         "NSMetadataQuery" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
@@ -1659,6 +1686,12 @@ impl FoundationRuntime {
             FoundationObject::MetadataItem { .. } => {
                 "NSMetadataItem".to_string()
             }
+            FoundationObject::MetadataQueryResultGroup { .. } => {
+                "NSMetadataQueryResultGroup".to_string()
+            }
+            FoundationObject::MetadataQueryAttributeValueTuple {
+                ..
+            } => "NSMetadataQueryAttributeValueTuple".to_string(),
             FoundationObject::MetadataQuery { .. } => {
                 "NSMetadataQuery".to_string()
             }
@@ -17235,5 +17268,45 @@ mod tests {
         let b = rt.nsnumber_int(-129);
         assert_ne!(a, b);
         assert!(rt.objects_equal(a, b));
+    }
+
+    #[test]
+    fn metadata_group_and_tuple_hold_real_values() {
+        let mut rt = FoundationRuntime::new();
+        // Plain init: nil attribute/value, zero counts.
+        let group = rt.alloc_default("NSMetadataQueryResultGroup").unwrap();
+        let v = rt.send_message("NSMetadataQueryResultGroup", "init", group, &[]).unwrap();
+        assert_eq!(v.as_object(), Some(group));
+        assert!(matches!(rt.send_message("NSMetadataQueryResultGroup", "attribute", group, &[]).unwrap(), FoundationValue::Null));
+        assert_eq!(rt.send_message("NSMetadataQueryResultGroup", "resultCount", group, &[]).unwrap(), FoundationValue::Int(0));
+        // Value init with two items and one subgroup.
+        let item = rt.alloc_default("NSMetadataItem").unwrap();
+        let item2 = rt.alloc_default("NSMetadataItem").unwrap();
+        let results = rt.alloc(FoundationObject::Array(vec![item, item2]));
+        let sub = rt.alloc_default("NSMetadataQueryResultGroup").unwrap();
+        let subs = rt.alloc(FoundationObject::Array(vec![sub]));
+        let attr = rt.nsstring("kMDItemContentType");
+        let val = rt.nsstring("public.plain-text");
+        rt.send_message("NSMetadataQueryResultGroup", "initWithAttribute:value:results:subgroups:", group,
+            &[FoundationValue::Object(attr), FoundationValue::Object(val), FoundationValue::Object(results), FoundationValue::Object(subs)]).unwrap();
+        let got = rt.send_message("NSMetadataQueryResultGroup", "attribute", group, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsstring_value(got).unwrap(), "kMDItemContentType");
+        assert_eq!(rt.send_message("NSMetadataQueryResultGroup", "resultCount", group, &[]).unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message("NSMetadataQueryResultGroup", "resultAtIndex:", group, &[FoundationValue::Int(1)]).unwrap().as_object(), Some(item2));
+        assert!(rt.send_message("NSMetadataQueryResultGroup", "resultAtIndex:", group, &[FoundationValue::Int(2)]).is_err());
+        // Wrong-type results raise.
+        let bad = rt.alloc_default("NSMetadataQueryResultGroup").unwrap();
+        let wrong = rt.alloc(FoundationObject::Array(vec![val]));
+        assert!(rt.send_message("NSMetadataQueryResultGroup", "initWithAttribute:value:results:subgroups:", bad,
+            &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Object(wrong), FoundationValue::Null]).is_err());
+        // Tuple round-trip and negative count.
+        let tuple = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
+        rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", tuple,
+            &[FoundationValue::Object(attr), FoundationValue::Object(val), FoundationValue::Int(7)]).unwrap();
+        assert_eq!(rt.send_message("NSMetadataQueryAttributeValueTuple", "count", tuple, &[]).unwrap(), FoundationValue::Int(7));
+        assert_eq!(rt.send_message("NSMetadataQueryAttributeValueTuple", "value", tuple, &[]).unwrap().as_object(), Some(val));
+        let bad2 = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
+        assert!(rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", bad2,
+            &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
     }
 }

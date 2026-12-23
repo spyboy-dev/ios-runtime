@@ -1975,6 +1975,39 @@ enum {
 - (id)valueForAttribute:(NSString *)attribute;
 - (NSDictionary *)valuesForAttributes:(NSArray *)attributes;
 @end
+// NSMetadataQueryResultGroup and
+// NSMetadataQueryAttributeValueTuple: grouping bucket
+// and value-list row in this guest process only. There
+// is no Spotlight index or metadata daemon here and
+// none is faked, so NSMetadataQuery never vends either
+// (groupedResults/valueLists stay empty). Apple vends
+// these from a query and publishes no value
+// initializer; initWithAttribute:... below is a
+// runtime extension. Plain init answers nil
+// attribute/value, empty results/subgroups, zero
+// counts. Wrong-type results/subgroups and a negative
+// tuple count raise NSInvalidArgumentException;
+// resultAtIndex: out of bounds raises NSRangeException.
+@interface NSMetadataQueryResultGroup : NSObject
+- (instancetype)initWithAttribute:(NSString *)attribute
+                            value:(id)value
+                          results:(NSArray *)results
+                        subgroups:(NSArray *)subgroups;
+- (NSString *)attribute;
+- (id)value;
+- (NSArray *)results;
+- (NSArray *)subgroups;
+- (NSUInteger)resultCount;
+- (id)resultAtIndex:(NSUInteger)index;
+@end
+@interface NSMetadataQueryAttributeValueTuple : NSObject
+- (instancetype)initWithAttribute:(NSString *)attribute
+                            value:(id)value
+                            count:(NSUInteger)count;
+- (NSString *)attribute;
+- (id)value;
+- (NSUInteger)count;
+@end
 // NSMetadataQuery: query state in this guest process
 // only. There is no Spotlight index or metadata daemon
 // here and none is faked: starting posts the gathering

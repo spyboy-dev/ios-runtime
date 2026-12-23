@@ -3407,6 +3407,8 @@ impl FoundationRuntime {
             | "NSFileProviderManager"
             | "NSFileProviderService"
             | "NSMetadataItem"
+            | "NSMetadataQueryResultGroup"
+            | "NSMetadataQueryAttributeValueTuple"
             | "NSMetadataQuery"
         ) {
             return None;
@@ -3477,6 +3479,8 @@ impl FoundationRuntime {
             | "NSFileProviderManager"
             | "NSFileProviderService"
             | "NSMetadataItem"
+            | "NSMetadataQueryResultGroup"
+            | "NSMetadataQueryAttributeValueTuple"
             | "NSMetadataQuery"
         ) {
             return None;

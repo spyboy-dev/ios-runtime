@@ -1309,6 +1309,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSFileProviderManager" => "NSObject",
         "NSFileProviderService" => "NSObject",
         "NSMetadataItem" => "NSObject",
+        "NSMetadataQueryResultGroup" => "NSObject",
+        "NSMetadataQueryAttributeValueTuple" => "NSObject",
         "NSMetadataQuery" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",

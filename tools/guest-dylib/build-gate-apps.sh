@@ -144,6 +144,10 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSFileProviderService, "
          "_OBJC_METACLASS_$_NSFileProviderService, "
          "_OBJC_CLASS_$_NSMetadataItem, "
+         "_OBJC_CLASS_$_NSMetadataQueryResultGroup, "
+         "_OBJC_METACLASS_$_NSMetadataQueryResultGroup, "
+         "_OBJC_CLASS_$_NSMetadataQueryAttributeValueTuple, "
+         "_OBJC_METACLASS_$_NSMetadataQueryAttributeValueTuple, "
          "_OBJC_METACLASS_$_NSMetadataItem, "
          "_OBJC_CLASS_$_NSMetadataQuery, "
          "_OBJC_METACLASS_$_NSMetadataQuery, "
@@ -308,3 +312,4 @@ build_one fileprovider GateFileProviderApp com.example.gate.fileprovider
 build_one fileservice GateFileServiceApp com.example.gate.fileservice
 build_one metadataquery GateMetadataQueryApp com.example.gate.metadataquery
 build_one metadataitem GateMetadataItemApp com.example.gate.metadataitem
+build_one metadatagroup GateMetadataGroupApp com.example.gate.metadatagroup
