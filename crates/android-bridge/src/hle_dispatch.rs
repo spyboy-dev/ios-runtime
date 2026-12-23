@@ -2119,8 +2119,17 @@ pub(crate) fn dispatch_call(
             || call.class.contains("Control")
             || call.class.contains("PlatformView")
             || call.class.contains("DisplayList");
+        // v0.238.0 tester: Increment decoded and all five
+        // texts drawWithRect, but no CGDrawingView was ever
+        // insertSubview'ed into _UIHostingView (v0.237.0: 5
+        // inserts, texts visible; v0.238.0: blank screen,
+        // host tree window+hosting only). Log the hierarchy
+        // queries OpenSwiftUI may gate insertion on
+        // (superview/window/subviews/isDescendantOfView:)
+        // and layer attachment, to name why insertion is
+        // skipped before changing behavior.
         let hosting = viewish
-            && matches!(call.selector.as_str(), "alloc" | "init" | "initWithFrame:" | "initWithCoder:" | "setFrame:" | "setBounds:" | "layoutSubviews" | "addSubview:" | "insertSubview:atIndex:" | "insertSubview:belowSubview:" | "insertSubview:aboveSubview:" | "removeFromSuperview" | "setCenter:" | "setHidden:" | "setAlpha:" | "drawRect:" | "sizeThatFits:" | "preferredContentSize" | "viewWillLayoutSubviews" | "viewDidLayoutSubviews");
+            && matches!(call.selector.as_str(), "alloc" | "init" | "initWithFrame:" | "initWithCoder:" | "setFrame:" | "setBounds:" | "layoutSubviews" | "addSubview:" | "insertSubview:atIndex:" | "insertSubview:belowSubview:" | "insertSubview:aboveSubview:" | "removeFromSuperview" | "setCenter:" | "setHidden:" | "setAlpha:" | "drawRect:" | "sizeThatFits:" | "preferredContentSize" | "viewWillLayoutSubviews" | "viewDidLayoutSubviews" | "superview" | "window" | "subviews" | "isDescendantOfView:" | "addSublayer:" | "insertSublayer:atIndex:" | "setContents:" | "setNeedsDisplay" | "layer" | "setLayer:");
         // Any addSubview: whose subview is a drawing /
         // hosting / control view, whatever the parent class:
         // a platform-view primitive for the Button label
@@ -2151,7 +2160,7 @@ pub(crate) fn dispatch_call(
                 || sub_class.contains("Platform"));
         let attributed = call.class.contains("AttributedString");
         if (hosting || sub_hosting)
-            && HOST_CALLS.fetch_add(1, Ordering::Relaxed) < 300
+            && HOST_CALLS.fetch_add(1, Ordering::Relaxed) < 600
         {
             tap_diag(format!(
                 "HOSTINGCALL class={} sel={} addr={:#x} sub={sub_addr:#x} subcls={sub_class} d=({},{},{},{})",
