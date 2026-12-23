@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.237.0 (2026-12-23)
+
+SwiftUI Increment drop probe: ATTRCALL now names the receiver attributed text directly and resolves the initWithString: SwiftString argument, with attribute dictionary entries logged at init; separate diagnostic caps and a widened HOSTINGCALL probe log the subview class for hosting and platform-view paths, so the tester log can name the exact filter dropping the Increment label. App gate widening through 127 (NSClassDescription and the stacked gate fixtures) and the kernel legacy strings family (index/rindex/strcasecmp/bcopy/bcmp/swab/memccpy/stpncpy/strsep) merge in. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.236.0 (2026-12-23)
 
 SwiftUI Button node: the dictionary-grow patch masked the loaded register in place at every copy, which strips tag bits from values later stored, compared, or read as an enum case and can silently drop a graph subtree. Only the proven dictionary-storage crash copy keeps the in-place mask; every other copy now masks address-only at the capacity load, leaving the register tag-intact. ATTRCALL and HOSTINGCALL diagnostics now go through tap_diag with attributed text, so the tester log shows whether Increment reaches attributed construction. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
