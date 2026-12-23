@@ -4195,6 +4195,44 @@ enum {
 - (NSInteger)index;
 @end
 
+// NSNameSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and
+// non-empty name as real values
+// in-process; a guest name is held
+// opaque by address. Plain init holds
+// no name. The name init holds the
+// validated values and links as the
+// container specifier's child. No
+// object graph is evaluated, so
+// evaluation answers nil with an error
+// text and error number 0; no Apple
+// Event is built or sent. Nil class
+// description, non-object container,
+// nil, non-string or empty key or
+// name, or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and name. Name selectors do
+// not leak onto the base or index
+// specifier or other objects and their
+// selectors do not leak onto it.
+// Equality and hash are by identity;
+// no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSNameSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    name:(NSString *)name;
+- (NSString *)name;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
