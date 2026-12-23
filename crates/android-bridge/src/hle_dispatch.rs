@@ -22152,8 +22152,9 @@ fn patch_guest_swiftcore_null_destructor(install_name: &str, bytes: &mut [u8]) -
             .get(off..off + 4)
             .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
     };
-    if word(bytes, SITE - 8) != Some(0xf940_0008) // ldr x8,[x0]
-        || word(bytes, SITE - 4) != Some(LOAD_WORD)
+    if word(bytes, SITE - 12) != Some(0xf940_0008) // ldr x8,[x0]
+        || word(bytes, SITE - 8) != Some(LOAD_WORD)
+        || word(bytes, SITE - 4) != Some(0xaa00_03f4) // mov x20,x0
         || word(bytes, SITE) != Some(SITE_WORD)
     {
         return false;
