@@ -3074,6 +3074,55 @@ enum {
 - (void)removeAllCachedResponses;
 @end
 
+// NSURLSessionTaskTransactionMetrics: request,
+// response, protocol name, phase dates, fetch
+// type, connection flags and byte counts held
+// as real values in-process, recorded by the
+// session for one transaction. There is no
+// public initializer or setter taking values,
+// so no argument is accepted or coerced; plain
+// init holds no request or response, no
+// protocol name, no phase dates, fetch type 0,
+// all flags false and zero byte counts. Phase
+// dates are fresh objects each call over the
+// held values.
+typedef NSInteger NSURLSessionTaskMetricsResourceFetchType;
+enum {
+    NSURLSessionTaskMetricsResourceFetchTypeUnknown = 0,
+    NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad = 1,
+    NSURLSessionTaskMetricsResourceFetchTypeServerPush = 2,
+    NSURLSessionTaskMetricsResourceFetchTypeLocalCache = 3
+};
+@interface NSURLSessionTaskTransactionMetrics : NSObject
+- (NSURLRequest *)request;
+- (NSURLResponse *)response;
+- (NSString *)networkProtocolName;
+- (NSDate *)fetchStartDate;
+- (NSDate *)domainLookupStartDate;
+- (NSDate *)domainLookupEndDate;
+- (NSDate *)connectStartDate;
+- (NSDate *)connectEndDate;
+- (NSDate *)secureConnectionStartDate;
+- (NSDate *)secureConnectionEndDate;
+- (NSDate *)requestStartDate;
+- (NSDate *)requestEndDate;
+- (NSDate *)responseStartDate;
+- (NSDate *)responseEndDate;
+- (NSURLSessionTaskMetricsResourceFetchType)resourceFetchType;
+- (BOOL)isProxyConnection;
+- (BOOL)isReusedConnection;
+- (BOOL)isMultipath;
+- (BOOL)isCellular;
+- (BOOL)isExpensive;
+- (BOOL)isConstrained;
+- (long long)requestHeaderBytesSent;
+- (long long)requestBodyBytesSent;
+- (long long)requestBodyBytesBeforeEncoding;
+- (long long)responseHeaderBytesReceived;
+- (long long)responseBodyBytesReceived;
+- (long long)responseBodyBytesAfterDecoding;
+@end
+
 // NSURLSessionTaskMetrics: task interval,
 // redirect count and transaction metrics held
 // as real values in-process, recorded by the
