@@ -3081,6 +3081,66 @@ enum {
 - (id)identity;
 @end
 
+// NSURLProtectionSpace: host, port, protocol or
+// proxy type, realm and authenticationMethod held
+// as real values in-process. A nil or non-string
+// host, protocol, proxy type or authentication
+// method, a non-string realm, or a port outside
+// 0-65535 raises NSInvalidArgumentException; a nil
+// realm is no realm. The proxy form holds protocol
+// nil with proxyType set and isProxy YES.
+// receivesCredentialSecurely only for https, direct
+// or proxy. No SecTrust model: serverTrust is nil
+// and distinguishedNames a fresh empty array. Plain
+// init holds empty host, protocol and method, port
+// 0. Authentication method and proxy type constants
+// are the usual string values.
+#define NSURLAuthenticationMethodDefault \
+    @"NSURLAuthenticationMethodDefault"
+#define NSURLAuthenticationMethodHTTPBasic \
+    @"NSURLAuthenticationMethodHTTPBasic"
+#define NSURLAuthenticationMethodHTTPDigest \
+    @"NSURLAuthenticationMethodHTTPDigest"
+#define NSURLAuthenticationMethodHTMLForm \
+    @"NSURLAuthenticationMethodHTMLForm"
+#define NSURLAuthenticationMethodNegotiate \
+    @"NSURLAuthenticationMethodNegotiate"
+#define NSURLAuthenticationMethodNTLM \
+    @"NSURLAuthenticationMethodNTLM"
+#define NSURLAuthenticationMethodClientCertificate \
+    @"NSURLAuthenticationMethodClientCertificate"
+#define NSURLAuthenticationMethodServerTrust \
+    @"NSURLAuthenticationMethodServerTrust"
+#define NSURLProtectionSpaceHTTP @"http"
+#define NSURLProtectionSpaceHTTPS @"https"
+#define NSURLProtectionSpaceFTP @"ftp"
+#define NSURLProtectionSpaceHTTPProxy @"http"
+#define NSURLProtectionSpaceHTTPSProxy @"https"
+#define NSURLProtectionSpaceFTPProxy @"ftp"
+#define NSURLProtectionSpaceSOCKSProxy @"socks"
+@interface NSURLProtectionSpace : NSObject
+- (id)initWithHost:(NSString *)host
+              port:(NSInteger)port
+          protocol:(NSString *)protocol
+             realm:(NSString *)realm
+authenticationMethod:(NSString *)authenticationMethod;
+- (id)initWithProxyHost:(NSString *)host
+                   port:(NSInteger)port
+                   type:(NSString *)type
+                  realm:(NSString *)realm
+   authenticationMethod:(NSString *)authenticationMethod;
+- (NSString *)host;
+- (NSInteger)port;
+- (NSString *)protocol;
+- (NSString *)realm;
+- (NSString *)authenticationMethod;
+- (BOOL)isProxy;
+- (NSString *)proxyType;
+- (BOOL)receivesCredentialSecurely;
+- (id)serverTrust;
+- (NSArray *)distinguishedNames;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;
