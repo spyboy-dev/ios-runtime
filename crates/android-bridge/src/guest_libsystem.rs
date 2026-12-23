@@ -2123,7 +2123,20 @@ pub mod libsys_fn {
     pub const REWINDDIR: u32 = 1468;
     pub const TELLDIR: u32 = 1469;
     pub const SEEKDIR: u32 = 1470;
-    pub const LAST: u32 = 1470;
+    // Volume sync past directory-stream position so
+    // no existing index moves: neither had a symbol
+    // alias and both answered ENOSYS, while fsync
+    // already flushes guest files. sync() is void:
+    // every open guest file is sync_all'd, errors
+    // unreportable by signature. fsync_volume_np(fd)
+    // takes the fsync rule whole: a file fd flushes
+    // its volume (the sandbox file itself here),
+    // any other live descriptor answers 0, an
+    // unknown one -1/EBADF. sync_volume_np stays
+    // unwired: its flag values are not in this repo.
+    pub const SYNC: u32 = 1471;
+    pub const FSYNC_VOLUME_NP: u32 = 1472;
+    pub const LAST: u32 = 1472;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2221,6 +2234,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_pipe2" => f::PIPE2,
         "_isatty" => f::ISATTY,
         "_fsync" => f::FSYNC,
+        "_sync" => f::SYNC,
+        "_fsync_volume_np" => f::FSYNC_VOLUME_NP,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -10724,7 +10739,7 @@ pub fn call_libsys_fn(
         f::ISATTY => {
             ret(gate, 0);
         }
-        f::FSYNC => {
+        f::FSYNC | f::FSYNC_VOLUME_NP => {
             let mut state = cell.borrow_mut();
             let fd = x[0] as i32;
             match state.libsys.fds.get(&fd) {
@@ -10735,6 +10750,17 @@ pub fn call_libsys_fn(
                 Some(_) => ret(gate, 0),
                 None => fail(core, &mut state, gate, EBADF),
             }
+        }
+        f::SYNC => {
+            // Void: flush every open guest file, the
+            // fsync mechanism with no error channel.
+            let state = cell.borrow_mut();
+            for fd in state.libsys.fds.values() {
+                if let Fd::File(file) = fd {
+                    let _ = file.sync_all();
+                }
+            }
+            ret(gate, 0);
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -31548,7 +31574,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SEEKDIR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31598,7 +31624,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SEEKDIR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31674,7 +31700,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SEEKDIR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31754,7 +31780,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SEEKDIR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31828,5 +31854,60 @@ mod tests {
         call(&mut core, libsys_fn::REWINDDIR, [0; 9]);
         call(&mut core, libsys_fn::SEEKDIR,
              [0, 3, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn sync_volume_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_sync", libsys_fn::SYNC),
+            ("_fsync_volume_np", libsys_fn::FSYNC_VOLUME_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        // sync() with nothing open still answers.
+        call(&mut core, libsys_fn::SYNC, [0; 9]);
+        // Real sandbox file, written then volume-synced.
+        let name = core.data_alloc(64, 8);
+        put_bytes(&mut core, name, b"/tmp/sync-volume-family-test\0");
+        // Darwin O_RDWR|O_CREAT = 0x0002|0x0200.
+        let fd = call(&mut core, libsys_fn::OPEN,
+                      [name, 0x0202, 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(fd != u64::MAX && fd > 2, "{fd}");
+        let buf = core.data_alloc(8, 8);
+        put_bytes(&mut core, buf, b"syncme\0\0");
+        assert_eq!(call(&mut core, libsys_fn::WRITE,
+                        [fd, buf, 6, 0, 0, 0, 0, 0, 0]), 6);
+        call(&mut core, libsys_fn::SYNC, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::FSYNC_VOLUME_NP,
+                        [fd, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Live non-file descriptor answers 0 (fsync rule).
+        assert_eq!(call(&mut core, libsys_fn::FSYNC_VOLUME_NP,
+                        [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Unknown and closed descriptors are EBADF.
+        assert_eq!(call(&mut core, libsys_fn::FSYNC_VOLUME_NP,
+                        [9999, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(call(&mut core, libsys_fn::CLOSE,
+                        [fd, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::FSYNC_VOLUME_NP,
+                        [fd, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(call(&mut core, libsys_fn::UNLINK,
+                        [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 }
