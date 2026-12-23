@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.240.0 (2026-12-24)
+
+SwiftUI insert fix: guest subclass hierarchy is merged into isKindOfClass:/superclass answers, so CGDrawingView and _UIHostingView keep their UIView ancestry instead of flattening to NSObject, and the bridged __SwiftString form of the Increment button label decodes. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.239.0 (2026-12-24)
 
 SwiftUI insert-drop diagnostic: hierarchy queries gating CGDrawingView insertion into the hosting view are now logged, so the tester log can name why zero drawing views insert after the Increment string decode fix. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
