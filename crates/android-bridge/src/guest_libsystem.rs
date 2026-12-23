@@ -2601,7 +2601,29 @@ pub mod libsys_fn {
     pub const GETNETENT: u32 = 1571;
     pub const SETNETENT: u32 = 1572;
     pub const ENDNETENT: u32 = 1573;
-    pub const LAST: u32 = 1573;
+    // netgrent family past endnetent so no
+    // existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only). There is no netgroup
+    // database on device (no /etc/netgroup, no
+    // NIS/LDAP directory), so the honest model
+    // is an empty one, matching BSD/Darwin
+    // behaviour for a group that does not
+    // exist: setnetgrent fails (-1, ENOENT;
+    // EINVAL for NULL), getnetgrent answers 0
+    // (end of entries) and NULLs any non-NULL
+    // host/user/domain out-pointers, innetgr
+    // answers 0 (not a member; NULL host, user
+    // or domain are wildcards but match
+    // nothing in an empty database), and
+    // endnetgrent is a no-op. Limit: a guest
+    // that ships its own netgroup data gets
+    // no entries back; nothing is invented.
+    pub const GETNETGRENT: u32 = 1574;
+    pub const SETNETGRENT: u32 = 1575;
+    pub const ENDNETGRENT: u32 = 1576;
+    pub const INNETGR: u32 = 1577;
+    pub const LAST: u32 = 1577;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2799,6 +2821,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getnetent" => f::GETNETENT,
         "_setnetent" => f::SETNETENT,
         "_endnetent" => f::ENDNETENT,
+        "_getnetgrent" => f::GETNETGRENT,
+        "_setnetgrent" => f::SETNETGRENT,
+        "_endnetgrent" => f::ENDNETGRENT,
+        "_innetgr" => f::INNETGR,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -20159,6 +20185,44 @@ fn call_libsys_fn_tail(
         f::ENDNETENT => {
             let mut state = cell.borrow_mut();
             state.libsys.netent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::SETNETGRENT => {
+            // setnetgrent(netgroup): no netgroup
+            // database exists on device, so every
+            // group is unknown and the call fails
+            // as it does for a missing group on
+            // Darwin; NULL is EINVAL.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                fail(core, &mut state, gate, EINVAL);
+            } else {
+                fail(core, &mut state, gate, ENOENT);
+            }
+        }
+        f::GETNETGRENT => {
+            // getnetgrent(host**, user**, domain**):
+            // no group is ever open with entries,
+            // so this is always end-of-entries (0);
+            // non-NULL out-pointers are NULLed so
+            // callers never read stale pointers.
+            for ptr in [x[0], x[1], x[2]] {
+                if ptr != 0 {
+                    put_bytes(core, ptr, &0u64.to_le_bytes());
+                }
+            }
+            ret(gate, 0);
+        }
+        f::ENDNETGRENT => {
+            // Nothing was opened; closing is a
+            // no-op, as after a failed setnetgrent.
+            ret(gate, 0);
+        }
+        f::INNETGR => {
+            // innetgr(netgroup, host, user, domain):
+            // an empty database has no members, so
+            // no tuple matches, NULL wildcards and
+            // a NULL group included.
             ret(gate, 0);
         }
         // --- sockets (network-egress slice) ---
@@ -39221,7 +39285,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39409,7 +39473,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39513,7 +39577,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39702,7 +39766,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39841,7 +39905,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40147,7 +40211,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
