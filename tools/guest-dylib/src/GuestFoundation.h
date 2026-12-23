@@ -4119,6 +4119,45 @@ enum {
     (NSArray *)tests;
 @end
 
+// NSSpecifierTest: held object
+// specifier, comparison operator and
+// test object as real values
+// in-process. Plain init holds no
+// specifier, no operator and no test
+// object. The specifier inits hold a
+// validated NSScriptObjectSpecifier
+// (or an opaque guest address), an
+// operator in 0-7
+// (NSTestComparisonOperation) and any
+// held test object. Specifier
+// evaluation yields no objects in this
+// runtime, so there is no value to
+// compare and isTrue is false, counted
+// each time; no comparison result is
+// invented, no script is executed and
+// no Apple Event is sent. Nil,
+// non-specifier, out-of-range operator
+// or nil test object raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values. Specifier-test selectors do
+// not leak onto other objects and their
+// selectors do not leak onto the test.
+// Equality and hash are by identity; no
+// copy.
+@interface NSSpecifierTest : NSScriptWhoseTest
+- (instancetype)
+    initWithObjectSpecifier:
+        (NSScriptObjectSpecifier *)specifier
+    comparisonOperator:(NSUInteger)op
+    test:(id)test;
+- (instancetype)
+    initWithObjectSpecifier:
+        (NSScriptObjectSpecifier *)specifier
+    comparisonOperator:(NSUInteger)op
+    testObject:(id)testObject;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
