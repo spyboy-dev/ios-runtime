@@ -21022,4 +21022,201 @@ mod tests {
             0
         );
     }
+
+    #[test]
+    fn mktemp_family_symbols_and_guest_round_trip() {
+        // mkstemp/mkdtemp/mkstemps had no alias and
+        // answered ENOSYS; mktemp was ENOSYS_FAIL.
+        // The _np at-variants and mkostemp stay
+        // ENOSYS, never guessed.
+        for (symbol, index) in [
+            ("_mkstemp", libsys_fn::MKSTEMP),
+            ("_mkdtemp", libsys_fn::MKDTEMP),
+            ("_mkstemps", libsys_fn::MKSTEMPS),
+            ("_mktemp", libsys_fn::MKTEMP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in [
+            "mkostemp",
+            "mkdtempat_np",
+            "mkstempsat_np",
+            "mkstemp_dprotected_np",
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(256, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let host_mode = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                         guest: &str|
+         -> u32 {
+            use std::os::unix::fs::PermissionsExt;
+            let (host, _) = cell
+                .borrow_mut()
+                .libsys
+                .resolve_path_checked(guest, false)
+                .unwrap();
+            std::fs::metadata(&host).unwrap().permissions().mode() & 0o777
+        };
+
+        // mkstemp: real 0600 file, fd writes and reads
+        // back, template rewritten in place.
+        let tmpl = put(&mut core, "/tmp/mktemp-test-XXXXXX");
+        let fd = call(&mut core, libsys_fn::MKSTEMP, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "mkstemp fd {fd}");
+        let name = read_cstr_lossy(&core, tmpl);
+        assert!(name.starts_with("/tmp/mktemp-test-"), "{name}");
+        assert!(!name.ends_with("XXXXXX"), "{name}");
+        assert_eq!(host_mode(&cell, &name), 0o600);
+        let payload = put(&mut core, "hello");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::WRITE,
+                [fd as u64, payload, 5, 0, 0, 0, 0, 0, 0]
+            ),
+            5
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // A second mkstemp never reuses the live name.
+        let tmpl2 = put(&mut core, "/tmp/mktemp-test-XXXXXX");
+        let fd2 = call(
+            &mut core,
+            libsys_fn::MKSTEMP,
+            [tmpl2, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fd2 >= 3 && fd2 != fd);
+        assert_ne!(read_cstr_lossy(&core, tmpl2), name);
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::CLOSE, [fd2 as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [tmpl2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // mkstemps keeps the suffix after the X run.
+        let tmpl = put(&mut core, "/tmp/mkstemps-test-XXXXXX.log");
+        let fd = call(
+            &mut core,
+            libsys_fn::MKSTEMPS,
+            [tmpl, 4, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "mkstemps fd {fd}");
+        let name = read_cstr_lossy(&core, tmpl);
+        assert!(name.ends_with(".log"), "{name}");
+        assert!(!name.contains("XXXXXX"), "{name}");
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // mkdtemp: returns the template, real 0700 dir.
+        let tmpl = put(&mut core, "/tmp/mkdtemp-test-XXXXXX");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKDTEMP, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            tmpl as i64
+        );
+        let name = read_cstr_lossy(&core, tmpl);
+        assert!(!name.ends_with("XXXXXX"), "{name}");
+        assert_eq!(host_mode(&cell, &name), 0o700);
+        assert_eq!(
+            call(&mut core, libsys_fn::RMDIR, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // mktemp: name only, nothing created.
+        let tmpl = put(&mut core, "/tmp/mktemp-only-XXXXXX");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKTEMP, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            tmpl as i64
+        );
+        assert!(!read_cstr_lossy(&core, tmpl).ends_with("XXXXXX"));
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+
+        // Bad templates: EINVAL, template unchanged,
+        // pointer forms return NULL not -1.
+        for (index, text, extra) in [
+            (libsys_fn::MKSTEMP, "/tmp/no-x-run", 0u64),
+            (libsys_fn::MKSTEMP, "/tmp/short-XXX", 0),
+            (libsys_fn::MKDTEMP, "/tmp/no-x-run", 0),
+            (libsys_fn::MKTEMP, "", 0),
+            (libsys_fn::MKSTEMPS, "/tmp/no-x.log", 4),
+            (libsys_fn::MKSTEMPS, "/tmp/x-XXXXXX.log", u64::MAX),
+            (libsys_fn::MKSTEMPS, "/tmp/x-XXXXXX.log", 99),
+        ] {
+            let tmpl = put(&mut core, text);
+            let want = if index == libsys_fn::MKDTEMP || index == libsys_fn::MKTEMP {
+                0
+            } else {
+                -1
+            };
+            assert_eq!(
+                call(
+                    &mut core,
+                    index,
+                    [tmpl, extra, 0, 0, 0, 0, 0, 0, 0]
+                ),
+                want,
+                "{text}"
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL, "{text}");
+            assert_eq!(read_cstr_lossy(&core, tmpl), text);
+        }
+        // NULL template is EFAULT; missing parent ENOENT.
+        assert_eq!(
+            call(&mut core, libsys_fn::MKSTEMP, [0; 9]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(call(&mut core, libsys_fn::MKTEMP, [0; 9]), 0);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        let tmpl = put(&mut core, "/tmp/no-such-dir-mktemp/XXXXXX");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKSTEMP, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+    }
 }
