@@ -3190,6 +3190,58 @@ enum {
 - (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
 @end
 
+// NSURLConnection: request, delegate,
+// delegate queue, start/cancel state and
+// scheduled run-loop modes held as real
+// values in-process, with no loading and no
+// delegate callbacks. Plain init holds no
+// request and is not started; initWithRequest
+// starts unless startImmediately is false;
+// the factory starts. canHandleRequest is by
+// http or https scheme, current request is
+// the original request, and synchronous send
+// loads nothing and returns no data. A nil
+// or non-NSURLRequest request, a nil or
+// non-NSOperationQueue queue, a nil run loop,
+// or a nil or non-string mode raises
+// NSInvalidArgumentException; nothing is
+// coerced or stored and old values stay. Nil
+// delegate queue is held as none. Equality
+// and hash are by identity; there is no copy.
+@class NSURLRequest;
+@class NSRunLoop;
+@class NSOperationQueue;
+@protocol NSURLConnectionDelegate
+@end
+@interface NSURLConnection : NSObject
++ (BOOL)canHandleRequest:(NSURLRequest *)request;
++ (NSURLConnection *)connectionWithRequest:
+        (NSURLRequest *)request
+    delegate:(id)delegate;
++ (NSData *)sendSynchronousRequest:
+        (NSURLRequest *)request
+    returningResponse:(NSURLResponse **)response
+    error:(NSError **)error;
++ (void)sendAsynchronousRequest:
+        (NSURLRequest *)request
+    queue:(NSOperationQueue *)queue
+    completionHandler:(id)handler;
+- (id)initWithRequest:(NSURLRequest *)request
+    delegate:(id)delegate;
+- (id)initWithRequest:(NSURLRequest *)request
+    delegate:(id)delegate
+    startImmediately:(BOOL)startImmediately;
+- (NSURLRequest *)originalRequest;
+- (NSURLRequest *)currentRequest;
+- (void)start;
+- (void)cancel;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)unscheduleFromRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)setDelegateQueue:(NSOperationQueue *)queue;
+@end
+
 // NSURLProtocol: request, cached response,
 // client and task held as real values
 // in-process. Plain init holds none. The base
