@@ -21972,7 +21972,7 @@ fn patch_guest_swiftcore_uniquely_referenced_tagged(
 /// address; a `cmp x0,#1` replay runs before the mask
 /// so nil and negative-tagged pointers keep the body's
 /// early return, with flags intact across the mask),
-/// masks bits 63:62 out of the register the body
+/// masks bit 62 out of the register the body
 /// dereferences, calls the body at site+4, and restores
 /// the object register tag-intact. Retain therefore
 /// returns the caller's original tagged pointer, and
@@ -21980,6 +21980,23 @@ fn patch_guest_swiftcore_uniquely_referenced_tagged(
 /// identity under top-byte-ignore. Guarded on the exact
 /// entry word and all six zero cave words at every
 /// site; any mismatch refuses the whole patch.
+///
+/// Only bit 62 is masked, never bit 63. Every body
+/// guards its dereference with `cmp xM,#1; b.lt ret`,
+/// so a bit-63-tagged pointer (enum-box tags 2 and 3,
+/// tagged/immortal objects) must stay negative to keep
+/// that early return. The v0.228.0 cave masked bits
+/// 63:62 with `ubfx` before the body on the
+/// adrp/stp/mov entry sites, turning such a pointer
+/// into a plain heap address the body then retained or
+/// released for real: a release of a box the caller
+/// never retained (the tag was the retain exemption)
+/// can dealloc a live graph node, which is how a
+/// subtree such as the fixture Button can vanish
+/// without a crash while its sibling Texts render.
+/// Bit 62 alone is the tag the dictionary storage
+/// carries, and clearing only it leaves every body's
+/// guard deciding exactly as the unpatched code does.
 fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave, saved register, masked
     // register)
@@ -22101,7 +22118,9 @@ fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [
         let mut words = vec![
             0xa9bf_7be0 | saved, // stp xS,x30,[sp,#-16]!
             replay,
-            0xd340_f400 | (masked << 5) | masked, // ubfx xM,xM,#0,#62
+            // and xM,xM,#0xbfff_ffff_ffff_ffff: clear
+            // bit 62 only, keep bit 63 (see above).
+            0x9241_f800 | (masked << 5) | masked,
             call(cave + 12, site + 4),
         ];
         if saved != 0 && masked == 0 {
@@ -32562,7 +32581,7 @@ mod tests {
         let imm = (((adrp >> 5) & 0x7_ffff) << 2) | ((adrp >> 29) & 3);
         let imm = ((imm as i32) << 11 >> 11) as i64;
         assert_eq!(((cave + 4) as i64 & !0xfff) + (imm << 12), 0x501000);
-        assert_eq!(at(&bytes, cave + 8), 0xd340_f400); // ubfx x0,x0,#0,#62
+        assert_eq!(at(&bytes, cave + 8), 0x9241_f800); // and x0,x0,#0xbfff.. (bit 62 only)
         assert_eq!(at(&bytes, cave + 12) & 0xfc00_0000, 0x9400_0000);
         assert_eq!(target(&bytes, cave + 12), site + 4);
         assert_eq!(at(&bytes, cave + 16), 0xa8c1_7be0); // ldp x0,x30,[sp],#16
@@ -32570,14 +32589,14 @@ mod tests {
         // Nonatomic entry replays cmp x0,#1 before the mask
         // so nil/negative-tagged keep the early return.
         assert_eq!(at(&bytes, 0x4a3204), 0xf100_041f);
-        assert_eq!(at(&bytes, 0x4a3208), 0xd340_f400);
+        assert_eq!(at(&bytes, 0x4a3208), 0x9241_f800);
         // Register variant _swift_release_x20 saves x20,
         // replays mov x8,x20, masks x8.
         let (site, cave) = (0x2e87a0usize, 0x4a3410usize);
         assert_eq!(target(&bytes, site), cave);
         assert_eq!(at(&bytes, cave), 0xa9bf_7bf4); // stp x20,x30,[sp,#-16]!
         assert_eq!(at(&bytes, cave + 4), 0xaa14_03e8); // mov x8,x20
-        assert_eq!(at(&bytes, cave + 8), 0xd340_f508); // ubfx x8,x8,#0,#62
+        assert_eq!(at(&bytes, cave + 8), 0x9241_f908); // and x8,x8,#0xbfff.. (bit 62 only)
         assert_eq!(at(&bytes, cave + 16), 0xa8c1_7bf4); // ldp x20,x30,[sp],#16
         assert_eq!(at(&bytes, 0x337c00), 0xf100_041f);
         // Retain _x20 cave is seven words after the
@@ -32588,7 +32607,7 @@ mod tests {
         assert_eq!(target(&bytes, site), cave);
         assert_eq!(at(&bytes, cave), 0xa9bf_7bf4); // stp x20,x30,[sp,#-16]!
         assert_eq!(at(&bytes, cave + 4), 0xaa14_03e0); // mov x0,x20
-        assert_eq!(at(&bytes, cave + 8), 0xd340_f400); // ubfx x0,x0,#0,#62
+        assert_eq!(at(&bytes, cave + 8), 0x9241_f800); // and x0,x0,#0xbfff.. (bit 62 only)
         assert_eq!(at(&bytes, cave + 16), 0xaa14_03e0); // orr x0,x0,x20
         assert_eq!(at(&bytes, cave + 20), 0xa8c1_7bf4); // ldp x20,x30,[sp],#16
         assert_eq!(at(&bytes, cave + 24), 0xd65f_03c0); // ret
