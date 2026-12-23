@@ -19648,6 +19648,93 @@ mod tests {
     }
     #[test]
     #[test]
+    #[test]
+    fn script_execution_context_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSScriptExecutionContext";
+        let ov = FoundationValue::Object;
+        // Shared context is one singleton,
+        // nothing held at first.
+        let shared = send_class(&mut rt, cls,
+            "sharedScriptExecutionContext", &[])
+            .as_object().unwrap();
+        let shared2 = send_class(&mut rt, cls,
+            "sharedScriptExecutionContext", &[])
+            .as_object().unwrap();
+        assert_eq!(shared, shared2);
+        let ctx = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", ctx, &[]).unwrap();
+        for sel in ["topLevelObject",
+            "objectBeingTested",
+            "rangeContainerObject"] {
+            assert_eq!(rt.send_message(cls, sel, ctx,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        // Setters hold validated values.
+        let top = rt.nsstring("top");
+        let tested = rt.nsstring("tested");
+        let range = rt.nsstring("range");
+        rt.send_message(cls, "setTopLevelObject:", ctx,
+            &[ov(top)]).unwrap();
+        rt.send_message(cls, "setObjectBeingTested:",
+            ctx, &[ov(tested)]).unwrap();
+        rt.send_message(cls,
+            "setRangeContainerObject:", ctx,
+            &[ov(range)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "topLevelObject", ctx, &[]).unwrap(),
+            ov(top));
+        assert_eq!(rt.send_message(cls,
+            "objectBeingTested", ctx, &[]).unwrap(),
+            ov(tested));
+        assert_eq!(rt.send_message(cls,
+            "rangeContainerObject", ctx, &[]).unwrap(),
+            ov(range));
+        let desc = rt.send_message(cls, "description",
+            ctx, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("topLevelObject: held"));
+        // Invalid values raise, old stay.
+        assert!(rt.send_message(cls,
+            "setTopLevelObject:", ctx,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            ctx, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls,
+            "topLevelObject", ctx, &[]).unwrap(),
+            ov(top));
+        // Nil clears; re-init clears all.
+        rt.send_message(cls, "setObjectBeingTested:",
+            ctx, &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "objectBeingTested", ctx, &[]).unwrap(),
+            FoundationValue::Null);
+        rt.send_message(cls, "init", ctx, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "topLevelObject", ctx, &[]).unwrap(),
+            FoundationValue::Null);
+        // Selectors do not leak either way.
+        let five = rt.nsnumber_int(5);
+        assert!(rt.send_message("NSNumber",
+            "topLevelObject", five, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", ctx,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            ctx, &[ov(ctx)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            ctx, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", ctx,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn script_command_description_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSScriptCommandDescription";
