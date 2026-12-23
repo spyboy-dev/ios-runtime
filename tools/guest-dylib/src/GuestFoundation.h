@@ -2990,6 +2990,28 @@ expectedContentLength:(NSInteger)length
 - (NSString *)suggestedFilename;
 @end
 
+// NSHTTPURLResponse: status code and header fields
+// held as real values in-process. MIMEType,
+// textEncodingName and expectedContentLength derive
+// from the Content-Type (with charset) and
+// Content-Length headers; a bad or missing length is
+// NSURLResponseUnknownLength. Header lookup is
+// case-insensitive with nil when absent, and
+// allHeaderFields is a fresh dictionary each call.
+// A non-NSURL URL, non-string HTTP version,
+// non-dictionary headerFields, or non-string header
+// name or value raises NSInvalidArgumentException.
+@interface NSHTTPURLResponse : NSURLResponse
++ (NSString *)localizedStringForStatusCode:(NSInteger)statusCode;
+- (id)initWithURL:(NSURL *)url
+       statusCode:(NSInteger)statusCode
+      HTTPVersion:(NSString *)httpVersion
+     headerFields:(NSDictionary *)headerFields;
+- (NSInteger)statusCode;
+- (NSDictionary *)allHeaderFields;
+- (NSString *)valueForHTTPHeaderField:(NSString *)field;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;

@@ -168,6 +168,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSAssertionHandler, _OBJC_METACLASS_$_NSAssertionHandler, "
          "_OBJC_CLASS_$_NSProcessInfo, _OBJC_METACLASS_$_NSProcessInfo, "
          "_OBJC_CLASS_$_NSURLResponse, _OBJC_METACLASS_$_NSURLResponse, "
+         "_OBJC_CLASS_$_NSHTTPURLResponse, _OBJC_METACLASS_$_NSHTTPURLResponse, "
          "_OBJC_CLASS_$_NSThread, _OBJC_METACLASS_$_NSThread, "
          "_OBJC_CLASS_$_NSOrderedSet, _OBJC_METACLASS_$_NSOrderedSet, "
          "_OBJC_CLASS_$_NSMutableOrderedSet, _OBJC_METACLASS_$_NSMutableOrderedSet, "
@@ -335,3 +336,4 @@ build_one exception GateExceptionApp com.example.gate.exception
 build_one assertion GateAssertionApp com.example.gate.assertion
 build_one processinfo GateProcessInfoApp com.example.gate.processinfo
 build_one urlresponse GateURLResponseApp com.example.gate.urlresponse
+build_one httpresponse GateHTTPResponseApp com.example.gate.httpresponse
