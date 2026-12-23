@@ -4345,6 +4345,28 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptSuiteRegistry", &[
+            ("sharedScriptSuiteRegistry", "@@:"),
+            ("shared", "@@:"),
+            ("setShared:", "v@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("loadSuitesFrom:", "v@:@"),
+            ("loadSuiteWith:from:", "v@:@@"),
+            ("register:", "v@:@"),
+            ("suiteNames", "@@:"),
+            ("appleEventCodeForSuite:", "I@:@"),
+            ("suiteForAppleEventCode:", "@@:I"),
+            ("bundleForSuite:", "@@:@"),
+            ("aeteResource:", "@@:@"),
+            ("classDescriptionsInSuite:", "@@:@"),
+            ("commandDescriptionsInSuite:", "@@:@"),
+            ("classDescriptionWithAppleEventCode:", "@@:I"),
+            ("commandDescriptionWithAppleEventClass:andAppleEventCode:", "@@:II"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22696,6 +22718,13 @@ impl FoundationRuntime {
                     evaluation_error_number: 0,
                 }
             }
+            "NSScriptSuiteRegistry" => {
+                FoundationObject::ScriptSuiteRegistry {
+                    suites: Vec::new(),
+                    registered: Vec::new(),
+                    loaded_bundles: Vec::new(),
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -23041,6 +23070,10 @@ impl FoundationRuntime {
                 self.script_object_specifier_send(
                     selector, receiver, args)
             }
+            "NSScriptSuiteRegistry" => {
+                self.script_suite_registry_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -23300,6 +23333,52 @@ impl FoundationRuntime {
                             },
                         ),
                     ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSScriptSuiteRegistry" => match selector {
+                // Gate widening 134. The shared
+                // registry is one real singleton
+                // holding its loaded suites
+                // in-process; setShared: replaces
+                // it with a validated registry.
+                "sharedScriptSuiteRegistry"
+                | "shared" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "scriptSuiteRegistry",
+                            FoundationObject::ScriptSuiteRegistry {
+                                suites: Vec::new(),
+                                registered: Vec::new(),
+                                loaded_bundles:
+                                    Vec::new(),
+                            },
+                        ),
+                    ))
+                }
+                "setShared:" => {
+                    match args.get(0) {
+                        Some(
+                            FoundationValue::Object(id),
+                        ) if matches!(
+                            self.objects.get(id),
+                            Some(
+                                FoundationObject::ScriptSuiteRegistry {
+                                    ..
+                                },
+                            )
+                        ) =>
+                        {
+                            self.singletons.insert(
+                                "scriptSuiteRegistry",
+                                *id,
+                            );
+                            Ok(FoundationValue::Void)
+                        }
+                        _ => Err(provider_invalid(
+                            "NSScriptSuiteRegistry shared registry must be an NSScriptSuiteRegistry",
+                        )),
+                    }
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -53300,6 +53379,855 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSScriptObjectSpecifier",
+                selector)),
+        }
+    }
+
+    fn script_suite_registry_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 134. Loaded suites,
+        // registered descriptions and loaded
+        // bundles held as real values
+        // in-process. Plain init holds none
+        // of them. loadSuiteWith:from:
+        // parses a host-readable suite
+        // dictionary for real (Name,
+        // AppleEventCode, Classes and
+        // Commands entries with their
+        // codes); a guest dictionary is held
+        // opaque with no suite name claimed.
+        // Loading a named suite again
+        // replaces it. loadSuitesFrom: holds
+        // the bundle; no .scriptSuite
+        // resource is read from disk, so it
+        // adds no suites by itself.
+        // register: folds a host script
+        // class or command description into
+        // its named suite for real; any
+        // other object is held registered
+        // with no suite invented.
+        // classDescriptionsInSuite: and
+        // commandDescriptionsInSuite: answer
+        // real description objects for a
+        // known suite and nil for an unknown
+        // one. aeteResource: answers nil: no
+        // aete resource is synthesized or
+        // loaded in-process. No Apple Event
+        // is sent anywhere. Nil or
+        // non-object dictionary, bundle,
+        // coder or registered description, a
+        // suite dictionary with no non-empty
+        // Name, a non-dictionary Classes or
+        // Commands section, a nil, non-string
+        // or empty suite name, or a
+        // non-integer Apple event code raise
+        // NSInvalidArgumentException with old
+        // values staying. Registry selectors
+        // do not leak onto other objects and
+        // their selectors do not leak onto
+        // the registry. Identity equality
+        // and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptSuiteRegistry {
+                    suites,
+                    registered,
+                    loaded_bundles,
+                },
+            ) => (
+                suites.clone(),
+                registered.clone(),
+                loaded_bundles.clone(),
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptSuiteRegistry",
+                ))
+            }
+        };
+        let (mut suites, mut registered,
+            mut loaded_bundles) = state;
+        let object_arg = |args: &[FoundationValue],
+                          i: usize,
+                          required: bool,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                Some(FoundationValue::Null) | None
+                    if !required =>
+                {
+                    Ok((None, 0))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // Suite name: host NSString must be
+        // non-empty; a guest name is opaque
+        // (None) and matches no held suite.
+        let name_arg = |this: &Self,
+                        args: &[FoundationValue],
+                        i: usize|
+         -> Result<Option<String>, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    let text = this
+                        .string_value(*id)
+                        .filter(|t| !t.is_empty())
+                        .ok_or_else(|| {
+                            provider_invalid(
+                                "NSScriptSuiteRegistry suite name must be a non-empty NSString",
+                            )
+                        })?;
+                    Ok(Some(text))
+                }
+                Some(FoundationValue::String(text))
+                    if !text.is_empty() =>
+                {
+                    Ok(Some(text.clone()))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok(None),
+                _ => Err(provider_invalid(
+                    "NSScriptSuiteRegistry suite name must be a non-empty NSString",
+                )),
+            }
+        };
+        let code_arg = |args: &[FoundationValue],
+                        i: usize|
+         -> Result<i64, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Int(v)) => Ok(*v),
+                _ => Err(provider_invalid(
+                    "NSScriptSuiteRegistry Apple event code must be an integer",
+                )),
+            }
+        };
+        let code_of = |this: &Self, id: ObjectId| {
+            if let Some(text) = this.string_value(id) {
+                let bytes = text.as_bytes();
+                if bytes.len() == 4 {
+                    return Some(
+                        ((bytes[0] as i64) << 24)
+                            | ((bytes[1] as i64) << 16)
+                            | ((bytes[2] as i64) << 8)
+                            | (bytes[3] as i64),
+                    );
+                }
+                return None;
+            }
+            match this.objects.get(&id) {
+                Some(FoundationObject::Number(
+                    NumberValue::Int(v),
+                )) => Some(*v),
+                _ => None,
+            }
+        };
+        // Host-readable dictionary entries as
+        // (key text, value id); None when the
+        // object is not a host dictionary.
+        let dict_text_entries =
+            |this: &Self, id: ObjectId| {
+                this.dict_entries(id).ok().map(|pairs| {
+                    pairs
+                        .into_iter()
+                        .filter_map(|(k, v)| {
+                            this.string_value(k)
+                                .map(|t| (t, v))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            };
+        let write_back = |this: &mut Self,
+                          suites: Vec<_>,
+                          registered: Vec<_>,
+                          loaded_bundles: Vec<_>| {
+            if let Some(slot) =
+                this.objects.get_mut(&receiver)
+            {
+                *slot =
+                    FoundationObject::ScriptSuiteRegistry {
+                        suites,
+                        registered,
+                        loaded_bundles,
+                    };
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    object_arg(args, 0, true,
+                        "NSScriptSuiteRegistry coder must be an object")?;
+                }
+                write_back(self, Vec::new(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "loadSuitesFrom:" => {
+                let bundle = object_arg(args, 0,
+                    true,
+                    "NSScriptSuiteRegistry bundle must be an object")?;
+                if !loaded_bundles.contains(&bundle) {
+                    loaded_bundles.push(bundle);
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                Ok(FoundationValue::Void)
+            }
+            "loadSuiteWith:from:" => {
+                let dict = object_arg(args, 0, true,
+                    "NSScriptSuiteRegistry suite dictionary must be an object")?;
+                let bundle = object_arg(args, 1,
+                    false,
+                    "NSScriptSuiteRegistry bundle must be an object")?;
+                // Parse fully before mutating so
+                // an invalid dictionary leaves
+                // old values staying.
+                let mut name: Option<String> = None;
+                let mut code: i64 = 0;
+                let mut classes: Vec<(
+                    String,
+                    i64,
+                    Option<ObjectId>,
+                    Option<ObjectId>,
+                )> = Vec::new();
+                let mut commands: Vec<(
+                    String,
+                    i64,
+                    i64,
+                    Option<ObjectId>,
+                    Option<ObjectId>,
+                )> = Vec::new();
+                if let Some(dict_id) = dict.0 {
+                    let entries = dict_text_entries(
+                        self, dict_id)
+                    .ok_or_else(|| {
+                        provider_invalid(
+                            "NSScriptSuiteRegistry suite dictionary must be an NSDictionary",
+                        )
+                    })?;
+                    let lookup = |key: &str| {
+                        entries
+                            .iter()
+                            .find(|(k, _)| k == key)
+                            .map(|(_, v)| *v)
+                    };
+                    name = lookup("Name")
+                        .and_then(|id| {
+                            self.string_value(id)
+                        })
+                        .filter(|t| !t.is_empty());
+                    if name.is_none() {
+                        return Err(provider_invalid(
+                            "NSScriptSuiteRegistry suite dictionary must hold a non-empty Name",
+                        ));
+                    }
+                    if let Some(id) =
+                        lookup("AppleEventCode")
+                    {
+                        code = code_of(self, id)
+                            .unwrap_or(0);
+                    }
+                    for section in
+                        ["Classes", "Commands"]
+                    {
+                        if let Some(section_id) =
+                            lookup(section)
+                        {
+                            let section_entries =
+                                dict_text_entries(
+                                    self, section_id)
+                                .ok_or_else(|| {
+                                    provider_invalid(
+                                        "NSScriptSuiteRegistry Classes and Commands must be dictionaries",
+                                    )
+                                })?;
+                            for (entry_name, entry_id)
+                                in section_entries
+                            {
+                                let fields =
+                                    dict_text_entries(
+                                        self, entry_id)
+                                    .unwrap_or_default();
+                                let field = |key: &str| {
+                                    fields
+                                        .iter()
+                                        .find(|(k, _)| {
+                                            k == key
+                                        })
+                                        .map(|(_, v)| *v)
+                                };
+                                let entry_code = field(
+                                    "AppleEventCode",
+                                )
+                                .and_then(|id| {
+                                    code_of(self, id)
+                                })
+                                .unwrap_or(0);
+                                if section == "Classes" {
+                                    classes.push((
+                                        entry_name,
+                                        entry_code,
+                                        None,
+                                        Some(entry_id),
+                                    ));
+                                } else {
+                                    let class_code =
+                                        field(
+                                            "AppleEventClassCode",
+                                        )
+                                        .and_then(|id| {
+                                            code_of(
+                                                self, id)
+                                        })
+                                        .unwrap_or(0);
+                                    commands.push((
+                                        entry_name,
+                                        class_code,
+                                        entry_code,
+                                        None,
+                                        Some(entry_id),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(existing) = name
+                    .as_ref()
+                    .and_then(|n| {
+                        suites.iter().position(
+                            |(suite_name, ..)| {
+                                suite_name.as_ref()
+                                    == Some(n)
+                            },
+                        )
+                    })
+                {
+                    suites.remove(existing);
+                }
+                suites.push((
+                    name,
+                    code,
+                    bundle.0,
+                    bundle.1,
+                    dict.0,
+                    dict.1,
+                    classes,
+                    commands,
+                ));
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                Ok(FoundationValue::Void)
+            }
+            "register:" => {
+                let value = object_arg(args, 0, true,
+                    "NSScriptSuiteRegistry registered description must be an object")?;
+                let folded = match value.0 {
+                    Some(id) => match self
+                        .objects
+                        .get(&id)
+                    {
+                        Some(
+                            FoundationObject::ScriptClassDescription {
+                                suite_name,
+                                class_name,
+                                dictionary,
+                                ..
+                            },
+                        ) => match (
+                            suite_name.clone(),
+                            class_name.clone(),
+                        ) {
+                            (Some(suite), Some(class)) => {
+                                let dict = *dictionary;
+                                let code = dict
+                                    .and_then(|d| {
+                                        dict_text_entries(
+                                            self, d)
+                                    })
+                                    .and_then(|entries| {
+                                        entries
+                                            .into_iter()
+                                            .find(|(k, _)| {
+                                                k == "AppleEventCode"
+                                            })
+                                            .map(|(_, v)| v)
+                                    })
+                                    .and_then(|v| {
+                                        code_of(self, v)
+                                    })
+                                    .unwrap_or(0);
+                                Some((
+                                    suite,
+                                    true,
+                                    class,
+                                    0,
+                                    code,
+                                    id,
+                                    dict,
+                                ))
+                            }
+                            _ => None,
+                        },
+                        Some(
+                            FoundationObject::ScriptCommandDescription {
+                                suite_name,
+                                command_name,
+                                dictionary,
+                                ..
+                            },
+                        ) => match (
+                            suite_name.clone(),
+                            command_name.clone(),
+                        ) {
+                            (Some(suite), Some(cmd)) => {
+                                let dict = *dictionary;
+                                let fields = dict
+                                    .and_then(|d| {
+                                        dict_text_entries(
+                                            self, d)
+                                    })
+                                    .unwrap_or_default();
+                                let field =
+                                    |key: &str| {
+                                        fields
+                                            .iter()
+                                            .find(|(k, _)| {
+                                                k == key
+                                            })
+                                            .map(|(_, v)| *v)
+                                            .and_then(|v| {
+                                                code_of(
+                                                    self, v)
+                                            })
+                                            .unwrap_or(0)
+                                    };
+                                Some((
+                                    suite,
+                                    false,
+                                    cmd,
+                                    field(
+                                        "AppleEventClassCode",
+                                    ),
+                                    field(
+                                        "AppleEventCode",
+                                    ),
+                                    id,
+                                    dict,
+                                ))
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    None => None,
+                };
+                match folded {
+                    Some((
+                        suite,
+                        is_class,
+                        entry_name,
+                        class_code,
+                        code,
+                        desc_id,
+                        dict,
+                    )) => {
+                        let pos = match suites
+                            .iter()
+                            .position(
+                                |(suite_name, ..)| {
+                                    suite_name.as_ref()
+                                        == Some(&suite)
+                                },
+                            ) {
+                            Some(pos) => pos,
+                            None => {
+                                suites.push((
+                                    Some(suite),
+                                    0,
+                                    None,
+                                    0,
+                                    None,
+                                    0,
+                                    Vec::new(),
+                                    Vec::new(),
+                                ));
+                                suites.len() - 1
+                            }
+                        };
+                        if is_class {
+                            let entries =
+                                &mut suites[pos].6;
+                            match entries.iter_mut().find(
+                                |(n, ..)| {
+                                    *n == entry_name
+                                },
+                            ) {
+                                Some(entry) => {
+                                    entry.1 = code;
+                                    entry.2 =
+                                        Some(desc_id);
+                                    entry.3 = dict;
+                                }
+                                None => entries.push((
+                                    entry_name,
+                                    code,
+                                    Some(desc_id),
+                                    dict,
+                                )),
+                            }
+                        } else {
+                            let entries =
+                                &mut suites[pos].7;
+                            match entries.iter_mut().find(
+                                |(n, ..)| {
+                                    *n == entry_name
+                                },
+                            ) {
+                                Some(entry) => {
+                                    entry.1 = class_code;
+                                    entry.2 = code;
+                                    entry.3 =
+                                        Some(desc_id);
+                                    entry.4 = dict;
+                                }
+                                None => entries.push((
+                                    entry_name,
+                                    class_code,
+                                    code,
+                                    Some(desc_id),
+                                    dict,
+                                )),
+                            }
+                        }
+                    }
+                    None => {
+                        if !registered.contains(&value) {
+                            registered.push(value);
+                        }
+                    }
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                Ok(FoundationValue::Void)
+            }
+            "suiteNames" => {
+                let ids: Vec<ObjectId> = suites
+                    .iter()
+                    .filter_map(|(name, ..)| {
+                        name.clone()
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|name| self.nsstring(&name))
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.nsarray(&ids),
+                ))
+            }
+            "appleEventCodeForSuite:" => {
+                let name = name_arg(self, args, 0)?;
+                let code = name
+                    .as_ref()
+                    .and_then(|n| {
+                        suites.iter().find(
+                            |(suite_name, ..)| {
+                                suite_name.as_ref()
+                                    == Some(n)
+                            },
+                        )
+                    })
+                    .map(|(_, code, ..)| *code)
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "suiteForAppleEventCode:" => {
+                let code = code_arg(args, 0)?;
+                let name = if code == 0 {
+                    None
+                } else {
+                    suites
+                        .iter()
+                        .find(|(name, suite_code, ..)| {
+                            name.is_some()
+                                && *suite_code == code
+                        })
+                        .and_then(|(name, ..)| {
+                            name.clone()
+                        })
+                };
+                match name {
+                    Some(name) => Ok(
+                        FoundationValue::Object(
+                            self.nsstring(&name),
+                        ),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "bundleForSuite:" => {
+                let name = name_arg(self, args, 0)?;
+                let bundle = name
+                    .as_ref()
+                    .and_then(|n| {
+                        suites.iter().find(
+                            |(suite_name, ..)| {
+                                suite_name.as_ref()
+                                    == Some(n)
+                            },
+                        )
+                    })
+                    .map(|(_, _, bundle, addr, ..)| {
+                        (*bundle, *addr)
+                    });
+                match bundle {
+                    Some((Some(id), _)) => Ok(
+                        FoundationValue::Object(id),
+                    ),
+                    Some((None, addr)) if addr != 0 => {
+                        Ok(FoundationValue::GuestAddr(
+                            addr,
+                        ))
+                    }
+                    _ => Ok(FoundationValue::Null),
+                }
+            }
+            "aeteResource:" => {
+                name_arg(self, args, 0)?;
+                Ok(FoundationValue::Null)
+            }
+            "classDescriptionsInSuite:"
+            | "commandDescriptionsInSuite:" => {
+                let want_classes = selector
+                    == "classDescriptionsInSuite:";
+                let name = name_arg(self, args, 0)?;
+                let pos = name.as_ref().and_then(|n| {
+                    suites.iter().position(
+                        |(suite_name, ..)| {
+                            suite_name.as_ref()
+                                == Some(n)
+                        },
+                    )
+                });
+                let pos = match pos {
+                    Some(pos) => pos,
+                    None => {
+                        return Ok(
+                            FoundationValue::Null,
+                        )
+                    }
+                };
+                let suite_name =
+                    suites[pos].0.clone();
+                let mut ids: Vec<ObjectId> =
+                    Vec::new();
+                if want_classes {
+                    for entry in
+                        suites[pos].6.iter_mut()
+                    {
+                        let id = match entry.2 {
+                            Some(id) => id,
+                            None => {
+                                let id = self.alloc(
+                                    FoundationObject::ScriptClassDescription {
+                                        suite_name:
+                                            suite_name
+                                                .clone(),
+                                        class_name: Some(
+                                            entry.0.clone(),
+                                        ),
+                                        described: None,
+                                        described_addr: 0,
+                                        dictionary: entry.3,
+                                        dictionary_addr: 0,
+                                    },
+                                );
+                                entry.2 = Some(id);
+                                id
+                            }
+                        };
+                        ids.push(id);
+                    }
+                } else {
+                    for entry in
+                        suites[pos].7.iter_mut()
+                    {
+                        let id = match entry.3 {
+                            Some(id) => id,
+                            None => {
+                                let id = self.alloc(
+                                    FoundationObject::ScriptCommandDescription {
+                                        suite_name:
+                                            suite_name
+                                                .clone(),
+                                        command_name: Some(
+                                            entry.0.clone(),
+                                        ),
+                                        dictionary: entry.4,
+                                        dictionary_addr: 0,
+                                    },
+                                );
+                                entry.3 = Some(id);
+                                id
+                            }
+                        };
+                        ids.push(id);
+                    }
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                Ok(FoundationValue::Object(
+                    self.nsarray(&ids),
+                ))
+            }
+            "classDescriptionWithAppleEventCode:" => {
+                let code = code_arg(args, 0)?;
+                if code == 0 {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut found: Option<ObjectId> =
+                    None;
+                for suite in suites.iter_mut() {
+                    let suite_name = suite.0.clone();
+                    for entry in suite.6.iter_mut() {
+                        if entry.1 == code {
+                            found = Some(match entry.2 {
+                                Some(id) => id,
+                                None => {
+                                    let id = self.alloc(
+                                        FoundationObject::ScriptClassDescription {
+                                            suite_name:
+                                                suite_name
+                                                    .clone(),
+                                            class_name:
+                                                Some(
+                                                    entry
+                                                        .0
+                                                        .clone(),
+                                                ),
+                                            described: None,
+                                            described_addr:
+                                                0,
+                                            dictionary:
+                                                entry.3,
+                                            dictionary_addr:
+                                                0,
+                                        },
+                                    );
+                                    entry.2 = Some(id);
+                                    id
+                                }
+                            });
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                match found {
+                    Some(id) => Ok(
+                        FoundationValue::Object(id),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "commandDescriptionWithAppleEventClass:andAppleEventCode:" => {
+                let class_code = code_arg(args, 0)?;
+                let code = code_arg(args, 1)?;
+                if class_code == 0 && code == 0 {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut found: Option<ObjectId> =
+                    None;
+                for suite in suites.iter_mut() {
+                    let suite_name = suite.0.clone();
+                    for entry in suite.7.iter_mut() {
+                        if entry.1 == class_code
+                            && entry.2 == code
+                        {
+                            found = Some(match entry.3 {
+                                Some(id) => id,
+                                None => {
+                                    let id = self.alloc(
+                                        FoundationObject::ScriptCommandDescription {
+                                            suite_name:
+                                                suite_name
+                                                    .clone(),
+                                            command_name:
+                                                Some(
+                                                    entry
+                                                        .0
+                                                        .clone(),
+                                                ),
+                                            dictionary:
+                                                entry.4,
+                                            dictionary_addr:
+                                                0,
+                                        },
+                                    );
+                                    entry.3 = Some(id);
+                                    id
+                                }
+                            });
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                match found {
+                    Some(id) => Ok(
+                        FoundationValue::Object(id),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptSuiteRegistry: {:#x}> {{ suites: {}, registered: {}, loadedBundles: {} }}",
+                    receiver.0,
+                    suites
+                        .iter()
+                        .filter_map(|(name, ..)| {
+                            name.as_deref()
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    registered.len(),
+                    loaded_bundles.len(),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptSuiteRegistry",
                 selector)),
         }
     }

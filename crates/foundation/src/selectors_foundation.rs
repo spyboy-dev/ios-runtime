@@ -3458,6 +3458,7 @@ impl FoundationRuntime {
             | "NSScriptCommandDescription"
             | "NSScriptExecutionContext"
             | "NSScriptObjectSpecifier"
+            | "NSScriptSuiteRegistry"
         ) {
             return None;
         }
@@ -3578,6 +3579,7 @@ impl FoundationRuntime {
             | "NSScriptCommandDescription"
             | "NSScriptExecutionContext"
             | "NSScriptObjectSpecifier"
+            | "NSScriptSuiteRegistry"
         ) {
             return None;
         }

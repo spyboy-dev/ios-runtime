@@ -962,6 +962,44 @@ enum FoundationObject {
         evaluation_error: Option<ObjectId>,
         evaluation_error_number: i64,
     },
+    /// NSScriptSuiteRegistry (gate
+    /// widening 134). Loaded suites
+    /// (name, Apple event code, bundle,
+    /// suite dictionary, class and
+    /// command entries with their codes
+    /// and description objects),
+    /// registered descriptions and loaded
+    /// bundles held as real values
+    /// in-process. Suite dictionaries
+    /// are parsed for real when
+    /// host-readable; no .scriptSuite or
+    /// aete resource is read from disk
+    /// and no Apple Event is sent.
+    ScriptSuiteRegistry {
+        suites: Vec<(
+            Option<String>,
+            i64,
+            Option<ObjectId>,
+            u64,
+            Option<ObjectId>,
+            u64,
+            Vec<(
+                String,
+                i64,
+                Option<ObjectId>,
+                Option<ObjectId>,
+            )>,
+            Vec<(
+                String,
+                i64,
+                i64,
+                Option<ObjectId>,
+                Option<ObjectId>,
+            )>,
+        )>,
+        registered: Vec<(Option<ObjectId>, u64)>,
+        loaded_bundles: Vec<(Option<ObjectId>, u64)>,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2043,6 +2081,9 @@ impl FoundationRuntime {
             FoundationObject::ScriptObjectSpecifier {
                 ..
             } => "NSScriptObjectSpecifier".to_string(),
+            FoundationObject::ScriptSuiteRegistry {
+                ..
+            } => "NSScriptSuiteRegistry".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
