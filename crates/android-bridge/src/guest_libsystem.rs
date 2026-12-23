@@ -786,7 +786,18 @@ pub mod libsys_fn {
     // info) are unmodelled in the core, so they keep
     // answering ENOSYS rather than guessing layouts.
     pub const PROC_PIDINFO: u32 = 1259;
-    pub const LAST: u32 = 1259;
+    // memorystatus_get_level (syscalls.master 453)
+    // past proc_pidinfo so no existing index moves:
+    // it had no symbol alias and answered ENOSYS,
+    // despite the darwin-kernel jetsam core owning
+    // the shared memorystatus level host-side.
+    // memorystatus_control (440) stays unmapped:
+    // its command flavors set jetsam priority and
+    // limits on other processes, which this bridge
+    // does not model, so it keeps answering ENOSYS
+    // rather than faking jetsam control.
+    pub const MEMORYSTATUS_GET_LEVEL: u32 = 1260;
+    pub const LAST: u32 = 1260;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1216,6 +1227,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_kevent" => f::KEVENT,
         "_kevent64" => f::KEVENT64,
         "_proc_pidinfo" => f::PROC_PIDINFO,
+        "_memorystatus_get_level" => f::MEMORYSTATUS_GET_LEVEL,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -1966,6 +1978,15 @@ pub struct LibSysState {
     /// audit/auditon/auditctl and the legacy
     /// getaudit/setaudit stay ENOSYS.
     audit: darwin_kernel::audit_auid::ProcessAuditState,
+    /// Memorystatus level (memorystatus_get_level,
+    /// kern.memorystatus_level): the darwin-kernel
+    /// jetsam SharedLevel, sampled from host
+    /// /proc/meminfo at each read so the guest sees
+    /// live available-memory percent, never a
+    /// constant. No jetsam shedding runs on this
+    /// bridge and memorystatus_control stays
+    /// ENOSYS; only the level read is wired.
+    memorystatus_level: darwin_kernel::jetsam::SharedLevel,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2221,6 +2242,7 @@ impl LibSysState {
                 .to_vec(),
             itimers: darwin_kernel::itimer::ItimerCore::new(),
             audit: darwin_kernel::audit_auid::ProcessAuditState::new(),
+            memorystatus_level: darwin_kernel::jetsam::SharedLevel::default(),
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -5408,6 +5430,32 @@ fn proc_pidinfo_guest(
     Ok(written as i64)
 }
 
+/// memorystatus_get_level(level): writes the
+/// current memorystatus level (available memory
+/// percent, 0..=100) as a u32 through the
+/// pointer and returns 0. Pointer validation
+/// first: NULL, misaligned, or unmapped is
+/// EFAULT and nothing is written. The level is
+/// sampled live from the host at each call over
+/// the darwin-kernel jetsam SharedLevel; where
+/// the host has no readable meminfo the last
+/// level stands instead of an invented one.
+fn memorystatus_get_level_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    if x[0] == 0 || x[0] % 4 != 0 {
+        return Err(EFAULT);
+    }
+    core.read_bytes(x[0], 4).map_err(|_| EFAULT)?;
+    state.libsys.memorystatus_level.sample_host();
+    let level = state.libsys.memorystatus_level.get_level() as u32;
+    core.write_bytes(x[0], &level.to_le_bytes())
+        .map_err(|_| EFAULT)?;
+    Ok(0)
+}
+
 /// Filesystem control: fsctl (242) and quotactl
 /// (165). Honest limits, stated plainly: the one
 /// guest volume is the host sandbox directory, so
@@ -8250,6 +8298,13 @@ pub fn call_libsys_fn(
                 }
                 "machdep.cpu.brand_string" => {
                     write_str(core, "Apple A17 Pro");
+                    ret(gate, 0);
+                }
+                "kern.memorystatus_level" => {
+                    state.libsys.memorystatus_level.sample_host();
+                    let level =
+                        state.libsys.memorystatus_level.get_level();
+                    write_i32(core, level as i32);
                     ret(gate, 0);
                 }
                 "kern.hostname" => {
@@ -11740,6 +11795,13 @@ fn call_libsys_fn_tail(
         f::PROC_PIDINFO => {
             let mut state = cell.borrow_mut();
             match proc_pidinfo_guest(&mut state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::MEMORYSTATUS_GET_LEVEL => {
+            let mut state = cell.borrow_mut();
+            match memorystatus_get_level_guest(&mut state, core, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -18366,5 +18428,88 @@ mod tests {
         );
         assert_eq!(guest_bytes(&core, buf + 2048, 136), bsd);
         assert_eq!(guest_bytes(&core, buf + 2048 + 136, 96), task);
+    }
+
+    #[test]
+    fn memorystatus_get_level_symbol_and_guest_round_trip() {
+        // memorystatus_get_level had no alias and
+        // answered ENOSYS despite the jetsam core.
+        // memorystatus_control stays ENOSYS: its
+        // flavors control other processes.
+        assert_eq!(
+            libsys_fn_for_symbol("_memorystatus_get_level"),
+            Some(libsys_fn::MEMORYSTATUS_GET_LEVEL)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&libsys_fn::MEMORYSTATUS_GET_LEVEL),
+            "memorystatus index inside the libSystem range"
+        );
+        for name in [
+            "memorystatus_control",
+            "proc_name",
+            "proc_pidpath",
+            "mount",
+            "unmount",
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let buf = core.data_alloc(256, 8);
+
+        // Pointer validation first: NULL, misaligned,
+        // and unmapped level pointers are EFAULT.
+        for x in [
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [buf + 2, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0xdead_0000, 0, 0, 0, 0, 0, 0, 0, 0],
+        ] {
+            assert_eq!(
+                call(&mut core, libsys_fn::MEMORYSTATUS_GET_LEVEL, x),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), EFAULT);
+        }
+
+        // Round trip: returns 0, writes a u32 level
+        // in 0..=100, tail untouched. The value is
+        // sampled live from the host, so only the
+        // range is asserted, never an exact figure.
+        put_bytes(&mut core, buf, &[0xa5u8; 16]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MEMORYSTATUS_GET_LEVEL,
+                [buf, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let level = u32::from_le_bytes(
+            guest_bytes(&core, buf, 4).try_into().unwrap(),
+        );
+        assert!(level <= 100, "level {level} in 0..=100");
+        assert_eq!(guest_bytes(&core, buf + 4, 8), vec![0xa5; 8]);
     }
 }
