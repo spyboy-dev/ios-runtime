@@ -996,7 +996,22 @@ pub mod libsys_fn {
     pub const MKDTEMP: u32 = 1310;
     pub const MKSTEMPS: u32 = 1311;
     pub const MKTEMP: u32 = 1312;
-    pub const LAST: u32 = 1312;
+    // stdio temporary files past mktemp so no
+    // existing index moves: tmpfile/tmpnam/tempnam
+    // had no symbol alias and answered ENOSYS,
+    // while mkstemp and the FILE table already
+    // create real sandbox files. tmpfile is an
+    // exclusive 0600 file in the guest TMPDIR,
+    // unlinked before it returns so only the
+    // FILE owns it; tmpnam/tempnam only mint an
+    // unused name there (tempnam in a caller
+    // directory), creating nothing, exactly
+    // their documented race. tmpnam_r is not a
+    // Darwin symbol and stays unmapped.
+    pub const TMPFILE: u32 = 1313;
+    pub const TMPNAM: u32 = 1314;
+    pub const TEMPNAM: u32 = 1315;
+    pub const LAST: u32 = 1315;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1479,6 +1494,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mkdtemp" => f::MKDTEMP,
         "_mkstemps" => f::MKSTEMPS,
         "_mktemp" => f::MKTEMP,
+        "_tmpfile" => f::TMPFILE,
+        "_tmpnam" => f::TMPNAM,
+        "_tempnam" => f::TEMPNAM,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2266,6 +2284,11 @@ pub struct LibSysState {
     /// once; 0 until first use.
     login_name: String,
     login_name_addr: u64,
+    /// Static buffer tmpnam(NULL) returns,
+    /// allocated once (L_tmpnam bytes) and
+    /// overwritten by each call, like libSystem;
+    /// 0 until first use.
+    tmpnam_addr: u64,
     /// Host identity: hostname iphone, shared by
     /// gethostname, uname and kern.hostname; no
     /// NIS domain, so domain_name is empty;
@@ -2540,6 +2563,7 @@ impl LibSysState {
             },
             login_name: "mobile".to_string(),
             login_name_addr: 0,
+            tmpnam_addr: 0,
             hostname: "iphone".to_string(),
             domain_name: String::new(),
             host_id: {
@@ -6154,6 +6178,170 @@ fn mktemp_guest(
         }
     }
     Err(EEXIST)
+}
+
+/// Directory tmpfile/tmpnam mint names in: the
+/// guest TMPDIR when set and non-empty, else
+/// /tmp, matching the environment this bridge
+/// hands the guest.
+fn tmp_dir_guest(state: &HleState) -> String {
+    match state.libsys.env.get("TMPDIR") {
+        Some(dir) if !dir.is_empty() => dir.clone(),
+        _ => "/tmp".to_string(),
+    }
+}
+
+/// Mint one unused `{dir}/{prefix}XXXXXX` name in
+/// the guest sandbox, creating nothing. The
+/// directory must exist (ENOENT) and be a
+/// directory (ENOTDIR) under the same namei walk
+/// open uses; a prefix carrying a slash is
+/// EINVAL. Only the first five prefix characters
+/// are used, as tempnam documents. The six
+/// random characters come from the arc4random
+/// source and a name that already exists (file,
+/// directory, or symlink) is retried, never
+/// reused.
+fn tmp_name_guest(
+    state: &mut HleState,
+    dir: &str,
+    prefix: &str,
+) -> Result<String, i32> {
+    if prefix.contains('/') {
+        return Err(EINVAL);
+    }
+    let (host_dir, _) = state.libsys.resolve_path_checked(dir, false)?;
+    match std::fs::metadata(&host_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(ENOTDIR),
+        Err(e) => return Err(errno_of(&e)),
+    }
+    let prefix: String = prefix.chars().take(5).collect();
+    let base = dir.trim_end_matches('/');
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    for _ in 0..128 {
+        let mut name = format!("{base}/{prefix}");
+        let mut filled = 0;
+        while filled < 6 {
+            let mut byte = [0u8; 1];
+            state.libsys.fill_random(&mut byte);
+            if byte[0] < 248 {
+                name.push(CHARS[(byte[0] % 62) as usize] as char);
+                filled += 1;
+            }
+        }
+        let (host, _) = state.libsys.resolve_path_checked(&name, false)?;
+        if std::fs::symlink_metadata(&host).is_err() {
+            return Ok(name);
+        }
+    }
+    Err(EEXIST)
+}
+
+/// tmpfile(): an exclusive 0600 read/write file
+/// in the guest TMPDIR, unlinked before it
+/// returns so the returned FILE is its only
+/// name and fclose leaves nothing behind. A
+/// TMPDIR under the read-only system image is
+/// EROFS, a missing one ENOENT.
+fn tmpfile_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+) -> Result<i64, i32> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = tmp_dir_guest(state);
+    for _ in 0..128 {
+        let name = tmp_name_guest(state, &dir, "tmp.")?;
+        let (host, under_system) =
+            state.libsys.resolve_path_checked(&name, false)?;
+        if under_system {
+            return Err(EROFS);
+        }
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true).write(true).create_new(true).mode(0o600);
+        match opts.open(&host) {
+            Ok(file) => {
+                // Unlink while open: the fd keeps
+                // the inode, no directory entry
+                // survives for another guest call
+                // to find.
+                let _ = std::fs::remove_file(&host);
+                let fd = state.libsys.alloc_fd(Fd::File(file));
+                return Ok(state.libsys.file_for_fd(core, fd) as i64);
+            }
+            Err(e) if errno_of(&e) == EEXIST => continue,
+            Err(e) => return Err(errno_of(&e)),
+        }
+    }
+    Err(EEXIST)
+}
+
+/// tmpnam(s): an unused name in the guest
+/// TMPDIR, creating nothing. A NULL s returns
+/// the static L_tmpnam buffer, overwritten by
+/// each call; a non-NULL s is written in place
+/// (its size is the caller's L_tmpnam promise)
+/// and returned, an unwritable one EFAULT.
+fn tmpnam_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    let dir = tmp_dir_guest(state);
+    let name = tmp_name_guest(state, &dir, "tmp.")?;
+    if x[0] == 0 {
+        if state.libsys.tmpnam_addr == 0 {
+            state.libsys.tmpnam_addr =
+                state.libsys.heap_alloc(core, 1024, 16);
+            if state.libsys.tmpnam_addr == 0 {
+                return Err(ENOMEM);
+            }
+        }
+        let addr = state.libsys.tmpnam_addr;
+        write_cstr(core, addr, &name, 1024);
+        return Ok(addr as i64);
+    }
+    let mut bytes = name.into_bytes();
+    bytes.push(0);
+    core.write_bytes(x[0], &bytes).map_err(|_| EFAULT)?;
+    Ok(x[0] as i64)
+}
+
+/// tempnam(dir, prefix): an unused name as a
+/// fresh heap string the caller frees, creating
+/// nothing. A NULL or empty dir means the guest
+/// TMPDIR; a NULL prefix means "tmp.", an empty
+/// one no prefix. Unreadable non-NULL pointers
+/// are EFAULT before anything is minted.
+fn tempnam_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    let dir = if x[0] == 0 {
+        tmp_dir_guest(state)
+    } else {
+        let dir = core.read_cstr(x[0]).map_err(|_| EFAULT)?;
+        if dir.is_empty() {
+            tmp_dir_guest(state)
+        } else {
+            dir
+        }
+    };
+    let prefix = if x[1] == 0 {
+        "tmp.".to_string()
+    } else {
+        core.read_cstr(x[1]).map_err(|_| EFAULT)?
+    };
+    let name = tmp_name_guest(state, &dir, &prefix)?;
+    let addr = state
+        .libsys
+        .heap_alloc(core, name.len() as u64 + 1, 16);
+    if addr == 0 {
+        return Err(ENOMEM);
+    }
+    write_cstr(core, addr, &name, name.len() + 1);
+    Ok(addr as i64)
 }
 
 /// alarm/ualarm over the itimer core's
@@ -13124,6 +13312,23 @@ fn call_libsys_fn_tail(
             // errno set, not the -1 fail() writes.
             let mut state = cell.borrow_mut();
             match mktemp_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => {
+                    state.libsys.set_errno(core, e);
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::TMPFILE | f::TMPNAM | f::TEMPNAM => {
+            // Pointer returns: failure is NULL with
+            // errno set, not the -1 fail() writes.
+            let mut state = cell.borrow_mut();
+            let result = match index {
+                f::TMPFILE => tmpfile_guest(&mut state, core),
+                f::TMPNAM => tmpnam_guest(&mut state, core, &x),
+                _ => tempnam_guest(&mut state, core, &x),
+            };
+            match result {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => {
                     state.libsys.set_errno(core, e);
