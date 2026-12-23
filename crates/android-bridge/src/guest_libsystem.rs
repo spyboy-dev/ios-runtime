@@ -2003,7 +2003,22 @@ pub mod libsys_fn {
     pub const PROCESSOR_SET_POLICY_ENABLE: u32 = 1450;
     pub const PROCESSOR_SET_POLICY_DISABLE: u32 = 1451;
     pub const PROCESSOR_SET_MAX_PRIORITY: u32 = 1452;
-    pub const LAST: u32 = 1452;
+    // Task creation + threaded check past
+    // processor-set policy so no existing index
+    // moves: neither had a symbol alias and both
+    // answered ENOSYS. task_create(parent, ledgers,
+    // ledger_count, inherit_memory, &child) is the
+    // XNU shape verbatim: a null parent is
+    // KERN_INVALID_ARGUMENT, every other parent
+    // KERN_FAILURE (XNU no longer supports bare
+    // task creation; the one guest task matches),
+    // child out untouched. pthread_is_threaded_np()
+    // answers 0: one guest thread, pthread_create
+    // is EAGAIN here, so the process never becomes
+    // threaded.
+    pub const TASK_CREATE: u32 = 1453;
+    pub const PTHREAD_IS_THREADED_NP: u32 = 1454;
+    pub const LAST: u32 = 1454;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2604,6 +2619,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PROCESSOR_SET_POLICY_DISABLE,
         "_processor_set_max_priority" =>
             f::PROCESSOR_SET_MAX_PRIORITY,
+        "_task_create" => f::TASK_CREATE,
+        "_pthread_is_threaded_np" =>
+            f::PTHREAD_IS_THREADED_NP,
         "_mach_vm_read_overwrite" | "_vm_read_overwrite" =>
             f::MACH_VM_READ_OVERWRITE,
         "_thread_abort" | "_thread_abort_safely" =>
@@ -17886,6 +17904,18 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::TASK_CREATE | f::PTHREAD_IS_THREADED_NP => {
+            // task_create(parent, ledgers, count,
+            // inherit, &child); is_threaded_np().
+            let kr: u64 = if index == f::PTHREAD_IS_THREADED_NP {
+                0 // one guest thread, never threaded
+            } else if x[0] as u32 == 0 {
+                4 // KERN_INVALID_ARGUMENT, null parent
+            } else {
+                5 // KERN_FAILURE, the XNU answer
+            };
+            ret(gate, kr);
+        }
         f::HOST_KERNEL_VERSION | f::HOST_GET_BOOT_INFO => {
             // host_*(host, out[512 or 4096]).
             let (host, out) = (x[0] as u32, x[1]);
@@ -31015,5 +31045,55 @@ mod tests {
                         libsys_fn::PROCESSOR_SET_MAX_PRIORITY,
                         [pset, 25, 1, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(cell.borrow().libsys.sched_priority, 25);
+    }
+
+    #[test]
+    fn task_create_and_is_threaded_family() {
+        for (name, index) in [
+            ("_task_create", libsys_fn::TASK_CREATE),
+            ("_pthread_is_threaded_np",
+             libsys_fn::PTHREAD_IS_THREADED_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::PTHREAD_IS_THREADED_NP));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(64, 8);
+        put_bytes(&mut core, out, &0x5a5au32.to_le_bytes());
+        // Null parent invalid; self/other parent
+        // KERN_FAILURE, child out untouched either way.
+        assert_eq!(call(&mut core, libsys_fn::TASK_CREATE,
+                        [0, 0, 0, 0, out, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, libsys_fn::TASK_CREATE,
+                        [1, 0, 0, 1, out, 0, 0, 0, 0]), 5);
+        assert_eq!(call(&mut core, libsys_fn::TASK_CREATE,
+                        [9999, out, 2, 0, out, 0, 0, 0, 0]), 5);
+        assert_eq!(
+            u32::from_le_bytes(
+                guest_bytes(&core, out, 4).try_into().unwrap()
+            ),
+            0x5a5a
+        );
+        // One guest thread: never threaded, even
+        // after a pthread_create attempt.
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_IS_THREADED_NP,
+                        [0; 9]), 0);
+        let _ = call(&mut core, libsys_fn::PTHREAD_CREATE,
+                     [out, 0, out, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_IS_THREADED_NP,
+                        [0; 9]), 0);
     }
 }
