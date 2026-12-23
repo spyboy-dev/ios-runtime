@@ -3945,7 +3945,24 @@ fn service_classes() -> Vec<ObjCClass> {
             ("description", "@@:"),
         ]),
         cls("NSMachPort", &[
+            ("port", "@@:"),
+            ("portWithMachPort:", "@@:I"),
+            ("portWithMachPort:options:", "@@:IQ"),
+            ("init", "@@:"),
+            ("initWithMachPort:", "@@:I"),
+            ("initWithMachPort:options:", "@@:IQ"),
             ("machPort", "I@:"),
+            ("isValid", "c@:"),
+            ("invalidate", "v@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("removeFromRunLoop:forMode:", "v@:@@"),
+            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@Q@@Q"),
+            ("reservedSpaceLength", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSMessagePort", &[
             ("portForName:", "@@:@"),
@@ -22948,6 +22965,52 @@ impl FoundationRuntime {
             },
             "NSThread" => self.thread_class(selector, args),
             "NSPort" | "NSMachPort" | "NSMessagePort" => match selector {
+                "portWithMachPort:" | "portWithMachPort:options:"
+                    if class == "NSMachPort" =>
+                {
+                    // Gate widening 114. The mach port
+                    // name is held as a real value
+                    // in-process; no kernel port is
+                    // minted or looked up, so the name
+                    // is only validated as a mach_port_t
+                    // (0..=4294967295, 0 is the null
+                    // port and holds invalid) and the
+                    // options as deallocate flags 0..=3.
+                    // Anything else raises
+                    // NSInvalidArgumentException and
+                    // nothing is coerced or stored.
+                    let mach_port = a_int(args, 0, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSMachPort mach port must be an integer",
+                        ))?;
+                    if !(0..=4294967295).contains(&mach_port) {
+                        return Err(provider_invalid(
+                            "NSMachPort mach port must fit mach_port_t",
+                        ));
+                    }
+                    if selector == "portWithMachPort:options:" {
+                        let options = a_int(args, 1, selector)
+                            .map_err(|_| provider_invalid(
+                                "NSMachPort options must be an integer",
+                            ))?;
+                        if !(0..=3).contains(&options) {
+                            return Err(provider_invalid(
+                                "NSMachPort options must be 0 to 3",
+                            ));
+                        }
+                    }
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::Port {
+                            name: None,
+                            host: None,
+                            valid: mach_port != 0,
+                            delegate_addr: 0,
+                            mach_port,
+                            kind: "NSMachPort",
+                            scheduled: Vec::new(),
+                        },
+                    )))
+                }
                 "port" => Ok(FoundationValue::Object(self.alloc(FoundationObject::Port {
                     name: None,
                     host: None,
@@ -26666,13 +26729,14 @@ impl FoundationRuntime {
         // NSInvalidArgumentException; nothing is
         // coerced or stored and old values stay.
         // Identity equality and hash, no copy.
-        let (valid, delegate_addr, kind, scheduled) =
+        let (valid, delegate_addr, kind, mach_port,
+             scheduled) =
             match self.objects.get(&receiver) {
                 Some(FoundationObject::Port {
                     valid, delegate_addr, kind,
-                    scheduled, ..
+                    mach_port, scheduled, ..
                 }) => (*valid, *delegate_addr, *kind,
-                       scheduled.clone()),
+                       *mach_port, scheduled.clone()),
                 _ => return Err(missing("NSPort")),
             };
         match selector {
@@ -26686,11 +26750,66 @@ impl FoundationRuntime {
                     }
                 }
                 if let Some(FoundationObject::Port {
-                    valid, delegate_addr, scheduled, ..
+                    valid, delegate_addr, mach_port,
+                    scheduled, ..
                 }) = self.objects.get_mut(&receiver)
                 {
                     *valid = true;
                     *delegate_addr = 0;
+                    *mach_port = 0;
+                    scheduled.clear();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithMachPort:"
+            | "initWithMachPort:options:" => {
+                // Gate widening 114. Only an
+                // NSMachPort holds a mach port name;
+                // the name and deallocate options
+                // are validated before anything is
+                // stored, so a bad value raises
+                // NSInvalidArgumentException and
+                // the old values stay. Name 0 is
+                // the null port and holds invalid.
+                if kind != "NSMachPort" {
+                    return Err(no_method(kind, selector));
+                }
+                let name = a_int(args, 0, selector)
+                    .map_err(|_| provider_invalid(
+                        "NSMachPort mach port must be an integer",
+                    ))?;
+                if !(0..=4294967295).contains(&name) {
+                    return Err(provider_invalid(
+                        "NSMachPort mach port must fit mach_port_t",
+                    ));
+                }
+                if selector == "initWithMachPort:options:" {
+                    let options = a_int(args, 1, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSMachPort options must be an integer",
+                        ))?;
+                    if !(0..=3).contains(&options) {
+                        return Err(provider_invalid(
+                            "NSMachPort options must be 0 to 3",
+                        ));
+                    }
+                }
+                for (run_loop, _) in &scheduled {
+                    if let Some(FoundationObject::RunLoop(
+                        state,
+                    )) = self.objects.get_mut(run_loop)
+                    {
+                        state.ports.retain(|p| *p != receiver);
+                    }
+                }
+                if let Some(FoundationObject::Port {
+                    valid, delegate_addr, mach_port,
+                    scheduled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *valid = name != 0;
+                    *delegate_addr = 0;
+                    *mach_port = name;
                     scheduled.clear();
                 }
                 Ok(FoundationValue::Object(receiver))
@@ -26703,7 +26822,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{kind}: {:#x}> {{ valid: {}, delegate: {}, scheduledModes: {} }}",
+                    "<{kind}: {:#x}> {{ valid: {}, delegate: {}, scheduledModes: {}{} }}",
                     receiver.0, valid,
                     if delegate_addr != 0 {
                         "set"
@@ -26711,6 +26830,11 @@ impl FoundationRuntime {
                         "none"
                     },
                     scheduled.len(),
+                    if kind == "NSMachPort" {
+                        format!(", machPort: {mach_port}")
+                    } else {
+                        String::new()
+                    },
                 )),
             )),
             "isValid" => Ok(FoundationValue::Bool(valid)),

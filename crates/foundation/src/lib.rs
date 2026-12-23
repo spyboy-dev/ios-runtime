@@ -17981,6 +17981,91 @@ mod tests {
         }
     }
     #[test]
+    fn mach_port_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMachPort";
+        let ov = FoundationValue::Object;
+        // Plain init: valid, no mach name held.
+        let port = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", port, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "machPort", port,
+            &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "reservedSpaceLength", port, &[]).unwrap(),
+            FoundationValue::Int(0));
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSMachPort"));
+        assert!(desc.contains("machPort: 0"));
+        // initWithMachPort holds the real name.
+        rt.send_message(cls, "initWithMachPort:", port,
+            &[FoundationValue::Int(12345)]).unwrap();
+        assert_eq!(rt.send_message(cls, "machPort", port,
+            &[]).unwrap(), FoundationValue::Int(12345));
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // Factory with options holds name too.
+        let made = rt.send_class_message(cls,
+            "portWithMachPort:options:",
+            &[FoundationValue::Int(777),
+              FoundationValue::Int(3)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(made, port);
+        assert_eq!(rt.send_message(cls, "machPort", made,
+            &[]).unwrap(), FoundationValue::Int(777));
+        // Null name holds invalid; invalidate
+        // is idempotent and keeps the name.
+        let null_port = rt.send_class_message(cls,
+            "portWithMachPort:",
+            &[FoundationValue::Int(0)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isValid",
+            null_port, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        rt.send_message(cls, "invalidate", made, &[])
+            .unwrap();
+        rt.send_message(cls, "invalidate", made, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", made,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "machPort", made,
+            &[]).unwrap(), FoundationValue::Int(777));
+        // Invalid values raise, old values stay.
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "initWithMachPort:",
+            port, &[FoundationValue::Int(-1)]).is_err());
+        assert!(rt.send_message(cls, "initWithMachPort:",
+            port, &[FoundationValue::Int(4294967296)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithMachPort:options:", port,
+            &[FoundationValue::Int(9),
+              FoundationValue::Int(4)]).is_err());
+        assert!(rt.send_message(cls, "initWithMachPort:",
+            port, &[ov(date)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "portWithMachPort:",
+            &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "machPort", port,
+            &[]).unwrap(), FoundationValue::Int(12345));
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(port)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(made)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", made, &[])
+                .unwrap());
+    }
+    #[test]
     fn file_version_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSFileVersion";
