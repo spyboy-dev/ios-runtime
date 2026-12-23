@@ -1500,7 +1500,67 @@ pub mod libsys_fn {
     pub const THREAD_GET_EXCEPTION_PORTS: u32 = 1381;
     pub const HOST_SET_EXCEPTION_PORTS: u32 = 1382;
     pub const HOST_GET_EXCEPTION_PORTS: u32 = 1383;
-    pub const LAST: u32 = 1383;
+    // Mach port context/guard/mscount/qlimit past
+    // exception ports so no existing index moves:
+    // mach_port_set/get_context, mach_port_guard/
+    // unguard and mach_port_set_mscount/set_qlimit
+    // had no symbol alias and answered ENOSYS.
+    // All six need the receive right (no receive
+    // right KERN_INVALID_RIGHT 17, unknown name
+    // KERN_INVALID_NAME 15, non-self task
+    // KERN_INVALID_TASK 16). Context is the u64
+    // mach_port_construct also records now (its
+    // options stay unmodelled), default 0. Guard
+    // stores (guard, strict); guarding a guarded
+    // port, unguarding with a wrong guard or an
+    // unguarded port is KERN_INVALID_ARGUMENT,
+    // and a guarded port refuses deallocate/
+    // destroy and destruct with a wrong guard
+    // the same way, so the guard is enforced,
+    // not just recorded. mscount is the make-send
+    // count guest code sets (no no-senders
+    // threshold fires off it here, stated
+    // plainly); qlimit overrides the registry
+    // default 5 and mach_port_get_attributes
+    // reports the override, while the queue
+    // itself stays unlimited (mach_ipc doc).
+    pub const MACH_PORT_SET_CONTEXT: u32 = 1384;
+    pub const MACH_PORT_GET_CONTEXT: u32 = 1385;
+    pub const MACH_PORT_GUARD: u32 = 1386;
+    pub const MACH_PORT_UNGUARD: u32 = 1387;
+    pub const MACH_PORT_SET_MSCOUNT: u32 = 1388;
+    pub const MACH_PORT_SET_QLIMIT: u32 = 1389;
+    // Suspend/resume + host_statistics64 past port
+    // context/guard so no existing index moves:
+    // task/thread suspend/resume and
+    // host_statistics64 had no symbol alias and
+    // answered ENOSYS. One guest thread: suspend
+    // counts are the registration state XNU keeps
+    // (task_suspend never parks the caller, it
+    // suspends the task's other threads, of which
+    // there are none; thread_suspend of self is
+    // counted, never parked, or nothing could
+    // resume it). Resume at count 0 is
+    // KERN_FAILURE, the XNU shape. Non-self task
+    // KERN_INVALID_TASK, thread
+    // KERN_INVALID_ARGUMENT (thread_info rule).
+    // host_statistics64 serves HOST_VM_INFO64 (4)
+    // only: vm_statistics64 (152 bytes, count 38
+    // natural words) from /proc/meminfo + vmstat
+    // at the 16384 guest page; counters with no
+    // source here (compressor, purges, lookups,
+    // hits, cow, zero-fill, reactivations) write
+    // 0, stated plainly. Other flavors, null
+    // outs KERN_INVALID_ARGUMENT, short count
+    // KERN_FAILURE with 38 written, non-host
+    // KERN_INVALID_HOST (22), unreadable source
+    // KERN_FAILURE, the host_statistics rules.
+    pub const TASK_SUSPEND: u32 = 1390;
+    pub const TASK_RESUME: u32 = 1391;
+    pub const THREAD_SUSPEND: u32 = 1392;
+    pub const THREAD_RESUME: u32 = 1393;
+    pub const HOST_STATISTICS64: u32 = 1394;
+    pub const LAST: u32 = 1394;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2061,6 +2121,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::HOST_SET_EXCEPTION_PORTS,
         "_host_get_exception_ports" =>
             f::HOST_GET_EXCEPTION_PORTS,
+        "_mach_port_set_context" => f::MACH_PORT_SET_CONTEXT,
+        "_mach_port_get_context" => f::MACH_PORT_GET_CONTEXT,
+        "_mach_port_guard" => f::MACH_PORT_GUARD,
+        "_mach_port_unguard" => f::MACH_PORT_UNGUARD,
+        "_mach_port_set_mscount" => f::MACH_PORT_SET_MSCOUNT,
+        "_mach_port_set_qlimit" => f::MACH_PORT_SET_QLIMIT,
+        "_task_suspend" => f::TASK_SUSPEND,
+        "_task_resume" => f::TASK_RESUME,
+        "_thread_suspend" => f::THREAD_SUSPEND,
+        "_thread_resume" => f::THREAD_RESUME,
+        "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2964,6 +3035,17 @@ pub struct LibSysState {
     /// (exception mask bit, port, behavior,
     /// flavor) entry per registered bit.
     exception_ports: [Vec<(u32, u32, u32, i32)>; 3],
+    /// Mach port context by name (set_context /
+    /// construct), guard (value, strict), make-send
+    /// count and qlimit override by name.
+    port_contexts: HashMap<u32, u64>,
+    port_guards: HashMap<u32, (u64, bool)>,
+    port_mscounts: HashMap<u32, u32>,
+    port_qlimits: HashMap<u32, u32>,
+    /// task/thread suspend counts (one guest
+    /// thread: counted, never parked).
+    task_suspend_count: u32,
+    thread_suspend_count: u32,
     strerror_buf: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
@@ -3238,6 +3320,12 @@ impl LibSysState {
             clock_ports: [0; 2],
             lock_sets: HashMap::new(),
             exception_ports: [Vec::new(), Vec::new(), Vec::new()],
+            port_contexts: HashMap::new(),
+            port_guards: HashMap::new(),
+            port_mscounts: HashMap::new(),
+            port_qlimits: HashMap::new(),
+            task_suspend_count: 0,
+            thread_suspend_count: 0,
             strerror_buf: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
@@ -5172,6 +5260,64 @@ fn set_exception_ports(
             }
         }
     }
+}
+
+/// vm_statistics64 bytes (152, HOST_VM_INFO64)
+/// from /proc/meminfo + /proc/vmstat at the
+/// 16384 guest page (kB / 16). `None` is a
+/// source failure: caller answers KERN_FAILURE
+/// and writes nothing. Counters with no source
+/// here write 0 (see HOST_STATISTICS64).
+fn vm_statistics64_bytes() -> Option<Vec<u8>> {
+    let mem = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb = |key: &str| -> Option<u64> {
+        mem.lines()
+            .find(|l| l.starts_with(key))?
+            .split_whitespace()
+            .nth(1)?
+            .parse()
+            .ok()
+    };
+    let pages = |key: &str| kb(key).map(|v| v / 16);
+    let vmstat = std::fs::read_to_string("/proc/vmstat")
+        .unwrap_or_default();
+    let counter = |key: &str| -> u64 {
+        vmstat
+            .lines()
+            .find(|l| l.starts_with(key))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+    let mut buf = vec![0u8; 152];
+    let mut nat = |off: usize, v: u64| {
+        buf[off..off + 4]
+            .copy_from_slice(&(v as u32).to_le_bytes());
+    };
+    nat(0, pages("MemFree:")?); // free_count
+    nat(4, pages("Active:")?); // active_count
+    nat(8, pages("Inactive:")?); // inactive_count
+    nat(12, pages("Unevictable:").unwrap_or(0)); // wire
+    nat(88, 0); // purgeable_count
+    nat(92, pages("Cached:").unwrap_or(0)); // speculative
+    nat(128, 0); // compressor_page_count
+    nat(132, 0); // throttled_count
+    nat(136, pages("Cached:").unwrap_or(0)
+        + pages("Buffers:").unwrap_or(0)); // external
+    nat(140, pages("AnonPages:").unwrap_or(0)); // internal
+    let mut wide = |off: usize, v: u64| {
+        buf[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    };
+    // zero_fill 16, reactivations 24 stay 0.
+    wide(32, counter("pgmajfault ")); // pageins
+    wide(40, counter("pgpgout ")); // pageouts (kB units)
+    wide(48, counter("pgfault ")); // faults
+    // cow 56, lookups 64, hits 72, purges 80 stay 0.
+    // decompressions 96, compressions 104 stay 0.
+    wide(112, counter("pswpin ")); // swapins
+    wide(120, counter("pswpout ")); // swapouts
+    // total_uncompressed_pages_in_compressor 144 = 0.
+    Some(buf)
 }
 
 /// Per-processor info words for the 4-cpu guest model
@@ -15997,6 +16143,175 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_PORT_SET_CONTEXT
+        | f::MACH_PORT_GET_CONTEXT
+        | f::MACH_PORT_GUARD
+        | f::MACH_PORT_UNGUARD
+        | f::MACH_PORT_SET_MSCOUNT
+        | f::MACH_PORT_SET_QLIMIT => {
+            // set_context(task, name, context);
+            // get_context(task, name, &context);
+            // guard(task, name, guard, strict);
+            // unguard(task, name, guard);
+            // set_mscount/set_qlimit(task, name, value).
+            let (task, name) = (x[0] as u32, x[1] as u32);
+            let mut state = cell.borrow_mut();
+            let libsys = &mut state.libsys;
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                match libsys.mach_ipc.port_type(name) {
+                    Err(kr) => kr,
+                    // MACH_PORT_TYPE_RECEIVE required.
+                    Ok(ty) if ty & 0x0002_0000 == 0 => {
+                        17 // KERN_INVALID_RIGHT
+                    }
+                    Ok(_) => match index {
+                        f::MACH_PORT_SET_CONTEXT => {
+                            libsys.port_contexts.insert(name, x[2]);
+                            0
+                        }
+                        f::MACH_PORT_GET_CONTEXT => {
+                            if x[2] == 0 {
+                                4 // KERN_INVALID_ARGUMENT
+                            } else {
+                                let context = libsys
+                                    .port_contexts
+                                    .get(&name)
+                                    .copied()
+                                    .unwrap_or(0);
+                                put_bytes(
+                                    core,
+                                    x[2],
+                                    &context.to_le_bytes(),
+                                );
+                                0
+                            }
+                        }
+                        f::MACH_PORT_GUARD => {
+                            if libsys.port_guards.contains_key(&name)
+                            {
+                                4 // already guarded
+                            } else {
+                                libsys.port_guards.insert(
+                                    name,
+                                    (x[2], x[3] as u32 != 0),
+                                );
+                                0
+                            }
+                        }
+                        f::MACH_PORT_UNGUARD => {
+                            match libsys.port_guards.get(&name) {
+                                Some(&(guard, _))
+                                    if guard == x[2] =>
+                                {
+                                    libsys.port_guards.remove(&name);
+                                    0
+                                }
+                                _ => 4, // unguarded/wrong guard
+                            }
+                        }
+                        f::MACH_PORT_SET_MSCOUNT => {
+                            libsys
+                                .port_mscounts
+                                .insert(name, x[2] as u32);
+                            0
+                        }
+                        _ => {
+                            // MACH_PORT_SET_QLIMIT
+                            libsys
+                                .port_qlimits
+                                .insert(name, x[2] as u32);
+                            0
+                        }
+                    },
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::TASK_SUSPEND
+        | f::TASK_RESUME
+        | f::THREAD_SUSPEND
+        | f::THREAD_RESUME => {
+            let target = x[0] as u32;
+            let task_level = matches!(
+                index,
+                f::TASK_SUSPEND | f::TASK_RESUME
+            );
+            let mut state = cell.borrow_mut();
+            let libsys = &mut state.libsys;
+            let kr: u32 = if task_level
+                && target
+                    != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if !task_level
+                && target
+                    != darwin_kernel::mach_ipc::THREAD_SELF_PORT
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let count = if task_level {
+                    &mut libsys.task_suspend_count
+                } else {
+                    &mut libsys.thread_suspend_count
+                };
+                match index {
+                    f::TASK_SUSPEND | f::THREAD_SUSPEND => {
+                        *count = count.saturating_add(1);
+                        0
+                    }
+                    _ if *count == 0 => 5, // KERN_FAILURE
+                    _ => {
+                        *count -= 1;
+                        0
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_STATISTICS64 => {
+            // (host, flavor, info_out, &count_words).
+            let (port, flavor, out, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let cap = if countp == 0 {
+                0
+            } else {
+                u32::from_le_bytes(
+                    guest_bytes(core, countp, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                )
+            };
+            let kr: u32 = if out == 0 || countp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if port
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if flavor != 4 {
+                4 // only HOST_VM_INFO64 served
+            } else if cap < 38 {
+                put_bytes(core, countp, &38u32.to_le_bytes());
+                5 // KERN_FAILURE, needed count written
+            } else {
+                match vm_statistics64_bytes() {
+                    None => 5, // KERN_FAILURE, source
+                    Some(bytes) => {
+                        put_bytes(core, out, &bytes);
+                        put_bytes(
+                            core,
+                            countp,
+                            &38u32.to_le_bytes(),
+                        );
+                        0
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -16008,8 +16323,9 @@ fn call_libsys_fn_tail(
         f::MACH_PORT_ALLOCATE | f::MACH_PORT_CONSTRUCT => {
             let mut state = cell.borrow_mut();
             // construct(task, options, context, &name):
-            // options/context are not modeled; a receive
-            // right is what construct creates.
+            // options are not modeled; a receive right
+            // is what construct creates, and its
+            // context is recorded for get_context.
             let (right, out) = if index == f::MACH_PORT_CONSTRUCT {
                 (1, x[3])
             } else {
@@ -16017,6 +16333,12 @@ fn call_libsys_fn_tail(
             };
             match state.libsys.mach_ipc.allocate(right) {
                 Ok(name) => {
+                    if index == f::MACH_PORT_CONSTRUCT {
+                        state
+                            .libsys
+                            .port_contexts
+                            .insert(name, x[2]);
+                    }
                     put_bytes(core, out, &name.to_le_bytes());
                     ret(gate, 0);
                 }
@@ -16027,12 +16349,45 @@ fn call_libsys_fn_tail(
         // / destruct(task, name, srdelta, guard)
         f::MACH_PORT_DEALLOCATE | f::MACH_PORT_DESTROY | f::MACH_PORT_DESTRUCT => {
             let mut state = cell.borrow_mut();
-            let kr = state
+            let name = x[1] as u32;
+            // A guarded port refuses deallocate/
+            // destroy, and destruct (task, name,
+            // srdelta, guard) with a wrong guard.
+            let guarded = state
                 .libsys
-                .mach_ipc
-                .deallocate(x[1] as u32)
-                .err()
-                .unwrap_or(0);
+                .port_guards
+                .get(&name)
+                .map(|&(guard, _)| guard);
+            let kr = match guarded {
+                Some(guard)
+                    if index != f::MACH_PORT_DESTRUCT
+                        || x[3] != guard =>
+                {
+                    4 // KERN_INVALID_ARGUMENT
+                }
+                _ => {
+                    let kr = state
+                        .libsys
+                        .mach_ipc
+                        .deallocate(name)
+                        .err()
+                        .unwrap_or(0);
+                    if kr == 0
+                        && !state
+                            .libsys
+                            .mach_ipc
+                            .rights()
+                            .port_names()
+                            .contains(&name)
+                    {
+                        state.libsys.port_contexts.remove(&name);
+                        state.libsys.port_guards.remove(&name);
+                        state.libsys.port_mscounts.remove(&name);
+                        state.libsys.port_qlimits.remove(&name);
+                    }
+                    kr
+                }
+            };
             ret(gate, kr as u64);
         }
         // mach_port_insert_right(task, name, right)
@@ -16095,7 +16450,18 @@ fn call_libsys_fn_tail(
         f::MACH_PORT_GET_ATTRIBUTES => {
             let state = cell.borrow();
             match state.libsys.mach_ipc.get_attributes(x[1] as u32, x[2] as u32) {
-                Ok(words) => {
+                Ok(mut words) => {
+                    // set_qlimit override: both flavors
+                    // report qlimit as word 0.
+                    if let Some(&qlimit) = state
+                        .libsys
+                        .port_qlimits
+                        .get(&(x[1] as u32))
+                    {
+                        if let Some(first) = words.first_mut() {
+                            *first = qlimit;
+                        }
+                    }
                     let mut bytes = Vec::with_capacity(words.len() * 4);
                     for w in &words {
                         bytes.extend_from_slice(&w.to_le_bytes());
@@ -26448,7 +26814,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1383);
+        assert_eq!(libsys_fn::LAST, 1394);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -26674,6 +27040,222 @@ mod tests {
               0, 0], 4),
         ] {
             assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn mach_port_context_guard_and_suspend_host64() {
+        for (name, index) in [
+            ("_mach_port_set_context",
+             libsys_fn::MACH_PORT_SET_CONTEXT),
+            ("_mach_port_get_context",
+             libsys_fn::MACH_PORT_GET_CONTEXT),
+            ("_mach_port_guard", libsys_fn::MACH_PORT_GUARD),
+            ("_mach_port_unguard", libsys_fn::MACH_PORT_UNGUARD),
+            ("_mach_port_set_mscount",
+             libsys_fn::MACH_PORT_SET_MSCOUNT),
+            ("_mach_port_set_qlimit",
+             libsys_fn::MACH_PORT_SET_QLIMIT),
+            ("_task_suspend", libsys_fn::TASK_SUSPEND),
+            ("_task_resume", libsys_fn::TASK_RESUME),
+            ("_thread_suspend", libsys_fn::THREAD_SUSPEND),
+            ("_thread_resume", libsys_fn::THREAD_RESUME),
+            ("_host_statistics64", libsys_fn::HOST_STATISTICS64),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1394);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let rd64 = |core: &BridgeCore, addr: u64| -> u64 {
+            u64::from_le_bytes(
+                guest_bytes(core, addr, 8).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(1024, 8);
+        // Construct records its context.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_CONSTRUCT,
+                 [1, 0, 0x1122_3344, out, 0, 0, 0, 0, 0]),
+            0
+        );
+        let port = u64::from(rd32(&core, out));
+        assert!(port != 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_GET_CONTEXT,
+                 [1, port, out + 8, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd64(&core, out + 8), 0x1122_3344);
+        // Set/get round trip.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_SET_CONTEXT,
+                 [1, port, 0xdead_beef, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_GET_CONTEXT,
+                 [1, port, out + 8, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd64(&core, out + 8), 0xdead_beef);
+        // qlimit override shows in get_attributes
+        // (flavor 0 limits, flavor 1 receive status).
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_SET_QLIMIT,
+                 [1, port, 42, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_SET_MSCOUNT,
+                 [1, port, 7, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        for flavor in [0u64, 1] {
+            assert_eq!(
+                call(&mut core,
+                     libsys_fn::MACH_PORT_GET_ATTRIBUTES,
+                     [1, port, flavor, out + 16, out + 64,
+                      0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(rd32(&core, out + 16), 42);
+        }
+        // Guard: double guard, wrong unguard,
+        // guarded deallocate/destruct refused.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_GUARD,
+                 [1, port, 0x9999, 1, 0, 0, 0, 0, 0]),
+            0
+        );
+        for (index, x, want) in [
+            (libsys_fn::MACH_PORT_GUARD,
+             [1, port, 0x9999, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_UNGUARD,
+             [1, port, 0x1111, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_DEALLOCATE,
+             [1, port, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_DESTROY,
+             [1, port, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_DESTRUCT,
+             [1, port, 0, 0x1111, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_SET_CONTEXT,
+             [9999, port, 1, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::MACH_PORT_SET_CONTEXT,
+             [1, 9999, 1, 0, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::MACH_PORT_GET_CONTEXT,
+             [1, port, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_SET_QLIMIT,
+             [1, 9999, 1, 0, 0, 0, 0, 0, 0], 15),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        // Still live after refused destructs.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_GET_CONTEXT,
+                 [1, port, out + 8, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Unguard with the right guard, guard again,
+        // destruct with the right guard frees it.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_UNGUARD,
+                 [1, port, 0x9999, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_UNGUARD,
+                 [1, port, 0x9999, 0, 0, 0, 0, 0, 0]),
+            4
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_GUARD,
+                 [1, port, 0x9999, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_DESTRUCT,
+                 [1, port, 0, 0x9999, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_GET_CONTEXT,
+                 [1, port, out + 8, 0, 0, 0, 0, 0, 0]),
+            15
+        );
+        // Suspend/resume counts, resume at 0 fails.
+        for (index, target, want) in [
+            (libsys_fn::TASK_RESUME, 1, 5),
+            (libsys_fn::THREAD_RESUME, 2, 5),
+            (libsys_fn::TASK_SUSPEND, 1, 0),
+            (libsys_fn::TASK_SUSPEND, 1, 0),
+            (libsys_fn::TASK_RESUME, 1, 0),
+            (libsys_fn::TASK_RESUME, 1, 0),
+            (libsys_fn::TASK_RESUME, 1, 5),
+            (libsys_fn::THREAD_SUSPEND, 2, 0),
+            (libsys_fn::THREAD_RESUME, 2, 0),
+            (libsys_fn::THREAD_RESUME, 2, 5),
+            (libsys_fn::TASK_SUSPEND, 9999, 16),
+            (libsys_fn::THREAD_SUSPEND, 9999, 4),
+            (libsys_fn::TASK_RESUME, 9999, 16),
+            (libsys_fn::THREAD_RESUME, 9999, 4),
+        ] {
+            assert_eq!(
+                call(&mut core, index,
+                     [target, 0, 0, 0, 0, 0, 0, 0, 0]),
+                want
+            );
+        }
+        // host_statistics64 HOST_VM_INFO64.
+        let (info, countp) = (out + 128, out + 320);
+        core.write_bytes(countp, &38u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_STATISTICS64,
+                 [3, 4, info, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd32(&core, countp), 38);
+        // free+active+inactive nonzero on any host.
+        assert!(rd32(&core, info) > 0);
+        assert!(rd32(&core, info + 4) > 0);
+        // Short count: failure, needed written.
+        core.write_bytes(countp, &4u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_STATISTICS64,
+                 [3, 4, info, countp, 0, 0, 0, 0, 0]),
+            5
+        );
+        assert_eq!(rd32(&core, countp), 38);
+        for (x, want) in [
+            ([9999, 4, info, countp, 0, 0, 0, 0, 0], 22),
+            ([3, 5, info, countp, 0, 0, 0, 0, 0], 4),
+            ([3, 4, 0, countp, 0, 0, 0, 0, 0], 4),
+            ([3, 4, info, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            core.write_bytes(countp, &38u32.to_le_bytes()).unwrap();
+            assert_eq!(
+                call(&mut core, libsys_fn::HOST_STATISTICS64, x),
+                want
+            );
         }
     }
 }
