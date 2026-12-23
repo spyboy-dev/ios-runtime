@@ -2347,7 +2347,42 @@ pub mod libsys_fn {
     pub const REALLOCARRAY: u32 = 1528;
     pub const RECALLOCARRAY: u32 = 1529;
     pub const FREEZERO: u32 = 1530;
-    pub const LAST: u32 = 1530;
+    // rand/srand + getopt/getopt_long past freezero
+    // so no existing index moves: none of the four
+    // had a symbol alias and all answered ENOSYS,
+    // while random/srandom, rand_r, and the rand48
+    // family already answer. rand is a documented
+    // model, not a claimed Darwin sequence (no
+    // local header proves Darwin's): its own 48-bit
+    // LCG state with the POSIX rand48 constants,
+    // srand(seed) seeds (seed<<16)|0x330E, rand
+    // answers X>>17 in [0, 2^31), and the unseeded
+    // state is srand(1), so a seeded guest is
+    // deterministic and srand never disturbs the
+    // rand48 family's state. getopt/getopt_long
+    // run over the caller's guest argv with real
+    // optind/optopt/opterr/optarg/optreset globals
+    // (stable data-symbol slots synced both ways,
+    // so a guest writing optind/optreset resets
+    // the scan): BSD shape, no permutation, the
+    // scan stops at the first non-option, "--"
+    // terminates, clusters and attached/separate
+    // required arguments work, a leading ':' in
+    // the optstring suppresses diagnostics and
+    // answers ':' for a missing argument, unknown
+    // options answer '?' with optopt set, and
+    // diagnostics go to guest stderr when opterr
+    // is set. getopt_long adds unambiguous-prefix
+    // long options, --name=value, optional
+    // arguments only via '=', flag/val handling,
+    // and longindex. Limits: no GNU permutation,
+    // no "W;" semi-long form, optind<=0 or
+    // optreset resets to a fresh scan.
+    pub const RAND_FN: u32 = 1531;
+    pub const SRAND: u32 = 1532;
+    pub const GETOPT: u32 = 1533;
+    pub const GETOPT_LONG: u32 = 1534;
+    pub const LAST: u32 = 1534;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2502,6 +2537,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_reallocarray" => f::REALLOCARRAY,
         "_recallocarray" => f::RECALLOCARRAY,
         "_freezero" => f::FREEZERO,
+        "_rand" => f::RAND_FN,
+        "_srand" => f::SRAND,
+        "_getopt" => f::GETOPT,
+        "_getopt_long" => f::GETOPT_LONG,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -3972,6 +4011,29 @@ pub struct LibSysState {
     rand48_c: u64,
     /// seed48's static old-seed return buffer.
     rand48_seed_buf: u64,
+    /// rand/srand modelled state: its own 48-bit
+    /// LCG X (POSIX rand48 constants), seeded
+    /// (1<<16)|0x330E until srand moves it, kept
+    /// apart from the rand48 family's state.
+    rand_x48: u64,
+    /// getopt globals and scan state: optind
+    /// starts at 1, opterr at 1, getopt_next is
+    /// the next cluster character inside the
+    /// current argv element (0 between elements).
+    /// The *_slot fields are the stable guest
+    /// addresses of the data symbols, 0 until
+    /// first resolved, synced in/out per call.
+    optind: i32,
+    optopt: i32,
+    opterr: i32,
+    optreset: i32,
+    optarg: u64,
+    getopt_next: u64,
+    optind_slot: u64,
+    optopt_slot: u64,
+    opterr_slot: u64,
+    optreset_slot: u64,
+    optarg_slot: u64,
     /// Guest scheduling policy/priority (sched_*):
     /// SCHED_OTHER (1) at the normal user priority
     /// 31 until setscheduler/setparam move them.
@@ -4295,6 +4357,18 @@ impl LibSysState {
             rand48_a: 0x5deece66d,
             rand48_c: 0xb,
             rand48_seed_buf: 0,
+            rand_x48: (1 << 16) | 0x330e,
+            optind: 1,
+            optopt: 0,
+            opterr: 1,
+            optreset: 0,
+            optarg: 0,
+            getopt_next: 0,
+            optind_slot: 0,
+            optopt_slot: 0,
+            opterr_slot: 0,
+            optreset_slot: 0,
+            optarg_slot: 0,
             sched_policy: 1,
             sched_priority: 31,
             pthread_concurrency: 0,
@@ -5021,6 +5095,54 @@ impl LibSysState {
         self.environ_slot = core.data_alloc(8, 8);
         core.write_u64(self.environ_slot, array);
         self.environ_slot
+    }
+
+    /// Allocate the getopt global slots once and
+    /// publish the current values into them.
+    fn ensure_getopt_slots(&mut self, core: &mut BridgeCore) {
+        if self.optind_slot == 0 {
+            self.optind_slot = core.data_alloc(4, 4);
+            self.optopt_slot = core.data_alloc(4, 4);
+            self.opterr_slot = core.data_alloc(4, 4);
+            self.optreset_slot = core.data_alloc(4, 4);
+            self.optarg_slot = core.data_alloc(8, 8);
+            self.getopt_sync_out(core);
+        }
+    }
+
+    fn getopt_sync_out(&mut self, core: &mut BridgeCore) {
+        if self.optind_slot != 0 {
+            put_bytes(core, self.optind_slot, &self.optind.to_le_bytes());
+            put_bytes(core, self.optopt_slot, &self.optopt.to_le_bytes());
+            put_bytes(core, self.opterr_slot, &self.opterr.to_le_bytes());
+            put_bytes(
+                core,
+                self.optreset_slot,
+                &self.optreset.to_le_bytes(),
+            );
+            core.write_u64(self.optarg_slot, self.optarg);
+        }
+    }
+
+    /// Pick up guest writes to the getopt globals
+    /// (optind=1 / optreset=1 resets, opterr=0
+    /// silences) before a scan step.
+    fn getopt_sync_in(&mut self, core: &BridgeCore) {
+        if self.optind_slot != 0 {
+            let read_i32 = |addr: u64| -> i32 {
+                let b = guest_bytes(core, addr, 4);
+                if b.len() == 4 {
+                    i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                } else {
+                    0
+                }
+            };
+            self.optind = read_i32(self.optind_slot);
+            self.optopt = read_i32(self.optopt_slot);
+            self.opterr = read_i32(self.opterr_slot);
+            self.optreset = read_i32(self.optreset_slot);
+            self.optarg = core.read_u64(self.optarg_slot).unwrap_or(0);
+        }
     }
 
     /// Host-side read of one guest environment variable:
@@ -6225,6 +6347,16 @@ pub fn data_symbol(core: &mut BridgeCore, state: &mut HleState, name: &str) -> O
             Some(slot)
         }
         "_environ" => Some(libsys.ensure_environ(core)),
+        "_optind" | "_optopt" | "_opterr" | "_optreset" | "_optarg" => {
+            libsys.ensure_getopt_slots(core);
+            Some(match name {
+                "_optind" => libsys.optind_slot,
+                "_optopt" => libsys.optopt_slot,
+                "_opterr" => libsys.opterr_slot,
+                "_optreset" => libsys.optreset_slot,
+                _ => libsys.optarg_slot,
+            })
+        }
         "__dispatch_data_empty" => {
             if libsys.dispatch_data_empty == 0 {
                 let addr = core.data_alloc(32, 8);
@@ -10367,6 +10499,313 @@ fn cf_string_bytes(cell: &HleCell, core: &BridgeCore, addr: u64) -> Option<Vec<u
     Some(guest_bytes(core, addr + 24, len.min(1 << 20)))
 }
 
+
+/// getopt/getopt_long over the caller's guest argv.
+/// BSD shape: no permutation, stops at the first
+/// non-option, "--" terminates. `longopts` is 0 for
+/// plain getopt; otherwise an array of 32-byte
+/// `struct option` {name, has_arg, flag, val}.
+/// Returns the option character / long val / 0 for
+/// a flag long option / -1 at the end / '?' (or ':'
+/// for a missing argument under a leading ':').
+fn getopt_impl(
+    core: &mut BridgeCore,
+    state: &mut HleState,
+    argc: i64,
+    argv: u64,
+    optstring_addr: u64,
+    longopts: u64,
+    longindex: u64,
+) -> i64 {
+    let ls = &mut state.libsys;
+    ls.getopt_sync_in(core);
+    if ls.optreset != 0 {
+        ls.optreset = 0;
+        ls.getopt_next = 0;
+    }
+    if ls.optind <= 0 {
+        ls.optind = 1;
+        ls.getopt_next = 0;
+    }
+    ls.optarg = 0;
+    let argv_at = |core: &BridgeCore, i: i64| -> u64 {
+        if argv == 0 || i < 0 {
+            0
+        } else {
+            core.read_u64(argv + 8 * i as u64).unwrap_or(0)
+        }
+    };
+    let prog = {
+        let a0 = argv_at(core, 0);
+        let name = read_cstr_lossy(core, a0);
+        if name.is_empty() { "GuestApp".to_string() } else { name }
+    };
+    let raw_opts = read_cstr_bytes(core, optstring_addr, 4096);
+    let mut colon_mode = false;
+    let mut optstring: &[u8] = &raw_opts;
+    while let Some((&first, rest)) = optstring.split_first() {
+        match first {
+            b':' => colon_mode = true,
+            b'+' | b'-' => {}
+            _ => break,
+        }
+        optstring = rest;
+    }
+    let mut error: Option<String> = None;
+    let result: i64 = loop {
+        if ls.getopt_next == 0 {
+            if argv == 0 || i64::from(ls.optind) >= argc {
+                break -1;
+            }
+            let elem_addr = argv_at(core, i64::from(ls.optind));
+            if elem_addr == 0 {
+                break -1;
+            }
+            let elem = read_cstr_bytes(core, elem_addr, 4096);
+            if elem.len() < 2 || elem[0] != b'-' {
+                // Non-option (or bare "-"): BSD scan
+                // stops here, optind unchanged.
+                break -1;
+            }
+            if elem == b"--" {
+                ls.optind += 1;
+                break -1;
+            }
+            if longopts != 0 && elem[1] == b'-' {
+                break getopt_long_step(
+                    core, ls, argc, argv, elem_addr, &elem,
+                    longopts, longindex, colon_mode, &prog,
+                    &mut error,
+                );
+            }
+            ls.getopt_next = elem_addr + 1;
+        }
+        let c = guest_byte(core, ls.getopt_next);
+        if c == 0 {
+            // Cluster exhausted between calls (argv
+            // rewritten by the guest): move on.
+            ls.optind += 1;
+            ls.getopt_next = 0;
+            continue;
+        }
+        let Some(pos) = optstring.iter().position(|&b| b == c) else {
+            ls.optopt = i32::from(c);
+            ls.getopt_next += 1;
+            if guest_byte(core, ls.getopt_next) == 0 {
+                ls.optind += 1;
+                ls.getopt_next = 0;
+            }
+            if ls.opterr != 0 && !colon_mode {
+                error = Some(format!(
+                    "{prog}: illegal option -- {}\n",
+                    c as char
+                ));
+            }
+            break i64::from(b'?');
+        };
+        if optstring.get(pos + 1) == Some(&b':') {
+            // Required argument, or optional under
+            // the GNU "::" extension.
+            let optional = optstring.get(pos + 2) == Some(&b':');
+            let rest = ls.getopt_next + 1;
+            if guest_byte(core, rest) != 0 {
+                ls.optarg = rest;
+                ls.optind += 1;
+                ls.getopt_next = 0;
+                break i64::from(c);
+            }
+            ls.optind += 1;
+            ls.getopt_next = 0;
+            if optional {
+                break i64::from(c);
+            }
+            if i64::from(ls.optind) < argc {
+                ls.optarg = argv_at(core, i64::from(ls.optind));
+                ls.optind += 1;
+                break i64::from(c);
+            }
+            ls.optopt = i32::from(c);
+            if ls.opterr != 0 && !colon_mode {
+                error = Some(format!(
+                    "{prog}: option requires an argument -- {}\n",
+                    c as char
+                ));
+            }
+            break if colon_mode {
+                i64::from(b':')
+            } else {
+                i64::from(b'?')
+            };
+        }
+        ls.getopt_next += 1;
+        if guest_byte(core, ls.getopt_next) == 0 {
+            ls.optind += 1;
+            ls.getopt_next = 0;
+        }
+        break i64::from(c);
+    };
+    ls.getopt_sync_out(core);
+    if let Some(message) = error {
+        let HleState { libsys, log_lines, .. } = &mut *state;
+        libsys.fd_write(log_lines, 2, message.as_bytes());
+    }
+    result
+}
+
+/// One `--name[=value]` step of getopt_long:
+/// exact match wins, otherwise an unambiguous
+/// prefix; ambiguous/unknown answer '?'.
+#[allow(clippy::too_many_arguments)]
+fn getopt_long_step(
+    core: &mut BridgeCore,
+    ls: &mut LibSysState,
+    argc: i64,
+    argv: u64,
+    elem_addr: u64,
+    elem: &[u8],
+    longopts: u64,
+    longindex: u64,
+    colon_mode: bool,
+    prog: &str,
+    error: &mut Option<String>,
+) -> i64 {
+    let body = &elem[2..];
+    let eq = body.iter().position(|&b| b == b'=');
+    let name_part = match eq {
+        Some(i) => &body[..i],
+        None => body,
+    };
+    let inline_arg = eq.map(|i| elem_addr + 2 + i as u64 + 1);
+    // (index, has_arg, flag, val, name)
+    let mut exact: Option<(i64, i32, u64, i32, Vec<u8>)> = None;
+    let mut prefix: Vec<(i64, i32, u64, i32, Vec<u8>)> = Vec::new();
+    for i in 0..1024i64 {
+        let entry = longopts + 32 * i as u64;
+        let name_addr = core.read_u64(entry).unwrap_or(0);
+        if name_addr == 0 {
+            break;
+        }
+        let name = read_cstr_bytes(core, name_addr, 4096);
+        let word = |off: u64| -> i32 {
+            let b = guest_bytes(core, entry + off, 4);
+            if b.len() == 4 {
+                i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+            } else {
+                0
+            }
+        };
+        let item = (
+            i,
+            word(8),
+            core.read_u64(entry + 16).unwrap_or(0),
+            word(24),
+            name,
+        );
+        if item.4 == name_part {
+            exact = Some(item);
+            break;
+        }
+        if !name_part.is_empty() && item.4.starts_with(name_part) {
+            prefix.push(item);
+        }
+    }
+    let chosen = match exact {
+        Some(item) => Some(item),
+        None if prefix.len() == 1 => prefix.pop(),
+        None if prefix.len() > 1 => {
+            // Matches that agree on has_arg/flag/val
+            // are one option spelled several ways.
+            let first = &prefix[0];
+            if prefix
+                .iter()
+                .all(|m| m.1 == first.1 && m.2 == first.2 && m.3 == first.3)
+            {
+                prefix.into_iter().next()
+            } else {
+                ls.optind += 1;
+                ls.optopt = 0;
+                if ls.opterr != 0 && !colon_mode {
+                    *error = Some(format!(
+                        "{prog}: option '--{}' is ambiguous\n",
+                        String::from_utf8_lossy(name_part)
+                    ));
+                }
+                return i64::from(b'?');
+            }
+        }
+        None => None,
+    };
+    let Some((index, has_arg, flag, val, name)) = chosen else {
+        ls.optind += 1;
+        ls.optopt = 0;
+        if ls.opterr != 0 && !colon_mode {
+            *error = Some(format!(
+                "{prog}: unrecognized option '--{}'\n",
+                String::from_utf8_lossy(name_part)
+            ));
+        }
+        return i64::from(b'?');
+    };
+    if longindex != 0 {
+        put_bytes(core, longindex, &(index as i32).to_le_bytes());
+    }
+    match has_arg {
+        1 => {
+            // required_argument
+            if let Some(arg) = inline_arg {
+                ls.optarg = arg;
+                ls.optind += 1;
+            } else if i64::from(ls.optind) + 1 < argc {
+                ls.optarg = core
+                    .read_u64(argv + 8 * (ls.optind as u64 + 1))
+                    .unwrap_or(0);
+                ls.optind += 2;
+            } else {
+                ls.optind += 1;
+                ls.optopt = 0;
+                if ls.opterr != 0 && !colon_mode {
+                    *error = Some(format!(
+                        "{prog}: option '--{}' requires an argument\n",
+                        String::from_utf8_lossy(&name)
+                    ));
+                }
+                return if colon_mode {
+                    i64::from(b':')
+                } else {
+                    i64::from(b'?')
+                };
+            }
+        }
+        2 => {
+            // optional_argument: only via '='
+            if let Some(arg) = inline_arg {
+                ls.optarg = arg;
+            }
+            ls.optind += 1;
+        }
+        _ => {
+            // no_argument
+            ls.optind += 1;
+            if inline_arg.is_some() {
+                ls.optopt = 0;
+                if ls.opterr != 0 && !colon_mode {
+                    *error = Some(format!(
+                        "{prog}: option '--{}' doesn't allow an argument\n",
+                        String::from_utf8_lossy(&name)
+                    ));
+                }
+                return i64::from(b'?');
+            }
+        }
+    }
+    if flag != 0 {
+        put_bytes(core, flag, &val.to_le_bytes());
+        0
+    } else {
+        i64::from(val)
+    }
+}
+
 pub fn call_libsys_fn(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -11924,6 +12363,34 @@ pub fn call_libsys_fn(
                 cell.borrow_mut().libsys.heap_free_block(x[0]);
             }
             ret(gate, 0);
+        }
+        f::RAND_FN => {
+            let mut state = cell.borrow_mut();
+            state.libsys.rand_x48 = 0x5deece66du64
+                .wrapping_mul(state.libsys.rand_x48)
+                .wrapping_add(0xb)
+                & ((1u64 << 48) - 1);
+            ret(gate, state.libsys.rand_x48 >> 17);
+        }
+        f::SRAND => {
+            let mut state = cell.borrow_mut();
+            state.libsys.rand_x48 =
+                (u64::from(x[0] as u32) << 16) | 0x330e;
+            ret(gate, 0);
+        }
+        f::GETOPT | f::GETOPT_LONG => {
+            let long = index == f::GETOPT_LONG;
+            let mut state = cell.borrow_mut();
+            let result = getopt_impl(
+                core,
+                &mut state,
+                i64::from(x[0] as u32 as i32),
+                x[1],
+                x[2],
+                if long { x[3] } else { 0 },
+                if long { x[4] } else { 0 },
+            );
+            ret_i64(gate, result);
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -33889,7 +34356,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FREEZERO);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETOPT_LONG);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -34023,7 +34490,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FREEZERO);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETOPT_LONG);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -34123,5 +34590,205 @@ mod tests {
         call(&mut core, libsys_fn::FREEZERO, [0, 16, 0, 0, 0, 0, 0, 0, 0]);
         call(&mut core, libsys_fn::FREEZERO, [r2, 8, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(core.read_bytes(r2, 8).unwrap(), [0u8; 8]);
+    }
+    #[test]
+    fn rand_srand_getopt_getopt_long_guest_round_trip() {
+        for (name, index) in [
+            ("_rand", libsys_fn::RAND_FN),
+            ("_srand", libsys_fn::SRAND),
+            ("_getopt", libsys_fn::GETOPT),
+            ("_getopt_long", libsys_fn::GETOPT_LONG),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETOPT_LONG);
+        assert_eq!(libsys_fn_for_symbol("_getopt_long_only"), None);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // Unseeded rand is srand(1) under the model;
+        // srand reseeds deterministically, full
+        // 31-bit range, rand48 state untouched.
+        assert_eq!(call(&mut core, libsys_fn::RAND_FN, [0; 9]), 89400484);
+        call(&mut core, libsys_fn::SRAND, [42, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, libsys_fn::RAND_FN, [0; 9]), 1598855263);
+        assert_eq!(call(&mut core, libsys_fn::RAND_FN, [0; 9]), 735945821);
+        call(&mut core, libsys_fn::SRAND, [42, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, libsys_fn::RAND_FN, [0; 9]), 1598855263);
+        call(&mut core, libsys_fn::SRAND48, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::SRAND, [7, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::RAND_FN, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::LRAND48, [0; 9]), 89400484);
+
+        // getopt globals are stable slots.
+        let slot = |core: &mut BridgeCore, name: &str| -> u64 {
+            let mut state = cell.borrow_mut();
+            data_symbol(core, &mut state, name).unwrap()
+        };
+        let optind = slot(&mut core, "_optind");
+        assert_eq!(optind, slot(&mut core, "_optind"));
+        let optopt = slot(&mut core, "_optopt");
+        let opterr = slot(&mut core, "_opterr");
+        let optreset = slot(&mut core, "_optreset");
+        let optarg = slot(&mut core, "_optarg");
+        let read_i32 = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        assert_eq!(read_i32(&core, optind), 1);
+        assert_eq!(read_i32(&core, opterr), 1);
+        // Silence diagnostics for the error cases.
+        core.write_bytes(opterr, &0i32.to_le_bytes()).unwrap();
+
+        let make_argv = |core: &mut BridgeCore,
+                         args: &[&str]| -> (u64, Vec<u64>) {
+            let strs: Vec<u64> =
+                args.iter().map(|a| write_cstr(core, a)).collect();
+            let array = core.data_alloc((args.len() + 1) * 8, 8);
+            for (i, addr) in strs.iter().enumerate() {
+                core.write_u64(array + 8 * i as u64, *addr);
+            }
+            core.write_u64(array + 8 * args.len() as u64, 0);
+            (array, strs)
+        };
+        let reset = |core: &mut BridgeCore| {
+            core.write_bytes(optind, &1i32.to_le_bytes()).unwrap();
+            core.write_bytes(optreset, &1i32.to_le_bytes()).unwrap();
+        };
+
+        // Cluster, separate required arg, unknown,
+        // then stop at the first non-option.
+        let (argv, strs) = make_argv(
+            &mut core,
+            &["prog", "-ab", "-c", "file", "-d", "rest"],
+        );
+        let opts = write_cstr(&mut core, "abc:");
+        let getopt = |core: &mut BridgeCore,
+                      call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> u64|
+         -> i64 {
+            call(core, libsys_fn::GETOPT,
+                 [6, argv, opts, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'a'));
+        assert_eq!(read_i32(&core, optind), 1);
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'b'));
+        assert_eq!(read_i32(&core, optind), 2);
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'c'));
+        assert_eq!(core.read_u64(optarg).unwrap(), strs[3]);
+        assert_eq!(read_i32(&core, optind), 4);
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(read_i32(&core, optopt), i32::from(b'd'));
+        assert_eq!(getopt(&mut core, &mut call), -1);
+        assert_eq!(read_i32(&core, optind), 5);
+        // Guest reset via the globals restarts.
+        reset(&mut core);
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'a'));
+        assert_eq!(read_i32(&core, optreset), 0);
+
+        // Attached arg, "--" terminator, missing
+        // argument under both optstring shapes.
+        let (argv2, strs2) =
+            make_argv(&mut core, &["prog", "-cfile", "--", "-a"]);
+        reset(&mut core);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETOPT,
+                 [4, argv2, opts, 0, 0, 0, 0, 0, 0]),
+            u64::from(b'c')
+        );
+        assert_eq!(core.read_u64(optarg).unwrap(), strs2[1] + 2);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETOPT,
+                 [4, argv2, opts, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(read_i32(&core, optind), 3);
+        let (argv3, _) = make_argv(&mut core, &["prog", "-c"]);
+        reset(&mut core);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETOPT,
+                 [2, argv3, opts, 0, 0, 0, 0, 0, 0]),
+            u64::from(b'?')
+        );
+        assert_eq!(read_i32(&core, optopt), i32::from(b'c'));
+        let colon_opts = write_cstr(&mut core, ":c:");
+        reset(&mut core);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETOPT,
+                 [2, argv3, colon_opts, 0, 0, 0, 0, 0, 0]),
+            u64::from(b':')
+        );
+
+        // getopt_long: abbreviation, =value, flag
+        // option, separate required arg, unknown,
+        // ambiguous, optional without '=', missing
+        // required at the end, longindex each time.
+        let flag_slot = core.data_alloc(4, 4);
+        let longopts = core.data_alloc(32 * 5, 8);
+        for (i, (name, has_arg, flag, val)) in [
+            ("verbose", 0i32, 0u64, i32::from(b'v')),
+            ("output", 1, 0, i32::from(b'o')),
+            ("level", 2, flag_slot, 7),
+            ("version", 0, 0, i32::from(b'V')),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let entry = longopts + 32 * i as u64;
+            let name_addr = write_cstr(&mut core, name);
+            core.write_u64(entry, name_addr);
+            core.write_bytes(entry + 8, &has_arg.to_le_bytes()).unwrap();
+            core.write_u64(entry + 16, *flag);
+            core.write_bytes(entry + 24, &val.to_le_bytes()).unwrap();
+        }
+        core.write_u64(longopts + 32 * 4, 0);
+        let longindex = core.data_alloc(4, 4);
+        let (argv4, strs4) = make_argv(
+            &mut core,
+            &[
+                "prog", "--verb", "--output=out.txt", "--level=3",
+                "--out", "next", "--bogus", "--level", "--ver",
+                "--output",
+            ],
+        );
+        reset(&mut core);
+        let mut long_call = |core: &mut BridgeCore,
+                             call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> u64|
+         -> i64 {
+            call(core, libsys_fn::GETOPT_LONG,
+                 [10, argv4, opts, longopts, longindex, 0, 0, 0, 0])
+                as i64
+        };
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'v'));
+        assert_eq!(read_i32(&core, longindex), 0);
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'o'));
+        assert_eq!(read_i32(&core, longindex), 1);
+        assert_eq!(core.read_u64(optarg).unwrap(), strs4[2] + 9);
+        assert_eq!(long_call(&mut core, &mut call), 0);
+        assert_eq!(read_i32(&core, longindex), 2);
+        assert_eq!(read_i32(&core, flag_slot), 7);
+        assert_eq!(core.read_u64(optarg).unwrap(), strs4[3] + 8);
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'o'));
+        assert_eq!(core.read_u64(optarg).unwrap(), strs4[5]);
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(long_call(&mut core, &mut call), 0);
+        assert_eq!(core.read_u64(optarg).unwrap(), 0);
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(long_call(&mut core, &mut call), -1);
+        assert_eq!(read_i32(&core, optind), 10);
     }
 }
