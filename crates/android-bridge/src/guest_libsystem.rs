@@ -2276,7 +2276,34 @@ pub mod libsys_fn {
     pub const PUTENV: u32 = 1506;
     pub const CLEARENV: u32 = 1507;
     pub const INET_NETWORK: u32 = 1508;
-    pub const LAST: u32 = 1508;
+    // Legacy strings.h family past inet_network so no
+    // existing index moves: none of the nine had a
+    // symbol alias and all answered ENOSYS, while
+    // strchr/strrchr/strncasecmp/memcpy/memcmp/bzero
+    // already run the same bytes. index/rindex are
+    // strchr/strrchr (the terminating NUL is findable).
+    // strcasecmp folds ASCII case only (C locale; the
+    // _l form ignores its locale like strncasecmp_l).
+    // bcopy is memmove with reversed arguments, bcmp
+    // is memcmp (0 when equal). swab swaps adjacent
+    // byte pairs; an odd trailing byte is not copied
+    // and n <= 0 copies nothing. memccpy copies until
+    // the stop byte (included) or n bytes, answering
+    // the byte after the stop byte or NULL. stpncpy
+    // copies at most n bytes, NUL-pads to n, and
+    // answers the terminating NUL or dst + n. strsep
+    // splits on any delimiter byte, empty fields
+    // included, and leaves *stringp NULL at the end.
+    pub const INDEX: u32 = 1509;
+    pub const RINDEX: u32 = 1510;
+    pub const STRCASECMP: u32 = 1511;
+    pub const BCOPY: u32 = 1512;
+    pub const BCMP: u32 = 1513;
+    pub const SWAB: u32 = 1514;
+    pub const MEMCCPY: u32 = 1515;
+    pub const STPNCPY: u32 = 1516;
+    pub const STRSEP: u32 = 1517;
+    pub const LAST: u32 = 1517;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2409,6 +2436,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_inet_lnaof" => f::INET_LNAOF,
         "_inet_netof" => f::INET_NETOF,
         "_inet_network" => f::INET_NETWORK,
+        "_index" => f::INDEX,
+        "_rindex" => f::RINDEX,
+        "_strcasecmp" | "_strcasecmp_l" => f::STRCASECMP,
+        "_bcopy" => f::BCOPY,
+        "_bcmp" => f::BCMP,
+        "_swab" => f::SWAB,
+        "_memccpy" => f::MEMCCPY,
+        "_stpncpy" => f::STPNCPY,
+        "_strsep" => f::STRSEP,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -11423,6 +11459,112 @@ pub fn call_libsys_fn(
             match parsed {
                 Some(value) => ret(gate, value as u64),
                 None => ret(gate, 0xffff_ffff),
+            }
+        }
+        f::INDEX | f::RINDEX => {
+            let text = read_cstr_bytes(core, x[0], usize::MAX);
+            let needle = x[1] as u8;
+            let found = if needle == 0 {
+                Some(text.len())
+            } else if index == f::INDEX {
+                text.iter().position(|&c| c == needle)
+            } else {
+                text.iter().rposition(|&c| c == needle)
+            };
+            match found {
+                Some(pos) if x[0] != 0 => ret(gate, x[0] + pos as u64),
+                _ => ret(gate, 0),
+            }
+        }
+        f::STRCASECMP => {
+            ret_i64(
+                gate,
+                guest_strcmp(core, x[0], x[1], usize::MAX, true),
+            );
+        }
+        f::BCOPY => {
+            // bcopy(src, dst, n): reversed vs memcpy.
+            // guest_bytes copies out first, so overlap
+            // behaves like memmove.
+            let bytes = guest_bytes(core, x[0], x[2] as usize);
+            put_bytes(core, x[1], &bytes);
+            ret(gate, 0);
+        }
+        f::BCMP => {
+            let a = guest_bytes(core, x[0], x[2] as usize);
+            let b = guest_bytes(core, x[1], x[2] as usize);
+            let mut result = 0i64;
+            for i in 0..a.len().min(b.len()) {
+                if a[i] != b[i] {
+                    result = a[i] as i64 - b[i] as i64;
+                    break;
+                }
+            }
+            ret_i64(gate, result);
+        }
+        f::SWAB => {
+            // swab(from, to, n): n is signed; pairs
+            // only, an odd trailing byte stays put.
+            let n = x[2] as i64;
+            if n > 1 {
+                let pairs = (n as usize) / 2;
+                let src = guest_bytes(core, x[0], pairs * 2);
+                let mut out = vec![0u8; src.len()];
+                for i in (0..src.len()).step_by(2) {
+                    out[i] = src[i + 1];
+                    out[i + 1] = src[i];
+                }
+                put_bytes(core, x[1], &out);
+            }
+            ret(gate, 0);
+        }
+        f::MEMCCPY => {
+            let src = guest_bytes(core, x[1], x[3] as usize);
+            let stop = x[2] as u8;
+            match src.iter().position(|&c| c == stop) {
+                Some(pos) => {
+                    put_bytes(core, x[0], &src[..=pos]);
+                    ret(gate, x[0] + pos as u64 + 1);
+                }
+                None => {
+                    put_bytes(core, x[0], &src);
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::STPNCPY => {
+            let n = x[2] as usize;
+            let src = read_cstr_bytes(core, x[1], n);
+            let mut buf = vec![0u8; n];
+            buf[..src.len()].copy_from_slice(&src);
+            put_bytes(core, x[0], &buf);
+            // The terminating NUL when the source fit,
+            // dst + n when it filled the whole span.
+            let end = if src.len() < n { src.len() } else { n };
+            ret(gate, x[0] + end as u64);
+        }
+        f::STRSEP => {
+            // strsep(&stringp, delim)
+            let start = if x[0] == 0 {
+                0
+            } else {
+                core.read_u64(x[0]).unwrap_or(0)
+            };
+            if start == 0 {
+                ret(gate, 0);
+            } else {
+                let delims = read_cstr_bytes(core, x[1], usize::MAX);
+                let text = read_cstr_bytes(core, start, usize::MAX);
+                match text.iter().position(|c| delims.contains(c)) {
+                    Some(pos) => {
+                        core.write_bytes(start + pos as u64, &[0]).ok();
+                        core.write_u64(x[0], start + pos as u64 + 1);
+                    }
+                    None => {
+                        core.write_u64(x[0], 0);
+                    }
+                }
+                ret(gate, start);
             }
         }
         f::OPENDIR => {
