@@ -3896,6 +3896,33 @@ enum {
     (id)zone;
 @end
 
+// NSScriptExecutionContext: top level
+// object, object being tested and range
+// container object held as real values
+// in-process. The shared context is one
+// singleton. Plain init holds none; the
+// setters hold validated values and nil
+// clears. No script is executed and no
+// Apple Event is sent. A nil or
+// non-object coder or a non-object held
+// value raises NSInvalidArgumentException
+// with old values staying. Re-init
+// clears all held values. Context
+// selectors do not leak onto other
+// objects and their selectors do not
+// leak onto the context. Equality and
+// hash are by identity; no copy.
+@interface NSScriptExecutionContext : NSObject
++ (NSScriptExecutionContext *)
+    sharedScriptExecutionContext;
+- (id)topLevelObject;
+- (void)setTopLevelObject:(id)object;
+- (id)objectBeingTested;
+- (void)setObjectBeingTested:(id)object;
+- (id)rangeContainerObject;
+- (void)setRangeContainerObject:(id)object;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
