@@ -1979,7 +1979,31 @@ pub mod libsys_fn {
     // answer; any other flavor is
     // KERN_INVALID_ARGUMENT, the region rule.
     pub const MACH_VM_REGION_INFO: u32 = 1449;
-    pub const LAST: u32 = 1449;
+    // Processor-set policy control past region_info
+    // so no existing index moves: none of the three
+    // had a symbol alias and all answered ENOSYS,
+    // while processor_set_info publishes the set's
+    // policies (POLICY_TIMESHARE 1 only, the sched
+    // model) and max_priority (band top 47).
+    // enable/disable(pset, policy[, change_threads]):
+    // timeshare is already enabled and may not be
+    // disabled (KERN_INVALID_ARGUMENT, the XNU
+    // rule); POLICY_RR (2) / POLICY_FIFO (3) are
+    // not offered by this set, so enabling one is
+    // KERN_FAILURE (the task_policy rule) and
+    // disabling one is an already-true no-op; any
+    // other policy or a set port never handed out
+    // is KERN_INVALID_ARGUMENT.
+    // max_priority(pset, priority, change_threads)
+    // stores the set's ceiling inside the published
+    // band 15..=47, processor_set_info reads it
+    // back, and change_threads clamps the guest
+    // priority to it (without it the running
+    // priority stays, the XNU shape).
+    pub const PROCESSOR_SET_POLICY_ENABLE: u32 = 1450;
+    pub const PROCESSOR_SET_POLICY_DISABLE: u32 = 1451;
+    pub const PROCESSOR_SET_MAX_PRIORITY: u32 = 1452;
+    pub const LAST: u32 = 1452;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2574,6 +2598,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MACH_VM_REGION,
         "_mach_vm_region_info" | "_mach_vm_region_info_64" =>
             f::MACH_VM_REGION_INFO,
+        "_processor_set_policy_enable" =>
+            f::PROCESSOR_SET_POLICY_ENABLE,
+        "_processor_set_policy_disable" =>
+            f::PROCESSOR_SET_POLICY_DISABLE,
+        "_processor_set_max_priority" =>
+            f::PROCESSOR_SET_MAX_PRIORITY,
         "_mach_vm_read_overwrite" | "_vm_read_overwrite" =>
             f::MACH_VM_READ_OVERWRITE,
         "_thread_abort" | "_thread_abort_safely" =>
@@ -3523,6 +3553,10 @@ pub struct LibSysState {
     /// Default processor-set port (pset0), 0 until
     /// a processor-set call first allocates it.
     processor_set_port: u32,
+    /// Processor-set max_priority ceiling, band
+    /// top 47 until processor_set_max_priority
+    /// moves it; processor_set_info reads it.
+    processor_set_max_priority: i32,
     /// Clock service ports by clock id (0 system,
     /// 1 calendar), 0 until first handed out.
     clock_ports: [u32; 2],
@@ -3832,6 +3866,7 @@ impl LibSysState {
             sched_priority: 31,
             processor_ports: [0; 4],
             processor_set_port: 0,
+            processor_set_max_priority: 47,
             clock_ports: [0; 2],
             clock_ctrl_ports: [0; 2],
             und_server_port: 0,
@@ -16108,8 +16143,16 @@ fn call_libsys_fn_tail(
                 5 // KERN_FAILURE, host-family rule
             } else {
                 // policies, max_priority.
+                let max_priority = cell
+                    .borrow()
+                    .libsys
+                    .processor_set_max_priority;
                 put_bytes(core, out, &1i32.to_le_bytes());
-                put_bytes(core, out + 4, &47i32.to_le_bytes());
+                put_bytes(
+                    core,
+                    out + 4,
+                    &max_priority.to_le_bytes(),
+                );
                 put_bytes(
                     core, hostp,
                     &darwin_kernel::mach_ipc::HOST_SELF_PORT
@@ -17792,6 +17835,54 @@ fn call_libsys_fn_tail(
                         && pset == state.libsys.processor_set_port
                 };
                 if known { 0 } else { 4 }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::PROCESSOR_SET_POLICY_ENABLE
+        | f::PROCESSOR_SET_POLICY_DISABLE
+        | f::PROCESSOR_SET_MAX_PRIORITY => {
+            // enable(pset, policy);
+            // disable(pset, policy, change_threads);
+            // max_priority(pset, priority,
+            // change_threads). kern_return_t return.
+            let name = x[0] as u32;
+            let known = {
+                let state = cell.borrow();
+                name != 0
+                    && name == state.libsys.processor_set_port
+            };
+            let kr: u32 = if !known {
+                4 // KERN_INVALID_ARGUMENT, never handed out
+            } else if index == f::PROCESSOR_SET_MAX_PRIORITY {
+                let priority = x[1] as i32;
+                if !(15..=47).contains(&priority) {
+                    4 // outside the published band
+                } else {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.processor_set_max_priority =
+                        priority;
+                    if x[2] != 0
+                        && state.libsys.sched_priority
+                            > priority
+                    {
+                        state.libsys.sched_priority = priority;
+                    }
+                    0
+                }
+            } else {
+                match (index, x[1] as u32) {
+                    // Timeshare: already enabled;
+                    // disabling it is refused.
+                    (f::PROCESSOR_SET_POLICY_ENABLE, 1) => 0,
+                    (f::PROCESSOR_SET_POLICY_DISABLE, 1) => 4,
+                    // RR/FIFO not offered by this set:
+                    // enable fails, disable is a no-op.
+                    (f::PROCESSOR_SET_POLICY_ENABLE, 2 | 3) => {
+                        5 // KERN_FAILURE, not offered
+                    }
+                    (f::PROCESSOR_SET_POLICY_DISABLE, 2 | 3) => 0,
+                    _ => 4, // unknown policy
+                }
             };
             ret(gate, u64::from(kr));
         }
@@ -30836,5 +30927,93 @@ mod tests {
                          [1, 9, addrp, sizep, info, countp,
                           0, 0, 0]), 4);
         assert_eq!(rd32(&core, countp), 10);
+    }
+
+    #[test]
+    fn processor_set_policy_family() {
+        for (name, index) in [
+            ("_processor_set_policy_enable",
+             libsys_fn::PROCESSOR_SET_POLICY_ENABLE),
+            ("_processor_set_policy_disable",
+             libsys_fn::PROCESSOR_SET_POLICY_DISABLE),
+            ("_processor_set_max_priority",
+             libsys_fn::PROCESSOR_SET_MAX_PRIORITY),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::PROCESSOR_SET_MAX_PRIORITY));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(64, 8);
+        // Unknown set before any handout.
+        assert_eq!(call(&mut core,
+                        libsys_fn::PROCESSOR_SET_POLICY_ENABLE,
+                        [9999, 1, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PROCESSOR_SET_DEFAULT,
+                        [3, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let pset = rd32(&core, out) as u64;
+        assert_ne!(pset, 0);
+        for (index, x, want) in [
+            (libsys_fn::PROCESSOR_SET_POLICY_ENABLE,
+             [pset, 1, 0, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::PROCESSOR_SET_POLICY_DISABLE,
+             [pset, 1, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PROCESSOR_SET_POLICY_ENABLE,
+             [pset, 2, 0, 0, 0, 0, 0, 0, 0], 5),
+            (libsys_fn::PROCESSOR_SET_POLICY_ENABLE,
+             [pset, 3, 0, 0, 0, 0, 0, 0, 0], 5),
+            (libsys_fn::PROCESSOR_SET_POLICY_DISABLE,
+             [pset, 2, 1, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::PROCESSOR_SET_POLICY_DISABLE,
+             [pset, 3, 0, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::PROCESSOR_SET_POLICY_ENABLE,
+             [pset, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PROCESSOR_SET_POLICY_DISABLE,
+             [pset, 99, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PROCESSOR_SET_MAX_PRIORITY,
+             [pset, 14, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PROCESSOR_SET_MAX_PRIORITY,
+             [pset, 48, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PROCESSOR_SET_MAX_PRIORITY,
+             [9999, 30, 1, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        // Raise guest priority, lower ceiling without
+        // change_threads: info reads ceiling back,
+        // running priority stays; with change it clamps.
+        put_bytes(&mut core, out + 16, &40i32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::TASK_POLICY,
+                        [1, 1, out + 16, 1, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PROCESSOR_SET_MAX_PRIORITY,
+                        [pset, 30, 0, 0, 0, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, out + 24, &2u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::PROCESSOR_SET_INFO,
+                        [pset, 2, out + 32, out + 40, out + 24,
+                         0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 40), 1);
+        assert_eq!(rd32(&core, out + 44), 30);
+        assert_eq!(cell.borrow().libsys.sched_priority, 40);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PROCESSOR_SET_MAX_PRIORITY,
+                        [pset, 25, 1, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys.sched_priority, 25);
     }
 }
