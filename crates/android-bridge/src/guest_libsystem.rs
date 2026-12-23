@@ -12588,7 +12588,7 @@ fn fill_statfs(core: &mut BridgeCore, addr: u64) {
     b[40..48].copy_from_slice(&fs.free_files.to_le_bytes());
     b[64..69].copy_from_slice(b"apfs\0");
     b[80..82].copy_from_slice(b"/\0");
-    b[1104..1115].copy_from_slice(b"/dev/disk0s1");
+    b[1104..1116].copy_from_slice(b"/dev/disk0s1");
     put_bytes(core, addr, &b);
 }
 
