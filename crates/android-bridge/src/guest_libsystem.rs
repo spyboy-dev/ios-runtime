@@ -1560,7 +1560,42 @@ pub mod libsys_fn {
     pub const THREAD_SUSPEND: u32 = 1392;
     pub const THREAD_RESUME: u32 = 1393;
     pub const HOST_STATISTICS64: u32 = 1394;
-    pub const LAST: u32 = 1394;
+    // mach_vm_read/write/copy past host_statistics64
+    // so no existing index moves: mach_vm_read,
+    // mach_vm_write and mach_vm_copy (and the legacy
+    // vm_read/vm_write spellings) had no symbol alias
+    // and answered ENOSYS; vm_copy alone was wired
+    // with no task/address validation. One guest
+    // task: non-self is KERN_INVALID_TASK (16), an
+    // unreadable source or unwritable destination
+    // KERN_INVALID_ADDRESS (1), null outs
+    // KERN_INVALID_ARGUMENT (4), a read the heap
+    // cannot hold KERN_NO_SPACE (3). mach_vm_read
+    // hands back a vm_allocate-shaped block the
+    // caller frees with vm_deallocate, count in
+    // bytes; size 0 succeeds with data 0, count 0.
+    pub const MACH_VM_READ: u32 = 1395;
+    pub const MACH_VM_WRITE: u32 = 1396;
+    // thread_get/set_state past mach_vm_read/write
+    // so no existing index moves: both had no symbol
+    // alias and answered ENOSYS, while
+    // mach_thread_self already answers port 2. Only
+    // the arm64 flavors are served:
+    // ARM_THREAD_STATE64 (6, 68 words: x0-x28, fp,
+    // lr, sp, pc, cpsr, pad) and
+    // ARM_EXCEPTION_STATE64 (7, 4 words: far, esr,
+    // exception); every other flavor is
+    // KERN_INVALID_ARGUMENT, as is a non-self
+    // thread (thread_info rule) or a short count
+    // (needed count written on get). One running
+    // guest thread: get seeds x0-x8/lr/sp from the
+    // live gate with pc = lr (the resume point) and
+    // the rest 0, set records the state a later get
+    // returns verbatim; set does not redirect the
+    // running thread, stated plainly.
+    pub const THREAD_GET_STATE: u32 = 1397;
+    pub const THREAD_SET_STATE: u32 = 1398;
+    pub const LAST: u32 = 1398;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2131,6 +2166,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_resume" => f::TASK_RESUME,
         "_thread_suspend" => f::THREAD_SUSPEND,
         "_thread_resume" => f::THREAD_RESUME,
+        "_mach_vm_read" | "_vm_read" => f::MACH_VM_READ,
+        "_mach_vm_write" | "_vm_write" => f::MACH_VM_WRITE,
+        "_thread_get_state" => f::THREAD_GET_STATE,
+        "_thread_set_state" => f::THREAD_SET_STATE,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -2375,7 +2414,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,
         "_voucher_adopt" | "_voucher_copy" => f::NOOP_ZERO,
-        "_vm_copy" => f::VM_COPY,
+        "_vm_copy" | "_mach_vm_copy" => f::VM_COPY,
         "_malloc_create_zone" => f::MALLOC_CREATE_ZONE,
         "_malloc_set_zone_name" => f::NOOP_ZERO,
         "_malloc_zone_from_ptr" => f::MALLOC_ZONE_FROM_PTR,
@@ -3046,6 +3085,9 @@ pub struct LibSysState {
     /// thread: counted, never parked).
     task_suspend_count: u32,
     thread_suspend_count: u32,
+    /// thread_set_state records by flavor, returned
+    /// verbatim by a later thread_get_state.
+    thread_states: HashMap<u32, Vec<u8>>,
     strerror_buf: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
@@ -3326,6 +3368,7 @@ impl LibSysState {
             port_qlimits: HashMap::new(),
             task_suspend_count: 0,
             thread_suspend_count: 0,
+            thread_states: HashMap::new(),
             strerror_buf: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
@@ -16312,6 +16355,174 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_VM_READ | f::MACH_VM_WRITE => {
+            // read(task, addr, size, &data, &count);
+            // write(task, addr, data, count).
+            let task = x[0] as u32;
+            let kr: u32 = if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if index == f::MACH_VM_READ {
+                let (addr, size, datap, countp) =
+                    (x[1], x[2], x[3], x[4]);
+                if datap == 0 || countp == 0 {
+                    4 // KERN_INVALID_ARGUMENT
+                } else if size == 0 {
+                    put_bytes(core, datap, &0u64.to_le_bytes());
+                    put_bytes(core, countp, &0u32.to_le_bytes());
+                    0
+                } else if size > 256 * 1024 * 1024
+                    || addr.checked_add(size).is_none()
+                {
+                    3 // KERN_NO_SPACE
+                } else {
+                    let bytes =
+                        guest_bytes(core, addr, size as usize);
+                    if bytes.len() as u64 != size {
+                        1 // KERN_INVALID_ADDRESS
+                    } else {
+                        let block = {
+                            let mut state = cell.borrow_mut();
+                            state.libsys.heap_alloc(
+                                core, size, 16384,
+                            )
+                        };
+                        if block == 0 {
+                            3 // KERN_NO_SPACE
+                        } else {
+                            put_bytes(core, block, &bytes);
+                            put_bytes(
+                                core,
+                                datap,
+                                &block.to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                countp,
+                                &(size as u32).to_le_bytes(),
+                            );
+                            0
+                        }
+                    }
+                }
+            } else {
+                let (addr, data, count) = (x[1], x[2], x[3]);
+                if count == 0 {
+                    0
+                } else if data == 0
+                    || count > 256 * 1024 * 1024
+                    || addr.checked_add(count).is_none()
+                {
+                    4 // KERN_INVALID_ARGUMENT
+                } else {
+                    let bytes =
+                        guest_bytes(core, data, count as usize);
+                    if bytes.len() as u64 != count {
+                        1 // KERN_INVALID_ADDRESS
+                    } else if core
+                        .write_bytes(addr, &bytes)
+                        .is_err()
+                    {
+                        1 // KERN_INVALID_ADDRESS
+                    } else {
+                        0
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::THREAD_GET_STATE | f::THREAD_SET_STATE => {
+            // get(thread, flavor, state_out, &count);
+            // set(thread, flavor, state, count).
+            let (thread, flavor) = (x[0] as u32, x[1] as u32);
+            let need: u32 = match flavor {
+                6 => 68, // ARM_THREAD_STATE64
+                7 => 4,  // ARM_EXCEPTION_STATE64
+                _ => 0,
+            };
+            let kr: u32 = if thread
+                != darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                || need == 0
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if index == f::THREAD_SET_STATE {
+                if x[2] == 0 || (x[3] as u32) < need {
+                    4
+                } else {
+                    let bytes = guest_bytes(
+                        core,
+                        x[2],
+                        (need * 4) as usize,
+                    );
+                    if bytes.len() as u32 != need * 4 {
+                        4
+                    } else {
+                        cell.borrow_mut()
+                            .libsys
+                            .thread_states
+                            .insert(flavor, bytes);
+                        0
+                    }
+                }
+            } else if x[2] == 0 || x[3] == 0 {
+                4
+            } else {
+                let cap = u32::from_le_bytes(
+                    guest_bytes(core, x[3], 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                );
+                if cap < need {
+                    put_bytes(
+                        core,
+                        x[3],
+                        &need.to_le_bytes(),
+                    );
+                    4
+                } else {
+                    let stored = cell
+                        .borrow()
+                        .libsys
+                        .thread_states
+                        .get(&flavor)
+                        .cloned();
+                    let bytes = stored.unwrap_or_else(|| {
+                        let mut buf =
+                            vec![0u8; (need * 4) as usize];
+                        if flavor == 6 {
+                            // x0-x8 from the live gate,
+                            // fp 0, lr/sp live, pc = lr
+                            // (resume point), cpsr/pad 0.
+                            for i in 0..9 {
+                                buf[i * 8..i * 8 + 8]
+                                    .copy_from_slice(
+                                        &x[i].to_le_bytes(),
+                                    );
+                            }
+                            buf[240..248].copy_from_slice(
+                                &gate.lr.to_le_bytes(),
+                            );
+                            buf[248..256].copy_from_slice(
+                                &gate.sp.to_le_bytes(),
+                            );
+                            buf[256..264].copy_from_slice(
+                                &gate.lr.to_le_bytes(),
+                            );
+                        }
+                        buf
+                    });
+                    put_bytes(core, x[2], &bytes);
+                    put_bytes(
+                        core,
+                        x[3],
+                        &need.to_le_bytes(),
+                    );
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -18259,9 +18470,30 @@ fn call_libsys_fn_census(
             ret(gate, 0);
         }
         f::VM_COPY => {
-            let bytes = guest_bytes(core, x[1], x[2] as usize);
-            put_bytes(core, x[3], &bytes);
-            ret(gate, 0);
+            // vm_copy/mach_vm_copy(task, src, size, dst).
+            let kr: u32 = if x[0] as u32
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if x[2] == 0 {
+                0
+            } else if x[2] > 256 * 1024 * 1024
+                || x[1].checked_add(x[2]).is_none()
+                || x[3].checked_add(x[2]).is_none()
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let bytes =
+                    guest_bytes(core, x[1], x[2] as usize);
+                if bytes.len() as u64 != x[2] {
+                    1 // KERN_INVALID_ADDRESS
+                } else if core.write_bytes(x[3], &bytes).is_err() {
+                    1
+                } else {
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
         }
         f::MALLOC_CREATE_ZONE => {
             ret(gate, core.data_alloc(8, 8));
@@ -26814,7 +27046,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1394);
+        assert_eq!(libsys_fn::LAST, 1398);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27065,7 +27297,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1394);
+        assert_eq!(libsys_fn::LAST, 1398);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27256,6 +27488,179 @@ mod tests {
                 call(&mut core, libsys_fn::HOST_STATISTICS64, x),
                 want
             );
+        }
+    }
+
+    #[test]
+    fn mach_vm_read_write_copy_and_thread_state() {
+        for (name, index) in [
+            ("_mach_vm_read", libsys_fn::MACH_VM_READ),
+            ("_vm_read", libsys_fn::MACH_VM_READ),
+            ("_mach_vm_write", libsys_fn::MACH_VM_WRITE),
+            ("_vm_write", libsys_fn::MACH_VM_WRITE),
+            ("_mach_vm_copy", libsys_fn::VM_COPY),
+            ("_vm_copy", libsys_fn::VM_COPY),
+            ("_thread_get_state", libsys_fn::THREAD_GET_STATE),
+            ("_thread_set_state", libsys_fn::THREAD_SET_STATE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1398);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0x5eed_0000,
+                lr: 0x1000_4000,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(guest_bytes(core, addr, 4).try_into().unwrap())
+        };
+        let rd64 = |core: &BridgeCore, addr: u64| -> u64 {
+            u64::from_le_bytes(guest_bytes(core, addr, 8).try_into().unwrap())
+        };
+        let out = core.data_alloc(4096, 8);
+        let src = out + 512;
+        core.write_bytes(src, b"kernel-c13!").unwrap();
+        // mach_vm_read: block + byte count, then free it.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_VM_READ,
+                 [1, src, 11, out, out + 16, 0, 0, 0, 0]),
+            0
+        );
+        let block = rd64(&core, out);
+        assert!(block != 0);
+        assert_eq!(rd32(&core, out + 16), 11);
+        assert_eq!(guest_bytes(&core, block, 11), b"kernel-c13!");
+        assert_eq!(
+            call(&mut core, libsys_fn::VM_DEALLOCATE,
+                 [1, block, 11, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Size 0 succeeds empty; bad task/outs/address fail.
+        for (x, want) in [
+            ([1, src, 0, out, out + 16, 0, 0, 0, 0], 0),
+            ([9999, src, 11, out, out + 16, 0, 0, 0, 0], 16),
+            ([1, src, 11, 0, out + 16, 0, 0, 0, 0], 4),
+            ([1, src, 11, out, 0, 0, 0, 0, 0], 4),
+            ([1, 0xdead_0000, 11, out, out + 16, 0, 0, 0, 0], 1),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::MACH_VM_READ, x), want);
+        }
+        assert_eq!(rd64(&core, out), 0);
+        assert_eq!(rd32(&core, out + 16), 0);
+        // mach_vm_write into guest memory, read back.
+        let dst = out + 1024;
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_VM_WRITE,
+                 [1, dst, src, 11, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(guest_bytes(&core, dst, 11), b"kernel-c13!");
+        for (x, want) in [
+            ([9999, dst, src, 11, 0, 0, 0, 0, 0], 16),
+            ([1, dst, 0, 11, 0, 0, 0, 0, 0], 4),
+            ([1, 0xdead_0000, src, 11, 0, 0, 0, 0, 0], 1),
+            ([1, dst, src, 0, 0, 0, 0, 0, 0], 0),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::MACH_VM_WRITE, x), want);
+        }
+        // mach_vm_copy shares VM_COPY, now validated.
+        let dst2 = out + 2048;
+        assert_eq!(
+            call(&mut core, libsys_fn::VM_COPY,
+                 [1, src, 11, dst2, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(guest_bytes(&core, dst2, 11), b"kernel-c13!");
+        for (x, want) in [
+            ([9999, src, 11, dst2, 0, 0, 0, 0, 0], 16),
+            ([1, 0xdead_0000, 11, dst2, 0, 0, 0, 0, 0], 1),
+            ([1, src, 11, 0xdead_0000, 0, 0, 0, 0, 0], 1),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::VM_COPY, x), want);
+        }
+        // thread_get_state ARM_THREAD_STATE64 seeded
+        // from the gate: x0 is the thread port arg,
+        // lr/sp live, pc = lr.
+        let (state, countp) = (out + 3072, out + 3900);
+        core.write_bytes(countp, &68u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_GET_STATE,
+                 [2, 6, state, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd32(&core, countp), 68);
+        assert_eq!(rd64(&core, state), 2);
+        assert_eq!(rd64(&core, state + 240), 0x1000_4000);
+        assert_eq!(rd64(&core, state + 248), 0x5eed_0000);
+        assert_eq!(rd64(&core, state + 256), 0x1000_4000);
+        // Short count: needed written, invalid argument.
+        core.write_bytes(countp, &4u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_GET_STATE,
+                 [2, 6, state, countp, 0, 0, 0, 0, 0]),
+            4
+        );
+        assert_eq!(rd32(&core, countp), 68);
+        // set then get returns the recorded state verbatim.
+        core.write_bytes(state, &0xabcd_u64.to_le_bytes()).unwrap();
+        core.write_bytes(state + 256, &0x2000_8000_u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_SET_STATE,
+                 [2, 6, state, 68, 0, 0, 0, 0, 0]),
+            0
+        );
+        core.write_bytes(state, &0u64.to_le_bytes()).unwrap();
+        core.write_bytes(countp, &68u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_GET_STATE,
+                 [2, 6, state, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd64(&core, state), 0xabcd);
+        assert_eq!(rd64(&core, state + 256), 0x2000_8000);
+        // Exception flavor round trip, other flavors and
+        // non-self thread refused.
+        core.write_bytes(state, &0x1234_u64.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_SET_STATE,
+                 [2, 7, state, 4, 0, 0, 0, 0, 0]),
+            0
+        );
+        core.write_bytes(countp, &4u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_GET_STATE,
+                 [2, 7, state + 64, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd64(&core, state + 64), 0x1234);
+        for (index, x) in [
+            (libsys_fn::THREAD_GET_STATE,
+             [9999, 6, state, countp, 0, 0, 0, 0, 0]),
+            (libsys_fn::THREAD_GET_STATE,
+             [2, 1, state, countp, 0, 0, 0, 0, 0]),
+            (libsys_fn::THREAD_GET_STATE,
+             [2, 6, 0, countp, 0, 0, 0, 0, 0]),
+            (libsys_fn::THREAD_SET_STATE,
+             [9999, 6, state, 68, 0, 0, 0, 0, 0]),
+            (libsys_fn::THREAD_SET_STATE,
+             [2, 6, state, 4, 0, 0, 0, 0, 0]),
+            (libsys_fn::THREAD_SET_STATE,
+             [2, 17, state, 130, 0, 0, 0, 0, 0]),
+        ] {
+            core.write_bytes(countp, &68u32.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core, index, x), 4);
         }
     }
 }
