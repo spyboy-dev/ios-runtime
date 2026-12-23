@@ -818,6 +818,20 @@ enum FoundationObject {
         reply_exception: Option<u64>,
         replied: bool,
     },
+    /// NSAttributedStringMarkdownParsingOptions
+    /// (gate widening 126). Extended-attribute
+    /// and source-position flags, failure
+    /// policy, interpreted syntax and language
+    /// code held as real values in-process. No
+    /// markdown is parsed anywhere.
+    MarkdownParsingOptions {
+        allows_extended_attributes: bool,
+        applies_source_position_attributes: bool,
+        failure_policy: i64,
+        interpreted_syntax: i64,
+        language_code: Option<ObjectId>,
+        language_code_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1872,6 +1886,12 @@ impl FoundationRuntime {
             FoundationObject::DistantObjectRequest {
                 ..
             } => "NSDistantObjectRequest".to_string(),
+            FoundationObject::MarkdownParsingOptions {
+                ..
+            } => {
+                "NSAttributedStringMarkdownParsingOptions"
+                    .to_string()
+            }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

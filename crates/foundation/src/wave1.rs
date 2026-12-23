@@ -4169,6 +4169,31 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls(
+            "NSAttributedStringMarkdownParsingOptions",
+            &[
+                ("init", "@@:"),
+                ("allowsExtendedAttributes", "c@:"),
+                ("setAllowsExtendedAttributes:", "v@:c"),
+                (
+                    "appliesSourcePositionAttributes",
+                    "c@:",
+                ),
+                (
+                    "setAppliesSourcePositionAttributes:",
+                    "v@:c",
+                ),
+                ("failurePolicy", "q@:"),
+                ("setFailurePolicy:", "v@:q"),
+                ("interpretedSyntax", "q@:"),
+                ("setInterpretedSyntax:", "v@:q"),
+                ("languageCode", "@@:"),
+                ("setLanguageCode:", "v@:@"),
+                ("isEqual:", "c@:@"),
+                ("hash", "Q@:"),
+                ("description", "@@:"),
+            ],
+        ),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22426,6 +22451,17 @@ impl FoundationRuntime {
                     replied: false,
                 }
             }
+            "NSAttributedStringMarkdownParsingOptions" => {
+                FoundationObject::MarkdownParsingOptions {
+                    allows_extended_attributes: false,
+                    applies_source_position_attributes:
+                        false,
+                    failure_policy: 0,
+                    interpreted_syntax: 0,
+                    language_code: None,
+                    language_code_addr: 0,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22737,6 +22773,10 @@ impl FoundationRuntime {
             }
             "NSDistantObjectRequest" => {
                 self.distant_object_request_send(
+                    selector, receiver, args)
+            }
+            "NSAttributedStringMarkdownParsingOptions" => {
+                self.markdown_parsing_options_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -49828,6 +49868,272 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSDistantObjectRequest", selector)),
+        }
+    }
+
+    fn markdown_parsing_options_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 126. Plain init holds
+        // Apple's defaults: extended attributes
+        // and source-position attributes off,
+        // failure policy 0
+        // (returnPartiallyParsedIfPossible),
+        // interpreted syntax 0 (full), no
+        // language code. Setters hold validated
+        // real values in-process; no markdown
+        // is parsed anywhere. Out-of-range
+        // policy or syntax, a non-boolean flag,
+        // or a non-string language code raises
+        // NSInvalidArgumentException with old
+        // values staying. Option selectors do
+        // not leak onto other objects and their
+        // selectors do not leak onto the
+        // options. Identity equality and hash,
+        // no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::MarkdownParsingOptions {
+                    allows_extended_attributes,
+                    applies_source_position_attributes,
+                    failure_policy,
+                    interpreted_syntax,
+                    language_code,
+                    language_code_addr,
+                },
+            ) => (
+                *allows_extended_attributes,
+                *applies_source_position_attributes,
+                *failure_policy,
+                *interpreted_syntax,
+                *language_code,
+                *language_code_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSAttributedStringMarkdownParsingOptions",
+                ))
+            }
+        };
+        let (extended, source_pos, policy, syntax,
+            language_code, language_addr) = state;
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::MarkdownParsingOptions {
+                            allows_extended_attributes:
+                                false,
+                            applies_source_position_attributes:
+                                false,
+                            failure_policy: 0,
+                            interpreted_syntax: 0,
+                            language_code: None,
+                            language_code_addr: 0,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "allowsExtendedAttributes" => {
+                Ok(FoundationValue::Bool(extended))
+            }
+            "setAllowsExtendedAttributes:" => {
+                let value = a_bool(args, 0, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions allowsExtendedAttributes must be a BOOL",
+                        )
+                    })?;
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        allows_extended_attributes: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "appliesSourcePositionAttributes" => {
+                Ok(FoundationValue::Bool(source_pos))
+            }
+            "setAppliesSourcePositionAttributes:" => {
+                let value = a_bool(args, 0, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions appliesSourcePositionAttributes must be a BOOL",
+                        )
+                    })?;
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        applies_source_position_attributes:
+                            slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "failurePolicy" => {
+                Ok(FoundationValue::Int(policy))
+            }
+            "setFailurePolicy:" => {
+                let value = a_int(args, 0, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions failurePolicy must be an integer",
+                        )
+                    })?;
+                if !(0..=1).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSAttributedStringMarkdownParsingOptions failurePolicy out of range",
+                    ));
+                }
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        failure_policy: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "interpretedSyntax" => {
+                Ok(FoundationValue::Int(syntax))
+            }
+            "setInterpretedSyntax:" => {
+                let value = a_int(args, 0, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions interpretedSyntax must be an integer",
+                        )
+                    })?;
+                if !(0..=2).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSAttributedStringMarkdownParsingOptions interpretedSyntax out of range",
+                    ));
+                }
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        interpreted_syntax: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "languageCode" => Ok(
+                if language_addr != 0 {
+                    FoundationValue::GuestAddr(
+                        language_addr,
+                    )
+                } else {
+                    match language_code {
+                        Some(id) => {
+                            FoundationValue::Object(id)
+                        }
+                        None => FoundationValue::Null,
+                    }
+                },
+            ),
+            "setLanguageCode:" => {
+                let (code, addr) = match args.get(0) {
+                    None
+                    | Some(FoundationValue::Null) => {
+                        (None, 0)
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 == 0 =>
+                    {
+                        (None, 0)
+                    }
+                    Some(FoundationValue::Object(id)) => {
+                        let text = self
+                            .string_value(*id)
+                            .ok_or_else(|| {
+                                provider_invalid(
+                                    "NSAttributedStringMarkdownParsingOptions languageCode must be an NSString or nil",
+                                )
+                            })?;
+                        if text.is_empty() {
+                            return Err(provider_invalid(
+                                "NSAttributedStringMarkdownParsingOptions languageCode must not be empty",
+                            ));
+                        }
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::String(text)) => {
+                        if text.is_empty() {
+                            return Err(provider_invalid(
+                                "NSAttributedStringMarkdownParsingOptions languageCode must not be empty",
+                            ));
+                        }
+                        (Some(self.nsstring(text)), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => (None, *addr),
+                    Some(FoundationValue::GuestAddr(_)) => {
+                        (None, 0)
+                    }
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions languageCode must be an NSString or nil",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        language_code: slot,
+                        language_code_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = code;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSAttributedStringMarkdownParsingOptions: {:#x}> {{ allowsExtendedAttributes: {}, appliesSourcePositionAttributes: {}, failurePolicy: {}, interpretedSyntax: {}, languageCode: {} }}",
+                    receiver.0,
+                    extended,
+                    source_pos,
+                    policy,
+                    syntax,
+                    if language_code.is_some()
+                        || language_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSAttributedStringMarkdownParsingOptions",
+                selector)),
         }
     }
 
