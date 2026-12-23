@@ -5976,6 +5976,18 @@ fn fnmatch_class_has(class: &[u8], c: u8) -> bool {
 /// ending at a '/'. Dynamic programming, so star
 /// backtracking stays polynomial.
 fn guest_fnmatch(pattern: &[u8], text: &[u8], flags: i32) -> bool {
+    if guest_fnmatch_full(pattern, text, flags) {
+        return true;
+    }
+    // FNM_LEADING_DIR: a match ending at a '/'.
+    flags & 0x08 != 0
+        && (0..text.len()).any(|k| {
+            text[k] == b'/'
+                && guest_fnmatch_full(pattern, &text[..k], flags)
+        })
+}
+
+fn guest_fnmatch_full(pattern: &[u8], text: &[u8], flags: i32) -> bool {
     const PATHNAME: i32 = 0x01;
     const NOESCAPE: i32 = 0x02;
     const PERIOD: i32 = 0x04;
@@ -6102,10 +6114,32 @@ fn guest_fnmatch(pattern: &[u8], text: &[u8], flags: i32) -> bool {
         }
         true
     };
-    let single_ok = |tok: &FnTok, pos: usize| -> bool {
+    let leading_period = |pos: usize| -> bool {
+        text[pos] == b'.'
+            && (pos == 0
+                || (flags & PATHNAME != 0 && text[pos - 1] == b'/'))
+    };
+    let single_ok = |t: usize, tok: &FnTok, pos: usize| -> bool {
         let c = text[pos];
         match tok {
-            FnTok::Lit(lit) => fold(*lit) == fold(c),
+            FnTok::Lit(lit) => {
+                // FNM_PERIOD: a leading '.' matches
+                // only a literal '.' at the start of
+                // a pattern component, so "*.txt"
+                // does not match ".txt" by the star
+                // matching empty.
+                if flags & PERIOD != 0
+                    && leading_period(pos)
+                    && !(t == 0
+                        || matches!(
+                            toks.get(t.wrapping_sub(1)),
+                            Some(FnTok::Lit(b'/'))
+                        ))
+                {
+                    return false;
+                }
+                fold(*lit) == fold(c)
+            }
             FnTok::Any => wildcard_ok(pos),
             FnTok::Star => false,
             FnTok::Class { negated, ranges, classes } => {
@@ -6149,16 +6183,13 @@ fn guest_fnmatch(pattern: &[u8], text: &[u8], flags: i32) -> bool {
                             && dp[t][pos + 1])
                 }
                 tok => {
-                    pos < ns && single_ok(tok, pos) && dp[t + 1][pos + 1]
+                    pos < ns && single_ok(t, tok, pos) && dp[t + 1][pos + 1]
                 }
             };
         }
     }
-    if dp[0][ns] {
-        return true;
-    }
-    flags & LEADING_DIR != 0
-        && (0..ns).any(|k| text[k] == b'/' && dp[0][k])
+    let _ = LEADING_DIR;
+    dp[0][0]
 }
 
 /// libgen basename/dirname over raw path bytes.
@@ -35198,4 +35229,233 @@ mod tests {
         assert_eq!(long_call(&mut core, &mut call), -1);
         assert_eq!(read_i32(&core, optind), 10);
     }
+    #[test]
+    fn collation_fnmatch_getopt_long_only_guest_round_trip() {
+        for (name, index) in [
+            ("_strcoll", libsys_fn::STRCOLL),
+            ("_strxfrm", libsys_fn::STRXFRM),
+            ("_wcscoll", libsys_fn::WCSCOLL),
+            ("_wcsxfrm", libsys_fn::WCSXFRM),
+            ("_fnmatch", libsys_fn::FNMATCH),
+            ("_getopt_long_only", libsys_fn::GETOPT_LONG_ONLY),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETOPT_LONG_ONLY);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // C locale: strcoll is byte order, prefix rule,
+        // unsigned bytes; NULL reads as empty.
+        let apple = write_cstr(&mut core, "apple");
+        let apply = write_cstr(&mut core, "apply");
+        let app = write_cstr(&mut core, "app");
+        let coll = |core: &mut BridgeCore,
+                    call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                    a: u64, b: u64| -> i64 {
+            call(core, libsys_fn::STRCOLL, [a, b, 0, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        assert!(coll(&mut core, &mut call, apple, apply) < 0);
+        assert!(coll(&mut core, &mut call, apply, apple) > 0);
+        assert_eq!(coll(&mut core, &mut call, apple, apple), 0);
+        assert!(coll(&mut core, &mut call, app, apple) < 0);
+        assert!(coll(&mut core, &mut call, 0, apple) < 0);
+        assert_eq!(coll(&mut core, &mut call, 0, 0), 0);
+        // strxfrm identity: full length answered,
+        // truncated copy plus terminator, n=0 query.
+        let dst = core.data_alloc(16, 1);
+        core.write_bytes(dst, b"xxxxxxxxxxxxxxxx").unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::STRXFRM,
+                 [dst, apple, 16, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        assert_eq!(core.read_bytes(dst, 6).unwrap(), b"apple\0");
+        assert_eq!(
+            call(&mut core, libsys_fn::STRXFRM,
+                 [dst, apple, 3, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        assert_eq!(core.read_bytes(dst, 4).unwrap(), b"ap\0l");
+        assert_eq!(
+            call(&mut core, libsys_fn::STRXFRM,
+                 [0, apple, 0, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        // Wide collation/transform over wchar_t units.
+        let wide = |core: &mut BridgeCore, units: &[i32]| -> u64 {
+            let addr = core.data_alloc(4 * (units.len() + 1), 4);
+            for (i, wc) in units.iter().enumerate() {
+                core.write_bytes(addr + 4 * i as u64, &wc.to_le_bytes())
+                    .unwrap();
+            }
+            core.write_bytes(
+                addr + 4 * units.len() as u64,
+                &0i32.to_le_bytes(),
+            )
+            .unwrap();
+            addr
+        };
+        let w_apple = wide(&mut core, &[97, 112, 112, 108, 101]);
+        let w_apply = wide(&mut core, &[97, 112, 112, 108, 121]);
+        let w_app = wide(&mut core, &[97, 112, 112]);
+        let wcoll = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                     a: u64, b: u64| -> i64 {
+            call(core, libsys_fn::WCSCOLL, [a, b, 0, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        assert!(wcoll(&mut core, &mut call, w_apple, w_apply) < 0);
+        assert_eq!(wcoll(&mut core, &mut call, w_apple, w_apple), 0);
+        assert!(wcoll(&mut core, &mut call, w_app, w_apple) < 0);
+        assert!(wcoll(&mut core, &mut call, 0, w_apple) < 0);
+        let wdst = core.data_alloc(24, 4);
+        assert_eq!(
+            call(&mut core, libsys_fn::WCSXFRM,
+                 [wdst, w_apple, 3, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        let unit = |core: &BridgeCore, addr: u64, i: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr + 4 * i, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        assert_eq!(unit(&core, wdst, 0), 97);
+        assert_eq!(unit(&core, wdst, 1), 112);
+        assert_eq!(unit(&core, wdst, 2), 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::WCSXFRM,
+                 [0, w_apple, 0, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        // fnmatch: stars, ?, classes, escapes, flags.
+        let fm = |core: &mut BridgeCore,
+                  call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                  pattern: &str, text: &str, flags: u64| -> i64 {
+            let p = write_cstr(core, pattern);
+            let t = write_cstr(core, text);
+            call(core, libsys_fn::FNMATCH,
+                 [p, t, flags, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        assert_eq!(fm(&mut core, &mut call, "*.txt", "a.txt", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "*.txt", "a.md", 0), 1);
+        assert_eq!(fm(&mut core, &mut call, "a?c", "abc", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "a?c", "ac", 0), 1);
+        assert_eq!(fm(&mut core, &mut call, "[a-c]x", "bx", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "[!a-c]x", "bx", 0), 1);
+        assert_eq!(fm(&mut core, &mut call, "[^a-c]x", "zx", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "[]a]x", "]x", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "[[:digit:]]+", "5+", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "[[:digit:]]", "a", 0), 1);
+        assert_eq!(fm(&mut core, &mut call, r"a\*c", "a*c", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, r"a\*c", "abc", 0), 1);
+        // FNM_NOESCAPE 0x02: backslash is literal.
+        assert_eq!(fm(&mut core, &mut call, r"a\*c", r"a\zc", 0x02), 0);
+        // FNM_PATHNAME 0x01: wildcards stop at '/'.
+        assert_eq!(fm(&mut core, &mut call, "a*c", "a/bc", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "a*c", "a/bc", 0x01), 1);
+        assert_eq!(fm(&mut core, &mut call, "a/*c", "a/bc", 0x01), 0);
+        assert_eq!(fm(&mut core, &mut call, "a?c", "a/c", 0x01), 1);
+        assert_eq!(fm(&mut core, &mut call, "a[/]c", "a/c", 0x01), 1);
+        // FNM_PERIOD 0x04: leading dot needs a literal.
+        assert_eq!(fm(&mut core, &mut call, "*.txt", ".txt", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "*.txt", ".txt", 0x04), 1);
+        assert_eq!(fm(&mut core, &mut call, ".*", ".txt", 0x04), 0);
+        assert_eq!(
+            fm(&mut core, &mut call, "d/*.txt", "d/.txt", 0x01 | 0x04),
+            1
+        );
+        // FNM_LEADING_DIR 0x08 and FNM_CASEFOLD 0x10.
+        assert_eq!(fm(&mut core, &mut call, "dir", "dir/file", 0x08), 0);
+        assert_eq!(fm(&mut core, &mut call, "dir", "dirfile", 0x08), 1);
+        assert_eq!(fm(&mut core, &mut call, "*.TXT", "a.txt", 0x10), 0);
+        assert_eq!(fm(&mut core, &mut call, "[A-Z]", "q", 0x10), 0);
+        assert_eq!(fm(&mut core, &mut call, "", "", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "*", "", 0), 0);
+
+        // getopt_long_only: single-dash long exact and
+        // prefix, short cluster when first char is a
+        // short option, =value, unknown answers '?'.
+        let slot = |core: &mut BridgeCore, name: &str| -> u64 {
+            let mut state = cell.borrow_mut();
+            data_symbol(core, &mut state, name).unwrap()
+        };
+        let optind = slot(&mut core, "_optind");
+        let opterr = slot(&mut core, "_opterr");
+        let optreset = slot(&mut core, "_optreset");
+        let optarg = slot(&mut core, "_optarg");
+        core.write_bytes(opterr, &0i32.to_le_bytes()).unwrap();
+        let longopts = core.data_alloc(32 * 4, 8);
+        for (i, (name, has_arg, val)) in [
+            ("verbose", 0i32, i32::from(b'v')),
+            ("output", 1, i32::from(b'o')),
+            ("version", 0, i32::from(b'V')),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let entry = longopts + 32 * i as u64;
+            let name_addr = write_cstr(&mut core, name);
+            core.write_u64(entry, name_addr);
+            core.write_bytes(entry + 8, &has_arg.to_le_bytes()).unwrap();
+            core.write_u64(entry + 16, 0);
+            core.write_bytes(entry + 24, &val.to_le_bytes()).unwrap();
+        }
+        core.write_u64(longopts + 32 * 3, 0);
+        let longindex = core.data_alloc(4, 4);
+        let args = [
+            "prog", "-verbose", "-out", "next", "-ab",
+            "-output=out.txt", "-zzz", "--version", "rest",
+        ];
+        let strs: Vec<u64> =
+            args.iter().map(|a| write_cstr(&mut core, a)).collect();
+        let argv = core.data_alloc((args.len() + 1) * 8, 8);
+        for (i, addr) in strs.iter().enumerate() {
+            core.write_u64(argv + 8 * i as u64, *addr);
+        }
+        core.write_u64(argv + 8 * args.len() as u64, 0);
+        let opts = write_cstr(&mut core, "ab");
+        core.write_bytes(optind, &1i32.to_le_bytes()).unwrap();
+        core.write_bytes(optreset, &1i32.to_le_bytes()).unwrap();
+        let read_i32 = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let mut only = |core: &mut BridgeCore,
+                        call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> u64|
+         -> i64 {
+            call(core, libsys_fn::GETOPT_LONG_ONLY,
+                 [9, argv, opts, longopts, longindex, 0, 0, 0, 0])
+                as i64
+        };
+        // Exact single-dash long beats short 'v' (not
+        // in optstring here); prefix -out takes the
+        // separate argument; -ab stays a short cluster
+        // ('a' is a short option, no exact long "ab").
+        assert_eq!(only(&mut core, &mut call), i64::from(b'v'));
+        assert_eq!(read_i32(&core, longindex), 0);
+        assert_eq!(only(&mut core, &mut call), i64::from(b'o'));
+        assert_eq!(read_i32(&core, longindex), 1);
+        assert_eq!(core.read_u64(optarg).unwrap(), strs[3]);
+        assert_eq!(only(&mut core, &mut call), i64::from(b'a'));
+        assert_eq!(only(&mut core, &mut call), i64::from(b'b'));
+        assert_eq!(only(&mut core, &mut call), i64::from(b'o'));
+        assert_eq!(core.read_u64(optarg).unwrap(), strs[5] + 8);
+        assert_eq!(only(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(only(&mut core, &mut call), i64::from(b'V'));
+        assert_eq!(only(&mut core, &mut call), -1);
+        assert_eq!(read_i32(&core, optind), 8);
+    }
+
 }
