@@ -927,7 +927,27 @@ pub mod libsys_fn {
     pub const SIGPENDING: u32 = 1291;
     pub const ALARM: u32 = 1292;
     pub const UALARM: u32 = 1293;
-    pub const LAST: u32 = 1293;
+    // Terminal control past alarm so no existing
+    // index moves: the tc* family had no symbol
+    // alias and answered ENOSYS, while isatty
+    // already answers 0 for every fd. No fd on
+    // this bridge is a terminal (stdio, files,
+    // pipes, sockets only), so the honest model
+    // is the one isatty states: an unknown or
+    // closed fd is EBADF and every open fd is
+    // ENOTTY, with the termios buffer untouched.
+    // A fake termios would let guests believe
+    // raw mode or echo control took effect.
+    pub const TCGETATTR: u32 = 1294;
+    pub const TCSETATTR: u32 = 1295;
+    pub const TCDRAIN: u32 = 1296;
+    pub const TCFLUSH: u32 = 1297;
+    pub const TCFLOW: u32 = 1298;
+    pub const TCSENDBREAK: u32 = 1299;
+    pub const TCGETPGRP: u32 = 1300;
+    pub const TCSETPGRP: u32 = 1301;
+    pub const TCGETSID: u32 = 1302;
+    pub const LAST: u32 = 1302;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1391,6 +1411,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sigpending" => f::SIGPENDING,
         "_alarm" => f::ALARM,
         "_ualarm" => f::UALARM,
+        "_tcgetattr" => f::TCGETATTR,
+        "_tcsetattr" => f::TCSETATTR,
+        "_tcdrain" => f::TCDRAIN,
+        "_tcflush" => f::TCFLUSH,
+        "_tcflow" => f::TCFLOW,
+        "_tcsendbreak" => f::TCSENDBREAK,
+        "_tcgetpgrp" => f::TCGETPGRP,
+        "_tcsetpgrp" => f::TCSETPGRP,
+        "_tcgetsid" => f::TCGETSID,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -5865,6 +5894,20 @@ fn sigmask_guest(
         sigset_write(core, x[2], old)?;
     }
     Ok(0)
+}
+
+/// tc* terminal control over the isatty model:
+/// no fd here is a terminal, so an unknown or
+/// closed fd is EBADF and an open fd (stdio,
+/// file, pipe, socket) is ENOTTY. The termios
+/// buffer is never written and no line discipline
+/// state is invented.
+fn tc_tty_guest(state: &HleState, x: &[u64]) -> Result<i64, i32> {
+    if state.libsys.fds.contains_key(&(x[0] as i32)) {
+        Err(ENOTTY)
+    } else {
+        Err(EBADF)
+    }
 }
 
 /// alarm/ualarm over the itimer core's
@@ -12803,6 +12846,15 @@ fn call_libsys_fn_tail(
         f::ALARM | f::UALARM => {
             let mut state = cell.borrow_mut();
             match alarm_guest(&mut state, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::TCGETATTR | f::TCSETATTR | f::TCDRAIN | f::TCFLUSH
+        | f::TCFLOW | f::TCSENDBREAK | f::TCGETPGRP
+        | f::TCSETPGRP | f::TCGETSID => {
+            let mut state = cell.borrow_mut();
+            match tc_tty_guest(&state, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -20362,5 +20414,84 @@ mod tests {
             "remaining {remaining}"
         );
         assert_eq!(call(&mut core, libsys_fn::UALARM, [0; 9]), 0);
+    }
+
+    #[test]
+    fn tc_tty_family_symbols_and_enotty_model() {
+        // tc* had no alias and answered ENOSYS.
+        // No fd is a terminal (isatty answers 0),
+        // so open fds are ENOTTY, unknown EBADF,
+        // and the termios buffer stays untouched.
+        for (symbol, index) in [
+            ("_tcgetattr", libsys_fn::TCGETATTR),
+            ("_tcsetattr", libsys_fn::TCSETATTR),
+            ("_tcdrain", libsys_fn::TCDRAIN),
+            ("_tcflush", libsys_fn::TCFLUSH),
+            ("_tcflow", libsys_fn::TCFLOW),
+            ("_tcsendbreak", libsys_fn::TCSENDBREAK),
+            ("_tcgetpgrp", libsys_fn::TCGETPGRP),
+            ("_tcsetpgrp", libsys_fn::TCSETPGRP),
+            ("_tcgetsid", libsys_fn::TCGETSID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let buf = core.data_alloc(256, 8);
+        put_bytes(&mut core, buf, &[0xa5u8; 64]);
+        let family = [
+            libsys_fn::TCGETATTR,
+            libsys_fn::TCSETATTR,
+            libsys_fn::TCDRAIN,
+            libsys_fn::TCFLUSH,
+            libsys_fn::TCFLOW,
+            libsys_fn::TCSENDBREAK,
+            libsys_fn::TCGETPGRP,
+            libsys_fn::TCSETPGRP,
+            libsys_fn::TCGETSID,
+        ];
+        // Open stdio fds: ENOTTY, consistent with
+        // isatty answering 0 for the same fds.
+        for fd in [0u64, 1, 2] {
+            assert_eq!(call(&mut core, libsys_fn::ISATTY, [fd, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            for index in family {
+                assert_eq!(
+                    call(&mut core, index, [fd, 0, buf, 0, 0, 0, 0, 0, 0]),
+                    -1
+                );
+                assert_eq!(errno(&cell, &mut core), ENOTTY);
+            }
+        }
+        // Unknown and negative fds: EBADF.
+        for fd in [999u64, u64::MAX] {
+            for index in family {
+                assert_eq!(
+                    call(&mut core, index, [fd, 0, buf, 0, 0, 0, 0, 0, 0]),
+                    -1
+                );
+                assert_eq!(errno(&cell, &mut core), EBADF);
+            }
+        }
+        // Failure never writes a fake termios.
+        assert_eq!(guest_bytes(&core, buf, 64), vec![0xa5u8; 64]);
     }
 }
