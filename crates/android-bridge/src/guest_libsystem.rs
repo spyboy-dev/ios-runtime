@@ -1106,7 +1106,26 @@ pub mod libsys_fn {
     pub const SCHED_SETSCHEDULER: u32 = 1340;
     pub const SCHED_GETPARAM: u32 = 1341;
     pub const SCHED_SETPARAM: u32 = 1342;
-    pub const LAST: u32 = 1342;
+    // Group access list past sched so no existing
+    // index moves: getgrouplist/initgroups had no
+    // symbol alias and answered ENOSYS, while
+    // getgroups answers the round2 identity set
+    // (20 staff, 12 everyone, 61 localaccounts)
+    // and setgroups answers EPERM for uid 501.
+    // getgrouplist puts basegid first, then the
+    // supplementary set for the guest login name
+    // (mobile) without repeating basegid; an
+    // unknown name has no group-database entries,
+    // so its list is basegid alone. *ngroups
+    // always receives the full count, the array
+    // fills as far as it fits, and a short array
+    // returns -1 with errno untouched (the BSD
+    // shape). initgroups validates its name then
+    // answers EPERM, the setgroups rule: the
+    // supplementary set never moves for uid 501.
+    pub const GETGROUPLIST: u32 = 1343;
+    pub const INITGROUPS: u32 = 1344;
+    pub const LAST: u32 = 1344;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1619,6 +1638,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sched_setscheduler" => f::SCHED_SETSCHEDULER,
         "_sched_getparam" => f::SCHED_GETPARAM,
         "_sched_setparam" => f::SCHED_SETPARAM,
+        "_getgrouplist" => f::GETGROUPLIST,
+        "_initgroups" => f::INITGROUPS,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -13862,6 +13883,57 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::GETGROUPLIST | f::INITGROUPS => {
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+            } else if index == f::INITGROUPS {
+                fail(core, &mut state, gate, EPERM);
+            } else if x[3] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                let name = read_cstr_lossy(core, x[0]);
+                let basegid = x[1] as u32;
+                let mut list = vec![basegid];
+                if name == state.libsys.login_name {
+                    for gid in &state.libsys.guest_groups {
+                        if !list.contains(gid) {
+                            list.push(*gid);
+                        }
+                    }
+                }
+                let cap_bytes = guest_bytes(core, x[3], 4);
+                let cap = i32::from_le_bytes(
+                    cap_bytes.try_into().unwrap_or([0; 4]),
+                );
+                if cap > 0 && x[2] == 0 {
+                    fail(core, &mut state, gate, EFAULT);
+                } else {
+                    let fit = usize::try_from(cap)
+                        .unwrap_or(0)
+                        .min(list.len());
+                    let mut bytes = Vec::with_capacity(fit * 4);
+                    for gid in &list[..fit] {
+                        bytes.extend_from_slice(&gid.to_le_bytes());
+                    }
+                    if fit > 0 {
+                        put_bytes(core, x[2], &bytes);
+                    }
+                    put_bytes(
+                        core,
+                        x[3],
+                        &(list.len() as i32).to_le_bytes(),
+                    );
+                    if cap >= list.len() as i32 {
+                        ret(gate, 0);
+                    } else {
+                        // Short array: -1, errno
+                        // untouched (BSD shape).
+                        ret_i64(gate, -1);
+                    }
+                }
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -21168,9 +21240,10 @@ mod tests {
         // while the getters answer uid/euid 501 and
         // gid/egid 20. Non-root setters naming the
         // current id succeed; any other id is EPERM.
-        // initgroups/chroot stay ENOSYS (no group
-        // database or root-directory model), as do
-        // the non-Darwin setresuid/setresgid.
+        // chroot stays ENOSYS (no root-directory
+        // model), as do the non-Darwin
+        // setresuid/setresgid. initgroups is wired
+        // with getgrouplist (1343-1344).
         for (symbol, index) in [
             ("_setuid", libsys_fn::SETUID),
             ("_seteuid", libsys_fn::SETEUID),
@@ -21184,7 +21257,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in ["initgroups", "chroot", "setresuid", "setresgid"] {
+        for name in ["chroot", "setresuid", "setresgid"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -22840,5 +22913,135 @@ mod tests {
             -1
         );
         assert_eq!(errno(&cell, &mut core), EFAULT);
+    }
+
+    #[test]
+    fn grouplist_initgroups_symbols_and_guest_round_trip() {
+        for (symbol, index) in [
+            ("_getgrouplist", libsys_fn::GETGROUPLIST),
+            ("_initgroups", libsys_fn::INITGROUPS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let name = core.data_alloc(16, 1);
+        write_cstr(&mut core, name, "mobile", 16);
+        let groups = core.data_alloc(64, 4);
+        let ngroups = core.data_alloc(4, 4);
+        let set_cap = |core: &mut BridgeCore, cap: i32| {
+            core.write_bytes(ngroups, &cap.to_le_bytes()).unwrap();
+        };
+        let read_ngroups = |core: &BridgeCore| -> i32 {
+            let b = guest_bytes(core, ngroups, 4);
+            i32::from_le_bytes(b.try_into().unwrap())
+        };
+        let read_groups = |core: &BridgeCore, n: usize| -> Vec<u32> {
+            guest_bytes(core, groups, n * 4)
+                .chunks_exact(4)
+                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .collect()
+        };
+
+        // mobile/20: basegid first, then the
+        // identity set without repeating 20; the
+        // same set getgroups answers.
+        set_cap(&mut core, 16);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPLIST, [name, 20, groups, ngroups, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_ngroups(&core), 3);
+        assert_eq!(read_groups(&core, 3), vec![20, 12, 61]);
+        // A different basegid leads, 20 follows.
+        set_cap(&mut core, 16);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPLIST, [name, 80, groups, ngroups, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_ngroups(&core), 4);
+        assert_eq!(read_groups(&core, 4), vec![80, 20, 12, 61]);
+        // Unknown name: basegid alone.
+        write_cstr(&mut core, name, "nobody", 16);
+        set_cap(&mut core, 16);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPLIST, [name, 20, groups, ngroups, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_ngroups(&core), 1);
+        assert_eq!(read_groups(&core, 1), vec![20]);
+        write_cstr(&mut core, name, "mobile", 16);
+
+        // Short array: -1, fills what fits,
+        // *ngroups is the full count, errno
+        // untouched.
+        core.write_bytes(groups, &[0xffu8; 16]).unwrap();
+        set_cap(&mut core, 2);
+        let before = errno(&cell, &mut core);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPLIST, [name, 20, groups, ngroups, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(read_ngroups(&core), 3);
+        assert_eq!(read_groups(&core, 2), vec![20, 12]);
+        assert_eq!(errno(&cell, &mut core), before);
+        // Zero capacity is the count query shape.
+        set_cap(&mut core, 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPLIST, [name, 20, 0, ngroups, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(read_ngroups(&core), 3);
+
+        // NULL pointers are EFAULT.
+        for x in [
+            [0, 20, groups, ngroups, 0, 0, 0, 0, 0],
+            [name, 20, groups, 0, 0, 0, 0, 0, 0],
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::GETGROUPLIST, x), -1);
+            assert_eq!(errno(&cell, &mut core), EFAULT);
+        }
+        set_cap(&mut core, 16);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPLIST, [name, 20, 0, ngroups, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        // initgroups: EPERM for uid 501, and the
+        // supplementary set does not move.
+        assert_eq!(
+            call(&mut core, libsys_fn::INITGROUPS, [name, 20, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(&mut core, libsys_fn::INITGROUPS, [0, 20, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGROUPS, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            3
+        );
     }
 }
