@@ -3705,6 +3705,60 @@ enum {
 - (void)invalidateClassDescriptionCache;
 @end
 
+// NSScriptClassDescription: suite name,
+// class name and the suite dictionary held
+// as real values in-process; key,
+// Apple-event-code and command queries
+// read the held dictionary when it is
+// host-readable, a guest dictionary is
+// held opaque answering empty, false or
+// nil. No scripting suite is loaded from
+// disk and no Apple Event is sent. Plain
+// init holds no names or dictionary.
+// initWithFor: holds the validated
+// described class;
+// initWithSuiteName:className:dictionary:
+// holds the validated names and
+// dictionary. Nil, non-string or empty
+// names or keys, a nil or non-object
+// dictionary or described class, or a
+// non-integer event code raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears all held
+// values. Script description selectors do
+// not leak onto other objects and their
+// selectors do not leak onto the
+// description. Equality and hash are by
+// identity; no copy.
+@interface NSScriptClassDescription : NSObject
+- (id)initWithFor:(id)describedClass;
+- (id)initWithSuiteName:(NSString *)suiteName
+    className:(NSString *)className
+    dictionary:(NSDictionary *)dictionary;
+- (NSString *)suiteName;
+- (NSString *)className;
+- (NSString *)implementationClassName;
+- (unsigned int)appleEventCode;
+- (BOOL)matchesAppleEventCode:(unsigned int)code;
+- (NSString *)keyWithAppleEventCode:(unsigned int)code;
+- (unsigned int)appleEventCodeForKey:(NSString *)key;
+- (NSString *)defaultSubcontainerAttributeKey;
+- (NSArray *)attributeKeys;
+- (NSArray *)toOneRelationshipKeys;
+- (NSArray *)toManyRelationshipKeys;
+- (NSString *)inverseForRelationshipKey:(NSString *)key;
+- (id)forKey:(NSString *)key;
+- (BOOL)hasPropertyForKey:(NSString *)key;
+- (BOOL)hasReadablePropertyForKey:(NSString *)key;
+- (BOOL)hasWritablePropertyForKey:(NSString *)key;
+- (BOOL)isReadOnlyKey:(NSString *)key;
+- (BOOL)hasOrderedToManyRelationshipForKey:(NSString *)key;
+- (BOOL)isLocationRequiredToCreateForKey:(NSString *)key;
+- (NSString *)typeForKey:(NSString *)key;
+- (BOOL)supportsCommand:(NSString *)commandName;
+- (SEL)selectorForCommand:(NSString *)commandName;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
