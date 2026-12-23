@@ -26044,6 +26044,7 @@ fn prepare_guest_draw(
     core: &mut BridgeCore,
     window_handle: u64,
 ) {
+    let mut skipped_cached = 0usize;
     let targets: Vec<(u64, uikit::ViewId, f32, f32)> = {
         let state = cell.borrow();
         let backing = uikit::ViewId(window_handle as u32);
@@ -26065,6 +26066,7 @@ fn prepare_guest_draw(
             };
             let ext = state.uikit.view_ext(id);
             if ext.draw_cache.is_some() && !ext.needs_display {
+                skipped_cached += 1;
                 continue;
             }
             // The guest UIKit dylib defines an empty
@@ -26106,6 +26108,24 @@ fn prepare_guest_draw(
         }
         out
     };
+    // Distinguish render-missing (no draw target / stale
+    // cache skipped) from hit-test/state failure (draw
+    // fresh, recognizer still setState:5) in TAPDIAG.
+    {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static DRAW_DIAG_CALLS: AtomicU32 = AtomicU32::new(0);
+        let call = DRAW_DIAG_CALLS.fetch_add(1, Ordering::Relaxed);
+        if call < 8 || skipped_cached > 0 {
+            tap_diag(format!(
+                "draw_probe call={call} targets={} skipped_cached={skipped_cached} target_sizes={:?}",
+                targets.len(),
+                targets
+                    .iter()
+                    .map(|(_, _, w, h)| format!("{w:.0}x{h:.0}"))
+                    .collect::<Vec<_>>()
+            ));
+        }
+    }
     for (addr, view, width, height) in targets {
         {
             let mut state = cell.borrow_mut();
@@ -29961,6 +29981,7 @@ impl RealAppSession {
                 .collect();
             for handle in hosting {
                 state.uikit.set_needs_layout(uikit::ViewId(handle as u32));
+                state.uikit.set_needs_display(uikit::ViewId(handle as u32));
             }
         }
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
@@ -30011,6 +30032,15 @@ impl RealAppSession {
                 .collect();
             for handle in handles {
                 state.uikit.set_needs_layout(uikit::ViewId(handle as u32));
+                // SwiftUI invalidates its layer, not the
+                // hosting view, when the graph changes, so
+                // no setNeedsDisplay reaches the mirror and
+                // prepare_guest_draw reused the first draw
+                // cache forever (v0.230.0 tester: fixture
+                // texts rendered, Increment never appeared,
+                // tap frames byte-identical). Hosting layout
+                // is display-dirty: redraw on next present.
+                state.uikit.set_needs_display(uikit::ViewId(handle as u32));
             }
         }
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
@@ -30058,6 +30088,20 @@ impl RealAppSession {
                 self.frames_rendered, self.bridge.core.calls
             ));
         }
+        // Host-tree facts at first present: SwiftUI content
+        // draws into the hosting view (no host labels or
+        // buttons), so buttons=0/labels=[] with a hosting
+        // draw target means graph/draw, not host hit-test.
+        let stats = self.ui_stats();
+        tap_diag(format!(
+            "button_probe warmup_done subviews={} host_buttons={} host_labels={:?} button_rects={:?} label_rects={:?} unknown_dispatches={}",
+            stats.subviews,
+            stats.buttons,
+            stats.label_texts,
+            self.button_rects(),
+            self.label_rects(),
+            self.bridge.core.unknown_dispatches.len()
+        ));
     }
 
     /// Advance the touch clock: gesture timers, stepper
