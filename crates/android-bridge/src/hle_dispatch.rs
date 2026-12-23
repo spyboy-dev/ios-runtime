@@ -1305,6 +1305,8 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
+        "NSFileProviderDomain" => "NSObject",
+        "NSFileProviderManager" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",

@@ -3939,6 +3939,31 @@ fn service_classes() -> Vec<ObjCClass> {
             ("itemAt:didChangeUbiquityAttributes:", "v@:@@"),
             ("description", "@@:"),
         ]),
+        cls("NSFileProviderDomain", &[
+            ("init", "@@:"),
+            ("initWithIdentifier:displayName:", "@@:@ @"),
+            ("initWithIdentifier:displayName:pathRelativeToDocumentStorage:", "@@:@ @@"),
+            ("identifier", "@@:"),
+            ("displayName", "@@:"),
+            ("pathRelativeToDocumentStorage", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFileProviderManager", &[
+            ("defaultManager", "@@:"),
+            ("managerForDomain:", "@@:@"),
+            ("addDomain:completionHandler:", "v@:@@?"),
+            ("removeDomain:completionHandler:", "v@:@@?"),
+            ("getDomainsWithCompletionHandler:", "v@:@?"),
+            ("init", "@@:"),
+            ("domain", "@@:"),
+            ("documentStorageURL", "@@:"),
+            ("signalEnumeratorForContainerItemIdentifier:completionHandler:", "v@:@@?"),
+            ("description", "@@:"),
+        ]),
         cls("NSOrthography", &[
             ("orthographyWithDominantScript:languageMap:", "@@:@ @"),
             ("defaultOrthographyForLanguage:", "@@:@"),
@@ -21748,6 +21773,14 @@ impl FoundationRuntime {
                 purpose: None,
                 cancelled: false,
             },
+            "NSFileProviderDomain" => FoundationObject::FileProviderDomain {
+                identifier: None,
+                display_name: None,
+                path_relative: None,
+            },
+            "NSFileProviderManager" => {
+                FoundationObject::FileProviderManager { domain: None }
+            }
             "NSCalendar" => FoundationObject::Calendar(CalendarState::default()),
             "NSDateComponents" => {
                 FoundationObject::DateComponents(DateComponentsState::default())
@@ -22002,6 +22035,12 @@ impl FoundationRuntime {
             "NSFileVersion" => self.file_version_send(selector, receiver, args),
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
+            "NSFileProviderDomain" => {
+                self.file_provider_domain_send(selector, receiver, args)
+            }
+            "NSFileProviderManager" => {
+                self.file_provider_manager_send(selector, receiver, args)
+            }
             _ => {
                 if is_network_class(class) {
                     self.network_send(class, selector, receiver, args)
@@ -22237,6 +22276,9 @@ impl FoundationRuntime {
                 }
                 _ => Err(no_method(class, selector)),
             },
+            "NSFileProviderManager" => {
+                self.file_provider_manager_class(selector, args)
+            }
             "NSRunLoop" => match selector {
                 "mainRunLoop" | "currentRunLoop" => Ok(FoundationValue::Object(
                     self.get_or_make_singleton(
@@ -46427,6 +46469,356 @@ impl FoundationRuntime {
             _ => Err(no_method("NSFileCoordinator", selector)),
         }
     }
+
+    // --- NSFileProviderDomain / NSFileProviderManager ---
+    // Gate widening 81. Single guest process only: the
+    // domain registry lives in this process, there is no
+    // file-provider daemon, extension host, or Files app
+    // on the other side, and none is faked. Adding,
+    // removing, and listing domains are real registry
+    // operations here; signaling an enumerator needs the
+    // daemon, so its completion answers
+    // NSFileProviderErrorDomain server-unreachable
+    // (-1003) instead of a fake success.
+
+    fn fp_string_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+        label: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            provider_invalid(&format!("{selector} requires a non-nil {label}"))
+        })?;
+        let value = self.string_of(id, selector).map_err(|_| {
+            provider_invalid(&format!("{selector} {label} is not a string"))
+        })?;
+        if value.is_empty() {
+            return Err(provider_invalid(&format!(
+                "{selector} requires a non-empty {label}"
+            )));
+        }
+        Ok(value)
+    }
+
+    fn fp_domain_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            provider_invalid(&format!("{selector} requires a non-nil domain"))
+        })?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::FileProviderDomain { .. }) => Ok(id),
+            _ => Err(provider_invalid(&format!(
+                "{selector} requires an NSFileProviderDomain"
+            ))),
+        }
+    }
+
+    fn fp_domain_fields(
+        &self,
+        id: ObjectId,
+    ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::FileProviderDomain {
+                identifier,
+                display_name,
+                path_relative,
+            }) => Some((
+                identifier.clone(),
+                display_name.clone(),
+                path_relative.clone(),
+            )),
+            _ => None,
+        }
+    }
+
+    fn fp_error(&mut self, code: i64) -> ObjectId {
+        self.alloc(FoundationObject::Error {
+            domain: "NSFileProviderErrorDomain".to_string(),
+            code,
+            user_info: None,
+        })
+    }
+
+    /// Answer a one-argument (NSError?) completion block.
+    fn fp_complete(&mut self, block: u64, error_code: Option<i64>) {
+        let object = match error_code {
+            Some(code) => self.fp_error(code),
+            None => self.nsnull(),
+        };
+        self.pending_blocks.push(PendingBlock {
+            block,
+            objects: vec![object],
+            ints: Vec::new(),
+            ordered: Vec::new(),
+        });
+    }
+
+    fn file_provider_domain_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if self.fp_domain_fields(receiver).is_none() {
+            return Err(missing("NSFileProviderDomain"));
+        }
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "initWithIdentifier:displayName:"
+            | "initWithIdentifier:displayName:pathRelativeToDocumentStorage:" => {
+                let identifier = self.fp_string_arg(args, 0, selector, "identifier")?;
+                let display = self.fp_string_arg(args, 1, selector, "displayName")?;
+                let path = if selector.contains("pathRelative") {
+                    Some(self.fp_string_arg(
+                        args,
+                        2,
+                        selector,
+                        "pathRelativeToDocumentStorage",
+                    )?)
+                } else {
+                    None
+                };
+                if let Some(FoundationObject::FileProviderDomain {
+                    identifier: slot,
+                    display_name,
+                    path_relative,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(identifier);
+                    *display_name = Some(display);
+                    *path_relative = path;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identifier" | "displayName" | "pathRelativeToDocumentStorage" => {
+                let (identifier, display, path) =
+                    self.fp_domain_fields(receiver).unwrap();
+                let value = match selector {
+                    "identifier" => identifier,
+                    "displayName" => display,
+                    _ => path,
+                };
+                Ok(match value {
+                    Some(text) => FoundationValue::Object(self.nsstring(&text)),
+                    None => FoundationValue::Null,
+                })
+            }
+            "isEqual:" => {
+                let mine = self.fp_domain_fields(receiver).unwrap().0;
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.fp_domain_fields(other) {
+                        Some((theirs, _, _)) => {
+                            mine.is_some() && mine == theirs
+                        }
+                        None => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let identifier = self.fp_domain_fields(receiver).unwrap().0;
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in identifier.unwrap_or_default().bytes() {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => {
+                let (identifier, display, path) =
+                    self.fp_domain_fields(receiver).unwrap();
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::FileProviderDomain {
+                        identifier,
+                        display_name: display,
+                        path_relative: path,
+                    },
+                )))
+            }
+            "description" => {
+                let (identifier, display, _) =
+                    self.fp_domain_fields(receiver).unwrap();
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSFileProviderDomain: {} ({})>",
+                    identifier.unwrap_or_default(),
+                    display.unwrap_or_default()
+                ))))
+            }
+            _ => Err(no_method("NSFileProviderDomain", selector)),
+        }
+    }
+
+    fn file_provider_manager_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let domain = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileProviderManager { domain }) => *domain,
+            _ => return Err(missing("NSFileProviderManager")),
+        };
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "domain" => Ok(match domain {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "documentStorageURL" => {
+                // A real directory under tmp/fileprovider,
+                // per domain identifier (default manager:
+                // "default"), plus the domain's relative
+                // path when it carries one. Created here
+                // so the guest can write into it at once.
+                let (name, relative) = match domain {
+                    Some(id) => {
+                        let (identifier, _, path) =
+                            self.fp_domain_fields(id).unwrap_or_default();
+                        (
+                            identifier.unwrap_or_else(|| "default".to_string()),
+                            path,
+                        )
+                    }
+                    None => ("default".to_string(), None),
+                };
+                let safe: String = name
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                let mut guest = format!("/tmp/fileprovider/{safe}");
+                if let Some(relative) = relative.filter(|p| !p.is_empty()) {
+                    guest.push('/');
+                    guest.push_str(relative.trim_matches('/'));
+                }
+                let host = self.sandbox_root.join(guest.trim_start_matches('/'));
+                let _ = std::fs::create_dir_all(&host);
+                Ok(FoundationValue::Object(
+                    self.make_url(&file_url_for_path(&guest, None)),
+                ))
+            }
+            "signalEnumeratorForContainerItemIdentifier:completionHandler:" => {
+                let _container =
+                    self.fp_string_arg(args, 0, selector, "container item identifier")?;
+                let block = provider_block_arg(args, 1, selector)?;
+                // No daemon or enumerator exists here to
+                // signal; say so, never fake success.
+                self.fp_complete(block, Some(-1003));
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let label = match domain {
+                    Some(id) => self
+                        .fp_domain_fields(id)
+                        .and_then(|(identifier, _, _)| identifier)
+                        .unwrap_or_default(),
+                    None => "default".to_string(),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSFileProviderManager: {label}>"
+                ))))
+            }
+            _ => Err(no_method("NSFileProviderManager", selector)),
+        }
+    }
+
+    fn file_provider_manager_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "defaultManager" => Ok(FoundationValue::Object(
+                self.get_or_make_singleton(
+                    "fileProviderDefaultManager",
+                    FoundationObject::FileProviderManager { domain: None },
+                ),
+            )),
+            "managerForDomain:" => {
+                let domain = self.fp_domain_arg(args, 0, selector)?;
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::FileProviderManager {
+                        domain: Some(domain),
+                    },
+                )))
+            }
+            "addDomain:completionHandler:" => {
+                let domain = self.fp_domain_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let identifier = self
+                    .fp_domain_fields(domain)
+                    .and_then(|(identifier, _, _)| identifier)
+                    .ok_or_else(|| {
+                        provider_invalid(
+                            "addDomain:completionHandler: domain has no identifier",
+                        )
+                    })?;
+                // Re-adding an identifier replaces its
+                // registry entry in place, keeping order.
+                let existing = self.file_provider_domains.iter().position(|id| {
+                    self.fp_domain_fields(*id)
+                        .and_then(|(other, _, _)| other)
+                        .as_deref()
+                        == Some(identifier.as_str())
+                });
+                match existing {
+                    Some(index) => self.file_provider_domains[index] = domain,
+                    None => self.file_provider_domains.push(domain),
+                }
+                self.fp_complete(block, None);
+                Ok(FoundationValue::Void)
+            }
+            "removeDomain:completionHandler:" => {
+                let domain = self.fp_domain_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let identifier = self
+                    .fp_domain_fields(domain)
+                    .and_then(|(identifier, _, _)| identifier);
+                let before = self.file_provider_domains.len();
+                self.file_provider_domains.retain(|id| {
+                    self.fp_domain_fields(*id)
+                        .and_then(|(other, _, _)| other)
+                        != identifier
+                });
+                if self.file_provider_domains.len() == before {
+                    // Nothing registered under that
+                    // identifier: noSuchItem, not success.
+                    self.fp_complete(block, Some(-1000));
+                } else {
+                    self.fp_complete(block, None);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "getDomainsWithCompletionHandler:" => {
+                let block = provider_block_arg(args, 0, selector)?;
+                let domains = self.file_provider_domains.clone();
+                let array = self.nsarray(&domains);
+                let null = self.nsnull();
+                self.pending_blocks.push(PendingBlock {
+                    block,
+                    objects: vec![array, null],
+                    ints: Vec::new(),
+                    ordered: Vec::new(),
+                });
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSFileProviderManager", selector)),
+        }
+    }
+
 }
 
 /// NSFileCoordinator / NSFileAccessIntent (gate widening

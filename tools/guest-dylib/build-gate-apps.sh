@@ -137,6 +137,10 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSItemProvider, "
          "_OBJC_CLASS_$_NSFilePromiseProvider, "
          "_OBJC_METACLASS_$_NSFilePromiseProvider, "
+         "_OBJC_CLASS_$_NSFileProviderDomain, "
+         "_OBJC_METACLASS_$_NSFileProviderDomain, "
+         "_OBJC_CLASS_$_NSFileProviderManager, "
+         "_OBJC_METACLASS_$_NSFileProviderManager, "
          "_OBJC_CLASS_$_NSSortDescriptor, "
          "_OBJC_METACLASS_$_NSSortDescriptor, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
@@ -294,3 +298,4 @@ build_one kvstore GateKVStoreApp com.example.gate.kvstore
 build_one coordinator GateCoordinatorApp com.example.gate.coordinator
 build_one itemprovider GateItemProviderApp com.example.gate.itemprovider
 build_one filepromise GateFilePromiseApp com.example.gate.filepromise
+build_one fileprovider GateFileProviderApp com.example.gate.fileprovider

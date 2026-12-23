@@ -1895,6 +1895,44 @@ enum {
 - (void)setUserInfo:(NSDictionary *)userInfo;
 - (NSString *)fileType;
 @end
+// NSFileProviderManager / NSFileProviderDomain: the
+// domain registry lives in this guest process only.
+// There is no file-provider daemon, extension host, or
+// Files app here and none is faked: add, remove, and
+// list are real registry operations, documentStorageURL
+// is a real per-domain directory under
+// /tmp/fileprovider, and signaling an enumerator
+// answers NSFileProviderErrorDomain
+// server-unreachable (-1003) instead of fake success.
+// Removing an unregistered domain answers noSuchItem
+// (-1000). Nil or empty identifier or displayName, a
+// nil or wrong-type domain, and nil completion blocks
+// raise NSInvalidArgumentException.
+@interface NSFileProviderDomain : NSObject
+- (instancetype)initWithIdentifier:(NSString *)identifier
+                       displayName:(NSString *)displayName;
+- (instancetype)initWithIdentifier:(NSString *)identifier
+                       displayName:(NSString *)displayName
+    pathRelativeToDocumentStorage:(NSString *)path;
+- (NSString *)identifier;
+- (NSString *)displayName;
+- (NSString *)pathRelativeToDocumentStorage;
+@end
+@interface NSFileProviderManager : NSObject
++ (instancetype)defaultManager;
++ (instancetype)managerForDomain:(NSFileProviderDomain *)domain;
++ (void)addDomain:(NSFileProviderDomain *)domain
+    completionHandler:(void (^)(id error))completionHandler;
++ (void)removeDomain:(NSFileProviderDomain *)domain
+    completionHandler:(void (^)(id error))completionHandler;
++ (void)getDomainsWithCompletionHandler:
+    (void (^)(NSArray *domains, id error))completionHandler;
+- (NSFileProviderDomain *)domain;
+- (NSURL *)documentStorageURL;
+- (void)signalEnumeratorForContainerItemIdentifier:
+        (NSString *)containerItemIdentifier
+    completionHandler:(void (^)(id error))completionHandler;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

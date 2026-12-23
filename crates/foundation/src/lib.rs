@@ -710,6 +710,22 @@ enum FoundationObject {
         purpose: Option<ObjectId>,
         cancelled: bool,
     },
+    /// NSFileProviderDomain (gate widening 81). A named
+    /// domain in this guest process only: there is no
+    /// file-provider daemon or extension host here and
+    /// none is faked.
+    FileProviderDomain {
+        identifier: Option<String>,
+        display_name: Option<String>,
+        path_relative: Option<String>,
+    },
+    /// NSFileProviderManager (gate widening 81). Manages
+    /// the in-process domain registry; signaling an
+    /// enumerator needs the daemon that does not exist
+    /// here, so it answers an error, never a fake success.
+    FileProviderManager {
+        domain: Option<ObjectId>,
+    },
     TaskMetrics(crate::wave1::TaskMetricsState),
     TransactionMetrics(crate::wave1::TransactionMetricsState),
     WebSocketMessage {
@@ -1001,6 +1017,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
+        "NSFileProviderDomain" => "NSObject",
+        "NSFileProviderManager" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1138,6 +1156,9 @@ pub struct FoundationRuntime {
     /// NSFileCoordinator class registry of presenters in
     /// this guest process, in registration order.
     pub(crate) file_presenters: Vec<ObjectId>,
+    /// NSFileProviderManager in-process domain registry,
+    /// in registration order. No daemon backs it.
+    pub(crate) file_provider_domains: Vec<ObjectId>,
     /// Presenter callbacks waiting for bridge delivery.
     /// Kept apart from net events so the bridge drains
     /// them after accessor blocks: a presenter hears
@@ -1249,6 +1270,7 @@ impl FoundationRuntime {
             kv_loaded: false,
             kv_initial_sync_done: false,
             file_presenters: Vec::new(),
+            file_provider_domains: Vec::new(),
             pending_presenter_events: Vec::new(),
             coordinator_upload_seq: 0,
             provider_file_seq: 0,
@@ -1586,6 +1608,12 @@ impl FoundationRuntime {
             FoundationObject::FileVersion { .. } => "NSFileVersion".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
+            FoundationObject::FileProviderDomain { .. } => {
+                "NSFileProviderDomain".to_string()
+            }
+            FoundationObject::FileProviderManager { .. } => {
+                "NSFileProviderManager".to_string()
+            }
             FoundationObject::TaskMetrics(_) => "NSURLSessionTaskMetrics".to_string(),
             FoundationObject::TransactionMetrics(_) => {
                 "NSURLSessionTaskTransactionMetrics".to_string()
@@ -14057,6 +14085,269 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+
+    #[test]
+    fn file_provider_manager_domain_registry_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(
+            foundation_superclass("NSFileProviderManager"),
+            Some("NSObject")
+        );
+        assert_eq!(
+            foundation_superclass("NSFileProviderDomain"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let block = FoundationValue::GuestAddr(4242);
+        let domain_of = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let make_domain = |rt: &mut FoundationRuntime, id: &str, name: &str| {
+            let domain = rt.alloc_default("NSFileProviderDomain").unwrap();
+            let identifier = rt.nsstring(id);
+            let display = rt.nsstring(name);
+            send(
+                rt,
+                "NSFileProviderDomain",
+                "initWithIdentifier:displayName:",
+                domain,
+                &[ov(identifier), ov(display)],
+            );
+            domain
+        };
+        let alpha = make_domain(&mut rt, "com.example.alpha", "Alpha");
+        assert_eq!(rt.class_name_of(alpha).unwrap(), "NSFileProviderDomain");
+        let got = obj(send(
+            &mut rt,
+            "NSFileProviderDomain",
+            "identifier",
+            alpha,
+            &[],
+        ));
+        assert_eq!(text(&rt, got), "com.example.alpha");
+        let got = obj(send(
+            &mut rt,
+            "NSFileProviderDomain",
+            "displayName",
+            alpha,
+            &[],
+        ));
+        assert_eq!(text(&rt, got), "Alpha");
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderDomain",
+                "pathRelativeToDocumentStorage",
+                alpha,
+                &[]
+            ),
+            FoundationValue::Null
+        ));
+        // Equal by identifier, hash agrees, copy is equal.
+        let alpha2 = make_domain(&mut rt, "com.example.alpha", "Alpha Again");
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderDomain",
+                "isEqual:",
+                alpha,
+                &[ov(alpha2)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSFileProviderDomain", "hash", alpha, &[])),
+            int(send(&mut rt, "NSFileProviderDomain", "hash", alpha2, &[]))
+        );
+        // Default manager is a singleton with no domain.
+        let manager = obj(send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "defaultManager",
+            &[],
+        ));
+        let again = obj(send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "defaultManager",
+            &[],
+        ));
+        assert_eq!(manager, again);
+        assert!(matches!(
+            send(&mut rt, "NSFileProviderManager", "domain", manager, &[]),
+            FoundationValue::Null
+        ));
+        let url = obj(send(
+            &mut rt,
+            "NSFileProviderManager",
+            "documentStorageURL",
+            manager,
+            &[],
+        ));
+        let path = obj(send(&mut rt, "NSURL", "path", url, &[]));
+        assert_eq!(text(&rt, path), "/tmp/fileprovider/default");
+        // Registry: empty, add two, re-add replaces in
+        // place, list in order, remove, remove-missing
+        // answers noSuchItem -1000.
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "getDomainsWithCompletionHandler:",
+            &[block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(rt.bridge_array_items(blocks[0].objects[0]).len(), 0);
+        for domain in [alpha] {
+            send_class(
+                &mut rt,
+                "NSFileProviderManager",
+                "addDomain:completionHandler:",
+                &[ov(domain), block.clone()],
+            );
+            let blocks = rt.take_pending_blocks();
+            assert_eq!(blocks.len(), 1);
+            assert_eq!(
+                rt.class_name_of(blocks[0].objects[0]).unwrap(),
+                "NSNull"
+            );
+        }
+        let beta = make_domain(&mut rt, "com.example.beta", "Beta");
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "addDomain:completionHandler:",
+            &[ov(beta), block.clone()],
+        );
+        rt.take_pending_blocks();
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "addDomain:completionHandler:",
+            &[ov(alpha2), block.clone()],
+        );
+        rt.take_pending_blocks();
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "getDomainsWithCompletionHandler:",
+            &[block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        let listed = rt.bridge_array_items(blocks[0].objects[0]);
+        assert_eq!(listed, vec![alpha2, beta]);
+        // Manager for a domain carries it and stores
+        // under its identifier.
+        let scoped = obj(send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "managerForDomain:",
+            &[ov(beta)],
+        ));
+        match send(&mut rt, "NSFileProviderManager", "domain", scoped, &[]) {
+            FoundationValue::Object(id) => assert_eq!(id, beta),
+            other => panic!("domain {other:?}"),
+        }
+        let url = obj(send(
+            &mut rt,
+            "NSFileProviderManager",
+            "documentStorageURL",
+            scoped,
+            &[],
+        ));
+        let path = obj(send(&mut rt, "NSURL", "path", url, &[]));
+        assert_eq!(text(&rt, path), "/tmp/fileprovider/com.example.beta");
+        // Signaling needs the daemon that is not here:
+        // server-unreachable -1003, never fake success.
+        let container = rt.nsstring("NSFileProviderRootContainerItemIdentifier");
+        send(
+            &mut rt,
+            "NSFileProviderManager",
+            "signalEnumeratorForContainerItemIdentifier:completionHandler:",
+            scoped,
+            &[ov(container), block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        let error = blocks[0].objects[0];
+        let got = obj(send(&mut rt, "NSError", "domain", error, &[]));
+        assert_eq!(text(&rt, got), "NSFileProviderErrorDomain");
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), -1003);
+        // Remove beta, then removing it again errors.
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "removeDomain:completionHandler:",
+            &[ov(beta), block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(rt.class_name_of(blocks[0].objects[0]).unwrap(), "NSNull");
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "removeDomain:completionHandler:",
+            &[ov(beta), block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        let error = blocks[0].objects[0];
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), -1000);
+        // Validation raises NSInvalidArgumentException.
+        let bare = rt.alloc_default("NSFileProviderDomain").unwrap();
+        let empty = rt.nsstring("");
+        let name = rt.nsstring("Name");
+        for (class, selector, receiver, args) in [
+            (
+                "NSFileProviderDomain",
+                "initWithIdentifier:displayName:",
+                Some(bare),
+                vec![FoundationValue::Null, ov(name)],
+            ),
+            (
+                "NSFileProviderDomain",
+                "initWithIdentifier:displayName:",
+                Some(bare),
+                vec![ov(empty), ov(name)],
+            ),
+            (
+                "NSFileProviderDomain",
+                "initWithIdentifier:displayName:",
+                Some(bare),
+                vec![ov(name), FoundationValue::Null],
+            ),
+            (
+                "NSFileProviderManager",
+                "managerForDomain:",
+                None,
+                vec![FoundationValue::Null],
+            ),
+            (
+                "NSFileProviderManager",
+                "managerForDomain:",
+                None,
+                vec![ov(name)],
+            ),
+            (
+                "NSFileProviderManager",
+                "addDomain:completionHandler:",
+                None,
+                vec![ov(alpha), FoundationValue::GuestAddr(0)],
+            ),
+            (
+                "NSFileProviderManager",
+                "getDomainsWithCompletionHandler:",
+                None,
+                vec![FoundationValue::GuestAddr(0)],
+            ),
+        ] {
+            let result = match receiver {
+                Some(id) => rt.send_message(class, selector, id, &args),
+                None => rt.send_class_message(class, selector, &args),
+            };
+            let err = result.expect_err("validation must raise");
+            assert_eq!(domain_of(&err), "NSInvalidArgumentException", "{selector}");
+        }
+    }
 
     #[test]
     fn file_promise_provider_listed_load_unavailable_and_edges() {
