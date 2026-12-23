@@ -3440,6 +3440,40 @@ enum {
 + (NSMessagePortNameServer *)sharedInstance;
 @end
 
+// NSSocketPortNameServer: one shared
+// registry in-process, its own apart from
+// the bootstrap and message servers.
+// Registered names are held as real
+// values; a non-nil host lookup answers
+// nil with no socket name service or
+// remote host in-process. The name-server
+// port number is validated as uint16 then
+// ignored, as Apple documents, and
+// defaultNameServerPortNumber is held as
+// a real uint16 value. Invalid names,
+// hosts, ports (including a name-server
+// port) and out-of-range port numbers
+// raise NSInvalidArgumentException with
+// the registry staying.
+// systemDefaultPortNameServer is not a
+// socket selector, socket selectors do
+// not leak onto the other name servers,
+// and the port selectors do not leak onto
+// the name server. Equality and hash are
+// by identity; there is no copy.
+@interface NSSocketPortNameServer : NSPortNameServer
++ (NSSocketPortNameServer *)sharedInstance;
+- (NSPort *)portForName:(NSString *)name
+    host:(NSString *)host
+    nameServerPortNumber:(unsigned short)portNumber;
+- (BOOL)registerPort:(NSPort *)port
+    name:(NSString *)name
+    nameServerPortNumber:(unsigned short)portNumber;
+- (unsigned short)defaultNameServerPortNumber;
+- (void)setDefaultNameServerPortNumber:
+    (unsigned short)portNumber;
+@end
+
 // NSURLDownload: request, delegate, resume
 // data, destination, allow-overwrite,
 // deletes-file-upon-failure and cancel state
