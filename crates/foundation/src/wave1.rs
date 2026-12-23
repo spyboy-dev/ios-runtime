@@ -3976,6 +3976,19 @@ fn service_classes() -> Vec<ObjCClass> {
             ("copyWithZone:", "@@:@"),
             ("description", "@@:"),
         ]),
+        cls("NSMetadataItem", &[
+            ("init", "@@:"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("attributes", "@@:"),
+            ("valueForAttribute:", "@@:@"),
+            ("valuesForAttributes:", "@@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
         cls("NSMetadataQuery", &[
             ("init", "@@:"),
             ("delegate", "@@:"),
@@ -21843,6 +21856,7 @@ impl FoundationRuntime {
             "NSFileProviderService" => {
                 FoundationObject::FileProviderService { name: None }
             }
+            "NSMetadataItem" => FoundationObject::MetadataItem { path: None },
             "NSMetadataQuery" => FoundationObject::MetadataQuery {
                 predicate: None,
                 delegate: None,
@@ -22119,6 +22133,9 @@ impl FoundationRuntime {
             }
             "NSFileProviderService" => {
                 self.file_provider_service_send(selector, receiver, args)
+            }
+            "NSMetadataItem" => {
+                self.metadata_item_send(selector, receiver, args)
             }
             "NSMetadataQuery" => {
                 self.metadata_query_send(selector, receiver, args)
@@ -46895,6 +46912,283 @@ impl FoundationRuntime {
                 name.unwrap_or_default()
             )))),
             _ => Err(no_method("NSFileProviderService", selector)),
+        }
+    }
+
+    // --- NSMetadataItem ---
+    // Gate widening 84. Single guest process only: the
+    // item carries one file URL and its attributes are
+    // read from the real file under the sandbox at
+    // access time (path, name, size, dates, content
+    // type from the extension). There is no Spotlight
+    // index or metadata daemon here and none is faked,
+    // so indexed attributes (authors, keywords, EXIF
+    // and the rest) and unknown keys answer nil, and a
+    // missing file keeps only its path-derived values.
+    fn metadata_item_value(
+        &mut self,
+        path: &str,
+        key: &str,
+    ) -> Option<ObjectId> {
+        let host = self.resolve_path(path).ok();
+        let metadata = host
+            .as_ref()
+            .and_then(|full| std::fs::metadata(full).ok());
+        let name = path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let date = |time: Option<std::time::SystemTime>| {
+            time.and_then(|t| {
+                t.duration_since(std::time::UNIX_EPOCH).ok()
+            })
+            .map(|d| d.as_secs_f64() - REFERENCE_DATE_EPOCH)
+        };
+        match key {
+            "kMDItemPath" => Some(self.nsstring(path)),
+            "kMDItemFSName" | "kMDItemDisplayName" => {
+                if name.is_empty() {
+                    None
+                } else {
+                    Some(self.nsstring(&name))
+                }
+            }
+            "kMDItemFSSize" => metadata.map(|m| {
+                self.alloc(FoundationObject::Number(
+                    NumberValue::Int(m.len() as i64),
+                ))
+            }),
+            "kMDItemFSCreationDate"
+            | "kMDItemContentCreationDate" => metadata
+                .and_then(|m| date(m.created().ok()))
+                .map(|s| self.alloc(FoundationObject::Date(s))),
+            "kMDItemFSContentChangeDate"
+            | "kMDItemContentModificationDate" => metadata
+                .and_then(|m| date(m.modified().ok()))
+                .map(|s| self.alloc(FoundationObject::Date(s))),
+            "kMDItemContentType" | "kMDItemContentTypeTree" => {
+                let is_dir = metadata
+                    .as_ref()
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false);
+                let ext = name
+                    .rsplit_once('.')
+                    .map(|(_, e)| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let uti = if is_dir {
+                    "public.folder"
+                } else {
+                    match ext.as_str() {
+                        "txt" | "md" | "log" => "public.plain-text",
+                        "json" => "public.json",
+                        "xml" => "public.xml",
+                        "html" | "htm" => "public.html",
+                        "pdf" => "com.adobe.pdf",
+                        "png" => "public.png",
+                        "jpg" | "jpeg" => "public.jpeg",
+                        "gif" => "public.gif",
+                        "heic" => "public.heic",
+                        "mp3" | "m4a" | "wav" => "public.audio",
+                        "mp4" | "mov" | "m4v" => "public.movie",
+                        "zip" => "public.archive",
+                        _ => "public.data",
+                    }
+                };
+                if key == "kMDItemContentType" {
+                    Some(self.nsstring(uti))
+                } else {
+                    // The conformance chain, most specific
+                    // first, over the same parent table the
+                    // item provider uses.
+                    let mut chain = vec![uti.to_string()];
+                    let mut current = uti;
+                    while let Some(parent) = uti_parent(current) {
+                        chain.push(parent.to_string());
+                        current = parent;
+                    }
+                    let ids = chain
+                        .iter()
+                        .map(|value| self.nsstring(value))
+                        .collect();
+                    Some(self.alloc(FoundationObject::Array(ids)))
+                }
+            }
+            // Indexed or unknown attribute: no Spotlight
+            // index here, so nil, never an invented value.
+            _ => None,
+        }
+    }
+
+    fn metadata_item_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let path = match self.objects.get(&receiver) {
+            Some(FoundationObject::MetadataItem { path }) => {
+                path.clone()
+            }
+            _ => return Err(missing("NSMetadataItem")),
+        };
+        match selector {
+            "init" => {
+                if let Some(FoundationObject::MetadataItem {
+                    path: slot,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = None;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(&format!(
+                        "{selector} requires a non-nil URL"
+                    ))
+                })?;
+                let value = match self.objects.get(&id) {
+                    Some(FoundationObject::Url(parts))
+                        if matches!(
+                            parts.scheme.as_deref(),
+                            None | Some("file")
+                        ) && !parts.path.is_empty() =>
+                    {
+                        percent_decode(&parts.path)
+                    }
+                    _ => {
+                        return Err(provider_invalid(&format!(
+                            "{selector} requires a file URL"
+                        )))
+                    }
+                };
+                if let Some(FoundationObject::MetadataItem {
+                    path: slot,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(value);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "attributes" => {
+                let mut keys = Vec::new();
+                if let Some(path) = &path {
+                    for key in [
+                        "kMDItemPath",
+                        "kMDItemFSName",
+                        "kMDItemDisplayName",
+                        "kMDItemFSSize",
+                        "kMDItemFSCreationDate",
+                        "kMDItemFSContentChangeDate",
+                        "kMDItemContentCreationDate",
+                        "kMDItemContentModificationDate",
+                        "kMDItemContentType",
+                        "kMDItemContentTypeTree",
+                    ] {
+                        if self
+                            .metadata_item_value(path, key)
+                            .is_some()
+                        {
+                            keys.push(self.nsstring(key));
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(keys)),
+                ))
+            }
+            "valueForAttribute:" => {
+                let key =
+                    self.fp_string_arg(args, 0, selector, "attribute")?;
+                match &path {
+                    Some(path) => Ok(match self
+                        .metadata_item_value(path, &key)
+                    {
+                        Some(id) => FoundationValue::Object(id),
+                        None => FoundationValue::Null,
+                    }),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "valuesForAttributes:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "valuesForAttributes: requires a non-nil array",
+                    )
+                })?;
+                let elements = match self.objects.get(&id) {
+                    Some(FoundationObject::Array(items))
+                    | Some(FoundationObject::MutableArray(items)) => {
+                        items.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "valuesForAttributes: requires an NSArray",
+                        ))
+                    }
+                };
+                let mut entries = Vec::new();
+                for element in elements {
+                    let key = self
+                        .string_of(element, selector)
+                        .map_err(|_| {
+                            provider_invalid(
+                                "valuesForAttributes: attributes must be strings",
+                            )
+                        })?;
+                    if key.is_empty() {
+                        return Err(provider_invalid(
+                            "valuesForAttributes: attributes must not be empty",
+                        ));
+                    }
+                    if let Some(path) = &path {
+                        if let Some(value) =
+                            self.metadata_item_value(path, &key)
+                        {
+                            entries.push((self.nsstring(&key), value));
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Dictionary {
+                        entries,
+                        mutable: false,
+                    },
+                )))
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(FoundationObject::MetadataItem {
+                            path: theirs,
+                        }) => path.is_some() && &path == theirs,
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in path.clone().unwrap_or_default().bytes() {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::MetadataItem { path }),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSMetadataItem: {}>",
+                    path.unwrap_or_default()
+                ),
+            ))),
+            _ => Err(no_method("NSMetadataItem", selector)),
         }
     }
 

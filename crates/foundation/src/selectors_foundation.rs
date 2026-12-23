@@ -3406,6 +3406,7 @@ impl FoundationRuntime {
             | "NSFileProviderDomain"
             | "NSFileProviderManager"
             | "NSFileProviderService"
+            | "NSMetadataItem"
             | "NSMetadataQuery"
         ) {
             return None;
@@ -3475,6 +3476,7 @@ impl FoundationRuntime {
             | "NSFileProviderDomain"
             | "NSFileProviderManager"
             | "NSFileProviderService"
+            | "NSMetadataItem"
             | "NSMetadataQuery"
         ) {
             return None;

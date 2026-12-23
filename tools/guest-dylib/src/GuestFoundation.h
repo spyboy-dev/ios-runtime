@@ -1947,6 +1947,34 @@ enum {
 - (void)getFileProviderConnectionWithCompletionHandler:
     (void (^)(id connection, id error))completionHandler;
 @end
+// NSMetadataItem: one file URL in this guest process
+// only. Attributes are read from the real file at
+// access time (path, name, size, dates, content type
+// from the extension). There is no Spotlight index or
+// metadata daemon here and none is faked: indexed
+// attributes (authors, keywords, EXIF) and unknown
+// keys answer nil, and nil or non-file URLs and nil
+// or wrong-type attribute arguments raise
+// NSInvalidArgumentException.
+#define kMDItemPath @"kMDItemPath"
+#define kMDItemFSName @"kMDItemFSName"
+#define kMDItemDisplayName @"kMDItemDisplayName"
+#define kMDItemFSSize @"kMDItemFSSize"
+#define kMDItemFSCreationDate @"kMDItemFSCreationDate"
+#define kMDItemFSContentChangeDate \
+    @"kMDItemFSContentChangeDate"
+#define kMDItemContentCreationDate \
+    @"kMDItemContentCreationDate"
+#define kMDItemContentModificationDate \
+    @"kMDItemContentModificationDate"
+#define kMDItemContentType @"kMDItemContentType"
+#define kMDItemContentTypeTree @"kMDItemContentTypeTree"
+@interface NSMetadataItem : NSObject
+- (instancetype)initWithURL:(id)url;
+- (NSArray *)attributes;
+- (id)valueForAttribute:(NSString *)attribute;
+- (NSDictionary *)valuesForAttributes:(NSArray *)attributes;
+@end
 // NSMetadataQuery: query state in this guest process
 // only. There is no Spotlight index or metadata daemon
 // here and none is faked: starting posts the gathering

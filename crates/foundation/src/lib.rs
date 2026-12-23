@@ -733,6 +733,16 @@ enum FoundationObject {
     FileProviderService {
         name: Option<String>,
     },
+    /// NSMetadataItem (gate widening 84). One file URL
+    /// in this guest process only: attributes are read
+    /// from the real file under the sandbox at access
+    /// time. There is no Spotlight index or metadata
+    /// daemon here and none is faked, so only filesystem
+    /// attributes exist; indexed attributes (authors,
+    /// keywords, EXIF and the rest) answer nil.
+    MetadataItem {
+        path: Option<String>,
+    },
     /// NSMetadataQuery (gate widening 83). Query state in
     /// this guest process only: there is no Spotlight
     /// index or metadata daemon here and none is faked,
@@ -1046,6 +1056,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSFileProviderDomain" => "NSObject",
         "NSFileProviderManager" => "NSObject",
         "NSFileProviderService" => "NSObject",
+        "NSMetadataItem" => "NSObject",
         "NSMetadataQuery" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
@@ -1644,6 +1655,9 @@ impl FoundationRuntime {
             }
             FoundationObject::FileProviderService { .. } => {
                 "NSFileProviderService".to_string()
+            }
+            FoundationObject::MetadataItem { .. } => {
+                "NSMetadataItem".to_string()
             }
             FoundationObject::MetadataQuery { .. } => {
                 "NSMetadataQuery".to_string()
@@ -14383,6 +14397,136 @@ mod tests {
             let err = result.expect_err("validation must raise");
             assert_eq!(domain_of(&err), "NSInvalidArgumentException", "{selector}");
         }
+    }
+
+    #[test]
+    fn metadata_item_file_attributes_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir()
+            .join(format!("metadata-item-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("tmp")).unwrap();
+        std::fs::write(root.join("tmp/note.txt"), b"hello").unwrap();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(
+            foundation_superclass("NSMetadataItem"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let cls = "NSMetadataItem";
+        let url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///tmp/note.txt",
+        )));
+        let item = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "initWithURL:", item, &[ov(url)]);
+        assert_eq!(rt.class_name_of(item).unwrap(), cls);
+        // Filesystem attributes are real, read at access.
+        let value = |rt: &mut FoundationRuntime, key: &str| {
+            let key = rt.nsstring(key);
+            send(rt, cls, "valueForAttribute:", item, &[ov(key)])
+        };
+        let v = value(&mut rt, "kMDItemPath");
+        assert_eq!(strval(&rt, v), "/tmp/note.txt");
+        let v = value(&mut rt, "kMDItemFSName");
+        assert_eq!(strval(&rt, v), "note.txt");
+        let v = value(&mut rt, "kMDItemDisplayName");
+        assert_eq!(strval(&rt, v), "note.txt");
+        let size = obj(value(&mut rt, "kMDItemFSSize"));
+        assert_eq!(int(send(&mut rt, "NSNumber", "longLongValue", size, &[])), 5);
+        let v = value(&mut rt, "kMDItemContentType");
+        assert_eq!(strval(&rt, v), "public.plain-text");
+        let tree = obj(value(&mut rt, "kMDItemContentTypeTree"));
+        assert_eq!(int(send(&mut rt, "NSArray", "count", tree, &[])), 4);
+        let modified = obj(value(&mut rt, "kMDItemContentModificationDate"));
+        assert_eq!(rt.class_name_of(modified).unwrap(), "NSDate");
+        // Indexed and unknown attributes answer nil: no
+        // Spotlight index here, none faked.
+        for key in ["kMDItemAuthors", "kMDItemKeywords", "bogus"] {
+            assert!(
+                matches!(value(&mut rt, key), FoundationValue::Null),
+                "{key}"
+            );
+        }
+        // attributes lists only keys that have values.
+        let attrs = obj(send(&mut rt, cls, "attributes", item, &[]));
+        let count = int(send(&mut rt, "NSArray", "count", attrs, &[]));
+        assert!(count >= 6, "attributes count {count}");
+        // valuesForAttributes keeps present keys only.
+        let k1 = rt.nsstring("kMDItemFSName");
+        let k2 = rt.nsstring("kMDItemAuthors");
+        let wanted = rt.alloc(FoundationObject::Array(vec![k1, k2]));
+        let values = obj(send(
+            &mut rt,
+            cls,
+            "valuesForAttributes:",
+            item,
+            &[ov(wanted)],
+        ));
+        assert_eq!(int(send(&mut rt, "NSDictionary", "count", values, &[])), 1);
+        // Equality, hash and copy by path.
+        let twin = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "initWithUrl:", twin, &[ov(url)]);
+        assert!(matches!(
+            send(&mut rt, cls, "isEqual:", item, &[ov(twin)]),
+            FoundationValue::Bool(true)
+        ));
+        assert_eq!(
+            int(send(&mut rt, cls, "hash", item, &[])),
+            int(send(&mut rt, cls, "hash", twin, &[]))
+        );
+        let copy = obj(send(&mut rt, cls, "copy", item, &[]));
+        assert!(matches!(
+            send(&mut rt, cls, "isEqual:", item, &[ov(copy)]),
+            FoundationValue::Bool(true)
+        ));
+        // Missing file: path-derived values only.
+        let gone_url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///tmp/gone.png",
+        )));
+        let gone = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "initWithURL:", gone, &[ov(gone_url)]);
+        let key = rt.nsstring("kMDItemFSSize");
+        assert!(matches!(
+            send(&mut rt, cls, "valueForAttribute:", gone, &[ov(key)]),
+            FoundationValue::Null
+        ));
+        let key = rt.nsstring("kMDItemContentType");
+        let v = send(&mut rt, cls, "valueForAttribute:", gone, &[ov(key)]);
+        assert_eq!(strval(&rt, v), "public.png");
+        // Plain init: no attributes at all.
+        let empty = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "init", empty, &[]);
+        let attrs = obj(send(&mut rt, cls, "attributes", empty, &[]));
+        assert_eq!(int(send(&mut rt, "NSArray", "count", attrs, &[])), 0);
+        // Validation raises NSInvalidArgumentException.
+        let http = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "https://example.com/note.txt",
+        )));
+        let name = rt.nsstring("note.txt");
+        let empty_str = rt.nsstring("");
+        let bad_list = rt.alloc(FoundationObject::Array(vec![url]));
+        for (selector, args) in [
+            ("initWithURL:", vec![FoundationValue::Null]),
+            ("initWithURL:", vec![ov(http)]),
+            ("initWithURL:", vec![ov(name)]),
+            ("valueForAttribute:", vec![FoundationValue::Null]),
+            ("valueForAttribute:", vec![ov(empty_str)]),
+            ("valueForAttribute:", vec![ov(url)]),
+            ("valuesForAttributes:", vec![FoundationValue::Null]),
+            ("valuesForAttributes:", vec![ov(name)]),
+            ("valuesForAttributes:", vec![ov(bad_list)]),
+        ] {
+            let err = rt
+                .send_message(cls, selector, item, &args)
+                .expect_err("validation must raise");
+            match err {
+                FoundationError::Cocoa { domain, .. } => {
+                    assert_eq!(domain, "NSInvalidArgumentException", "{selector}")
+                }
+                other => panic!("{selector}: {other:?}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
