@@ -1064,17 +1064,39 @@ impl Default for UserActivityState {
     }
 }
 
+/// One registered representation on an NSItemProvider.
+/// Block representations (registerItem / registerData /
+/// registerFile load handlers) are listed and answer
+/// hasItem, but loading one answers an
+/// NSItemProviderErrorDomain error: the load handler
+/// receives a completion block this bridge cannot mint,
+/// and none is faked. Object, data, and file
+/// representations load for real, in this process only:
+/// there is no cross-process drag, drop, or pasteboard
+/// daemon here and none is faked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProviderItem {
     Object(ObjectId),
     Block(u64),
     Data(Vec<u8>),
+    File { url: ObjectId, path: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderRep {
+    pub type_id: String,
+    pub item: ProviderItem,
+    /// NSItemProviderRepresentationVisibility raw value.
+    pub visibility: i64,
+    /// NSItemProviderFileOptions raw value (1 = openInPlace).
+    pub file_options: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ItemProviderState {
-    pub items: Vec<(String, ProviderItem)>,
+    pub items: Vec<ProviderRep>,
     pub suggested_name: Option<String>,
+    pub preview_handler: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1783,6 +1805,18 @@ pub struct PendingBlock {
     pub block: u64,
     pub objects: Vec<ObjectId>,
     pub ints: Vec<i64>,
+    /// When non-empty, the exact argument order, for
+    /// handlers whose integer arguments sit between object
+    /// arguments (loadFileRepresentation's openInPlace
+    /// between the URL and the error). Objects and ints
+    /// above are then ignored by the bridge.
+    pub ordered: Vec<PendingBlockArg>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PendingBlockArg {
+    Object(ObjectId),
+    Int(i64),
 }
 
 // ---------------------------------------------------------------------------
@@ -5510,18 +5544,34 @@ cls("NSFileWrapper", &[
         ]),
         cls("NSItemProvider", &[
             ("itemProviderWithItem:typeIdentifier:", "@@:@ @"),
+            ("errorDomain", "@@:"),
+            ("init", "@@:"),
             ("initWithItem:typeIdentifier:", "@@:@ @"),
             ("initWithObject:", "@@:@"),
+            ("initWithContentsOfURL:", "@@:@"),
+            ("initWithContentsOf:", "@@:@"),
             ("registerObject:visibility:", "v@:@ q"),
             ("registerItemForTypeIdentifier:loadHandler:", "v@:@ @"),
+            ("registerDataRepresentationForTypeIdentifier:visibility:loadHandler:", "v@:@ q @"),
+            ("registerFileRepresentationForTypeIdentifier:fileOptions:visibility:loadHandler:", "v@:@ Q q @"),
             ("registeredTypeIdentifiers", "@@:"),
             ("registeredTypeIdentifiersWithFileOptions:", "@@:Q"),
+            ("registeredTypeIdentifiersFileOptions:", "@@:Q"),
             ("hasItemConformingToTypeIdentifier:", "c@:@"),
+            ("hasRepresentationConformingToTypeIdentifier:fileOptions:", "c@:@Q"),
             ("canLoadObjectOfClass:", "c@:#"),
-            ("loadItemForTypeIdentifier:options:completionHandler:", "v@:@ @@"),
-            ("loadObjectOfClass:completionHandler:", "v@:#@"),
+            ("loadItemForTypeIdentifier:options:completionHandler:", "@@:@ @@"),
+            ("loadObjectOfClass:completionHandler:", "@@:#@"),
+            ("loadDataRepresentationForTypeIdentifier:completionHandler:", "@@:@ @"),
+            ("loadFileRepresentationForTypeIdentifier:completionHandler:", "@@:@ @"),
+            ("loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:", "@@:@ @"),
+            ("loadPreviewImageWithOptions:completionHandler:", "@@:@@"),
+            ("loadPreviewImageOptions:completionHandler:", "@@:@@"),
             ("suggestedName", "@@:"),
             ("setSuggestedName:", "v@:@"),
+            ("previewImageHandler", "@@:"),
+            ("setPreviewImageHandler:", "v@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSUserActivity", &[
             ("initWithActivityType:", "@@:@"),
@@ -22100,6 +22150,7 @@ impl FoundationRuntime {
                     let versions = self.alloc(FoundationObject::Array(Vec::new()));
                     let null = self.nsnull();
                     self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
                         block,
                         objects: vec![versions, null],
                         ints: Vec::new(),
@@ -22376,14 +22427,22 @@ impl FoundationRuntime {
             },
             "NSItemProvider" => match selector {
                 "itemProviderWithItem:typeIdentifier:" => {
-                    let item = a_obj(args, 0, selector)?;
-                    let type_id = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                    let item = provider_item_arg(args, 0, selector)?;
+                    let type_id = self.provider_type_arg(args, 1, selector)?;
                     let mut state = ItemProviderState::default();
-                    state.items.push((type_id, ProviderItem::Object(item)));
+                    state.items.push(ProviderRep {
+                        type_id,
+                        item: ProviderItem::Object(item),
+                        visibility: 0,
+                        file_options: 0,
+                    });
                     Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::ItemProvider(state)),
                     ))
                 }
+                "errorDomain" => Ok(FoundationValue::Object(
+                    self.nsstring("NSItemProviderErrorDomain"),
+                )),
                 _ => Err(no_method(class, selector)),
             },
             "NSStream" | "NSInputStream" | "NSOutputStream" => {
@@ -23552,6 +23611,7 @@ impl FoundationRuntime {
         for block in blocks {
             if block != 0 {
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -23566,6 +23626,7 @@ impl FoundationRuntime {
         }
         if state.completion_block != 0 {
             self.pending_blocks.push(PendingBlock {
+                ordered: Vec::new(),
                 block: state.completion_block,
                 objects: Vec::new(),
                 ints: Vec::new(),
@@ -24422,6 +24483,7 @@ impl FoundationRuntime {
             if action.handler_block != 0 {
                 if let Some(target) = action.target {
                     self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
                         block: action.handler_block,
                         objects: vec![target],
                         ints: Vec::new(),
@@ -25036,6 +25098,7 @@ impl FoundationRuntime {
             "detachNewThreadWithBlock:" => {
                 let block = a_addr(args, 0);
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -25123,6 +25186,7 @@ impl FoundationRuntime {
                 }
                 if block != 0 {
                     self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
                         block,
                         objects: Vec::new(),
                         ints: Vec::new(),
@@ -28168,6 +28232,7 @@ impl FoundationRuntime {
             "performActivityWithOptions:reason:usingBlock:" => {
                 let block = a_addr(args, 2);
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -28177,6 +28242,7 @@ impl FoundationRuntime {
             "performExpiringActivityWithReason:usingBlock:" => {
                 let block = a_addr(args, 1);
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -28987,6 +29053,7 @@ impl FoundationRuntime {
         };
         if handler != 0 {
             self.pending_blocks.push(PendingBlock {
+                ordered: Vec::new(),
                 block: handler,
                 objects: Vec::new(),
                 ints: Vec::new(),
@@ -29168,6 +29235,7 @@ impl FoundationRuntime {
                 }
                 if block != 0 {
                     self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
                         block,
                         objects: Vec::new(),
                         ints: Vec::new(),
@@ -29853,6 +29921,118 @@ impl FoundationRuntime {
         }
     }
 
+    fn provider_type_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            provider_invalid(&format!("{selector} requires a non-nil type identifier"))
+        })?;
+        let type_id = self
+            .string_of(id, selector)
+            .map_err(|_| provider_invalid(&format!("{selector} type identifier is not a string")))?;
+        if type_id.is_empty() {
+            return Err(provider_invalid(&format!(
+                "{selector} type identifier is empty"
+            )));
+        }
+        Ok(type_id)
+    }
+
+    fn provider_state(&self, receiver: ObjectId) -> Result<ItemProviderState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::ItemProvider(state)) => Ok(state.clone()),
+            _ => Err(missing("NSItemProvider")),
+        }
+    }
+
+    fn provider_push(&mut self, receiver: ObjectId, rep: ProviderRep) {
+        if let Some(FoundationObject::ItemProvider(state)) = self.objects.get_mut(&receiver) {
+            state.items.push(rep);
+        }
+    }
+
+    fn provider_error(&mut self, code: i64) -> ObjectId {
+        self.alloc(FoundationObject::Error {
+            domain: "NSItemProviderErrorDomain".to_string(),
+            code,
+            user_info: None,
+        })
+    }
+
+    fn provider_progress(&mut self) -> FoundationValue {
+        match self.alloc_default("NSProgress") {
+            Some(id) => FoundationValue::Object(id),
+            None => FoundationValue::Null,
+        }
+    }
+
+    /// Answer a load completion handler with (value, error):
+    /// exactly one of the two is non-nil.
+    fn provider_complete(&mut self, block: u64, value: Option<ObjectId>, error_code: i64) {
+        let null = self.nsnull();
+        let objects = match value {
+            Some(id) => vec![id, null],
+            None => {
+                let error = self.provider_error(error_code);
+                vec![null, error]
+            }
+        };
+        self.pending_blocks.push(PendingBlock {
+            ordered: Vec::new(),
+            block,
+            objects,
+            ints: Vec::new(),
+        });
+    }
+
+    /// The representation a load for `query` uses: an exact
+    /// type match first, then a registered type that
+    /// conforms to the query (plain-text loads as text,
+    /// never the reverse).
+    fn provider_rep_for(state: &ItemProviderState, query: &str) -> Option<ProviderRep> {
+        state
+            .items
+            .iter()
+            .find(|rep| rep.type_id == query)
+            .or_else(|| {
+                state
+                    .items
+                    .iter()
+                    .find(|rep| uti_conforms(&rep.type_id, query))
+            })
+            .cloned()
+    }
+
+    /// Bytes for a representation, or an
+    /// NSItemProviderErrorDomain code: block load handlers
+    /// cannot be called (no completion block can be
+    /// minted), a missing file is item-unavailable, and an
+    /// object with no data form is unavailable-coercion.
+    fn provider_bytes(&mut self, rep: &ProviderRep) -> Result<Vec<u8>, i64> {
+        match &rep.item {
+            ProviderItem::Data(bytes) => Ok(bytes.clone()),
+            ProviderItem::Block(_) => Err(-1000),
+            ProviderItem::File { path, .. } => {
+                let host = self.resolve_path(path).map_err(|_| -1000)?;
+                std::fs::read(host).map_err(|_| -1000)
+            }
+            ProviderItem::Object(id) => match self.objects.get(id) {
+                Some(FoundationObject::String(s)) => Ok(s.clone().into_bytes()),
+                Some(FoundationObject::MutableString(s)) => Ok(s.clone().into_bytes()),
+                Some(FoundationObject::Data(b)) => Ok(b.clone()),
+                Some(FoundationObject::MutableData(b)) => Ok(b.clone()),
+                Some(FoundationObject::Url(url)) => Ok(url.string.clone().into_bytes()),
+                Some(FoundationObject::AttributedString { text, .. }) => {
+                    Ok(text.clone().into_bytes())
+                }
+                _ => Err(-1200),
+            },
+        }
+    }
+
     fn item_provider_send(
         &mut self,
         selector: &str,
@@ -29860,217 +30040,598 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithItem:typeIdentifier:" => {
-                let item = a_obj(args, 0, selector)?;
-                let type_id = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                if let Some(FoundationObject::ItemProvider(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.items.push((type_id, ProviderItem::Object(item)));
-                }
+                let item = provider_item_arg(args, 0, selector)?;
+                let type_id = self.provider_type_arg(args, 1, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Object(item),
+                        visibility: 0,
+                        file_options: 0,
+                    },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithObject:" => {
-                let item = a_obj(args, 0, selector)?;
-                let class = self.class_name_of(item)?;
-                let type_id = type_identifier_for_class(&class);
+                let item = provider_item_arg(args, 0, selector)?;
+                let type_id = self.provider_writable_type(item, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Object(item),
+                        visibility: 0,
+                        file_options: 0,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithContentsOfURL:" | "initWithContentsOf:" => {
+                let url = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(&format!("{selector} requires a non-nil file URL"))
+                })?;
+                let path = match self.file_path_of_url(url) {
+                    Some(path) if !path.is_empty() => path,
+                    _ => {
+                        return Err(provider_invalid(&format!(
+                            "{selector} requires a file URL"
+                        )))
+                    }
+                };
+                let name = path.rsplit('/').next().unwrap_or("item").to_string();
+                let type_id = type_identifier_for_path(&path);
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::File { url, path },
+                        visibility: 0,
+                        file_options: 1,
+                    },
+                );
                 if let Some(FoundationObject::ItemProvider(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    state.items.push((type_id, ProviderItem::Object(item)));
+                    if state.suggested_name.is_none() {
+                        state.suggested_name = Some(name);
+                    }
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "registerObject:visibility:" => {
-                let item = a_obj(args, 0, selector)?;
-                let class = self.class_name_of(item)?;
-                let type_id = type_identifier_for_class(&class);
-                if let Some(FoundationObject::ItemProvider(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.items.push((type_id, ProviderItem::Object(item)));
-                }
+                let item = provider_item_arg(args, 0, selector)?;
+                let visibility = provider_visibility_arg(args, 1, selector)?;
+                let type_id = self.provider_writable_type(item, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Object(item),
+                        visibility,
+                        file_options: 0,
+                    },
+                );
                 Ok(FoundationValue::Void)
             }
             "registerItemForTypeIdentifier:loadHandler:" => {
-                let type_id = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let block = a_addr(args, 1);
-                if let Some(FoundationObject::ItemProvider(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.items.push((type_id, ProviderItem::Block(block)));
-                }
+                let type_id = self.provider_type_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Block(block),
+                        visibility: 0,
+                        file_options: 0,
+                    },
+                );
                 Ok(FoundationValue::Void)
             }
-            "registeredTypeIdentifiers" => {
-                let types = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => {
-                        state.items.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>()
-                    }
-                    _ => Vec::new(),
-                };
-                let objects: Vec<ObjectId> = types
-                    .into_iter()
-                    .map(|t| self.alloc(FoundationObject::String(t)))
-                    .collect();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
+            "registerDataRepresentationForTypeIdentifier:visibility:loadHandler:" => {
+                let type_id = self.provider_type_arg(args, 0, selector)?;
+                let visibility = provider_visibility_arg(args, 1, selector)?;
+                let block = provider_block_arg(args, 2, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Block(block),
+                        visibility,
+                        file_options: 0,
+                    },
+                );
+                Ok(FoundationValue::Void)
             }
-            "registeredTypeIdentifiersWithFileOptions:" => {
-                let types = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => {
-                        state.items.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>()
-                    }
-                    _ => Vec::new(),
+            "registerFileRepresentationForTypeIdentifier:fileOptions:visibility:loadHandler:" => {
+                let type_id = self.provider_type_arg(args, 0, selector)?;
+                let file_options = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(&format!("{selector} file options is not an integer"))
+                })?;
+                let visibility = provider_visibility_arg(args, 2, selector)?;
+                let block = provider_block_arg(args, 3, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Block(block),
+                        visibility,
+                        file_options,
+                    },
+                );
+                Ok(FoundationValue::Void)
+            }
+            "registeredTypeIdentifiers"
+            | "registeredTypeIdentifiersWithFileOptions:"
+            | "registeredTypeIdentifiersFileOptions:" => {
+                let file_options = if selector == "registeredTypeIdentifiers" {
+                    0
+                } else {
+                    a_int(args, 0, selector).map_err(|_| {
+                        provider_invalid(&format!("{selector} file options is not an integer"))
+                    })?
                 };
+                let state = self.provider_state(receiver)?;
+                let mut types: Vec<String> = Vec::new();
+                for rep in &state.items {
+                    if file_options != 0 && rep.file_options & file_options != file_options {
+                        continue;
+                    }
+                    if !types.contains(&rep.type_id) {
+                        types.push(rep.type_id.clone());
+                    }
+                }
                 let objects: Vec<ObjectId> = types
                     .into_iter()
                     .map(|t| self.alloc(FoundationObject::String(t)))
                     .collect();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(objects)),
+                ))
             }
             "hasItemConformingToTypeIdentifier:" => {
-                let type_id = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let has = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => {
-                        state.items.iter().any(|(t, _)| *t == type_id)
-                    }
-                    _ => false,
-                };
-                Ok(FoundationValue::Bool(has))
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let state = self.provider_state(receiver)?;
+                Ok(FoundationValue::Bool(
+                    state
+                        .items
+                        .iter()
+                        .any(|rep| uti_conforms(&rep.type_id, &query)),
+                ))
+            }
+            "hasRepresentationConformingToTypeIdentifier:fileOptions:" => {
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let file_options = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(&format!("{selector} file options is not an integer"))
+                })?;
+                let state = self.provider_state(receiver)?;
+                Ok(FoundationValue::Bool(state.items.iter().any(|rep| {
+                    uti_conforms(&rep.type_id, &query)
+                        && (file_options == 0
+                            || rep.file_options & file_options == file_options)
+                })))
             }
             "canLoadObjectOfClass:" => {
-                let class_id = a_obj(args, 0, selector)?;
-                let class = self.class_name_of(class_id)?;
-                let type_id = type_identifier_for_class(&class);
-                let has = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => {
-                        state.items.iter().any(|(t, _)| *t == type_id)
-                    }
-                    _ => false,
-                };
-                Ok(FoundationValue::Bool(has))
+                let class = self.provider_class_arg(args, 0, selector)?;
+                let state = self.provider_state(receiver)?;
+                Ok(FoundationValue::Bool(provider_can_load(&state, &class)))
             }
             "loadItemForTypeIdentifier:options:completionHandler:" => {
-                let type_id = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let block = a_addr(args, 2);
-                let item = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => state
-                        .items
-                        .iter()
-                        .find(|(t, _)| *t == type_id)
-                        .map(|(_, item)| item.clone()),
-                    _ => None,
-                };
-                match item {
-                    Some(ProviderItem::Object(id)) => {
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![id, null],
-                            ints: Vec::new(),
-                        });
-                    }
-                    Some(ProviderItem::Data(bytes)) => {
-                        let id = self.alloc(FoundationObject::Data(bytes));
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![id, null],
-                            ints: Vec::new(),
-                        });
-                    }
-                    Some(ProviderItem::Block(load_block)) => {
-                        self.pending_blocks.push(PendingBlock {
-                            block: load_block,
-                            objects: Vec::new(),
-                            ints: Vec::new(),
-                        });
-                    }
-                    None => {
-                        let error = self.alloc(FoundationObject::Error {
-                            domain: "NSItemProviderErrorDomain".to_string(),
-                            code: -1000,
-                            user_info: None,
-                        });
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![null, error],
-                            ints: Vec::new(),
-                        });
-                    }
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 2, selector)?;
+                let state = self.provider_state(receiver)?;
+                match Self::provider_rep_for(&state, &query) {
+                    Some(rep) => match &rep.item {
+                        ProviderItem::Object(id) => {
+                            let id = *id;
+                            self.provider_complete(block, Some(id), 0);
+                        }
+                        ProviderItem::Data(bytes) => {
+                            let id = self.alloc(FoundationObject::Data(bytes.clone()));
+                            self.provider_complete(block, Some(id), 0);
+                        }
+                        ProviderItem::File { url, .. } => {
+                            let url = *url;
+                            self.provider_complete(block, Some(url), 0);
+                        }
+                        ProviderItem::Block(_) => {
+                            self.provider_complete(block, None, -1000);
+                        }
+                    },
+                    None => self.provider_complete(block, None, -1000),
                 }
-                Ok(FoundationValue::Void)
+                Ok(self.provider_progress())
+            }
+            "loadDataRepresentationForTypeIdentifier:completionHandler:" => {
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let state = self.provider_state(receiver)?;
+                match Self::provider_rep_for(&state, &query) {
+                    Some(rep) => match self.provider_bytes(&rep) {
+                        Ok(bytes) => {
+                            let id = self.alloc(FoundationObject::Data(bytes));
+                            self.provider_complete(block, Some(id), 0);
+                        }
+                        Err(code) => self.provider_complete(block, None, code),
+                    },
+                    None => self.provider_complete(block, None, -1000),
+                }
+                Ok(self.provider_progress())
+            }
+            "loadFileRepresentationForTypeIdentifier:completionHandler:"
+            | "loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:" => {
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let in_place_only =
+                    selector.starts_with("loadInPlaceFileRepresentation");
+                let state = self.provider_state(receiver)?;
+                let rep = Self::provider_rep_for(&state, &query);
+                let outcome: Result<(ObjectId, bool), i64> = match rep {
+                    None => Err(-1000),
+                    Some(rep) => {
+                        if let ProviderItem::File { url, .. } = &rep.item {
+                            if rep.file_options & 1 != 0 {
+                                Ok((*url, true))
+                            } else if in_place_only {
+                                Err(-1000)
+                            } else {
+                                self.provider_file_copy(&state, &rep)
+                                    .map(|url| (url, false))
+                            }
+                        } else if in_place_only {
+                            Err(-1000)
+                        } else {
+                            self.provider_file_copy(&state, &rep)
+                                .map(|url| (url, false))
+                        }
+                    }
+                };
+                let null = self.nsnull();
+                let ordered = match outcome {
+                    Ok((url, open_in_place)) => vec![
+                        PendingBlockArg::Object(url),
+                        PendingBlockArg::Int(open_in_place as i64),
+                        PendingBlockArg::Object(null),
+                    ],
+                    Err(code) => {
+                        let error = self.provider_error(code);
+                        vec![
+                            PendingBlockArg::Object(null),
+                            PendingBlockArg::Int(0),
+                            PendingBlockArg::Object(error),
+                        ]
+                    }
+                };
+                self.pending_blocks.push(PendingBlock {
+                    ordered,
+                    block,
+                    objects: Vec::new(),
+                    ints: Vec::new(),
+                });
+                Ok(self.provider_progress())
             }
             "loadObjectOfClass:completionHandler:" => {
-                let class_id = a_obj(args, 0, selector)?;
-                let class = self.class_name_of(class_id)?;
-                let type_id = type_identifier_for_class(&class);
-                let block = a_addr(args, 1);
-                let item = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => state
-                        .items
-                        .iter()
-                        .find(|(t, _)| *t == type_id)
-                        .map(|(_, item)| item.clone()),
-                    _ => None,
-                };
-                match item {
-                    Some(ProviderItem::Object(id)) => {
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![id, null],
-                            ints: Vec::new(),
-                        });
-                    }
-                    _ => {
-                        let error = self.alloc(FoundationObject::Error {
-                            domain: "NSItemProviderErrorDomain".to_string(),
-                            code: -1000,
-                            user_info: None,
-                        });
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![null, error],
-                            ints: Vec::new(),
-                        });
+                let class = self.provider_class_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let state = self.provider_state(receiver)?;
+                if !provider_can_load(&state, &class) {
+                    let code = if state.items.is_empty() { -1000 } else { -1100 };
+                    self.provider_complete(block, None, code);
+                    return Ok(self.provider_progress());
+                }
+                // The first representation that can serve the
+                // class, coerced to it.
+                let mut served = None;
+                for rep in state.items.clone() {
+                    if let Some(id) = self.provider_coerce(&rep, &class) {
+                        served = Some(id);
+                        break;
                     }
                 }
-                Ok(FoundationValue::Void)
+                match served {
+                    Some(id) => self.provider_complete(block, Some(id), 0),
+                    None => self.provider_complete(block, None, -1100),
+                }
+                Ok(self.provider_progress())
             }
-            "suggestedName" => match self.objects.get(&receiver) {
-                Some(FoundationObject::ItemProvider(state)) => {
-                    Ok(opt_string_value(self, state.suggested_name.clone()))
-                }
-                _ => Err(missing("NSItemProvider")),
-            },
+            "loadPreviewImageWithOptions:completionHandler:"
+            | "loadPreviewImageOptions:completionHandler:" => {
+                let block = provider_block_arg(args, 1, selector)?;
+                // No preview image exists in this process and
+                // a previewImageHandler receives a completion
+                // block this bridge cannot mint, so the load
+                // answers item-unavailable either way.
+                self.provider_complete(block, None, -1000);
+                Ok(self.provider_progress())
+            }
+            "suggestedName" => {
+                let state = self.provider_state(receiver)?;
+                Ok(opt_string_value(self, state.suggested_name.clone()))
+            }
             "setSuggestedName:" => {
-                let name = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                let name = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid("setSuggestedName: requires a string or nil")
+                    })?),
+                    None => None,
+                };
                 if let Some(FoundationObject::ItemProvider(state)) =
                     self.objects.get_mut(&receiver)
                 {
                     state.suggested_name = name;
                 }
                 Ok(FoundationValue::Void)
-            },
+            }
+            "previewImageHandler" => {
+                let state = self.provider_state(receiver)?;
+                if state.preview_handler == 0 {
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::GuestAddr(state.preview_handler))
+                }
+            }
+            "setPreviewImageHandler:" => {
+                let handler = a_addr(args, 0);
+                if let Some(FoundationObject::ItemProvider(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.preview_handler = handler;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let state = self.provider_state(receiver)?;
+                let types: Vec<&str> =
+                    state.items.iter().map(|rep| rep.type_id.as_str()).collect();
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSItemProvider: {}>",
+                    types.join(", ")
+                ))))
+            }
             _ => Err(no_method("NSItemProvider", selector)),
+        }
+    }
+
+    fn provider_writable_type(
+        &self,
+        item: ObjectId,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let class = self.class_name_of(item)?;
+        match class.as_str() {
+            "NSString" | "NSMutableString" => Ok("public.plain-text".to_string()),
+            "NSAttributedString" | "NSMutableAttributedString" => {
+                Ok("public.rtf".to_string())
+            }
+            "NSData" | "NSMutableData" => Ok("public.data".to_string()),
+            "NSURL" => Ok("public.url".to_string()),
+            "UIImage" => Ok("public.image".to_string()),
+            _ => Err(provider_invalid(&format!(
+                "{selector} object of class {class} does not conform to NSItemProviderWriting"
+            ))),
+        }
+    }
+
+    fn provider_class_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            provider_invalid(&format!("{selector} requires a non-nil class"))
+        })?;
+        self.class_name_of(id)
+            .map_err(|_| provider_invalid(&format!("{selector} requires a class")))
+    }
+
+    /// Coerce one representation to a readable class, or
+    /// None when it cannot serve that class.
+    fn provider_coerce(&mut self, rep: &ProviderRep, class: &str) -> Option<ObjectId> {
+        match class {
+            "NSString" | "NSMutableString" => {
+                if !uti_conforms(&rep.type_id, "public.text") {
+                    return None;
+                }
+                match &rep.item {
+                    ProviderItem::Object(id)
+                        if matches!(
+                            self.objects.get(id),
+                            Some(FoundationObject::String(_))
+                                | Some(FoundationObject::MutableString(_))
+                        ) =>
+                    {
+                        Some(*id)
+                    }
+                    _ => {
+                        let bytes = self.provider_bytes(rep).ok()?;
+                        let text = String::from_utf8(bytes).ok()?;
+                        Some(self.alloc(FoundationObject::String(text)))
+                    }
+                }
+            }
+            "NSData" | "NSMutableData" => {
+                let bytes = self.provider_bytes(rep).ok()?;
+                Some(self.alloc(FoundationObject::Data(bytes)))
+            }
+            "NSURL" => match &rep.item {
+                ProviderItem::Object(id)
+                    if matches!(self.objects.get(id), Some(FoundationObject::Url(_))) =>
+                {
+                    Some(*id)
+                }
+                ProviderItem::File { url, .. } => Some(*url),
+                _ => None,
+            },
+            "NSAttributedString" | "NSMutableAttributedString" => {
+                if rep.type_id != "public.rtf" {
+                    return None;
+                }
+                match &rep.item {
+                    ProviderItem::Object(id) => Some(*id),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Write a representation's bytes to a fresh file under
+    /// tmp/itemprovider-N and answer its file URL: the
+    /// copy loadFileRepresentation hands over, never the
+    /// original unless it is open-in-place.
+    fn provider_file_copy(
+        &mut self,
+        state: &ItemProviderState,
+        rep: &ProviderRep,
+    ) -> Result<ObjectId, i64> {
+        let bytes = self.provider_bytes(rep)?;
+        self.provider_file_seq += 1;
+        let seq = self.provider_file_seq;
+        let name = state
+            .suggested_name
+            .clone()
+            .filter(|n| !n.is_empty() && !n.contains('/'))
+            .unwrap_or_else(|| "item".to_string());
+        let dir = self
+            .sandbox_root
+            .join("tmp")
+            .join(format!("itemprovider-{seq}"));
+        std::fs::create_dir_all(&dir).map_err(|_| -1000)?;
+        std::fs::write(dir.join(&name), &bytes).map_err(|_| -1000)?;
+        let guest = format!("/tmp/itemprovider-{seq}/{name}");
+        Ok(self.make_url(&file_url_for_path(&guest, None)))
+    }
+}
+
+
+fn provider_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+fn provider_item_arg(
+    args: &[FoundationValue],
+    i: usize,
+    selector: &str,
+) -> Result<ObjectId, FoundationError> {
+    a_opt_obj(args, i)
+        .ok_or_else(|| provider_invalid(&format!("{selector} requires a non-nil item")))
+}
+
+fn provider_block_arg(
+    args: &[FoundationValue],
+    i: usize,
+    selector: &str,
+) -> Result<u64, FoundationError> {
+    let block = a_addr(args, i);
+    if block == 0 {
+        return Err(provider_invalid(&format!(
+            "{selector} requires a non-nil block"
+        )));
+    }
+    Ok(block)
+}
+
+fn provider_visibility_arg(
+    args: &[FoundationValue],
+    i: usize,
+    selector: &str,
+) -> Result<i64, FoundationError> {
+    let visibility = a_int(args, i, selector)
+        .map_err(|_| provider_invalid(&format!("{selector} visibility is not an integer")))?;
+    if !(0..=3).contains(&visibility) {
+        return Err(provider_invalid(&format!(
+            "{selector} visibility {visibility} is not a known visibility"
+        )));
+    }
+    Ok(visibility)
+}
+
+/// The UTI parent chain for the types this runtime
+/// registers and loads. Unknown types conform only to
+/// themselves; nothing is invented for them.
+fn uti_parent(type_id: &str) -> Option<&'static str> {
+    Some(match type_id {
+        "public.plain-text" | "public.rtf" | "public.html" | "public.json"
+        | "public.xml" | "public.source-code" => "public.text",
+        "public.text" | "public.url" | "public.image" | "public.audio"
+        | "public.movie" | "com.adobe.pdf" | "public.archive" => "public.data",
+        "public.jpeg" | "public.png" | "public.tiff" | "public.gif"
+        | "public.heic" | "public.heif" | "com.compuserve.gif" => "public.image",
+        "public.data" | "public.content" => "public.item",
+        _ => return None,
+    })
+}
+
+fn uti_conforms(type_id: &str, query: &str) -> bool {
+    let mut current = type_id;
+    loop {
+        if current == query {
+            return true;
+        }
+        match uti_parent(current) {
+            Some(parent) => current = parent,
+            None => return false,
         }
     }
 }
 
-pub(crate) fn type_identifier_for_class(class: &str) -> String {
-    match class {
-        "NSString" | "NSMutableString" => "public.plain-text".to_string(),
-        "NSAttributedString" | "NSMutableAttributedString" => "public.rtf".to_string(),
-        "NSData" | "NSMutableData" => "public.data".to_string(),
-        "NSURL" => "public.url".to_string(),
-        "UIImage" => "public.image".to_string(),
-        _ => "public.data".to_string(),
+fn type_identifier_for_path(path: &str) -> String {
+    let ext = path
+        .rsplit('.')
+        .next()
+        .filter(|e| !e.contains('/'))
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "txt" | "text" | "log" | "md" => "public.plain-text",
+        "rtf" => "public.rtf",
+        "html" | "htm" => "public.html",
+        "json" => "public.json",
+        "xml" => "public.xml",
+        "png" => "public.png",
+        "jpg" | "jpeg" => "public.jpeg",
+        "gif" => "public.gif",
+        "tiff" | "tif" => "public.tiff",
+        "heic" => "public.heic",
+        "pdf" => "com.adobe.pdf",
+        "mp3" | "wav" | "m4a" | "aac" => "public.audio",
+        "mp4" | "mov" | "m4v" => "public.movie",
+        "zip" => "public.archive",
+        _ => "public.data",
     }
+    .to_string()
+}
+
+/// Whether any representation can serve a readable class.
+/// Block representations cannot: their load handler needs
+/// a completion block this bridge cannot mint.
+fn provider_can_load(state: &ItemProviderState, class: &str) -> bool {
+    state.items.iter().any(|rep| {
+        if matches!(rep.item, ProviderItem::Block(_)) {
+            return false;
+        }
+        match class {
+            "NSString" | "NSMutableString" => uti_conforms(&rep.type_id, "public.text"),
+            "NSData" | "NSMutableData" => true,
+            "NSURL" => {
+                rep.type_id == "public.url"
+                    || matches!(rep.item, ProviderItem::File { .. })
+            }
+            "NSAttributedString" | "NSMutableAttributedString" => {
+                rep.type_id == "public.rtf"
+                    && matches!(rep.item, ProviderItem::Object(_))
+            }
+            "UIImage" => uti_conforms(&rep.type_id, "public.image"),
+            _ => false,
+        }
+    })
 }
 
 impl FoundationRuntime {
@@ -45151,6 +45712,7 @@ impl FoundationRuntime {
                 }
                 let null = self.nsnull();
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![null],
                     ints: Vec::new(),
@@ -45165,6 +45727,7 @@ impl FoundationRuntime {
                     *accessing = true;
                 }
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: vec![1],
@@ -45466,6 +46029,7 @@ impl FoundationRuntime {
             wrote |= *writing;
         }
         self.pending_blocks.push(PendingBlock {
+            ordered: Vec::new(),
             block,
             objects,
             ints: Vec::new(),
@@ -45659,6 +46223,7 @@ impl FoundationRuntime {
                         Some("file coordination was cancelled".to_string()),
                     );
                     self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
                         block,
                         objects: vec![error],
                         ints: Vec::new(),
@@ -45672,6 +46237,7 @@ impl FoundationRuntime {
                 }
                 let null = self.nsnull();
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![null],
                     ints: Vec::new(),
@@ -48018,6 +48584,7 @@ impl FoundationRuntime {
                 let upload_id = self.alloc(FoundationObject::Array(upload_tasks));
                 let download_id = self.alloc(FoundationObject::Array(download_tasks));
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![data_id, upload_id, download_id],
                     ints: Vec::new(),
@@ -48028,6 +48595,7 @@ impl FoundationRuntime {
                 let block = a_addr(args, 0);
                 let tasks_id = self.alloc(FoundationObject::Array(state.tasks.clone()));
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![tasks_id],
                     ints: Vec::new(),
@@ -48053,6 +48621,7 @@ impl FoundationRuntime {
             "resetWithCompletionHandler:" | "flushWithCompletionHandler:" => {
                 let block = a_addr(args, 0);
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -48160,6 +48729,7 @@ impl FoundationRuntime {
             _ => null,
         };
         self.pending_blocks.push(PendingBlock {
+            ordered: Vec::new(),
             block: state.completion,
             objects: vec![first, response, error],
             ints: Vec::new(),
@@ -48292,6 +48862,7 @@ impl FoundationRuntime {
                 let resume = state.resume_data.clone().unwrap_or_default();
                 let data_id = self.alloc(FoundationObject::Data(resume));
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![data_id],
                     ints: Vec::new(),
@@ -48310,6 +48881,7 @@ impl FoundationRuntime {
                 });
                 let null = self.nsnull();
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![null, null, error],
                     ints: Vec::new(),
@@ -48324,6 +48896,7 @@ impl FoundationRuntime {
                     user_info: None,
                 });
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![error],
                     ints: Vec::new(),
@@ -48348,6 +48921,7 @@ impl FoundationRuntime {
                     user_info: None,
                 });
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![error],
                     ints: Vec::new(),
@@ -48363,6 +48937,7 @@ impl FoundationRuntime {
                 });
                 let null = self.nsnull();
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![null, error],
                     ints: Vec::new(),
@@ -48589,6 +49164,7 @@ impl FoundationRuntime {
                     .and_then(|request| self.cache_lookup(receiver, request));
                 let null = self.nsnull();
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![cached.unwrap_or(null)],
                     ints: Vec::new(),
@@ -49754,6 +50330,7 @@ impl FoundationRuntime {
                 };
                 let array = self.alloc(FoundationObject::Array(matching));
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block: a_addr(args, 1),
                     objects: vec![array],
                     ints: Vec::new(),
@@ -50920,6 +51497,7 @@ impl FoundationRuntime {
                 },
             };
             self.pending_blocks.push(PendingBlock {
+                ordered: Vec::new(),
                 block: state.completion,
                 objects: vec![first, response_id, error_id],
                 ints: Vec::new(),

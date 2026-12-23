@@ -1761,6 +1761,108 @@ enum {
 - (void)itemAtURL:(NSURL *)url
     didChangeUbiquityAttributes:(NSSet *)attributes;
 @end
+// NSItemProvider is single guest process only: there is
+// no cross-process drag, drop, share sheet, or pasteboard
+// daemon here and none is faked. Representations
+// registered in this process load in this process:
+// object, data, and file representations for real, with
+// UTI conformance (plain-text loads as text or data,
+// never the reverse), file copies under tmp for
+// loadFileRepresentation, and the original URL with
+// openInPlace YES for open-in-place file
+// representations. Block load handlers (registerItem,
+// registerData, registerFile) are listed and answer
+// hasItem, but loading one answers
+// NSItemProviderErrorDomain item-unavailable (-1000):
+// the handler receives a completion block this bridge
+// cannot mint. loadPreviewImage answers the same error;
+// no preview image exists here. Nil or wrong-type items,
+// type identifiers, classes, visibilities, and blocks
+// raise NSInvalidArgumentException.
+enum {
+    NSItemProviderRepresentationVisibilityAll = 0,
+    NSItemProviderRepresentationVisibilityTeam = 1,
+    NSItemProviderRepresentationVisibilityGroup = 2,
+    NSItemProviderRepresentationVisibilityOwnProcess = 3
+};
+enum {
+    NSItemProviderFileOptionOpenInPlace = 1
+};
+@class NSURL;
+@class NSProgress;
+@protocol NSItemProviderReading
++ (NSArray *)readableTypeIdentifiersForItemProvider;
++ (id)objectWithItemProviderData:(NSData *)data
+                  typeIdentifier:(NSString *)typeIdentifier
+                           error:(id *)error;
+@end
+@protocol NSItemProviderWriting
++ (NSArray *)writableTypeIdentifiersForItemProvider;
+- (NSProgress *)loadDataWithTypeIdentifier:(NSString *)typeIdentifier
+    forItemProviderCompletionHandler:
+        (void (^)(NSData *data, id error))completionHandler;
+@end
+@interface NSItemProvider : NSObject
++ (NSString *)errorDomain;
++ (NSItemProvider *)itemProviderWithItem:(id)item
+                          typeIdentifier:(NSString *)typeIdentifier;
+- (instancetype)initWithItem:(id)item
+              typeIdentifier:(NSString *)typeIdentifier;
+- (instancetype)initWithObject:(id)object;
+- (instancetype)initWithContentsOfURL:(NSURL *)url;
+- (void)registerObject:(id)object
+            visibility:(NSInteger)visibility;
+- (void)registerItemForTypeIdentifier:(NSString *)typeIdentifier
+                          loadHandler:(id)loadHandler;
+- (void)registerDataRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        visibility:(NSInteger)visibility
+        loadHandler:(id)loadHandler;
+- (void)registerFileRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        fileOptions:(NSUInteger)fileOptions
+        visibility:(NSInteger)visibility
+        loadHandler:(id)loadHandler;
+- (NSArray *)registeredTypeIdentifiers;
+- (NSArray *)registeredTypeIdentifiersWithFileOptions:
+    (NSUInteger)fileOptions;
+- (BOOL)hasItemConformingToTypeIdentifier:
+    (NSString *)typeIdentifier;
+- (BOOL)hasRepresentationConformingToTypeIdentifier:
+    (NSString *)typeIdentifier
+    fileOptions:(NSUInteger)fileOptions;
+- (BOOL)canLoadObjectOfClass:(Class)aClass;
+- (NSProgress *)loadItemForTypeIdentifier:
+            (NSString *)typeIdentifier
+        options:(NSDictionary *)options
+        completionHandler:
+            (void (^)(id item, id error))completionHandler;
+- (NSProgress *)loadObjectOfClass:(Class)aClass
+        completionHandler:
+            (void (^)(id object, id error))completionHandler;
+- (NSProgress *)loadDataRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        completionHandler:
+            (void (^)(NSData *data, id error))completionHandler;
+- (NSProgress *)loadFileRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        completionHandler:
+            (void (^)(NSURL *url, BOOL openInPlace,
+                       id error))completionHandler;
+- (NSProgress *)loadInPlaceFileRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        completionHandler:
+            (void (^)(NSURL *url, BOOL openInPlace,
+                       id error))completionHandler;
+- (NSProgress *)loadPreviewImageWithOptions:
+            (NSDictionary *)options
+        completionHandler:
+            (void (^)(id image, id error))completionHandler;
+- (NSString *)suggestedName;
+- (void)setSuggestedName:(NSString *)suggestedName;
+- (id)previewImageHandler;
+- (void)setPreviewImageHandler:(id)previewImageHandler;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

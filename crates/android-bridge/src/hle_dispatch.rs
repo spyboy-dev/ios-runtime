@@ -1303,6 +1303,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSUbiquitousKeyValueStore" => "NSObject",
         "NSFileCoordinator" => "NSObject",
         "NSFileAccessIntent" => "NSObject",
+        "NSItemProvider" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -11970,6 +11971,31 @@ fn deliver_block(
     item: foundation::wave1::PendingBlock,
 ) {
     let mut int_args: Vec<u64> = Vec::new();
+    if !item.ordered.is_empty() {
+        // Exact argument order, for handlers with an
+        // integer between object arguments.
+        for arg in &item.ordered {
+            match arg {
+                foundation::wave1::PendingBlockArg::Int(v) => int_args.push(*v as u64),
+                foundation::wave1::PendingBlockArg::Object(object) => {
+                    let is_null = {
+                        let state = cell.borrow_mut();
+                        matches!(
+                            state.foundation.object_class_name(*object),
+                            Ok(class) if class == "NSNull"
+                        )
+                    };
+                    if is_null {
+                        int_args.push(0);
+                    } else {
+                        int_args.push(addr_of_id(cell, core, *object));
+                    }
+                }
+            }
+        }
+        let _ = core.call_guest_block(item.block, &int_args, &[]);
+        return;
+    }
     for object in &item.objects {
         let is_null = {
             let state = cell.borrow_mut();

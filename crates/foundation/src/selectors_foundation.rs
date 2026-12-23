@@ -3401,6 +3401,7 @@ impl FoundationRuntime {
             | "NSUbiquitousKeyValueStore"
             | "NSFileCoordinator"
             | "NSFileAccessIntent"
+            | "NSItemProvider"
         ) {
             return None;
         }
@@ -3464,6 +3465,7 @@ impl FoundationRuntime {
             | "NSUbiquitousKeyValueStore"
             | "NSFileCoordinator"
             | "NSFileAccessIntent"
+            | "NSItemProvider"
         ) {
             return None;
         }

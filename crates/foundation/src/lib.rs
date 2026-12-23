@@ -999,6 +999,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSUbiquitousKeyValueStore" => "NSObject",
         "NSFileCoordinator" => "NSObject",
         "NSFileAccessIntent" => "NSObject",
+        "NSItemProvider" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1144,6 +1145,8 @@ pub struct FoundationRuntime {
     pub(crate) pending_presenter_events: Vec<crate::wave1::PendingNetEvent>,
     /// Counter naming ForUploading snapshot copies.
     pub(crate) coordinator_upload_seq: u64,
+    /// Counter naming NSItemProvider file copies.
+    pub(crate) provider_file_seq: u64,
     /// NSURL resource values set by the app, by URL string.
     pub(crate) url_resource_values: HashMap<String, Vec<(String, ObjectId)>>,
     /// Registered NSValueTransformers by name.
@@ -1247,6 +1250,7 @@ impl FoundationRuntime {
             file_presenters: Vec::new(),
             pending_presenter_events: Vec::new(),
             coordinator_upload_seq: 0,
+            provider_file_seq: 0,
             url_resource_values: HashMap::new(),
             value_transformers: Vec::new(),
             mutation_counters: HashMap::new(),
@@ -13700,6 +13704,349 @@ mod tests {
         let events = rt.take_pending_presenter_events();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].delegate, presenter_a);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn item_provider_single_process_and_edges() {
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-itemprovider-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Documents")).unwrap();
+        std::fs::write(root.join("Documents/note.txt"), b"file bytes").unwrap();
+        let mut rt = FoundationRuntime::new();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(
+            foundation_superclass("NSItemProvider"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let types_of = |rt: &mut FoundationRuntime, provider: ObjectId| -> Vec<String> {
+            let array = obj(send(
+                rt,
+                "NSItemProvider",
+                "registeredTypeIdentifiers",
+                provider,
+                &[],
+            ));
+            let count = match send(rt, "NSArray", "count", array, &[]) {
+                FoundationValue::Int(n) => n,
+                other => panic!("count {other:?}"),
+            };
+            (0..count)
+                .map(|i| {
+                    let id = obj(send(
+                        rt,
+                        "NSArray",
+                        "objectAtIndex:",
+                        array,
+                        &[FoundationValue::Int(i)],
+                    ));
+                    text(rt, id)
+                })
+                .collect()
+        };
+        let bool_of = |v: FoundationValue| match v {
+            FoundationValue::Bool(b) => b,
+            other => panic!("expected bool, got {other:?}"),
+        };
+        // One pending completion: (value text or None,
+        // error domain/code or None).
+        let completion = |rt: &mut FoundationRuntime| {
+            let blocks = rt.take_pending_blocks();
+            assert_eq!(blocks.len(), 1);
+            let objects = if blocks[0].ordered.is_empty() {
+                blocks[0].objects.clone()
+            } else {
+                blocks[0]
+                    .ordered
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        crate::wave1::PendingBlockArg::Object(id) => Some(*id),
+                        crate::wave1::PendingBlockArg::Int(_) => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(objects.len(), 2);
+            let value = if rt.class_name_of(objects[0]).unwrap() == "NSNull" {
+                None
+            } else {
+                Some(objects[0])
+            };
+            let error = if rt.class_name_of(objects[1]).unwrap() == "NSNull" {
+                None
+            } else {
+                let d = obj(send(rt, "NSError", "domain", objects[1], &[]));
+                let c = match send(rt, "NSError", "code", objects[1], &[]) {
+                    FoundationValue::Int(n) => n,
+                    other => panic!("code {other:?}"),
+                };
+                Some((text(rt, d), c))
+            };
+            (value, error, blocks[0].ordered.clone())
+        };
+
+        // A string object registers plain-text; conformance
+        // walks up the UTI chain only.
+        let hello = rt.nsstring("hello provider");
+        let provider = rt.alloc_default("NSItemProvider").unwrap();
+        let provider = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "initWithObject:",
+            provider,
+            &[ov(hello)],
+        ));
+        assert_eq!(rt.class_name_of(provider).unwrap(), "NSItemProvider");
+        assert_eq!(types_of(&mut rt, provider), vec!["public.plain-text"]);
+        for query in ["public.plain-text", "public.text", "public.data"] {
+            let q = rt.nsstring(query);
+            assert!(bool_of(send(
+                &mut rt,
+                "NSItemProvider",
+                "hasItemConformingToTypeIdentifier:",
+                provider,
+                &[ov(q)],
+            )));
+        }
+        let image = rt.nsstring("public.image");
+        assert!(!bool_of(send(
+            &mut rt,
+            "NSItemProvider",
+            "hasItemConformingToTypeIdentifier:",
+            provider,
+            &[ov(image)],
+        )));
+        let string_class = rt.external(0xC001, "NSString");
+        let url_class = rt.external(0xC002, "NSURL");
+        assert!(bool_of(send(
+            &mut rt,
+            "NSItemProvider",
+            "canLoadObjectOfClass:",
+            provider,
+            &[ov(string_class)],
+        )));
+        assert!(!bool_of(send(
+            &mut rt,
+            "NSItemProvider",
+            "canLoadObjectOfClass:",
+            provider,
+            &[ov(url_class)],
+        )));
+
+        // loadData through public.text, loadObject NSString.
+        let text_type = rt.nsstring("public.text");
+        let progress = send(
+            &mut rt,
+            "NSItemProvider",
+            "loadDataRepresentationForTypeIdentifier:completionHandler:",
+            provider,
+            &[ov(text_type), FoundationValue::GuestAddr(11)],
+        );
+        assert_eq!(
+            rt.class_name_of(obj(progress)).unwrap(),
+            "NSProgress"
+        );
+        let (value, error, _) = completion(&mut rt);
+        assert!(error.is_none());
+        assert_eq!(
+            rt.data_value(value.unwrap()).unwrap(),
+            b"hello provider".to_vec()
+        );
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadObjectOfClass:completionHandler:",
+            provider,
+            &[ov(string_class), FoundationValue::GuestAddr(12)],
+        );
+        let (value, error, _) = completion(&mut rt);
+        assert!(error.is_none());
+        assert_eq!(text(&rt, value.unwrap()), "hello provider");
+
+        // File load is a copy under tmp, openInPlace NO in
+        // the ordered middle argument.
+        let plain = rt.nsstring("public.plain-text");
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadFileRepresentationForTypeIdentifier:completionHandler:",
+            provider,
+            &[ov(plain), FoundationValue::GuestAddr(13)],
+        );
+        let (value, error, ordered) = completion(&mut rt);
+        assert!(error.is_none());
+        assert!(matches!(
+            ordered[1],
+            crate::wave1::PendingBlockArg::Int(0)
+        ));
+        let copy_url = value.unwrap();
+        let copy_path_value = send(&mut rt, "NSURL", "path", copy_url, &[]);
+        let copy_path = strval(&rt, copy_path_value);
+        assert!(copy_path.contains("itemprovider-"), "{copy_path}");
+        assert_eq!(
+            std::fs::read(root.join(copy_path.trim_start_matches('/'))).unwrap(),
+            b"hello provider".to_vec()
+        );
+
+        // A file URL registers open-in-place, suggestedName
+        // from the path, type from the extension.
+        let note_arg = rt.nsstring("/Documents/note.txt");
+        let note_url = obj(send_class(
+            &mut rt,
+            "NSURL",
+            "fileURLWithPath:",
+            &[ov(note_arg)],
+        ));
+        let file_provider = rt.alloc_default("NSItemProvider").unwrap();
+        let file_provider = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "initWithContentsOfURL:",
+            file_provider,
+            &[ov(note_url)],
+        ));
+        assert_eq!(types_of(&mut rt, file_provider), vec!["public.plain-text"]);
+        let suggested = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "suggestedName",
+            file_provider,
+            &[],
+        ));
+        assert_eq!(text(&rt, suggested), "note.txt");
+        let in_place_types = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "registeredTypeIdentifiersWithFileOptions:",
+            file_provider,
+            &[FoundationValue::Int(1)],
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSArray", "count", in_place_types, &[]),
+            FoundationValue::Int(1)
+        ));
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:",
+            file_provider,
+            &[ov(plain), FoundationValue::GuestAddr(14)],
+        );
+        let (value, error, ordered) = completion(&mut rt);
+        assert!(error.is_none());
+        assert!(matches!(
+            ordered[1],
+            crate::wave1::PendingBlockArg::Int(1)
+        ));
+        let in_place_url = value.unwrap();
+        let in_place_value = send(&mut rt, "NSURL", "path", in_place_url, &[]);
+        assert_eq!(strval(&rt, in_place_value), "/Documents/note.txt");
+
+        // Block handlers list but cannot load; missing
+        // types and previews answer item-unavailable.
+        let block_provider = rt.alloc_default("NSItemProvider").unwrap();
+        let block_provider = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "init",
+            block_provider,
+            &[],
+        ));
+        let blob = rt.nsstring("com.example.blob");
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "registerDataRepresentationForTypeIdentifier:visibility:loadHandler:",
+            block_provider,
+            &[
+                ov(blob),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(99),
+            ],
+        );
+        assert_eq!(types_of(&mut rt, block_provider), vec!["com.example.blob"]);
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadDataRepresentationForTypeIdentifier:completionHandler:",
+            block_provider,
+            &[ov(blob), FoundationValue::GuestAddr(15)],
+        );
+        let (value, error, _) = completion(&mut rt);
+        assert!(value.is_none());
+        assert_eq!(
+            error.unwrap(),
+            ("NSItemProviderErrorDomain".to_string(), -1000)
+        );
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadPreviewImageWithOptions:completionHandler:",
+            provider,
+            &[FoundationValue::Null, FoundationValue::GuestAddr(16)],
+        );
+        let (value, error, _) = completion(&mut rt);
+        assert!(value.is_none());
+        assert_eq!(error.unwrap().1, -1000);
+
+        // Nil and wrong-type arguments raise
+        // NSInvalidArgumentException.
+        let empty = rt.alloc_default("NSItemProvider").unwrap();
+        for (selector, args) in [
+            (
+                "initWithObject:",
+                vec![FoundationValue::Null],
+            ),
+            (
+                "initWithItem:typeIdentifier:",
+                vec![ov(hello), FoundationValue::Null],
+            ),
+            (
+                "hasItemConformingToTypeIdentifier:",
+                vec![FoundationValue::Null],
+            ),
+            (
+                "loadItemForTypeIdentifier:options:completionHandler:",
+                vec![
+                    ov(plain),
+                    FoundationValue::Null,
+                    FoundationValue::GuestAddr(0),
+                ],
+            ),
+            (
+                "registerObject:visibility:",
+                vec![ov(hello), FoundationValue::Int(9)],
+            ),
+        ] {
+            let err = rt
+                .send_message("NSItemProvider", selector, empty, &args)
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        // A non-writing object raises instead of registering
+        // as public.data.
+        let number = obj(send_class(
+            &mut rt,
+            "NSNumber",
+            "numberWithInt:",
+            &[FoundationValue::Int(3)],
+        ));
+        let err = rt
+            .send_message(
+                "NSItemProvider",
+                "initWithObject:",
+                empty,
+                &[ov(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
         let _ = std::fs::remove_dir_all(&root);
     }
 
