@@ -3759,6 +3759,38 @@ enum {
 - (SEL)selectorForCommand:(NSString *)commandName;
 @end
 
+// NSScriptCoercionHandler: registered
+// coercers held as real (from class, to
+// class, coercer, selector) values
+// in-process; re-registering a pair
+// replaces it. Plain init holds none.
+// The shared handler is one singleton.
+// coerceValue:toClass: runs built-in
+// NSString, NSNumber, NSURL, NSArray and
+// NSSet coercions for real and dispatches
+// a registered host-readable coercer its
+// selector with the value; a guest
+// coercer is held opaque and the value
+// returns unchanged, as it does when no
+// coercion is known. No Apple Event is
+// sent. A nil or non-object coercer or
+// class, an empty selector, or a nil to
+// class raises NSInvalidArgumentException
+// with old registrations staying. Re-init
+// clears all coercers. Coercion selectors
+// do not leak onto other objects and
+// their selectors do not leak onto the
+// handler. Equality and hash are by
+// identity; no copy.
+@interface NSScriptCoercionHandler : NSObject
++ (NSScriptCoercionHandler *)sharedCoercionHandler;
+- (void)registerCoercer:(id)coercer
+    selector:(SEL)selector
+    toConvertFromClass:(Class)fromClass
+    toClass:(Class)toClass;
+- (id)coerceValue:(id)value toClass:(Class)toClass;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
