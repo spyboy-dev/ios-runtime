@@ -3436,6 +3436,7 @@ impl FoundationRuntime {
             | "NSURLConnection"
             | "NSURLDownload"
             | "NSPort"
+            | "NSBundleResourceRequest"
         ) {
             return None;
         }
@@ -3534,6 +3535,7 @@ impl FoundationRuntime {
             | "NSURLConnection"
             | "NSURLDownload"
             | "NSPort"
+            | "NSBundleResourceRequest"
         ) {
             return None;
         }

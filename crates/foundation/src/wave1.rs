@@ -3968,15 +3968,22 @@ fn service_classes() -> Vec<ObjCClass> {
             ("names", "@@:"),
         ]),
         cls("NSBundleResourceRequest", &[
+            ("init", "@@:"),
             ("initWithTags:", "@@:@"),
+            ("initWithTags:bundle:", "@@:@@"),
             ("tags", "@@:"),
             ("loadingPriority", "d@:"),
             ("setLoadingPriority:", "v@:d"),
             ("beginAccessingResourcesWithCompletionHandler:", "v@:@"),
+            ("beginAccessingResourcesCompletionHandler:", "v@:@"),
             ("conditionallyBeginAccessingResourcesWithCompletionHandler:", "v@:@"),
+            ("conditionallyBeginAccessingResourcesCompletionHandler:", "v@:@"),
             ("endAccessingResources", "v@:"),
             ("progress", "@@:"),
             ("bundle", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSFileVersion", &[
             ("otherVersionsOfItemAtURL:", "@@:@"),
@@ -22184,6 +22191,7 @@ impl FoundationRuntime {
                 priority: 0.5,
                 accessing: false,
                 progress: None,
+                bundle: None,
             },
             "NSFileVersion" => FoundationObject::FileVersion {
                 url: ObjectId::default(),
@@ -47349,98 +47357,237 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 112. Tags, bundle, loading
+        // priority, accessing state and progress
+        // held as real values in-process; plain
+        // init holds no tags, no bundle, priority
+        // 0.5 and not accessing. There is no
+        // on-demand pack download in-process, so
+        // begin and conditionally-begin only move
+        // the accessing state and answer their
+        // completion at once. A nil or non-NSSet
+        // tags argument, a non-string or empty
+        // tag, a non-NSBundle bundle, or a
+        // non-finite or out-of-range loading
+        // priority raises
+        // NSInvalidArgumentException; nothing is
+        // coerced or stored and old values stay.
+        // Identity equality and hash, no copy.
+        let (tags, priority, accessing, bundle) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::BundleResourceRequest {
+                    tags, priority, accessing, bundle, ..
+                }) => (tags.clone(), *priority, *accessing,
+                       *bundle),
+                _ => return Err(missing(
+                    "NSBundleResourceRequest")),
+            };
         match selector {
-            "initWithTags:" => {
-                let tags = self.set_items(a_obj(args, 0, selector)?)?;
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::BundleResourceRequest {
-                        tags,
-                        priority: 0.5,
-                        accessing: false,
-                        progress: None,
+            "init" | "initWithTags:"
+            | "initWithTags:bundle:" => {
+                let mut new_tags: Vec<ObjectId> = Vec::new();
+                let mut new_bundle: Option<ObjectId> = None;
+                if selector != "init" {
+                    let set_id = match a_opt_obj(args, 0) {
+                        Some(id) if matches!(
+                            self.objects.get(&id),
+                            Some(FoundationObject::Set(_))
+                            | Some(FoundationObject::MutableSet(_))
+                            | Some(FoundationObject::CountedSet(_))
+                        ) => id,
+                        _ => return Err(provider_invalid(
+                            "NSBundleResourceRequest tags must be an NSSet",
+                        )),
                     };
+                    let mut seen: Vec<String> = Vec::new();
+                    for item in self.set_items(set_id)? {
+                        let tag = self.string_of(item, selector)
+                            .map_err(|_| provider_invalid(
+                                "NSBundleResourceRequest tag must be an NSString",
+                            ))?;
+                        if tag.is_empty() {
+                            return Err(provider_invalid(
+                                "NSBundleResourceRequest tag must not be empty",
+                            ));
+                        }
+                        if !seen.contains(&tag) {
+                            seen.push(tag);
+                            new_tags.push(item);
+                        }
+                    }
+                }
+                if selector == "initWithTags:bundle:" {
+                    if let Some(id) = a_opt_obj(args, 1) {
+                        if !matches!(
+                            self.objects.get(&id),
+                            Some(FoundationObject::Bundle(_))
+                        ) {
+                            return Err(provider_invalid(
+                                "NSBundleResourceRequest bundle must be an NSBundle",
+                            ));
+                        }
+                        new_bundle = Some(id);
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::BundleResourceRequest {
+                            tags: new_tags,
+                            priority: 0.5,
+                            accessing: false,
+                            progress: None,
+                            bundle: new_bundle,
+                        };
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "tags" => {
-                let tags = match self.objects.get(&receiver) {
-                    Some(FoundationObject::BundleResourceRequest { tags, .. }) => tags.clone(),
-                    _ => return Err(missing("NSBundleResourceRequest")),
-                };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Set(tags))))
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let mut names: Vec<String> = Vec::new();
+                for item in &tags {
+                    if let Ok(name) =
+                        self.string_of(*item, selector)
+                    {
+                        names.push(name);
+                    }
+                }
+                names.sort();
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSBundleResourceRequest: {:#x}> {{ tags: [{}], loadingPriority: {}, accessing: {}, bundle: {} }}",
+                        receiver.0,
+                        names.join(", "),
+                        priority,
+                        accessing,
+                        if bundle.is_some() {
+                            "set"
+                        } else {
+                            "none"
+                        },
+                    ),
+                )))
             }
+            "tags" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Set(tags)),
+            )),
             "loadingPriority" => {
-                let priority = match self.objects.get(&receiver) {
-                    Some(FoundationObject::BundleResourceRequest { priority, .. }) => *priority,
-                    _ => return Err(missing("NSBundleResourceRequest")),
-                };
                 Ok(FoundationValue::Double(priority))
             }
             "setLoadingPriority:" => {
-                let priority = a_dbl(args, 0, selector)?;
-                if let Some(FoundationObject::BundleResourceRequest { priority: slot, .. }) =
-                    self.objects.get_mut(&receiver)
+                let value = a_dbl(args, 0, selector)
+                    .map_err(|_| provider_invalid(
+                        "NSBundleResourceRequest loadingPriority must be a number",
+                    ))?;
+                if !value.is_finite()
+                    || !(0.0..=1.0).contains(&value)
                 {
-                    *slot = priority;
+                    return Err(provider_invalid(
+                        "NSBundleResourceRequest loadingPriority must be between 0 and 1",
+                    ));
+                }
+                if let Some(
+                    FoundationObject::BundleResourceRequest {
+                        priority: slot, ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
                 }
                 Ok(FoundationValue::Void)
             }
-            "beginAccessingResourcesWithCompletionHandler:" => {
+            "beginAccessingResourcesWithCompletionHandler:"
+            | "beginAccessingResourcesCompletionHandler:" => {
                 let block = a_addr(args, 0);
-                if let Some(FoundationObject::BundleResourceRequest { accessing, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(
+                    FoundationObject::BundleResourceRequest {
+                        accessing, ..
+                    },
+                ) = self.objects.get_mut(&receiver)
                 {
                     *accessing = true;
                 }
-                let null = self.nsnull();
-                self.pending_blocks.push(PendingBlock {
-                    ordered: Vec::new(),
-                    block,
-                    objects: vec![null],
-                    ints: Vec::new(),
-                });
+                if block != 0 {
+                    let null = self.nsnull();
+                    self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
+                        block,
+                        objects: vec![null],
+                        ints: Vec::new(),
+                    });
+                }
                 Ok(FoundationValue::Void)
             }
-            "conditionallyBeginAccessingResourcesWithCompletionHandler:" => {
+            "conditionallyBeginAccessingResourcesWithCompletionHandler:"
+            | "conditionallyBeginAccessingResourcesCompletionHandler:" => {
                 let block = a_addr(args, 0);
-                if let Some(FoundationObject::BundleResourceRequest { accessing, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(
+                    FoundationObject::BundleResourceRequest {
+                        accessing, ..
+                    },
+                ) = self.objects.get_mut(&receiver)
                 {
                     *accessing = true;
                 }
-                self.pending_blocks.push(PendingBlock {
-                    ordered: Vec::new(),
-                    block,
-                    objects: Vec::new(),
-                    ints: vec![1],
-                });
+                if block != 0 {
+                    self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
+                        block,
+                        objects: Vec::new(),
+                        ints: vec![1],
+                    });
+                }
                 Ok(FoundationValue::Void)
             }
             "endAccessingResources" => {
-                if let Some(FoundationObject::BundleResourceRequest { accessing, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(
+                    FoundationObject::BundleResourceRequest {
+                        accessing, ..
+                    },
+                ) = self.objects.get_mut(&receiver)
                 {
                     *accessing = false;
                 }
                 Ok(FoundationValue::Void)
             }
             "progress" => {
-                let (progress, accessing) = match self.objects.get(&receiver) {
-                    Some(FoundationObject::BundleResourceRequest { progress, accessing, .. }) => {
-                        (*progress, *accessing)
-                    }
-                    _ => return Err(missing("NSBundleResourceRequest")),
+                let progress = match self.objects.get(&receiver)
+                {
+                    Some(
+                        FoundationObject::BundleResourceRequest {
+                            progress, ..
+                        },
+                    ) => *progress,
+                    _ => return Err(missing(
+                        "NSBundleResourceRequest")),
                 };
                 let progress = match progress {
                     Some(id) => id,
                     None => {
-                        let id = self.alloc(FoundationObject::Progress(ProgressState {
-                            total: 1,
-                            completed: if accessing { 1 } else { 0 },
-                            ..ProgressState::default()
-                        }));
-                        if let Some(FoundationObject::BundleResourceRequest { progress: slot, .. }) =
-                            self.objects.get_mut(&receiver)
+                        let id = self.alloc(
+                            FoundationObject::Progress(
+                                ProgressState {
+                                    total: 1,
+                                    completed: if accessing {
+                                        1
+                                    } else {
+                                        0
+                                    },
+                                    ..ProgressState::default()
+                                },
+                            ),
+                        );
+                        if let Some(
+                            FoundationObject::BundleResourceRequest {
+                                progress: slot, ..
+                            },
+                        ) = self.objects.get_mut(&receiver)
                         {
                             *slot = Some(id);
                         }
@@ -47450,6 +47597,9 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(progress))
             }
             "bundle" => {
+                if let Some(id) = bundle {
+                    return Ok(FoundationValue::Object(id));
+                }
                 let main = self.get_or_make_singleton(
                     "mainBundle",
                     FoundationObject::Bundle(BundleState {
@@ -47460,7 +47610,8 @@ impl FoundationRuntime {
                 );
                 Ok(FoundationValue::Object(main))
             }
-            _ => Err(no_method("NSBundleResourceRequest", selector)),
+            _ => Err(no_method(
+                "NSBundleResourceRequest", selector)),
         }
     }
 

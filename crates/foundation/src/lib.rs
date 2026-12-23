@@ -741,6 +741,7 @@ enum FoundationObject {
         priority: f64,
         accessing: bool,
         progress: Option<ObjectId>,
+        bundle: Option<ObjectId>,
     },
     FileVersion {
         url: ObjectId,
@@ -17976,6 +17977,106 @@ mod tests {
             assert_eq!(domain_of(err),
                 "NSInvalidArgumentException");
         }
+    }
+    #[test]
+    fn bundle_resource_request_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSBundleResourceRequest";
+        let ov = FoundationValue::Object;
+        // Plain init: no tags, priority 0.5, idle.
+        let req = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", req, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "loadingPriority",
+            req, &[]).unwrap(),
+            FoundationValue::Double(0.5));
+        let tags_id = rt.send_message(cls, "tags", req, &[])
+            .unwrap().as_object().unwrap();
+        assert!(matches!(rt.objects.get(&tags_id),
+            Some(FoundationObject::Set(items))
+                if items.is_empty()));
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSBundleResourceRequest"));
+        assert!(desc.contains("tags: []"));
+        assert!(desc.contains("accessing: false"));
+        assert!(desc.contains("bundle: none"));
+        // Tags init holds real deduplicated tags.
+        let level = rt.nsstring("level1");
+        let level_again = rt.nsstring("level1");
+        let music = rt.nsstring("music");
+        let tag_set = rt.alloc(FoundationObject::Set(
+            vec![level, level_again, music]));
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithTags:", other,
+            &[ov(tag_set)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            other, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("tags: [level1, music]"));
+        // Bundle init holds the real bundle.
+        let bundle = rt.alloc_default("NSBundle").unwrap();
+        rt.send_message(cls, "initWithTags:bundle:", other,
+            &[ov(tag_set), ov(bundle)]).unwrap();
+        assert_eq!(rt.send_message(cls, "bundle", other, &[])
+            .unwrap(), ov(bundle));
+        // Priority is a real held value.
+        rt.send_message(cls, "setLoadingPriority:", other,
+            &[FoundationValue::Double(0.9)]).unwrap();
+        assert_eq!(rt.send_message(cls, "loadingPriority",
+            other, &[]).unwrap(),
+            FoundationValue::Double(0.9));
+        // Accessing state moves and ends.
+        rt.send_message(cls,
+            "beginAccessingResourcesWithCompletionHandler:",
+            other, &[FoundationValue::Null]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            other, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("accessing: true"));
+        let progress = rt.send_message(cls, "progress",
+            other, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "progress", other,
+            &[]).unwrap(), ov(progress));
+        rt.send_message(cls, "endAccessingResources", other,
+            &[]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            other, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("accessing: false"));
+        // Invalid values raise, old values stay.
+        let empty = rt.nsstring("");
+        let bad_set = rt.alloc(FoundationObject::Set(
+            vec![empty]));
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "initWithTags:", other,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "initWithTags:", other,
+            &[ov(date)]).is_err());
+        assert!(rt.send_message(cls, "initWithTags:", other,
+            &[ov(bad_set)]).is_err());
+        assert!(rt.send_message(cls, "initWithTags:bundle:",
+            other, &[ov(tag_set), ov(date)]).is_err());
+        assert!(rt.send_message(cls, "setLoadingPriority:",
+            other, &[FoundationValue::Double(1.5)]).is_err());
+        assert!(rt.send_message(cls, "setLoadingPriority:",
+            other, &[FoundationValue::Double(f64::NAN)])
+            .is_err());
+        assert_eq!(rt.send_message(cls, "loadingPriority",
+            other, &[]).unwrap(),
+            FoundationValue::Double(0.9));
+        assert_eq!(rt.send_message(cls, "bundle", other, &[])
+            .unwrap(), ov(bundle));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", req,
+            &[ov(req)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", req,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", req, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
     }
     #[test]
     fn port_holds_real_values() {
