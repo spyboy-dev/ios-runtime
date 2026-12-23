@@ -17379,6 +17379,46 @@ mod tests {
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
     }
     #[test]
+    fn decimal_number_handler_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSDecimalNumberHandler";
+        let factory = "decimalNumberHandlerWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:";
+        let init = "initWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:";
+        // Default and plain init: plain, NSDecimalNoScale.
+        let stock = rt.send_class_message(cls, "defaultDecimalNumberHandler", &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "roundingMode", stock, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "scale", stock, &[]).unwrap(), FoundationValue::Int(32767));
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", plain, &[FoundationValue::Object(stock)]).unwrap(), FoundationValue::Bool(true));
+        // Bankers scale 0 rounds 2.5 to 2 through real
+        // NSDecimalNumber arithmetic.
+        let bankers = rt.send_class_message(cls, factory, &[FoundationValue::Int(3), FoundationValue::Int(0), FoundationValue::Bool(false), FoundationValue::Bool(true), FoundationValue::Bool(true), FoundationValue::Bool(true)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "roundingMode", bankers, &[]).unwrap(), FoundationValue::Int(3));
+        assert_eq!(rt.send_message(cls, "scale", bankers, &[]).unwrap(), FoundationValue::Int(0));
+        let text = rt.nsstring("2.5");
+        let num = rt.send_class_message("NSDecimalNumber", "decimalNumberWithString:", &[FoundationValue::Object(text)]).unwrap().as_object().unwrap();
+        let rounded = rt.send_message("NSDecimalNumber", "decimalNumberByRoundingAccordingToBehavior:", num, &[FoundationValue::Object(bankers)]).unwrap().as_object().unwrap();
+        let rendered = rt.send_message("NSDecimalNumber", "stringValue", rounded, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(rendered).unwrap(), "2");
+        // Copy/equality/hash by held values, flags included.
+        let copy = rt.send_message(cls, "copy", bankers, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", bankers, &[FoundationValue::Object(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", bankers, &[]).unwrap(), rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", bankers, &[FoundationValue::Object(stock)]).unwrap(), FoundationValue::Bool(false));
+        // exceptionDuringOperation: honours raise flags.
+        let lax = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, init, lax, &[FoundationValue::Int(0), FoundationValue::Int(2), FoundationValue::Bool(false), FoundationValue::Bool(false), FoundationValue::Bool(false), FoundationValue::Bool(false)]).unwrap();
+        let exc = "exceptionDuringOperation:error:leftOperand:rightOperand:";
+        let answered = rt.send_message(cls, exc, lax, &[FoundationValue::Null, FoundationValue::Int(4), FoundationValue::Object(num), FoundationValue::Object(num)]).unwrap();
+        assert_eq!(answered.as_object(), Some(num));
+        assert!(rt.send_message(cls, exc, stock, &[FoundationValue::Null, FoundationValue::Int(4), FoundationValue::Object(num), FoundationValue::Object(num)]).is_err());
+        assert!(rt.send_message(cls, exc, lax, &[FoundationValue::Null, FoundationValue::Int(9), FoundationValue::Object(num), FoundationValue::Object(num)]).is_err());
+        // Unknown mode and out-of-range scale raise.
+        assert!(rt.send_class_message(cls, factory, &[FoundationValue::Int(4), FoundationValue::Int(0), FoundationValue::Bool(false), FoundationValue::Bool(true), FoundationValue::Bool(true), FoundationValue::Bool(true)]).is_err());
+        assert!(rt.send_class_message(cls, factory, &[FoundationValue::Int(0), FoundationValue::Int(40000), FoundationValue::Bool(false), FoundationValue::Bool(true), FoundationValue::Bool(true), FoundationValue::Bool(true)]).is_err());
+    }
+    #[test]
     fn markdown_source_position_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSAttributedStringMarkdownSourcePosition";

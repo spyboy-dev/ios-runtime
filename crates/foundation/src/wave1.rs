@@ -2209,12 +2209,18 @@ fn value_classes() -> Vec<ObjCClass> {
             ("numberWithUnsignedInteger:", "@@:Q"),
         ]),
         cls("NSDecimalNumberHandler", &[
+            ("init", "@@:"),
             ("roundingMode", "Q@:"),
             ("scale", "s@:"),
             ("exceptionDuringOperation:error:leftOperand:rightOperand:", "@@:@ Q@@"),
             ("initWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:", "@@:Qs cccc"),
             ("decimalNumberHandlerWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:", "@@:Qs cccc"),
             ("defaultDecimalNumberHandler", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSArray", &[
             ("count", "Q@:"),
@@ -9726,22 +9732,76 @@ impl FoundationRuntime {
         }
     }
 
+    // --- NSDecimalNumberHandler ---
+    // Gate widening 90. Rounding mode, scale and the
+    // four raise-on-error flags are real values held
+    // in-process; NSDecimalNumber arithmetic rounds
+    // through them. No service is faked. Unknown
+    // rounding mode, scale outside the short range,
+    // and an unknown calculation error raise
+    // NSInvalidArgumentException. Plain init holds
+    // the default handler values (plain rounding,
+    // NSDecimalNoScale, raise on overflow, underflow
+    // and divide by zero, not exactness).
+    // exceptionDuringOperation: answers the left
+    // operand when the matching raise flag is off
+    // (and for no error), else raises
+    // NSDecimalNumberException.
+    fn decimal_handler_from_args(
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<NSDecimalNumberHandler, FoundationError> {
+        let mode = a_int(args, 0, selector)?;
+        if !(0..=3).contains(&mode) {
+            return Err(provider_invalid(
+                "NSDecimalNumberHandler: unknown rounding mode",
+            ));
+        }
+        let scale = a_int(args, 1, selector)?;
+        if !(-32768..=32767).contains(&scale) {
+            return Err(provider_invalid(
+                "NSDecimalNumberHandler: scale outside short range",
+            ));
+        }
+        Ok(NSDecimalNumberHandler {
+            rounding_mode: rounding_mode_from_raw(mode),
+            scale: scale as i16,
+            raise_on_exactness: a_bool(args, 2, selector)?,
+            raise_on_overflow: a_bool(args, 3, selector)?,
+            raise_on_underflow: a_bool(args, 4, selector)?,
+            raise_on_divide_by_zero: a_bool(args, 5, selector)?,
+        })
+    }
+
     fn nsdecimal_handler_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
         let handler = self.handler_of(Some(receiver));
         match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DecimalNumberHandler(
+                        NSDecimalNumberHandler::default_handler(),
+                    );
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "exceptionDuringOperation:error:leftOperand:rightOperand:" => {
                 let error = a_int(args, 1, selector)?;
-                if error == 0 {
+                let (raise, description) = match error {
+                    0 => (false, ""),
+                    1 => (handler.raise_on_exactness, "NSDecimalNumber exactness error"),
+                    2 => (handler.raise_on_overflow, "NSDecimalNumber overflow error"),
+                    3 => (handler.raise_on_underflow, "NSDecimalNumber underflow error"),
+                    4 => (handler.raise_on_divide_by_zero, "NSDecimalNumber divide by zero error"),
+                    _ => {
+                        return Err(provider_invalid(
+                            "exceptionDuringOperation: unknown calculation error",
+                        ))
+                    }
+                };
+                if !raise {
                     let left = a_obj(args, 2, selector)?;
                     return Ok(FoundationValue::Object(left));
                 }
-                let description = match error {
-                    1 => "NSDecimalNumber exactness error",
-                    2 => "NSDecimalNumber overflow error",
-                    3 => "NSDecimalNumber underflow error",
-                    4 => "NSDecimalNumber divide by zero error",
-                    _ => "NSDecimalNumber error",
-                };
                 Err(FoundationError::Cocoa {
                     domain: "NSDecimalNumberException".to_string(),
                     code: 0,
@@ -9751,21 +9811,37 @@ impl FoundationRuntime {
             "roundingMode" => Ok(FoundationValue::Int(rounding_mode_raw(handler.rounding_mode))),
             "scale" => Ok(FoundationValue::Int(handler.scale as i64)),
             "initWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:" => {
-                let mode = a_int(args, 0, selector)?;
-                let scale = a_int(args, 1, selector)? as i16;
-                let new_handler = NSDecimalNumberHandler {
-                    rounding_mode: rounding_mode_from_raw(mode),
-                    scale,
-                    raise_on_exactness: a_bool(args, 2, selector)?,
-                    raise_on_overflow: a_bool(args, 3, selector)?,
-                    raise_on_underflow: a_bool(args, 4, selector)?,
-                    raise_on_divide_by_zero: a_bool(args, 5, selector)?,
-                };
+                let new_handler = Self::decimal_handler_from_args(args, selector)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::DecimalNumberHandler(new_handler);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::DecimalNumberHandler(h)) => *h == handler,
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                (rounding_mode_raw(handler.rounding_mode).wrapping_mul(31)
+                    ^ handler.scale as i64)
+                    .wrapping_mul(31)
+                    ^ (handler.raise_on_exactness as i64)
+                    ^ ((handler.raise_on_overflow as i64) << 1)
+                    ^ ((handler.raise_on_underflow as i64) << 2)
+                    ^ ((handler.raise_on_divide_by_zero as i64) << 3),
+            )),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::DecimalNumberHandler(handler)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSDecimalNumberHandler: roundingMode={} scale={}>",
+                rounding_mode_raw(handler.rounding_mode),
+                handler.scale
+            )))),
             _ => Err(no_method("NSDecimalNumberHandler", selector)),
         }
     }
@@ -9773,14 +9849,7 @@ impl FoundationRuntime {
     fn nsdecimal_handler_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "decimalNumberHandlerWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:" => {
-                let handler = NSDecimalNumberHandler {
-                    rounding_mode: rounding_mode_from_raw(a_int(args, 0, selector)?),
-                    scale: a_int(args, 1, selector)? as i16,
-                    raise_on_exactness: a_bool(args, 2, selector)?,
-                    raise_on_overflow: a_bool(args, 3, selector)?,
-                    raise_on_underflow: a_bool(args, 4, selector)?,
-                    raise_on_divide_by_zero: a_bool(args, 5, selector)?,
-                };
+                let handler = Self::decimal_handler_from_args(args, selector)?;
                 Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::DecimalNumberHandler(handler)),
                 ))

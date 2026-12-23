@@ -2782,6 +2782,56 @@ typedef void (^NSBackgroundActivityCompletionHandler)(
 - (NSRange)rangeInString:(NSString *)string;
 @end
 
+// NSDecimalNumberHandler: rounding mode, scale and
+// raise-on-error flags held as real values;
+// NSDecimalNumber arithmetic rounds through them.
+// Plain init and defaultDecimalNumberHandler hold
+// plain rounding, NSDecimalNoScale, raise on
+// overflow, underflow and divide by zero, not
+// exactness. Unknown rounding mode or calculation
+// error raises NSInvalidArgumentException.
+// exceptionDuringOperation: answers the left
+// operand when the matching raise flag is off.
+typedef NSUInteger NSRoundingMode;
+enum {
+    NSRoundPlain = 0,
+    NSRoundDown = 1,
+    NSRoundUp = 2,
+    NSRoundBankers = 3
+};
+#define NSDecimalNoScale ((short)32767)
+typedef NSUInteger NSCalculationError;
+enum {
+    NSCalculationNoError = 0,
+    NSCalculationLossOfPrecision = 1,
+    NSCalculationOverflow = 2,
+    NSCalculationUnderflow = 3,
+    NSCalculationDivideByZero = 4
+};
+@class NSDecimalNumber;
+@interface NSDecimalNumberHandler : NSObject
++ (NSDecimalNumberHandler *)defaultDecimalNumberHandler;
++ (NSDecimalNumberHandler *)
+    decimalNumberHandlerWithRoundingMode:(NSRoundingMode)roundingMode
+    scale:(short)scale
+    raiseOnExactness:(BOOL)exactness
+    raiseOnOverflow:(BOOL)overflow
+    raiseOnUnderflow:(BOOL)underflow
+    raiseOnDivideByZero:(BOOL)divideByZero;
+- (instancetype)initWithRoundingMode:(NSRoundingMode)roundingMode
+    scale:(short)scale
+    raiseOnExactness:(BOOL)exactness
+    raiseOnOverflow:(BOOL)overflow
+    raiseOnUnderflow:(BOOL)underflow
+    raiseOnDivideByZero:(BOOL)divideByZero;
+- (NSRoundingMode)roundingMode;
+- (short)scale;
+- (NSDecimalNumber *)exceptionDuringOperation:(SEL)operation
+    error:(NSCalculationError)error
+    leftOperand:(NSDecimalNumber *)leftOperand
+    rightOperand:(NSDecimalNumber *)rightOperand;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;

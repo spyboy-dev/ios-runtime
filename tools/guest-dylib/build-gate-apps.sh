@@ -325,3 +325,4 @@ build_one notifyqueue GateNotifyQueueApp com.example.gate.notifyqueue
 build_one extensionitem GateExtensionItemApp com.example.gate.extensionitem
 build_one bgactivity GateBGActivityApp com.example.gate.bgactivity
 build_one mdposition GateMDPositionApp com.example.gate.mdposition
+build_one decimalhandler GateDecimalHandlerApp com.example.gate.decimalhandler
