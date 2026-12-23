@@ -3074,6 +3074,122 @@ enum {
 - (void)removeAllCachedResponses;
 @end
 
+// NSURLSessionConfiguration: identifier, flags,
+// timeouts, connection limit, headers, storages,
+// policies, service and multipath types, TLS
+// bounds, shared container, proxy dictionary and
+// protocol classes held as real values in-process.
+// A nil or non-string background identifier, a
+// negative or NaN timeout, a negative connection
+// limit, an out-of-range policy, service,
+// multipath or TLS value, a non-dictionary
+// headers or proxy value, a non-string header
+// name or shared container, a wrong-type storage,
+// or a non-array protocol classes value raises
+// NSInvalidArgumentException; nothing is coerced.
+// Nil headers, storages, shared container, proxy
+// dictionary and protocol classes are held as
+// none or empty. Plain init holds the default
+// configuration.
+@class NSHTTPCookieStorage;
+@class NSURLCache;
+@class NSURLCredentialStorage;
+typedef NSUInteger NSURLRequestCachePolicy;
+enum {
+    NSURLRequestUseProtocolCachePolicy = 0,
+    NSURLRequestReloadIgnoringLocalCacheData = 1,
+    NSURLRequestReturnCacheDataElseLoad = 2,
+    NSURLRequestReturnCacheDataDontLoad = 3,
+    NSURLRequestReloadIgnoringLocalAndRemoteCacheData = 4,
+    NSURLRequestReloadRevalidatingCacheData = 5
+};
+typedef NSUInteger NSURLRequestNetworkServiceType;
+enum {
+    NSURLNetworkServiceTypeDefault = 0,
+    NSURLNetworkServiceTypeVoIP = 1,
+    NSURLNetworkServiceTypeVideo = 2,
+    NSURLNetworkServiceTypeBackground = 3,
+    NSURLNetworkServiceTypeVoice = 4,
+    NSURLNetworkServiceTypeResponsiveData = 5,
+    NSURLNetworkServiceTypeAVStreaming = 6,
+    NSURLNetworkServiceTypeResponsiveAV = 7,
+    NSURLNetworkServiceTypeCallSignaling = 8
+};
+typedef NSInteger NSURLSessionMultipathServiceType;
+enum {
+    NSURLSessionMultipathServiceTypeNone = 0,
+    NSURLSessionMultipathServiceTypeHandover = 1,
+    NSURLSessionMultipathServiceTypeInteractive = 2,
+    NSURLSessionMultipathServiceTypeAggregate = 3
+};
+typedef unsigned short tls_protocol_version_t;
+enum {
+    tls_protocol_version_TLSv10 = 769,
+    tls_protocol_version_TLSv11 = 770,
+    tls_protocol_version_TLSv12 = 771,
+    tls_protocol_version_TLSv13 = 772
+};
+@interface NSURLSessionConfiguration : NSObject
++ (NSURLSessionConfiguration *)defaultSessionConfiguration;
++ (NSURLSessionConfiguration *)ephemeralSessionConfiguration;
++ (NSURLSessionConfiguration *)
+    backgroundSessionConfigurationWithIdentifier:
+        (NSString *)identifier;
+- (NSString *)identifier;
+- (BOOL)allowsCellularAccess;
+- (void)setAllowsCellularAccess:(BOOL)allows;
+- (BOOL)waitsForConnectivity;
+- (void)setWaitsForConnectivity:(BOOL)waits;
+- (double)timeoutIntervalForRequest;
+- (void)setTimeoutIntervalForRequest:(double)timeout;
+- (double)timeoutIntervalForResource;
+- (void)setTimeoutIntervalForResource:(double)timeout;
+- (NSInteger)HTTPMaximumConnectionsPerHost;
+- (void)setHTTPMaximumConnectionsPerHost:(NSInteger)maximum;
+- (NSDictionary *)HTTPAdditionalHeaders;
+- (void)setHTTPAdditionalHeaders:(NSDictionary *)headers;
+- (NSHTTPCookieStorage *)HTTPCookieStorage;
+- (void)setHTTPCookieStorage:(NSHTTPCookieStorage *)storage;
+- (NSURLCache *)URLCache;
+- (void)setURLCache:(NSURLCache *)cache;
+- (NSURLCredentialStorage *)URLCredentialStorage;
+- (void)setURLCredentialStorage:
+    (NSURLCredentialStorage *)storage;
+- (NSHTTPCookieAcceptPolicy)HTTPCookieAcceptPolicy;
+- (void)setHTTPCookieAcceptPolicy:
+    (NSHTTPCookieAcceptPolicy)policy;
+- (NSURLRequestCachePolicy)requestCachePolicy;
+- (void)setRequestCachePolicy:
+    (NSURLRequestCachePolicy)policy;
+- (NSURLRequestNetworkServiceType)networkServiceType;
+- (void)setNetworkServiceType:
+    (NSURLRequestNetworkServiceType)type;
+- (BOOL)sessionSendsLaunchEvents;
+- (void)setSessionSendsLaunchEvents:(BOOL)sends;
+- (BOOL)discretionary;
+- (void)setDiscretionary:(BOOL)discretionary;
+- (NSURLSessionMultipathServiceType)multipathServiceType;
+- (void)setMultipathServiceType:
+    (NSURLSessionMultipathServiceType)type;
+- (tls_protocol_version_t)TLSMinimumSupportedProtocolVersion;
+- (void)setTLSMinimumSupportedProtocolVersion:
+    (tls_protocol_version_t)version;
+- (tls_protocol_version_t)TLSMaximumSupportedProtocolVersion;
+- (void)setTLSMaximumSupportedProtocolVersion:
+    (tls_protocol_version_t)version;
+- (BOOL)HTTPShouldSetCookies;
+- (void)setHTTPShouldSetCookies:(BOOL)should;
+- (NSString *)sharedContainerIdentifier;
+- (void)setSharedContainerIdentifier:(NSString *)identifier;
+- (NSDictionary *)connectionProxyDictionary;
+- (void)setConnectionProxyDictionary:
+    (NSDictionary *)dictionary;
+- (NSArray *)protocolClasses;
+- (void)setProtocolClasses:(NSArray *)classes;
+- (BOOL)shouldUseExtendedBackgroundIdleMode;
+- (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
+@end
+
 // NSURLSessionTaskTransactionMetrics: request,
 // response, protocol name, phase dates, fetch
 // type, connection flags and byte counts held

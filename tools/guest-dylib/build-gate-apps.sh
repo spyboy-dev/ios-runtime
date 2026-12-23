@@ -177,6 +177,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSURLCache, _OBJC_METACLASS_$_NSURLCache, "
          "_OBJC_CLASS_$_NSURLSessionTaskMetrics, _OBJC_METACLASS_$_NSURLSessionTaskMetrics, "
          "_OBJC_CLASS_$_NSURLSessionTaskTransactionMetrics, _OBJC_METACLASS_$_NSURLSessionTaskTransactionMetrics, "
+         "_OBJC_CLASS_$_NSURLSessionConfiguration, _OBJC_METACLASS_$_NSURLSessionConfiguration, "
          "_OBJC_CLASS_$_NSURLSessionWebSocketMessage, _OBJC_METACLASS_$_NSURLSessionWebSocketMessage, "
          "_OBJC_CLASS_$_NSThread, _OBJC_METACLASS_$_NSThread, "
          "_OBJC_CLASS_$_NSOrderedSet, _OBJC_METACLASS_$_NSOrderedSet, "
@@ -355,3 +356,4 @@ build_one urlcache GateURLCacheApp com.example.gate.urlcache
 build_one websocketmessage GateWebSocketMessageApp com.example.gate.websocketmessage
 build_one taskmetrics GateTaskMetricsApp com.example.gate.taskmetrics
 build_one transactionmetrics GateTransactionMetricsApp com.example.gate.transactionmetrics
+build_one sessionconfiguration GateSessionConfigurationApp com.example.gate.sessionconfiguration
