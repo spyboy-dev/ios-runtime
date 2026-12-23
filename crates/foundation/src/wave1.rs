@@ -24520,14 +24520,14 @@ impl FoundationRuntime {
                 // External stand-in; it is a real center, just
                 // not the host one, so posts stay isolated
                 // from default-center observers.
-                if !matches!(
-                    self.objects.get(&center),
-                    Some(FoundationObject::NotificationCenter(_))
-                        | Some(FoundationObject::External {
-                            class,
-                            ..
-                        }) if class == "NSNotificationCenter"
-                ) {
+                let center_ok = match self.objects.get(&center) {
+                    Some(FoundationObject::NotificationCenter(_)) => true,
+                    Some(FoundationObject::External { class, .. }) => {
+                        class == "NSNotificationCenter"
+                    }
+                    _ => false,
+                };
+                if !center_ok {
                     return Err(provider_invalid(
                         "initWithNotificationCenter: center must be an NSNotificationCenter",
                     ));
