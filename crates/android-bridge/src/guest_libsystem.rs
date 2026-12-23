@@ -721,7 +721,21 @@ pub mod libsys_fn {
     // in darwin-kernel.
     pub const SETITIMER: u32 = 1245;
     pub const GETITIMER: u32 = 1246;
-    pub const LAST: u32 = 1246;
+    // Audit identity (syscalls.master getauid 353,
+    // setauid 354, getaudit_addr 357, setaudit_addr
+    // 358) past the interval timers so no existing
+    // index moves: all four had no symbol alias and
+    // answered ENOSYS on the svc route, despite the
+    // ProcessAuditState core existing host-side in
+    // darwin-kernel. The legacy getaudit/setaudit
+    // slots (355/356) are enosys in the master file
+    // and stay unmapped, as do audit/auditon/auditctl:
+    // there is no audit daemon or record sink here.
+    pub const GETAUID: u32 = 1247;
+    pub const SETAUID: u32 = 1248;
+    pub const GETAUDIT_ADDR: u32 = 1249;
+    pub const SETAUDIT_ADDR: u32 = 1250;
+    pub const LAST: u32 = 1250;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -833,6 +847,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getsid" => f::GETSID,
         "_setitimer" => f::SETITIMER,
         "_getitimer" => f::GETITIMER,
+        "_getauid" => f::GETAUID,
+        "_setauid" => f::SETAUID,
+        "_getaudit_addr" => f::GETAUDIT_ADDR,
+        "_setaudit_addr" => f::SETAUDIT_ADDR,
         "_opendir" => f::OPENDIR,
         "_readdir" => f::READDIR,
         "_closedir" => f::CLOSEDIR,
@@ -1874,6 +1892,20 @@ pub struct LibSysState {
     /// the real countdown; a guest waiting only for
     /// the signal waits forever, stated plainly.
     itimers: darwin_kernel::itimer::ItimerCore,
+    /// Audit identity (getauid/setauid,
+    /// getaudit_addr/setaudit_addr): the
+    /// darwin-kernel ProcessAuditState with the
+    /// guest credentials (euid/ruid 501, egid/rgid
+    /// 20) and the audit uid unset, so it reads
+    /// AU_DEFAUDITID (-1) and zero masks/terminal/
+    /// asid/flags. The guest is not the superuser,
+    /// so both setters answer EPERM after pointer
+    /// validation and the state never moves, the
+    /// same honest shape as setgroups. No audit
+    /// daemon, record sink, or session is faked:
+    /// audit/auditon/auditctl and the legacy
+    /// getaudit/setaudit stay ENOSYS.
+    audit: darwin_kernel::audit_auid::ProcessAuditState,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2128,6 +2160,7 @@ impl LibSysState {
                 .groups
                 .to_vec(),
             itimers: darwin_kernel::itimer::ItimerCore::new(),
+            audit: darwin_kernel::audit_auid::ProcessAuditState::new(),
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -5029,6 +5062,106 @@ fn procgroup_guest(
             .setsid10(self_pid)
             .map(|sid| sid as i64)
             .map_err(errno_of_kernel),
+        _ => Err(ENOSYS),
+    }
+}
+
+/// Audit identity: getauid (353), setauid (354),
+/// getaudit_addr (357), setaudit_addr (358), over
+/// the darwin-kernel ProcessAuditState. `au_id_t`
+/// is one u32; `struct auditinfo_addr` is ten u32
+/// words (auid, mask success, mask failure,
+/// terminal port, terminal address 4 words, asid,
+/// flags), 40 bytes. The audit uid starts unset
+/// (AU_DEFAUDITID, -1) with zero masks, terminal,
+/// asid, and flags, and no identity is invented
+/// for it. Pointer validation comes first on
+/// every call: NULL, misaligned, or unmapped is
+/// EFAULT, so a bad pointer from this non-root
+/// guest is EFAULT, not EPERM. Both setters then
+/// answer EPERM and change nothing, because the
+/// guest identity (501) is not the superuser,
+/// the same rule setauid carries host-side and
+/// setgroups carries on this bridge. Honest
+/// limits: there is no audit daemon, record
+/// sink, or audit session behind this state, so
+/// audit/auditon/auditctl and the legacy
+/// getaudit/setaudit (enosys slots 355/356)
+/// stay ENOSYS rather than pretending records
+/// land anywhere.
+fn audit_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use darwin_kernel::audit_auid::{audit_ptr_is_bad, AUDITINFO_ADDR_WORDS};
+    use libsys_fn as f;
+    fn errno_of_kernel(err: darwin_kernel::DarwinError) -> i32 {
+        match err {
+            darwin_kernel::DarwinError::SystemCall { errno, .. } => errno,
+            _ => EINVAL,
+        }
+    }
+    let addr = x[0];
+    match index {
+        f::GETAUID => {
+            let word = state
+                .libsys
+                .audit
+                .getauid_at(addr)
+                .map_err(errno_of_kernel)?;
+            core.write_bytes(addr, &word.to_le_bytes())
+                .map_err(|_| EFAULT)?;
+            Ok(0)
+        }
+        f::SETAUID => {
+            if audit_ptr_is_bad(addr) {
+                return Err(EFAULT);
+            }
+            let bytes = guest_bytes(core, addr, 4);
+            let value = if bytes.len() == 4 {
+                Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+            } else {
+                None
+            };
+            state
+                .libsys
+                .audit
+                .setauid_at(addr, value)
+                .map(|()| 0)
+                .map_err(errno_of_kernel)
+        }
+        f::GETAUDIT_ADDR => {
+            if audit_ptr_is_bad(addr) {
+                return Err(EFAULT);
+            }
+            let mut buf = [0u8; AUDITINFO_ADDR_WORDS * 4];
+            for (i, word) in state
+                .libsys
+                .audit
+                .auditinfo_addr_words()
+                .iter()
+                .enumerate()
+            {
+                buf[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+            }
+            core.write_bytes(addr, &buf).map_err(|_| EFAULT)?;
+            Ok(0)
+        }
+        f::SETAUDIT_ADDR => {
+            if audit_ptr_is_bad(addr)
+                || guest_bytes(core, addr, AUDITINFO_ADDR_WORDS * 4).len()
+                    != AUDITINFO_ADDR_WORDS * 4
+            {
+                return Err(EFAULT);
+            }
+            // Pointer is readable; the privilege rule
+            // is the one setauid carries: only the
+            // superuser may move the audit identity,
+            // and the guest identity (501) is not.
+            Err(EPERM)
+        }
         _ => Err(ENOSYS),
     }
 }
@@ -11194,6 +11327,13 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::GETAUID | f::SETAUID | f::GETAUDIT_ADDR | f::SETAUDIT_ADDR => {
+            let mut state = cell.borrow_mut();
+            match audit_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -17098,6 +17238,159 @@ mod tests {
             0
         );
         assert_eq!(get_ival(&core, out).1, (0, 0));
+    }
+
+    #[test]
+    fn audit_family_symbols_and_guest_round_trip() {
+        // getauid/setauid/getaudit_addr/setaudit_addr
+        // (353/354/357/358) had no alias and answered
+        // ENOSYS; all four now resolve inside the
+        // libSystem range.
+        for (symbol, index) in [
+            ("_getauid", libsys_fn::GETAUID),
+            ("_setauid", libsys_fn::SETAUID),
+            ("_getaudit_addr", libsys_fn::GETAUDIT_ADDR),
+            ("_setaudit_addr", libsys_fn::SETAUDIT_ADDR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Deliberately still ENOSYS, never guessed: no
+        // audit daemon or record sink, and the legacy
+        // getaudit/setaudit slots are enosys.
+        for name in [
+            "audit",
+            "auditon",
+            "auditctl",
+            "getaudit",
+            "setaudit",
+            "kevent64",
+            "mach_vm_map",
+            "getattrlistat",
+            "fstatat64",
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let word_at = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(guest_bytes(core, addr, 4).try_into().unwrap())
+        };
+        let buf = core.data_alloc(256, 8);
+        let (auid_buf, info_buf) = (buf, buf + 64);
+
+        // Unset audit uid reads -1 through getauid and
+        // as word 0 of auditinfo_addr; the other nine
+        // words (masks, terminal, asid, flags) are 0.
+        put_bytes(&mut core, auid_buf, &123u32.to_le_bytes());
+        assert_eq!(
+            call(&mut core, libsys_fn::GETAUID, [auid_buf, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(word_at(&core, auid_buf), u32::MAX);
+        put_bytes(&mut core, info_buf, &[0x5a; 40]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETAUDIT_ADDR,
+                [info_buf, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let info = guest_bytes(&core, info_buf, 40);
+        assert_eq!(&info[0..4], &u32::MAX.to_le_bytes());
+        assert_eq!(&info[4..40], &[0u8; 36]);
+
+        // Pointer validation first on every call:
+        // NULL, misaligned, and unmapped are EFAULT,
+        // including on the setters (not EPERM).
+        for index in [
+            libsys_fn::GETAUID,
+            libsys_fn::SETAUID,
+            libsys_fn::GETAUDIT_ADDR,
+            libsys_fn::SETAUDIT_ADDR,
+        ] {
+            for addr in [0u64, buf + 2, 0xdead_0000] {
+                assert_eq!(
+                    call(&mut core, index, [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                    -1,
+                    "index {index} addr {addr:#x}"
+                );
+                assert_eq!(errno(&cell, &mut core), EFAULT);
+            }
+        }
+
+        // The guest identity (501) is not the
+        // superuser: both setters answer EPERM with a
+        // readable pointer and change nothing, even
+        // setting the value already held.
+        put_bytes(&mut core, auid_buf, &777u32.to_le_bytes());
+        assert_eq!(
+            call(&mut core, libsys_fn::SETAUID, [auid_buf, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        put_bytes(&mut core, auid_buf, &u32::MAX.to_le_bytes());
+        assert_eq!(
+            call(&mut core, libsys_fn::SETAUID, [auid_buf, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        let mut wanted = [0u8; 40];
+        wanted[0..4].copy_from_slice(&777u32.to_le_bytes());
+        wanted[4..8].copy_from_slice(&5u32.to_le_bytes());
+        put_bytes(&mut core, info_buf, &wanted);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETAUDIT_ADDR,
+                [info_buf, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+
+        // State untouched by the refused setters.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETAUID, [auid_buf, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(word_at(&core, auid_buf), u32::MAX);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETAUDIT_ADDR,
+                [info_buf, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let info = guest_bytes(&core, info_buf, 40);
+        assert_eq!(&info[0..4], &u32::MAX.to_le_bytes());
+        assert_eq!(&info[4..40], &[0u8; 36]);
     }
 
 }
