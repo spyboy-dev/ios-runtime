@@ -735,7 +735,20 @@ pub mod libsys_fn {
     pub const SETAUID: u32 = 1248;
     pub const GETAUDIT_ADDR: u32 = 1249;
     pub const SETAUDIT_ADDR: u32 = 1250;
-    pub const LAST: u32 = 1250;
+    // Mount table (syscalls.master getfsstat 18,
+    // getfsstat64 347; libSystem getmntinfo,
+    // getmntinfo64, getmntinfo_r_np ride on
+    // getfsstat) past the audit identity so no
+    // existing index moves: all five had no symbol
+    // alias and answered ENOSYS, while statfs/
+    // fstatfs were already wired. mount/unmount
+    // stay unmapped: the guest cannot mount.
+    pub const GETFSSTAT: u32 = 1251;
+    pub const GETFSSTAT64: u32 = 1252;
+    pub const GETMNTINFO: u32 = 1253;
+    pub const GETMNTINFO64: u32 = 1254;
+    pub const GETMNTINFO_R_NP: u32 = 1255;
+    pub const LAST: u32 = 1255;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -851,6 +864,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setauid" => f::SETAUID,
         "_getaudit_addr" => f::GETAUDIT_ADDR,
         "_setaudit_addr" => f::SETAUDIT_ADDR,
+        "_getfsstat" => f::GETFSSTAT,
+        "_getfsstat64" => f::GETFSSTAT64,
+        "_getmntinfo" => f::GETMNTINFO,
+        "_getmntinfo64" => f::GETMNTINFO64,
+        "_getmntinfo_r_np" => f::GETMNTINFO_R_NP,
         "_opendir" => f::OPENDIR,
         "_readdir" => f::READDIR,
         "_closedir" => f::CLOSEDIR,
@@ -5161,6 +5179,80 @@ fn audit_guest(
             // superuser may move the audit identity,
             // and the guest identity (501) is not.
             Err(EPERM)
+        }
+        _ => Err(ENOSYS),
+    }
+}
+
+/// Mount table: getfsstat (18), getfsstat64 (347),
+/// and the libSystem getmntinfo family over the
+/// same single guest volume statfs/fstatfs already
+/// report (host filesystem holding the sandbox,
+/// mounted at "/", fstype apfs). One entry is the
+/// honest view: no other mounts exist for the
+/// guest, and none are invented. `struct statfs`
+/// is 2168 bytes, the fill_statfs layout. Flags
+/// are MNT_WAIT (1) / MNT_NOWAIT (2); 0 is also
+/// accepted as libSystem callers pass it, anything
+/// else is EINVAL. getfsstat with a NULL buffer is
+/// the documented count query and returns 1; a
+/// non-NULL buffer is validated first (misaligned
+/// or unmapped is EFAULT), a negative bufsize is
+/// EINVAL, and a buffer too small for one entry
+/// returns 0 entries. getmntinfo validates its
+/// out-pointer first (NULL/misaligned/unmapped is
+/// EFAULT), then hands back a fresh guest buffer
+/// holding the one entry; the _r_np form is the
+/// same allocation, caller-owned in name only
+/// since guest free of it is a no-op here.
+fn getfsstat_guest(
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    const STATFS_SIZE: u64 = 2168;
+    let flags = x[if matches!(index, f::GETFSSTAT | f::GETFSSTAT64) {
+        2
+    } else {
+        1
+    }] as u32;
+    let bad_flags = !matches!(flags, 0 | 1 | 2);
+    match index {
+        f::GETFSSTAT | f::GETFSSTAT64 => {
+            let (buf, bufsize) = (x[0], x[1] as i64);
+            if buf == 0 {
+                return if bad_flags { Err(EINVAL) } else { Ok(1) };
+            }
+            if buf % 8 != 0
+                || (bufsize > 0
+                    && guest_bytes(core, buf, bufsize.min(STATFS_SIZE as i64) as usize).len()
+                        != bufsize.min(STATFS_SIZE as i64) as usize)
+            {
+                return Err(EFAULT);
+            }
+            if bad_flags || bufsize < 0 {
+                return Err(EINVAL);
+            }
+            if (bufsize as u64) < STATFS_SIZE {
+                return Ok(0);
+            }
+            fill_statfs(core, buf);
+            Ok(1)
+        }
+        f::GETMNTINFO | f::GETMNTINFO64 | f::GETMNTINFO_R_NP => {
+            let out = x[0];
+            if out == 0 || out % 8 != 0 || guest_bytes(core, out, 8).len() != 8 {
+                return Err(EFAULT);
+            }
+            if bad_flags {
+                return Err(EINVAL);
+            }
+            let buf = core.data_alloc(STATFS_SIZE as usize, 8);
+            fill_statfs(core, buf);
+            core.write_bytes(out, &buf.to_le_bytes())
+                .map_err(|_| EFAULT)?;
+            Ok(1)
         }
         _ => Err(ENOSYS),
     }
@@ -11334,6 +11426,14 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::GETFSSTAT | f::GETFSSTAT64 | f::GETMNTINFO | f::GETMNTINFO64
+        | f::GETMNTINFO_R_NP => {
+            let mut state = cell.borrow_mut();
+            match getfsstat_guest(core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -17393,4 +17493,142 @@ mod tests {
         assert_eq!(&info[4..40], &[0u8; 36]);
     }
 
+    #[test]
+    fn getfsstat_family_symbols_and_guest_round_trip() {
+        // getfsstat/getfsstat64 (18/347) and the
+        // getmntinfo family had no alias and answered
+        // ENOSYS; statfs/fstatfs were already wired.
+        for (symbol, index) in [
+            ("_getfsstat", libsys_fn::GETFSSTAT),
+            ("_getfsstat64", libsys_fn::GETFSSTAT64),
+            ("_getmntinfo", libsys_fn::GETMNTINFO),
+            ("_getmntinfo64", libsys_fn::GETMNTINFO64),
+            ("_getmntinfo_r_np", libsys_fn::GETMNTINFO_R_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Deliberately still ENOSYS, never guessed:
+        // the guest cannot mount or unmount, and
+        // there is no file-handle mount lookup.
+        for name in ["mount", "unmount", "getfh", "fsgetpath", "audit", "kevent64"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let buf = core.data_alloc(8192, 8);
+
+        // NULL buffer is the count query: one guest
+        // volume. Bad flags are EINVAL.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETFSSTAT, [0, 0, 2, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETFSSTAT64, [0, 0, 9, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+
+        // One entry fits and matches the statfs view:
+        // fstype apfs at 64, mount point "/" at 80,
+        // nonzero block size and total blocks.
+        put_bytes(&mut core, buf, &[0x5a; 2168]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETFSSTAT,
+                [buf, 2168, 1, 0, 0, 0, 0, 0, 0]
+            ),
+            1
+        );
+        let entry = guest_bytes(&core, buf, 2168);
+        assert_eq!(&entry[64..69], b"apfs\0");
+        assert_eq!(&entry[80..82], b"/\0");
+        assert!(u32::from_le_bytes(entry[0..4].try_into().unwrap()) > 0);
+        assert!(u64::from_le_bytes(entry[8..16].try_into().unwrap()) > 0);
+
+        // Too-small buffer returns 0 entries;
+        // negative bufsize EINVAL; misaligned and
+        // unmapped buffers EFAULT.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETFSSTAT,
+                [buf, 100, 2, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETFSSTAT,
+                [buf, u64::MAX, 2, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        for addr in [buf + 2, 0xdead_0000] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::GETFSSTAT64,
+                    [addr, 2168, 2, 0, 0, 0, 0, 0, 0]
+                ),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), EFAULT);
+        }
+
+        // getmntinfo hands back the same one entry
+        // through its out-pointer; bad out-pointers
+        // are EFAULT before flags are read.
+        for index in [
+            libsys_fn::GETMNTINFO,
+            libsys_fn::GETMNTINFO64,
+            libsys_fn::GETMNTINFO_R_NP,
+        ] {
+            let out = buf + 4096;
+            put_bytes(&mut core, out, &0u64.to_le_bytes());
+            assert_eq!(call(&mut core, index, [out, 2, 0, 0, 0, 0, 0, 0, 0]), 1);
+            let ptr = u64::from_le_bytes(
+                guest_bytes(&core, out, 8).try_into().unwrap(),
+            );
+            assert_ne!(ptr, 0);
+            let entry = guest_bytes(&core, ptr, 2168);
+            assert_eq!(&entry[64..69], b"apfs\0");
+            assert_eq!(&entry[80..82], b"/\0");
+            for addr in [0u64, buf + 2, 0xdead_0000] {
+                assert_eq!(
+                    call(&mut core, index, [addr, 9, 0, 0, 0, 0, 0, 0, 0]),
+                    -1
+                );
+                assert_eq!(errno(&cell, &mut core), EFAULT);
+            }
+        }
+    }
 }
