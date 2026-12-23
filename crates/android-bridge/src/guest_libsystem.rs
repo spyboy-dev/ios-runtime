@@ -1061,7 +1061,29 @@ pub mod libsys_fn {
     pub const SEED48: u32 = 1330;
     pub const LCONG48: u32 = 1331;
     pub const RAND_R: u32 = 1332;
-    pub const LAST: u32 = 1332;
+    // CPU-clock and page-size leftovers past
+    // rand48 so no existing index moves: clock,
+    // host_page_size, clock_getcpuclockid, and
+    // pthread_getcpuclockid had no symbol alias
+    // and answered ENOSYS, while times,
+    // clock_gettime, getpagesize, and the
+    // vm_page_size data symbol already answer.
+    // clock() is utime+stime from the same
+    // /proc/self/stat source times reads, scaled
+    // to CLOCKS_PER_SEC (1000000); host_page_size
+    // writes the 16384 the page model reports
+    // everywhere; the cpuclockid calls hand back
+    // Darwin CLOCK_PROCESS_CPUTIME_ID (12) /
+    // CLOCK_THREAD_CPUTIME_ID (16), which
+    // clock_gettime already serves from the
+    // monotonic source. Errors return the error
+    // number itself (POSIX cpuclockid shape) or
+    // KERN_INVALID_ARGUMENT for host_page_size.
+    pub const CLOCK_FN: u32 = 1333;
+    pub const HOST_PAGE_SIZE: u32 = 1334;
+    pub const CLOCK_GETCPUCLOCKID: u32 = 1335;
+    pub const PTHREAD_GETCPUCLOCKID: u32 = 1336;
+    pub const LAST: u32 = 1336;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1564,6 +1586,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_seed48" => f::SEED48,
         "_lcong48" => f::LCONG48,
         "_rand_r" => f::RAND_R,
+        "_clock" => f::CLOCK_FN,
+        "_host_page_size" => f::HOST_PAGE_SIZE,
+        "_clock_getcpuclockid" => f::CLOCK_GETCPUCLOCKID,
+        "_pthread_getcpuclockid" => f::PTHREAD_GETCPUCLOCKID,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -13657,6 +13683,55 @@ fn call_libsys_fn_tail(
                 ret(gate, u64::from((seed >> 16) & 0x7fff_ffff));
             }
         }
+        f::CLOCK_FN => {
+            // utime+stime ticks (USER_HZ 100, the
+            // times model) scaled to CLOCKS_PER_SEC.
+            let stat = std::fs::read_to_string("/proc/self/stat")
+                .unwrap_or_default();
+            let ticks: i64 = stat
+                .rsplit_once(')')
+                .map(|(_, rest)| {
+                    rest.split_whitespace()
+                        .skip(11)
+                        .take(2)
+                        .filter_map(|f| f.parse::<i64>().ok())
+                        .filter(|v| *v >= 0)
+                        .sum()
+                })
+                .unwrap_or(0);
+            ret_i64(gate, ticks.saturating_mul(10_000));
+        }
+        f::HOST_PAGE_SIZE => {
+            // KERN_SUCCESS / KERN_INVALID_ARGUMENT.
+            if x[0] == 0 || x[1] == 0 {
+                ret_i64(gate, 4);
+            } else {
+                put_bytes(core, x[1], &16384u64.to_le_bytes());
+                ret(gate, 0);
+            }
+        }
+        f::CLOCK_GETCPUCLOCKID => {
+            // Returns the error number itself.
+            let pid = x[0] as i32;
+            if x[1] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+            } else if pid == 0 || pid == std::process::id() as i32 {
+                put_bytes(core, x[1], &12i32.to_le_bytes());
+                ret(gate, 0);
+            } else {
+                ret_i64(gate, i64::from(ESRCH));
+            }
+        }
+        f::PTHREAD_GETCPUCLOCKID => {
+            if x[1] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+            } else if x[0] == 0 {
+                ret_i64(gate, i64::from(ESRCH));
+            } else {
+                put_bytes(core, x[1], &16i32.to_le_bytes());
+                ret(gate, 0);
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -22340,5 +22415,160 @@ mod tests {
             38526
         );
         assert_eq!(call(&mut core, libsys_fn::RAND_R, [0; 9]), 0);
+    }
+
+    #[test]
+    fn clock_host_page_size_cpuclockid_symbols_and_guest_round_trip() {
+        for (symbol, index) in [
+            ("_clock", libsys_fn::CLOCK_FN),
+            ("_host_page_size", libsys_fn::HOST_PAGE_SIZE),
+            (
+                "_clock_getcpuclockid",
+                libsys_fn::CLOCK_GETCPUCLOCKID,
+            ),
+            (
+                "_pthread_getcpuclockid",
+                libsys_fn::PTHREAD_GETCPUCLOCKID,
+            ),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+
+        // clock(): non-negative, non-decreasing,
+        // whole 10ms ticks in CLOCKS_PER_SEC units.
+        let c1 = call(&mut core, libsys_fn::CLOCK_FN, [0; 9]);
+        let c2 = call(&mut core, libsys_fn::CLOCK_FN, [0; 9]);
+        assert!(c1 >= 0 && c2 >= c1, "clock {c1} {c2}");
+        assert_eq!(c1 % 10_000, 0);
+
+        // host_page_size: 16384, the getpagesize
+        // model; NULL host/out is KERN_INVALID_ARGUMENT.
+        let out = core.data_alloc(8, 8);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::HOST_PAGE_SIZE,
+                [1, out, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let b = guest_bytes(&core, out, 8);
+        assert_eq!(u64::from_le_bytes(b.try_into().unwrap()), 16384);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPAGESIZE, [0; 9]),
+            16384
+        );
+        for x in [[0, out], [1, 0]] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::HOST_PAGE_SIZE,
+                    [x[0], x[1], 0, 0, 0, 0, 0, 0, 0]
+                ),
+                4
+            );
+        }
+
+        // cpuclockid: Darwin 12/16, errors returned
+        // as the error number itself, out untouched.
+        let id = core.data_alloc(4, 4);
+        core.write_bytes(id, &(-1i32).to_le_bytes()).unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CLOCK_GETCPUCLOCKID,
+                [0, id, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let b = guest_bytes(&core, id, 4);
+        assert_eq!(i32::from_le_bytes(b.try_into().unwrap()), 12);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CLOCK_GETCPUCLOCKID,
+                [
+                    u64::from(std::process::id()),
+                    id,
+                    0, 0, 0, 0, 0, 0, 0
+                ]
+            ),
+            0
+        );
+        core.write_bytes(id, &(-1i32).to_le_bytes()).unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CLOCK_GETCPUCLOCKID,
+                [999_999, id, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            i64::from(ESRCH)
+        );
+        let b = guest_bytes(&core, id, 4);
+        assert_eq!(i32::from_le_bytes(b.try_into().unwrap()), -1);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CLOCK_GETCPUCLOCKID,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            i64::from(EINVAL)
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PTHREAD_GETCPUCLOCKID,
+                [1, id, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let b = guest_bytes(&core, id, 4);
+        assert_eq!(i32::from_le_bytes(b.try_into().unwrap()), 16);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PTHREAD_GETCPUCLOCKID,
+                [0, id, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            i64::from(ESRCH)
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PTHREAD_GETCPUCLOCKID,
+                [1, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            i64::from(EINVAL)
+        );
+        // The handed-back ids are servable.
+        let ts = core.data_alloc(16, 8);
+        for clk in [12u64, 16] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::CLOCK_GETTIME,
+                    [clk, ts, 0, 0, 0, 0, 0, 0, 0]
+                ),
+                0
+            );
+        }
     }
 }
