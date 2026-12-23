@@ -978,7 +978,25 @@ pub mod libsys_fn {
     // to self on this bridge (no delivery model).
     pub const SETPGRP: u32 = 1307;
     pub const KILLPG: u32 = 1308;
-    pub const LAST: u32 = 1308;
+    // Temporary names past session completion so no
+    // existing index moves: mkstemp/mkdtemp/mkstemps
+    // had no symbol alias and answered ENOSYS, and
+    // mktemp was aliased to ENOSYS_FAIL, while open
+    // with O_CREAT|O_EXCL and mkdir already create
+    // real entries in the guest sandbox. All four
+    // now share that filesystem: the six trailing X
+    // characters (before mkstemps' suffix) are
+    // replaced from the same random source as
+    // arc4random, creation is exclusive (0600 file,
+    // 0700 directory), and mktemp only checks the
+    // generated name is unused, creating nothing,
+    // exactly its documented race. mkostemp and the
+    // _np at-variants stay unmapped.
+    pub const MKSTEMP: u32 = 1309;
+    pub const MKDTEMP: u32 = 1310;
+    pub const MKSTEMPS: u32 = 1311;
+    pub const MKTEMP: u32 = 1312;
+    pub const LAST: u32 = 1312;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1457,6 +1475,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_wait4" => f::WAIT4,
         "_setpgrp" => f::SETPGRP,
         "_killpg" => f::KILLPG,
+        "_mkstemp" => f::MKSTEMP,
+        "_mkdtemp" => f::MKDTEMP,
+        "_mkstemps" => f::MKSTEMPS,
+        "_mktemp" => f::MKTEMP,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -1675,8 +1697,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::SYSDIR_ENUM
         }
         "_getattrlist" | "_copyfile" | "_fcopyfile" | "_removefile" | "_removefile_state_alloc"
-        | "_removefile_state_free" | "_removefile_state_get" | "_removefile_state_set"
-        | "_mktemp" => f::ENOSYS_FAIL,
+        | "_removefile_state_free" | "_removefile_state_get" | "_removefile_state_set" => {
+            f::ENOSYS_FAIL
+        }
         "_fts_open" => f::FTS_OPEN,
         "_fts_close" | "_fts_read" | "_fts_set" => f::NOOP_ZERO,
         "_chflags" | "_chown" | "_fchown" | "_flockfile" | "_funlockfile" => f::NOOP_ZERO,
@@ -6016,6 +6039,121 @@ fn wait_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
     } else {
         Err(ECHILD)
     }
+}
+
+/// mkstemp/mkdtemp/mkstemps/mktemp over the guest
+/// sandbox filesystem. The template must carry at
+/// least six trailing X characters (before the
+/// mkstemps suffix); only the last six are replaced,
+/// from the arc4random source, and the rewritten
+/// template is stored back before success returns.
+/// Creation is exclusive: a name that already exists
+/// (file, directory, or symlink) is retried, never
+/// truncated or followed, the file is 0600 opened
+/// read/write, the directory 0700. mktemp creates
+/// nothing and only proves the name unused at check
+/// time. A template under the read-only system image
+/// is EROFS for the creators; a missing parent is
+/// ENOENT and a file parent ENOTDIR, from the same
+/// namei walk open uses. NULL or unreadable template
+/// is EFAULT, a bad X run or suffix length EINVAL,
+/// and the template is left unchanged on failure.
+fn mktemp_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let addr = x[0];
+    if addr == 0 {
+        return Err(EFAULT);
+    }
+    let template = core.read_cstr(addr).map_err(|_| EFAULT)?;
+    let suffixlen = if index == f::MKSTEMPS {
+        x[1] as i32
+    } else {
+        0
+    };
+    if suffixlen < 0 || suffixlen as usize >= template.len() {
+        return Err(EINVAL);
+    }
+    let split = template.len() - suffixlen as usize;
+    if split < 6 || !template[..split].ends_with("XXXXXX") {
+        return Err(EINVAL);
+    }
+    // The template must be writable before anything
+    // is created, so a read-only buffer is EFAULT
+    // with no orphan file or directory behind it.
+    core.write_bytes(addr, template.as_bytes())
+        .map_err(|_| EFAULT)?;
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    for _ in 0..128 {
+        let mut name = template.clone().into_bytes();
+        let mut filled = 0;
+        while filled < 6 {
+            let mut byte = [0u8; 1];
+            state.libsys.fill_random(&mut byte);
+            if byte[0] < 248 {
+                name[split - 6 + filled] = CHARS[(byte[0] % 62) as usize];
+                filled += 1;
+            }
+        }
+        let candidate = String::from_utf8(name).map_err(|_| EINVAL)?;
+        let (host, under_system) =
+            state.libsys.resolve_path_checked(&candidate, false)?;
+        if index == f::MKTEMP {
+            if std::fs::symlink_metadata(&host).is_err() {
+                core.write_bytes(addr, candidate.as_bytes())
+                    .map_err(|_| EFAULT)?;
+                return Ok(addr as i64);
+            }
+            continue;
+        }
+        if under_system {
+            return Err(EROFS);
+        }
+        let created: Result<i64, i32> = if index == f::MKDTEMP {
+            match std::fs::create_dir(&host) {
+                Ok(()) => {
+                    let _ = std::fs::set_permissions(
+                        &host,
+                        std::fs::Permissions::from_mode(0o700),
+                    );
+                    Ok(addr as i64)
+                }
+                Err(e) => Err(errno_of(&e)),
+            }
+        } else {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.read(true).write(true).create_new(true).mode(0o600);
+            match opts.open(&host) {
+                Ok(file) => Ok(state.libsys.alloc_fd(Fd::File(file)) as i64),
+                Err(e) => Err(errno_of(&e)),
+            }
+        };
+        match created {
+            Ok(value) => {
+                if core.write_bytes(addr, candidate.as_bytes()).is_err() {
+                    // Buffer turned unwritable after the
+                    // probe: undo the creation rather
+                    // than leak an unnamed entry.
+                    if index == f::MKDTEMP {
+                        let _ = std::fs::remove_dir(&host);
+                    } else {
+                        state.libsys.fds.remove(&(value as i32));
+                        let _ = std::fs::remove_file(&host);
+                    }
+                    return Err(EFAULT);
+                }
+                return Ok(value);
+            }
+            Err(EEXIST) => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(EEXIST)
 }
 
 /// alarm/ualarm over the itimer core's
@@ -12974,6 +13112,25 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::MKSTEMP | f::MKSTEMPS => {
+            let mut state = cell.borrow_mut();
+            match mktemp_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::MKDTEMP | f::MKTEMP => {
+            // Pointer returns: failure is NULL with
+            // errno set, not the -1 fail() writes.
+            let mut state = cell.borrow_mut();
+            match mktemp_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => {
+                    state.libsys.set_errno(core, e);
+                    ret(gate, 0);
+                }
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -19227,8 +19384,7 @@ mod tests {
         }
         // Neighbors stay ENOSYS, never guessed: the
         // guest cannot mount or unmount, and there
-        // is no file-handle mount lookup. mktemp
-        // keeps its ENOSYS_FAIL alias.
+        // is no file-handle mount lookup.
         for name in ["mount", "unmount", "getfh", "fsgetpath"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
@@ -19236,10 +19392,6 @@ mod tests {
                 "{name} stays ENOSYS"
             );
         }
-        assert_eq!(
-            libsys_fn_for_symbol("_mktemp"),
-            Some(libsys_fn::ENOSYS_FAIL)
-        );
 
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
