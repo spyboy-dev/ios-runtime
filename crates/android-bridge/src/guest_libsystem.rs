@@ -837,15 +837,27 @@ pub mod libsys_fn {
     // and the host id is a stable value derived
     // from the hostname. Every setter needs the
     // superuser, so each answers EPERM for guest
-    // uid 501 and nothing moves. getloadavg and
-    // times stay unmapped: no load or process-time
-    // accounting model is wired here.
+    // uid 501 and nothing moves.
     pub const SETHOSTNAME: u32 = 1267;
     pub const GETDOMAINNAME: u32 = 1268;
     pub const SETDOMAINNAME: u32 = 1269;
     pub const GETHOSTID: u32 = 1270;
     pub const SETHOSTID: u32 = 1271;
-    pub const LAST: u32 = 1271;
+    // Load and process-time accounting past host
+    // identity so no existing index moves:
+    // getloadavg and times had no symbol alias and
+    // answered ENOSYS, left unmapped for want of a
+    // model. The model is the host itself, the
+    // same grounding as memorystatus: the guest
+    // runs in the host process on the host
+    // machine, so /proc/loadavg is its load and
+    // /proc/self/stat utime/stime/cutime/cstime
+    // are its process times. Where /proc is
+    // unreadable both answer ENOSYS rather than
+    // inventing numbers.
+    pub const GETLOADAVG: u32 = 1272;
+    pub const TIMES: u32 = 1273;
+    pub const LAST: u32 = 1273;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1287,6 +1299,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setdomainname" => f::SETDOMAINNAME,
         "_gethostid" => f::GETHOSTID,
         "_sethostid" => f::SETHOSTID,
+        "_getloadavg" => f::GETLOADAVG,
+        "_times" => f::TIMES,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -5740,6 +5754,109 @@ fn set_host_name_guest(
         return Err(EFAULT);
     }
     Err(EPERM)
+}
+
+/// getloadavg(loadavg, nelem): the 1/5/15-minute
+/// load averages of the machine the guest runs
+/// on, read live from /proc/loadavg. At most
+/// three samples exist; a larger nelem is
+/// clamped and the count written is returned,
+/// nelem <= 0 writes nothing and returns 0.
+/// NULL, misaligned, or unmapped output for a
+/// positive nelem is EFAULT with nothing
+/// written. If /proc/loadavg is unreadable or
+/// unparsable the answer is ENOSYS, never an
+/// invented load.
+fn getloadavg_guest(
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    let nelem = x[1] as i32;
+    if nelem <= 0 {
+        return Ok(0);
+    }
+    let count = (nelem as usize).min(3);
+    if x[0] == 0 || x[0] % 8 != 0 {
+        return Err(EFAULT);
+    }
+    core.read_bytes(x[0], count * 8)
+        .map_err(|_| EFAULT)?;
+    let text = std::fs::read_to_string("/proc/loadavg")
+        .map_err(|_| ENOSYS)?;
+    let mut samples = [0f64; 3];
+    let mut fields = text.split_whitespace();
+    for sample in samples.iter_mut() {
+        *sample = fields
+            .next()
+            .and_then(|field| field.parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .ok_or(ENOSYS)?;
+    }
+    let mut bytes = Vec::with_capacity(count * 8);
+    for sample in &samples[..count] {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    core.write_bytes(x[0], &bytes)
+        .map_err(|_| EFAULT)?;
+    Ok(count as i64)
+}
+
+/// times(struct tms *): process times of the
+/// host process the guest runs in, from
+/// /proc/self/stat fields utime/stime/cutime/
+/// cstime, written as four clock_t (i64) values
+/// in the 32-byte Darwin tms. Host USER_HZ and
+/// Darwin CLK_TCK are both 100, so the tick
+/// values carry over 1:1. A NULL buffer is
+/// allowed and only the return value is
+/// produced: elapsed ticks since boot from
+/// /proc/uptime, the arbitrary epoch POSIX
+/// allows. A non-NULL misaligned or unmapped
+/// buffer is EFAULT; unreadable /proc is
+/// ENOSYS, never invented times.
+fn times_guest(
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    if x[0] != 0 {
+        if x[0] % 8 != 0 {
+            return Err(EFAULT);
+        }
+        core.read_bytes(x[0], 32).map_err(|_| EFAULT)?;
+    }
+    let stat = std::fs::read_to_string("/proc/self/stat")
+        .map_err(|_| ENOSYS)?;
+    // comm (field 2) is parenthesised and may
+    // contain spaces; fields after the last ')'
+    // start at state (field 3), so utime (14) is
+    // index 11 of the remainder.
+    let rest = stat.rsplit_once(')').ok_or(ENOSYS)?.1;
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let mut ticks = [0i64; 4];
+    for (slot, index) in ticks.iter_mut().zip(11..15) {
+        *slot = fields
+            .get(index)
+            .and_then(|field| field.parse::<i64>().ok())
+            .filter(|value| *value >= 0)
+            .ok_or(ENOSYS)?;
+    }
+    let uptime = std::fs::read_to_string("/proc/uptime")
+        .map_err(|_| ENOSYS)?;
+    let seconds = uptime
+        .split_whitespace()
+        .next()
+        .and_then(|field| field.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .ok_or(ENOSYS)?;
+    if x[0] != 0 {
+        let mut bytes = Vec::with_capacity(32);
+        for tick in ticks {
+            bytes.extend_from_slice(&tick.to_le_bytes());
+        }
+        core.write_bytes(x[0], &bytes)
+            .map_err(|_| EFAULT)?;
+    }
+    Ok((seconds * 100.0) as i64)
 }
 
 /// Filesystem control: fsctl (242) and quotactl
@@ -12159,6 +12276,20 @@ fn call_libsys_fn_tail(
             // Superuser only, like the name setters.
             let mut state = cell.borrow_mut();
             fail(core, &mut state, gate, EPERM);
+        }
+        f::GETLOADAVG => {
+            let mut state = cell.borrow_mut();
+            match getloadavg_guest(core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::TIMES => {
+            let mut state = cell.borrow_mut();
+            match times_guest(core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
         }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
@@ -18956,7 +19087,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in ["getloadavg", "times"] {
+        for name in ["ledger", "memorystatus_control"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -19042,7 +19173,7 @@ mod tests {
     fn host_identity_symbols_and_guest_round_trip() {
         // sethostname, the domain-name pair and the
         // host-id pair had no alias and answered
-        // ENOSYS. getloadavg/times stay ENOSYS.
+        // ENOSYS.
         for (symbol, index) in [
             ("_sethostname", libsys_fn::SETHOSTNAME),
             ("_getdomainname", libsys_fn::GETDOMAINNAME),
@@ -19055,7 +19186,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in ["getloadavg", "times"] {
+        for name in ["ledger", "memorystatus_control"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -19132,5 +19263,92 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::SETHOSTID, args(12345, 0)), -1);
         assert_eq!(errno(&cell, &mut core), EPERM);
         assert_eq!(call(&mut core, libsys_fn::GETHOSTID, args(0, 0)), id);
+    }
+
+    #[test]
+    fn loadavg_times_symbols_and_guest_round_trip() {
+        // getloadavg/times had no alias and answered
+        // ENOSYS for want of a model; the host
+        // /proc is the model now. ledger and
+        // memorystatus_control stay ENOSYS.
+        for (symbol, index) in [
+            ("_getloadavg", libsys_fn::GETLOADAVG),
+            ("_times", libsys_fn::TIMES),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in ["ledger", "memorystatus_control"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let args = |a: u64, b: u64| -> [u64; 9] {
+            [a, b, 0, 0, 0, 0, 0, 0, 0]
+        };
+        let buf = {
+            let mut state = cell.borrow_mut();
+            state.libsys.heap_alloc(&core, 64, 16)
+        };
+
+        // getloadavg: three finite non-negative
+        // doubles, tail untouched; nelem clamps to
+        // 3, nelem <= 0 writes nothing, NULL is
+        // EFAULT.
+        put_bytes(&mut core, buf, &[0xa5; 64]);
+        assert_eq!(call(&mut core, libsys_fn::GETLOADAVG, args(buf, 3)), 3);
+        for slot in 0..3u64 {
+            let bytes = guest_bytes(&core, buf + slot * 8, 8);
+            let value = f64::from_le_bytes(bytes.try_into().unwrap());
+            assert!(value.is_finite() && value >= 0.0, "load {value}");
+        }
+        assert_eq!(guest_bytes(&core, buf + 24, 8), vec![0xa5; 8]);
+        assert_eq!(call(&mut core, libsys_fn::GETLOADAVG, args(buf, 99)), 3);
+        assert_eq!(call(&mut core, libsys_fn::GETLOADAVG, args(buf, 1)), 1);
+        put_bytes(&mut core, buf, &[0xa5; 64]);
+        assert_eq!(call(&mut core, libsys_fn::GETLOADAVG, args(buf, 0)), 0);
+        assert_eq!(guest_bytes(&core, buf, 8), vec![0xa5; 8]);
+        assert_eq!(call(&mut core, libsys_fn::GETLOADAVG, args(0, 3)), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        // times: four non-negative tick values,
+        // elapsed return positive and non-decreasing,
+        // NULL buffer allowed, misaligned is EFAULT.
+        put_bytes(&mut core, buf, &[0xa5; 64]);
+        let first = call(&mut core, libsys_fn::TIMES, args(buf, 0));
+        assert!(first > 0, "elapsed ticks {first}");
+        for slot in 0..4u64 {
+            let bytes = guest_bytes(&core, buf + slot * 8, 8);
+            let value = i64::from_le_bytes(bytes.try_into().unwrap());
+            assert!(value >= 0, "tms slot {slot} {value}");
+        }
+        assert_eq!(guest_bytes(&core, buf + 32, 8), vec![0xa5; 8]);
+        let second = call(&mut core, libsys_fn::TIMES, args(0, 0));
+        assert!(second >= first, "elapsed {second} >= {first}");
+        assert_eq!(call(&mut core, libsys_fn::TIMES, args(buf + 4, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
     }
 }
