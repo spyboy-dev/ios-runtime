@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.234.0 (2026-12-23)
+
+SwiftUI Button insertion: the retain/release cave now masks bit 62 only and keeps the bit-63 early return, so tagged enum-box values survive the cave without losing the early-return guard. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.233.0 (2026-12-23)
 
 SwiftUI Button insertion: the v0.232.0 tester view and layer trees showed exactly five CGDrawingViews (title, three rows, Count) and no Increment node anywhere, so the Button never materializes into the tree. The retain _xN cave now restores the enum-box tag in the x0 return value, which the cave was stripping, and a class census probe records which guest classes materialize. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
