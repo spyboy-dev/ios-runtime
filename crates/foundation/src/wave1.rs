@@ -4550,6 +4550,35 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSWhoseSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:test:", "@@:@@@@"),
+            ("test", "@@:"),
+            ("startSubelementIdentifier", "q@:"),
+            ("startSubelementIndex", "q@:"),
+            ("endSubelementIdentifier", "q@:"),
+            ("endSubelementIndex", "q@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22915,6 +22944,12 @@ impl FoundationRuntime {
                     has_relative_position: false,
                     base_specifier: None,
                     base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
                 }
             }
             "NSIndexSpecifier" => {
@@ -22948,6 +22983,12 @@ impl FoundationRuntime {
                     has_relative_position: false,
                     base_specifier: None,
                     base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
                 }
             }
             "NSNameSpecifier" => {
@@ -22981,6 +23022,12 @@ impl FoundationRuntime {
                     has_relative_position: false,
                     base_specifier: None,
                     base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
                 }
             }
             "NSPropertySpecifier" => {
@@ -23014,6 +23061,12 @@ impl FoundationRuntime {
                     has_relative_position: false,
                     base_specifier: None,
                     base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
                 }
             }
 "NSRangeSpecifier" => {
@@ -23047,6 +23100,12 @@ impl FoundationRuntime {
                     has_relative_position: false,
                     base_specifier: None,
                     base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
                 }
             }
             "NSUniqueIDSpecifier" => {
@@ -23080,6 +23139,12 @@ impl FoundationRuntime {
                     has_relative_position: false,
                     base_specifier: None,
                     base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
                 }
             }
             "NSRelativeSpecifier" => {
@@ -23113,6 +23178,51 @@ impl FoundationRuntime {
                     has_relative_position: false,
                     base_specifier: None,
                     base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSWhoseSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 7,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
                 }
             }
             "NSScriptSuiteRegistry" => {
@@ -23494,7 +23604,8 @@ impl FoundationRuntime {
             | "NSPropertySpecifier"
             | "NSRangeSpecifier"
             | "NSUniqueIDSpecifier"
-            | "NSRelativeSpecifier" => {
+            | "NSRelativeSpecifier"
+            | "NSWhoseSpecifier" => {
                 self.script_object_specifier_send(
                     selector, receiver, args)
             }
@@ -53473,6 +53584,12 @@ impl FoundationRuntime {
                     has_relative_position,
                     base_specifier,
                     base_specifier_addr,
+                    whose_test,
+                    whose_test_addr,
+                    start_subelement_identifier,
+                    start_subelement_index,
+                    end_subelement_identifier,
+                    end_subelement_index,
                 },
             ) => (
                 *container_class_description,
@@ -53504,6 +53621,12 @@ impl FoundationRuntime {
                 *has_relative_position,
                 *base_specifier,
                 *base_specifier_addr,
+                *whose_test,
+                *whose_test_addr,
+                *start_subelement_identifier,
+                *start_subelement_index,
+                *end_subelement_identifier,
+                *end_subelement_index,
             ),
             _ => {
                 return Err(missing(
@@ -53528,7 +53651,12 @@ impl FoundationRuntime {
             range_end_addr, unique_id,
             unique_id_addr, relative_position,
             has_relative_position, base_specifier,
-            base_specifier_addr) = state;
+            base_specifier_addr, whose_test,
+            whose_test_addr,
+            start_subelement_identifier,
+            start_subelement_index,
+            end_subelement_identifier,
+            end_subelement_index) = state;
         let class_name = match specifier_kind {
             1 => "NSIndexSpecifier",
             2 => "NSNameSpecifier",
@@ -53536,6 +53664,7 @@ impl FoundationRuntime {
             4 => "NSRangeSpecifier",
             5 => "NSUniqueIDSpecifier",
             6 => "NSRelativeSpecifier",
+            7 => "NSWhoseSpecifier",
             _ => "NSScriptObjectSpecifier",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -53619,7 +53748,8 @@ impl FoundationRuntime {
             | "initWithContainerClassDescription:containerSpecifier:key:start:end:"
             | "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:"
             | "initWithContainerClassDescription:containerSpecifier:key:uniqueID:"
-            | "initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:" => {
+            | "initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:"
+            | "initWithContainerClassDescription:containerSpecifier:key:test:" => {
                 let (mut class_desc, mut class_addr) =
                     (None, 0u64);
                 let (mut container, mut cont_addr) =
@@ -53643,6 +53773,9 @@ impl FoundationRuntime {
                 let (mut new_relative, mut new_has_relative) =
                     (0i64, false);
                 let (mut new_base, mut new_base_addr) =
+                    (None, 0u64);
+                let (mut new_whose_test,
+                    mut new_whose_test_addr) =
                     (None, 0u64);
                 match selector {
                     "init" => {}
@@ -53674,7 +53807,8 @@ impl FoundationRuntime {
                     | "initWithContainerClassDescription:containerSpecifier:key:start:end:"
                     | "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:"
                     | "initWithContainerClassDescription:containerSpecifier:key:uniqueID:"
-                    | "initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:" => {
+                    | "initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:"
+            | "initWithContainerClassDescription:containerSpecifier:key:test:" => {
                         if selector.ends_with(":index:")
                             && specifier_kind != 1
                         {
@@ -53704,6 +53838,12 @@ impl FoundationRuntime {
                         if selector
                             .ends_with(":baseSpecifier:")
                             && specifier_kind != 6
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        if selector.ends_with(":test:")
+                            && specifier_kind != 7
                         {
                             return Err(no_method(
                                 class_name, selector));
@@ -53831,6 +53971,42 @@ impl FoundationRuntime {
                             new_base = v.0;
                             new_base_addr = v.1;
                         }
+                        if selector.ends_with(":test:") {
+                            // Whose test held as
+                            // given; a host test
+                            // must be a whose-test
+                            // object, a guest test
+                            // is opaque by address,
+                            // never evaluated here.
+                            match args.get(3) {
+                                Some(FoundationValue::Object(id))
+                                    if id.0 != 0 =>
+                                {
+                                    match self.objects.get(id) {
+                                        Some(FoundationObject::ScriptWhoseTest { .. })
+                                        | Some(FoundationObject::LogicalTest { .. })
+                                        | Some(FoundationObject::SpecifierTest { .. }) => {
+                                            new_whose_test = Some(*id);
+                                        }
+                                        _ => {
+                                            return Err(provider_invalid(
+                                                "NSWhoseSpecifier test must be an NSScriptWhoseTest",
+                                            ))
+                                        }
+                                    }
+                                }
+                                Some(FoundationValue::GuestAddr(addr))
+                                    if *addr != 0 =>
+                                {
+                                    new_whose_test_addr = *addr;
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSWhoseSpecifier test must be an NSScriptWhoseTest",
+                                    ))
+                                }
+                            }
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -53910,6 +54086,12 @@ impl FoundationRuntime {
                             new_has_relative,
                         base_specifier: new_base,
                         base_specifier_addr: new_base_addr,
+                        whose_test: new_whose_test,
+                        whose_test_addr: new_whose_test_addr,
+                        start_subelement_identifier: 0,
+                        start_subelement_index: 0,
+                        end_subelement_identifier: 0,
+                        end_subelement_index: 0,
                     };
                 }
                 // Link as the new container
@@ -53995,6 +54177,46 @@ impl FoundationRuntime {
                 }
                 Ok(held(base_specifier,
                     base_specifier_addr))
+            }
+            "test" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(whose_test,
+                    whose_test_addr))
+            }
+            "startSubelementIdentifier" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    start_subelement_identifier))
+            }
+            "startSubelementIndex" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    start_subelement_index))
+            }
+            "endSubelementIdentifier" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    end_subelement_identifier))
+            }
+            "endSubelementIndex" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    end_subelement_index))
             }
             "keyClassDescription" => {
                 Ok(FoundationValue::Null)
@@ -54090,7 +54312,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {}, property: {}, start: {}, end: {}, uniqueID: {}, relative: {}, base: {} }}",
+                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {}, property: {}, start: {}, end: {}, uniqueID: {}, relative: {}, base: {}, whoseTest: {}, startSubelement: {}/{}, endSubelement: {}/{} }}",
                     class_name,
                     receiver.0,
                     key_text.as_deref().unwrap_or(
@@ -54179,6 +54401,17 @@ impl FoundationRuntime {
                     } else {
                         "none"
                     },
+                    if whose_test.is_some()
+                        || whose_test_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    start_subelement_identifier,
+                    start_subelement_index,
+                    end_subelement_identifier,
+                    end_subelement_index,
                 )),
             )),
             _ => Err(no_method(

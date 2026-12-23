@@ -3067,6 +3067,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSValueTransformerName", "unarchiveFromDataTransformerName"),
     ("NSWhoseSpecifier", "endSubelementIdentifier"),
     ("NSWhoseSpecifier", "endSubelementIndex"),
+    ("NSWhoseSpecifier", "initWithCoder:"),
     ("NSWhoseSpecifier", "initWithContainerClassDescription:containerSpecifier:key:test:"),
     ("NSWhoseSpecifier", "startSubelementIdentifier"),
     ("NSWhoseSpecifier", "startSubelementIndex"),
@@ -3477,6 +3478,7 @@ impl FoundationRuntime {
             | "NSRangeSpecifier"
             | "NSUniqueIDSpecifier"
             | "NSRelativeSpecifier"
+            | "NSWhoseSpecifier"
         ) {
             return None;
         }
@@ -3607,6 +3609,7 @@ impl FoundationRuntime {
             | "NSRangeSpecifier"
             | "NSUniqueIDSpecifier"
             | "NSRelativeSpecifier"
+            | "NSWhoseSpecifier"
         ) {
             return None;
         }
