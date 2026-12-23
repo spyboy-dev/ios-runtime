@@ -22944,8 +22944,8 @@ mod tests {
         let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
                      core: &mut BridgeCore|
          -> i32 { cell.borrow_mut().libsys.errno_value(core) };
-        let name = core.data_alloc(16, 1);
-        write_cstr(&mut core, name, "mobile", 16);
+        let name = write_cstr(&mut core, "mobile");
+        let nobody = write_cstr(&mut core, "nobody");
         let groups = core.data_alloc(64, 4);
         let ngroups = core.data_alloc(4, 4);
         let set_cap = |core: &mut BridgeCore, cap: i32| {
@@ -22981,15 +22981,13 @@ mod tests {
         assert_eq!(read_ngroups(&core), 4);
         assert_eq!(read_groups(&core, 4), vec![80, 20, 12, 61]);
         // Unknown name: basegid alone.
-        write_cstr(&mut core, name, "nobody", 16);
         set_cap(&mut core, 16);
         assert_eq!(
-            call(&mut core, libsys_fn::GETGROUPLIST, [name, 20, groups, ngroups, 0, 0, 0, 0, 0]),
+            call(&mut core, libsys_fn::GETGROUPLIST, [nobody, 20, groups, ngroups, 0, 0, 0, 0, 0]),
             0
         );
         assert_eq!(read_ngroups(&core), 1);
         assert_eq!(read_groups(&core, 1), vec![20]);
-        write_cstr(&mut core, name, "mobile", 16);
 
         // Short array: -1, fills what fits,
         // *ngroups is the full count, errno
