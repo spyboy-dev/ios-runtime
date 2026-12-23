@@ -18853,6 +18853,87 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn distant_object_request_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSDistantObjectRequest";
+        let ov = FoundationValue::Object;
+        // Plain init: no connection, no
+        // conversation, no invocation, not
+        // replied, no exception.
+        let req = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", req, &[]).unwrap();
+        for sel in ["connection", "conversation",
+            "invocation"] {
+            assert_eq!(rt.send_message(cls, sel, req,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSDistantObjectRequest"));
+        assert!(desc.contains("connection: none"));
+        assert!(desc.contains("conversation: none"));
+        assert!(desc.contains("invocation: none"));
+        assert!(desc.contains("replied: false"));
+        assert!(desc.contains("exception: none"));
+        // Reply with an object exception holds
+        // it and marks replied; a non-object
+        // exception raises with old values
+        // staying.
+        let exc = rt.alloc_default("NSNumber").unwrap();
+        rt.send_message(cls, "replyWithException:", req,
+            &[ov(exc)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("replied: true"));
+        assert!(desc.contains("exception: held"));
+        assert!(rt.send_message(cls,
+            "replyWithException:", req,
+            &[FoundationValue::Int(1)]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("replied: true"));
+        assert!(desc.contains("exception: held"));
+        // Reply with nil clears the exception
+        // and stays replied.
+        rt.send_message(cls, "replyWithException:", req,
+            &[FoundationValue::Null]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("replied: true"));
+        assert!(desc.contains("exception: none"));
+        // Re-init clears the reply state.
+        rt.send_message(cls, "init", req, &[]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("replied: false"));
+        // Request selectors do not leak onto a
+        // number; number selectors do not leak
+        // onto the request.
+        assert!(rt.send_message("NSNumber",
+            "replyWithException:", exc,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "intValue", req,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            req, &[ov(req)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            req, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", req,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn protocol_checker_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSProtocolChecker";
