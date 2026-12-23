@@ -773,7 +773,20 @@ pub mod libsys_fn {
     // kevent_qos_s layout is unverified on this
     // bridge.
     pub const KEVENT64: u32 = 1258;
-    pub const LAST: u32 = 1258;
+    // proc_pidinfo (libproc, over __proc_info 336)
+    // past kevent64 so no existing index moves: it
+    // had no symbol alias and answered ENOSYS,
+    // despite the darwin-kernel proc_info core
+    // (PROC_PIDTBSDINFO / PROC_PIDTASKINFO /
+    // PROC_PIDTASKALLINFO) existing host-side with
+    // guest dispatch explicitly unwired. The other
+    // libproc entry points (proc_name, proc_pidpath,
+    // proc_listpids, proc_pidfdinfo) stay unmapped:
+    // their flavors (short bsdinfo, path info, fd
+    // info) are unmodelled in the core, so they keep
+    // answering ENOSYS rather than guessing layouts.
+    pub const PROC_PIDINFO: u32 = 1259;
+    pub const LAST: u32 = 1259;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1202,6 +1215,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_kqueue" => f::KQUEUE,
         "_kevent" => f::KEVENT,
         "_kevent64" => f::KEVENT64,
+        "_proc_pidinfo" => f::PROC_PIDINFO,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -5325,6 +5339,73 @@ fn kevent64_guest(
             .map_err(|_| EFAULT)?;
     }
     Ok(out.len() as i64)
+}
+
+/// proc_pidinfo(pid, flavor, arg, buffer,
+/// buffersize) over the darwin-kernel proc_info
+/// core. Identity agrees with this bridge's
+/// getpid/getppid/getuid/getgid answers (host pid,
+/// ppid 1, 501/20), pgid comes from the round10
+/// session table, and nfiles is the bridge fd
+/// table count; counters the bridge does not
+/// track (faults, pageins, CPU time, sizes) stay
+/// 0 per the core, never invented. Validation
+/// order: pointer first (a positive buffersize
+/// with a NULL/misaligned/unmapped buffer is
+/// EFAULT, checked over the span this call could
+/// write, at most the 232-byte taskallinfo), then
+/// the core's kernel order: unknown pid ESRCH,
+/// unknown flavor EINVAL, short buffer ENOMEM
+/// with nothing written. A non-positive
+/// buffersize is a short buffer. Returns the
+/// flavor's struct size; a larger buffer keeps
+/// its tail untouched.
+fn proc_pidinfo_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use darwin_kernel::proc_info::{self, ProcInfoState};
+    let buffersize = x[4] as i32;
+    if buffersize > 0 {
+        if x[3] == 0 || x[3] % 8 != 0 {
+            return Err(EFAULT);
+        }
+        let span = (buffersize as usize)
+            .min(proc_info::PROC_TASKALLINFO_SIZE);
+        core.read_bytes(x[3], span).map_err(|_| EFAULT)?;
+    }
+    let pid = std::process::id() as i32;
+    let pstate = ProcInfoState {
+        pid,
+        ppid: 1,
+        pgid: state
+            .libsys
+            .session_table
+            .getpgid10(1)
+            .unwrap_or(1),
+        nfiles: state.libsys.fds.len() as u32,
+        ..ProcInfoState::default()
+    };
+    let cap = buffersize.max(0) as usize;
+    // A short buffer reaches the core at its true
+    // length so ENOMEM fires; a larger one is
+    // capped at the biggest struct, tail untouched.
+    let mut buf = vec![0u8; cap.min(proc_info::PROC_TASKALLINFO_SIZE)];
+    let written = proc_info::proc_pidinfo(
+        &pstate,
+        x[0] as i32,
+        x[1] as i32,
+        x[2],
+        &mut buf,
+    )
+    .map_err(|e| match e {
+        darwin_kernel::DarwinError::SystemCall { errno, .. } => errno,
+        _ => EINVAL,
+    })?;
+    core.write_bytes(x[3], &buf[..written])
+        .map_err(|_| EFAULT)?;
+    Ok(written as i64)
 }
 
 /// Filesystem control: fsctl (242) and quotactl
@@ -11652,6 +11733,13 @@ fn call_libsys_fn_tail(
         f::KEVENT64 => {
             let mut state = cell.borrow_mut();
             match kevent64_guest(&mut state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::PROC_PIDINFO => {
+            let mut state = cell.borrow_mut();
+            match proc_pidinfo_guest(&mut state, core, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -18151,5 +18239,132 @@ mod tests {
         );
         assert_eq!(get_event(&core, events).ident, 10);
         assert_eq!(get_event(&core, events + 48).ident, 9);
+    }
+
+    #[test]
+    fn proc_pidinfo_symbol_and_guest_round_trip() {
+        // proc_pidinfo had no alias and answered
+        // ENOSYS despite the darwin-kernel proc_info
+        // core. The other libproc entry points stay
+        // ENOSYS: their flavors are unmodelled.
+        assert_eq!(
+            libsys_fn_for_symbol("_proc_pidinfo"),
+            Some(libsys_fn::PROC_PIDINFO)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&libsys_fn::PROC_PIDINFO),
+            "proc_pidinfo index inside the libSystem range"
+        );
+        for name in [
+            "proc_name",
+            "proc_pidpath",
+            "proc_listpids",
+            "proc_pidfdinfo",
+            "mount",
+            "unmount",
+            "getfh",
+            "fsgetpath",
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let buf = core.data_alloc(8192, 8);
+        let pid = std::process::id() as u64;
+        // Identity agrees with the bridge getpid.
+        assert_eq!(call(&mut core, libsys_fn::GETPID, [0; 9]), pid as i64);
+        let u32_at = |core: &BridgeCore, at: u64| -> u32 {
+            u32::from_le_bytes(guest_bytes(core, at, 4).try_into().unwrap())
+        };
+
+        // Pointer validation first, even for a bad
+        // pid/flavor: NULL/misaligned/unmapped buffer
+        // with a positive buffersize is EFAULT.
+        for x in [
+            [999_999, 99, 0, 0, 232, 0, 0, 0, 0],
+            [pid, 3, 0, buf + 2, 232, 0, 0, 0, 0],
+            [pid, 3, 0, 0xdead_0000, 232, 0, 0, 0, 0],
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::PROC_PIDINFO, x), -1);
+            assert_eq!(errno(&cell, &mut core), EFAULT);
+        }
+        // Then kernel order: unknown pid ESRCH,
+        // unknown flavor EINVAL, short buffer ENOMEM
+        // with nothing written.
+        put_bytes(&mut core, buf, &[0xa5u8; 232]);
+        for (x, want) in [
+            ([999_999, 3, 0, buf, 232, 0, 0, 0, 0], ESRCH),
+            ([pid, 99, 0, buf, 232, 0, 0, 0, 0], EINVAL),
+            ([pid, 3, 0, buf, 135, 0, 0, 0, 0], ENOMEM),
+            ([pid, 2, 0, buf, 0, 0, 0, 0, 0], ENOMEM),
+            ([pid, 2, 0, buf, u64::MAX, 0, 0, 0, 0], ENOMEM),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::PROC_PIDINFO, x), -1);
+            assert_eq!(errno(&cell, &mut core), want);
+        }
+        assert!(
+            guest_bytes(&core, buf, 232).iter().all(|b| *b == 0xa5),
+            "refusals write nothing"
+        );
+
+        // Round trip, all three flavors; the combined
+        // flavor agrees byte for byte with the singles
+        // and a larger buffer keeps its tail.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PROC_PIDINFO,
+                [pid, 3, 0, buf, 4096, 0, 0, 0, 0]
+            ),
+            136
+        );
+        let bsd = guest_bytes(&core, buf, 136);
+        assert_eq!(u32_at(&core, buf + 12), pid as u32, "pbi_pid");
+        assert_eq!(u32_at(&core, buf + 16), 1, "pbi_ppid");
+        assert_eq!(u32_at(&core, buf + 20), 501, "pbi_uid");
+        assert_eq!(u32_at(&core, buf + 24), 20, "pbi_gid");
+        assert_eq!(guest_bytes(&core, buf + 136, 8), vec![0xa5; 8]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PROC_PIDINFO,
+                [pid, 4, 0, buf + 1024, 96, 0, 0, 0, 0]
+            ),
+            96
+        );
+        let task = guest_bytes(&core, buf + 1024, 96);
+        assert_eq!(u32_at(&core, buf + 1024 + 84), 1, "pti_threadnum");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::PROC_PIDINFO,
+                [pid, 2, 0, buf + 2048, 232, 0, 0, 0, 0]
+            ),
+            232
+        );
+        assert_eq!(guest_bytes(&core, buf + 2048, 136), bsd);
+        assert_eq!(guest_bytes(&core, buf + 2048 + 136, 96), task);
     }
 }
