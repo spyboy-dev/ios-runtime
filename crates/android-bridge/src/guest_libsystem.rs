@@ -1174,7 +1174,38 @@ pub mod libsys_fn {
     // KERN_INVALID_ARGUMENT.
     pub const HOST_INFO: u32 = 1347;
     pub const TASK_INFO: u32 = 1348;
-    pub const LAST: u32 = 1348;
+    // thread_info past host/task info so no
+    // existing index moves: it had no symbol
+    // alias and answered ENOSYS, while
+    // mach_thread_self already answers port 2.
+    // Layouts/flavors are XNU mach/thread_info.h:
+    // THREAD_BASIC_INFO (3, 10 words),
+    // THREAD_IDENTIFIER_INFO (4, 6 words),
+    // THREAD_EXTENDED_INFO (5, 28 words).
+    // User/system times are the host process's
+    // /proc/self/stat ticks (the task_info
+    // source; one guest thread, so process time
+    // is thread time), cpu_usage the lifetime
+    // average (utime+stime over elapsed since
+    // starttime, TH_USAGE_SCALE 1000, capped),
+    // policy POLICY_TIMESHARE (1, the sched
+    // model's SCHED_OTHER), run_state
+    // TH_STATE_RUNNING (1), flags/suspend/sleep
+    // 0. Identifier thread_id 1 is the
+    // pthread_threadid_np model; handle and
+    // dispatch_qaddr are 0, none is modeled.
+    // Extended priorities are the sched model
+    // (31, max 47), name "main" (the
+    // pthread_getname_np model), times in ns.
+    // Short capacity or a non-self port is
+    // KERN_INVALID_ARGUMENT, unreadable /proc
+    // KERN_FAILURE. host_statistics stays
+    // ENOSYS: HOST_VM_INFO page classes
+    // (wire/speculative/purgeable, lookups/hits)
+    // have no verified source here, so none of
+    // its counts are invented.
+    pub const THREAD_INFO: u32 = 1349;
+    pub const LAST: u32 = 1349;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1693,6 +1724,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_pthread_setschedparam" => f::PTHREAD_SETSCHEDPARAM,
         "_host_info" => f::HOST_INFO,
         "_task_info" => f::TASK_INFO,
+        "_thread_info" => f::THREAD_INFO,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -14250,6 +14282,147 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::THREAD_INFO => {
+            // (port, flavor, info_out, &count_words);
+            // kern_return_t is the return value.
+            let (port, flavor, out, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let need: u32 = match flavor {
+                3 => 10,
+                4 => 6,
+                5 => 28,
+                _ => 0,
+            };
+            let cap = if countp == 0 {
+                0
+            } else {
+                u32::from_le_bytes(
+                    guest_bytes(core, countp, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                )
+            };
+            let kr: u32 = if out == 0
+                || countp == 0
+                || port != darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                || need == 0
+                || cap < need
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if flavor == 4 {
+                // thread_id 1 (pthread_threadid_np
+                // model); handle/qaddr unmodeled, 0.
+                let mut buf = [0u8; 24];
+                buf[0..8].copy_from_slice(&1u64.to_le_bytes());
+                put_bytes(core, out, &buf);
+                put_bytes(core, countp, &6u32.to_le_bytes());
+                0
+            } else {
+                // /proc/self/stat utime/stime/
+                // starttime ticks (USER_HZ 100)
+                // and /proc/uptime for elapsed.
+                let stat = std::fs::read_to_string(
+                    "/proc/self/stat",
+                )
+                .unwrap_or_default();
+                let fields: Vec<i64> = stat
+                    .rsplit_once(')')
+                    .map(|(_, rest)| {
+                        rest.split_whitespace()
+                            .filter_map(|v| v.parse().ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // rest[0] is state (field 3, not
+                // numeric, dropped): utime field
+                // 14 is fields[10], stime [11],
+                // starttime field 22 is [18].
+                let uptime = std::fs::read_to_string(
+                    "/proc/uptime",
+                )
+                .ok()
+                .and_then(|s| {
+                    s.split_whitespace()
+                        .next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                });
+                match (fields.get(10), fields.get(11),
+                       fields.get(18), uptime)
+                {
+                    (Some(&ut), Some(&st), Some(&start),
+                     Some(up)) => {
+                        let elapsed =
+                            (up * 100.0) as i64 - start;
+                        let usage: i32 = if elapsed > 0 {
+                            (((ut.max(0) + st.max(0)) * 1000)
+                                / elapsed)
+                                .clamp(0, 1000) as i32
+                        } else {
+                            0
+                        };
+                        let prio = {
+                            let state = cell.borrow();
+                            state.libsys.sched_priority
+                        };
+                        if flavor == 3 {
+                            let tv = |t: i64| -> [i32; 2] {
+                                let t = t.max(0);
+                                [(t / 100) as i32,
+                                 ((t % 100) * 10_000) as i32]
+                            };
+                            let words: [i32; 10] = [
+                                tv(ut)[0], tv(ut)[1],
+                                tv(st)[0], tv(st)[1],
+                                usage, 1, 1, 0, 0, 0,
+                            ];
+                            for (i, w) in
+                                words.iter().enumerate()
+                            {
+                                put_bytes(
+                                    core,
+                                    out + (i as u64) * 4,
+                                    &w.to_le_bytes(),
+                                );
+                            }
+                        } else {
+                            let mut buf = [0u8; 112];
+                            let ns = |t: i64| -> u64 {
+                                (t.max(0) as u64) * 10_000_000
+                            };
+                            buf[0..8].copy_from_slice(
+                                &ns(ut).to_le_bytes(),
+                            );
+                            buf[8..16].copy_from_slice(
+                                &ns(st).to_le_bytes(),
+                            );
+                            let words: [i32; 8] = [
+                                usage, 1, 1, 0, 0,
+                                prio, prio, 47,
+                            ];
+                            for (i, w) in
+                                words.iter().enumerate()
+                            {
+                                buf[16 + i * 4..20 + i * 4]
+                                    .copy_from_slice(
+                                        &w.to_le_bytes(),
+                                    );
+                            }
+                            buf[48..52]
+                                .copy_from_slice(b"main");
+                            put_bytes(core, out, &buf);
+                        }
+                        put_bytes(
+                            core,
+                            countp,
+                            &need.to_le_bytes(),
+                        );
+                        0
+                    }
+                    _ => 5, // KERN_FAILURE
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -23541,5 +23714,97 @@ mod tests {
         );
         assert_eq!(count(&core), 0);
         assert_eq!(word(&core, 0), u32::MAX);
+    }
+
+    #[test]
+    fn thread_info_symbols_and_proc_consistent_values() {
+        assert_eq!(
+            libsys_fn_for_symbol("_thread_info"),
+            Some(libsys_fn::THREAD_INFO)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&libsys_fn::THREAD_INFO)
+        );
+        for name in ["_host_statistics", "_task_threads"] {
+            assert_eq!(libsys_fn_for_symbol(name), None, "{name} ENOSYS");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: libsys_fn::THREAD_INFO as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(
+                &cell, core, libsys_fn::THREAD_INFO, &mut gate,
+            )
+            .unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(112, 8);
+        let countp = core.data_alloc(4, 4);
+        let set_count = |core: &mut BridgeCore, n: u32| {
+            core.write_bytes(countp, &n.to_le_bytes()).unwrap();
+        };
+        let count = |core: &BridgeCore| -> u32 {
+            u32::from_le_bytes(guest_bytes(core, countp, 4).try_into().unwrap())
+        };
+        let word = |core: &BridgeCore, i: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, out + i * 4, 4).try_into().unwrap(),
+            )
+        };
+        // THREAD_BASIC_INFO: usage within scale,
+        // policy timeshare, running, rest 0.
+        set_count(&mut core, 10);
+        assert_eq!(call(&mut core, [2, 3, out, countp, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count(&core), 10);
+        assert!((0..=1000).contains(&word(&core, 4)));
+        assert_eq!(
+            [word(&core, 5), word(&core, 6), word(&core, 7),
+             word(&core, 8), word(&core, 9)],
+            [1, 1, 0, 0, 0]
+        );
+        // THREAD_IDENTIFIER_INFO: id 1, rest 0.
+        set_count(&mut core, 6);
+        assert_eq!(call(&mut core, [2, 4, out, countp, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count(&core), 6);
+        assert_eq!(
+            u64::from_le_bytes(
+                guest_bytes(&core, out, 8).try_into().unwrap()
+            ),
+            1
+        );
+        assert_eq!(guest_bytes(&core, out + 8, 16), vec![0u8; 16]);
+        // THREAD_EXTENDED_INFO: sched priorities,
+        // name "main" at offset 48.
+        set_count(&mut core, 28);
+        assert_eq!(call(&mut core, [2, 5, out, countp, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count(&core), 28);
+        assert_eq!(
+            [word(&core, 5), word(&core, 6), word(&core, 9),
+             word(&core, 10), word(&core, 11)],
+            [1, 1, 31, 31, 47]
+        );
+        assert_eq!(guest_bytes(&core, out + 48, 5), b"main\0");
+        // Bad port/flavor/null/short capacity.
+        set_count(&mut core, 28);
+        for x in [
+            [0, 3, out, countp, 0, 0, 0, 0, 0],
+            [1, 3, out, countp, 0, 0, 0, 0, 0],
+            [2, 6, out, countp, 0, 0, 0, 0, 0],
+            [2, 3, 0, countp, 0, 0, 0, 0, 0],
+            [2, 3, out, 0, 0, 0, 0, 0, 0],
+        ] {
+            assert_eq!(call(&mut core, x), 4);
+        }
+        set_count(&mut core, 9);
+        assert_eq!(call(&mut core, [2, 3, out, countp, 0, 0, 0, 0, 0]), 4);
     }
 }
