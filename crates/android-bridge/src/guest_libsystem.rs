@@ -2105,7 +2105,25 @@ pub mod libsys_fn {
     // POSIX_MADV_* values are not in this repo.
     pub const MADVISE: u32 = 1465;
     pub const MINCORE: u32 = 1466;
-    pub const LAST: u32 = 1466;
+    // Directory-stream position past madvise/mincore
+    // so no existing index moves: none of the four
+    // had a symbol alias and all answered ENOSYS,
+    // while opendir/readdir/closedir already run on
+    // DirState. dirfd(dirp) answers a real descriptor
+    // opendir now allocates (Fd::Dir, removed by
+    // closedir), so fstat/fsync on it take the fd
+    // paths. telldir(dirp) is the entry index
+    // readdir will serve next (the seekoff readdir
+    // already publishes), seekdir(dirp, loc) sets
+    // that index clamped to the entry count, and
+    // rewinddir(dirp) resets it to 0. A handle
+    // opendir never handed out is -1/EBADF for
+    // dirfd/telldir; the void pair no-ops on it.
+    pub const DIRFD: u32 = 1467;
+    pub const REWINDDIR: u32 = 1468;
+    pub const TELLDIR: u32 = 1469;
+    pub const SEEKDIR: u32 = 1470;
+    pub const LAST: u32 = 1470;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2231,6 +2249,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_opendir" => f::OPENDIR,
         "_readdir" => f::READDIR,
         "_closedir" => f::CLOSEDIR,
+        "_dirfd" => f::DIRFD,
+        "_rewinddir" => f::REWINDDIR,
+        "_telldir" => f::TELLDIR,
+        "_seekdir" => f::SEEKDIR,
         "_readlink" => f::READLINK,
         "_symlink" => f::SYMLINK,
         "_link" => f::LINK,
@@ -3317,6 +3339,8 @@ struct DirState {
     entries: Vec<(String, u8)>,
     index: usize,
     dirent_addr: u64,
+    /// Descriptor dirfd hands out; closedir removes it.
+    fd: i32,
 }
 
 struct SourceState {
@@ -10738,9 +10762,10 @@ pub fn call_libsys_fn(
                     }
                     let dirent_addr = core.data_alloc(1048, 8);
                     let handle = core.data_alloc(64, 8);
+                    let fd = state.libsys.alloc_fd(Fd::Dir(host.clone()));
                     state.libsys.dir_handles.insert(
                         handle,
-                        DirState { entries, index: 0, dirent_addr },
+                        DirState { entries, index: 0, dirent_addr, fd },
                     );
                     ret(gate, handle);
                 }
@@ -10781,10 +10806,41 @@ pub fn call_libsys_fn(
         }
         f::CLOSEDIR => {
             let mut state = cell.borrow_mut();
-            if state.libsys.dir_handles.remove(&x[0]).is_some() {
-                ret(gate, 0);
-            } else {
-                fail(core, &mut state, gate, EBADF);
+            match state.libsys.dir_handles.remove(&x[0]) {
+                Some(dir) => {
+                    state.libsys.fds.remove(&dir.fd);
+                    state.libsys.fd_flags.remove(&dir.fd);
+                    ret(gate, 0);
+                }
+                None => fail(core, &mut state, gate, EBADF),
+            }
+        }
+        f::DIRFD | f::REWINDDIR | f::TELLDIR | f::SEEKDIR => {
+            // dirfd/telldir/rewinddir(dirp);
+            // seekdir(dirp, loc).
+            let mut state = cell.borrow_mut();
+            match state.libsys.dir_handles.get_mut(&x[0]) {
+                Some(dir) => match index {
+                    f::DIRFD => ret(gate, dir.fd as u64),
+                    f::TELLDIR => ret_i64(gate, dir.index as i64),
+                    f::REWINDDIR => {
+                        dir.index = 0;
+                        ret(gate, 0);
+                    }
+                    _ => {
+                        let loc = x[1] as i64;
+                        dir.index = loc.clamp(0, dir.entries.len() as i64)
+                            as usize;
+                        ret(gate, 0);
+                    }
+                },
+                None => match index {
+                    f::DIRFD | f::TELLDIR => {
+                        fail(core, &mut state, gate, EBADF)
+                    }
+                    // Void pair: no stream, nothing to move.
+                    _ => ret(gate, 0),
+                },
             }
         }
         f::READLINK => {
@@ -31492,8 +31548,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST,
-                   libsys_fn::MINCORE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SEEKDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31543,7 +31598,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINCORE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SEEKDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31619,7 +31674,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MINCORE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SEEKDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31686,5 +31741,92 @@ mod tests {
         let bytes = core.read_bytes(vec, 8).unwrap();
         assert!(bytes[..pages as usize].iter().all(|&b| b == 0x80),
                 "{bytes:?}");
+    }
+
+    #[test]
+    fn dir_stream_position_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_dirfd", libsys_fn::DIRFD),
+            ("_rewinddir", libsys_fn::REWINDDIR),
+            ("_telldir", libsys_fn::TELLDIR),
+            ("_seekdir", libsys_fn::SEEKDIR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::SEEKDIR);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let path = core.data_alloc(8, 8);
+        put_bytes(&mut core, path, b"/\0");
+        let dirp = call(&mut core, libsys_fn::OPENDIR,
+                        [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(dirp, 0);
+        assert_ne!(dirp, u64::MAX);
+        // dirfd is a stable real descriptor past stdio.
+        let fd = call(&mut core, libsys_fn::DIRFD,
+                      [dirp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd > 2 && fd != u64::MAX, "{fd}");
+        assert_eq!(call(&mut core, libsys_fn::DIRFD,
+                        [dirp, 0, 0, 0, 0, 0, 0, 0, 0]), fd);
+        assert_eq!(call(&mut core, libsys_fn::FSYNC,
+                        [fd, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // "." then ".." lead the stream; telldir tracks
+        // the next index, rewinddir restarts it.
+        let name_of = |core: &BridgeCore, ent: u64| -> Vec<u8> {
+            let raw = guest_bytes(core, ent + 21, 8);
+            raw.split(|&b| b == 0).next().unwrap().to_vec()
+        };
+        assert_eq!(call(&mut core, libsys_fn::TELLDIR,
+                        [dirp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let ent = call(&mut core, libsys_fn::READDIR,
+                       [dirp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(name_of(&core, ent), b".");
+        let ent = call(&mut core, libsys_fn::READDIR,
+                       [dirp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(name_of(&core, ent), b"..");
+        assert_eq!(call(&mut core, libsys_fn::TELLDIR,
+                        [dirp, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        call(&mut core, libsys_fn::REWINDDIR,
+             [dirp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, libsys_fn::TELLDIR,
+                        [dirp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // seekdir to a telldir value resumes there;
+        // past the end clamps and readdir answers EOF.
+        call(&mut core, libsys_fn::SEEKDIR,
+             [dirp, 1, 0, 0, 0, 0, 0, 0, 0]);
+        let ent = call(&mut core, libsys_fn::READDIR,
+                       [dirp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(name_of(&core, ent), b"..");
+        call(&mut core, libsys_fn::SEEKDIR,
+             [dirp, 9999, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, libsys_fn::READDIR,
+                        [dirp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // closedir removes the dirfd descriptor too.
+        assert_eq!(call(&mut core, libsys_fn::CLOSEDIR,
+                        [dirp, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::FSYNC,
+                        [fd, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        // Unknown handle: dirfd/telldir -1/EBADF, the
+        // void pair no-ops.
+        for index in [libsys_fn::DIRFD, libsys_fn::TELLDIR] {
+            assert_eq!(call(&mut core, index, [0; 9]), u64::MAX);
+            assert_eq!(errno(&cell, &mut core), EBADF);
+        }
+        call(&mut core, libsys_fn::REWINDDIR, [0; 9]);
+        call(&mut core, libsys_fn::SEEKDIR,
+             [0, 3, 0, 0, 0, 0, 0, 0, 0]);
     }
 }
