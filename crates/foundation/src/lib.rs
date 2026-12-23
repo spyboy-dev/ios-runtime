@@ -18094,6 +18094,174 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn socket_port_name_server_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSSocketPortNameServer";
+        let ov = FoundationValue::Object;
+        // sharedInstance is one shared server;
+        // systemDefaultPortNameServer is not a
+        // socket-server selector.
+        let server = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        let again = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(server, again);
+        assert!(rt.send_class_message(cls,
+            "systemDefaultPortNameServer", &[])
+            .is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSSocketPortNameServer"));
+        assert!(desc.contains("registeredNames: 0"));
+        assert!(desc.contains(
+            "defaultNameServerPortNumber: 0"));
+        // Default port number held as a real
+        // uint16; out of range raises, old stays.
+        assert_eq!(rt.send_message(cls,
+            "defaultNameServerPortNumber", server,
+            &[]).unwrap(), FoundationValue::Int(0));
+        rt.send_message(cls,
+            "setDefaultNameServerPortNumber:", server,
+            &[FoundationValue::Int(4493)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "defaultNameServerPortNumber", server,
+            &[]).unwrap(), FoundationValue::Int(4493));
+        assert!(rt.send_message(cls,
+            "setDefaultNameServerPortNumber:", server,
+            &[FoundationValue::Int(65536)]).is_err());
+        assert!(rt.send_message(cls,
+            "setDefaultNameServerPortNumber:", server,
+            &[FoundationValue::Int(-1)]).is_err());
+        assert_eq!(rt.send_message(cls,
+            "defaultNameServerPortNumber", server,
+            &[]).unwrap(), FoundationValue::Int(4493));
+        // Register, look up, list, remove for
+        // real, including the port-number forms
+        // (number validated, then ignored).
+        let port = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        rt.send_message("NSMessagePort", "init", port, &[])
+            .unwrap();
+        let name = rt.nsstring("gate.socketport");
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:nameServerPortNumber:",
+            server, &[ov(port), ov(name),
+                      FoundationValue::Int(4493)])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:nameServerPortNumber:",
+            server, &[ov(name), FoundationValue::Null,
+                      FoundationValue::Int(0)]).unwrap(),
+            ov(port));
+        let names = rt.send_message(cls, "names", server,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count",
+            names, &[]).unwrap(), FoundationValue::Int(1));
+        // Duplicate name refused, old port stays.
+        let other = rt.alloc_default("NSMachPort").unwrap();
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:", server,
+            &[ov(other), ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            ov(port));
+        // Its registry is its own: the message
+        // and bootstrap servers do not see it.
+        let message = rt.send_class_message(
+            "NSMessagePortNameServer", "sharedInstance",
+            &[]).unwrap().as_object().unwrap();
+        assert_ne!(message, server);
+        assert_eq!(rt.send_message(
+            "NSMessagePortNameServer", "portForName:",
+            message, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        // Remote host lookup answers nil.
+        let host = rt.nsstring("elsewhere");
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:", server,
+            &[ov(name), ov(host)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:nameServerPortNumber:",
+            server, &[ov(name), ov(host),
+                      FoundationValue::Int(4493)])
+            .unwrap(), FoundationValue::Null);
+        // Socket selectors do not leak onto the
+        // message server.
+        assert!(rt.send_message(
+            "NSMessagePortNameServer",
+            "defaultNameServerPortNumber", message,
+            &[]).is_err());
+        assert!(rt.send_message(
+            "NSMessagePortNameServer",
+            "portForName:host:nameServerPortNumber:",
+            message, &[ov(name), FoundationValue::Null,
+                       FoundationValue::Int(0)])
+            .is_err());
+        // Remove is real; absent answers false.
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalid values raise, registry stays.
+        let empty = rt.nsstring("");
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(date), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(server), ov(name)]).is_err());
+        assert!(rt.send_message(cls,
+            "registerPort:name:nameServerPortNumber:",
+            server, &[ov(port), ov(name),
+                      FoundationValue::Int(70000)])
+            .is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(port), ov(empty)]).is_err());
+        assert!(rt.send_message(cls, "portForName:",
+            server, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "portForName:host:",
+            server, &[ov(name), ov(date)]).is_err());
+        assert!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(empty)]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("registeredNames: 0"));
+        // Port selectors do not leak onto it.
+        assert!(rt.send_message(cls, "isValid", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "machPort", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "delegate", server,
+            &[]).is_err());
+        // Identity equality and hash.
+        let fresh = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", fresh, &[]).unwrap();
+        assert_ne!(fresh, server);
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(server)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(fresh)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", server,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", fresh, &[])
+                .unwrap());
+    }
+    #[test]
     fn message_port_name_server_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMessagePortNameServer";

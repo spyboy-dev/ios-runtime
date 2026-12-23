@@ -4004,6 +4004,22 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSSocketPortNameServer", &[
+            ("sharedInstance", "@@:"),
+            ("init", "@@:"),
+            ("portForName:", "@@:@"),
+            ("portForName:host:", "@@:@@"),
+            ("portForName:host:nameServerPortNumber:", "@@:@@S"),
+            ("registerPort:name:", "c@:@@"),
+            ("registerPort:name:nameServerPortNumber:", "c@:@@S"),
+            ("removePortForName:", "c@:@"),
+            ("names", "@@:"),
+            ("defaultNameServerPortNumber", "S@:"),
+            ("setDefaultNameServerPortNumber:", "v@:S"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSBundleResourceRequest", &[
             ("init", "@@:"),
             ("initWithTags:", "@@:@"),
@@ -22165,7 +22181,8 @@ impl FoundationRuntime {
                 scheduled: Vec::new(),
                 registered: Vec::new(),
             },
-            "NSMachBootstrapServer" | "NSMessagePortNameServer" => FoundationObject::Port {
+            "NSMachBootstrapServer" | "NSMessagePortNameServer"
+            | "NSSocketPortNameServer" => FoundationObject::Port {
                 name: None,
                 host: None,
                 valid: true,
@@ -22174,6 +22191,9 @@ impl FoundationRuntime {
                 kind: match class {
                     "NSMachBootstrapServer" => {
                         "NSMachBootstrapServer"
+                    }
+                    "NSSocketPortNameServer" => {
+                        "NSSocketPortNameServer"
                     }
                     _ => "NSMessagePortNameServer",
                 },
@@ -22404,7 +22424,8 @@ impl FoundationRuntime {
             "NSException" => self.exception_send(selector, receiver, args),
             "NSThread" => self.thread_send(selector, receiver, args),
             "NSPort" | "NSMachPort" | "NSMessagePort" | "NSMachBootstrapServer"
-            | "NSMessagePortNameServer" => self.port_send(selector, receiver, args),
+            | "NSMessagePortNameServer" | "NSSocketPortNameServer"
+            => self.port_send(selector, receiver, args),
             "NSAutoreleasePool" => match selector {
                 "drain" | "release" => Ok(FoundationValue::Void),
                 "init" => Ok(FoundationValue::Object(receiver)),
@@ -23104,6 +23125,36 @@ impl FoundationRuntime {
                                 mach_port: 0,
                                 kind:
                                     "NSMessagePortNameServer",
+                                scheduled: Vec::new(),
+                                registered: Vec::new(),
+                            },
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSSocketPortNameServer" => match selector {
+                // Gate widening 118. The socket
+                // port name server is one shared
+                // registry in-process;
+                // sharedInstance always answers
+                // the same server, with its own
+                // registry apart from the
+                // bootstrap and message servers.
+                // systemDefaultPortNameServer is
+                // not a socket-server selector.
+                "sharedInstance" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "socketPortNameServer",
+                            FoundationObject::Port {
+                                name: None,
+                                host: None,
+                                valid: true,
+                                delegate_addr: 0,
+                                mach_port: 0,
+                                kind:
+                                    "NSSocketPortNameServer",
                                 scheduled: Vec::new(),
                                 registered: Vec::new(),
                             },
@@ -26819,18 +26870,27 @@ impl FoundationRuntime {
         // the legacy name-server kind) through
         // the shared port_send. Gate widening
         // 117: the same for
-        // NSMessagePortNameServer.
+        // NSMessagePortNameServer. Gate
+        // widening 118: the same for
+        // NSSocketPortNameServer, whose own
+        // selectors are allowed through and
+        // kind-checked in their arms.
         if matches!(
             kind,
             "NSMachBootstrapServer" | "NSPortNameServer"
                 | "NSMessagePortNameServer"
+                | "NSSocketPortNameServer"
         ) && !matches!(
             selector,
             "init" | "isEqual:" | "hash"
                 | "description" | "portForName:"
                 | "portForName:host:"
+                | "portForName:host:nameServerPortNumber:"
                 | "registerPort:name:"
+                | "registerPort:name:nameServerPortNumber:"
                 | "removePortForName:" | "names"
+                | "defaultNameServerPortNumber"
+                | "setDefaultNameServerPortNumber:"
         ) {
             return Err(no_method(kind, selector));
         }
@@ -26841,6 +26901,7 @@ impl FoundationRuntime {
                     "NSMachBootstrapServer"
                         | "NSPortNameServer"
                         | "NSMessagePortNameServer"
+                        | "NSSocketPortNameServer"
                 ) {
                     return Ok(FoundationValue::Object(
                         receiver,
@@ -26930,13 +26991,21 @@ impl FoundationRuntime {
                 "NSMachBootstrapServer"
                     | "NSPortNameServer"
                     | "NSMessagePortNameServer"
+                    | "NSSocketPortNameServer"
             ) =>
             {
                 Ok(FoundationValue::Object(self.nsstring(
                     &format!(
-                        "<{kind}: {:#x}> {{ registeredNames: {} }}",
+                        "<{kind}: {:#x}> {{ registeredNames: {}{} }}",
                         receiver.0,
                         registered.len(),
+                        if kind == "NSSocketPortNameServer" {
+                            format!(
+                                ", defaultNameServerPortNumber: {mach_port}"
+                            )
+                        } else {
+                            String::new()
+                        },
                     ),
                 )))
             }
@@ -27114,12 +27183,18 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Int(mach_port))
             }
             "portForName:" | "portForName:host:"
-            | "registerPort:name:" | "removePortForName:"
-            | "names" if !matches!(
+            | "portForName:host:nameServerPortNumber:"
+            | "registerPort:name:"
+            | "registerPort:name:nameServerPortNumber:"
+            | "removePortForName:" | "names"
+            | "defaultNameServerPortNumber"
+            | "setDefaultNameServerPortNumber:"
+            if !matches!(
                 kind,
                 "NSPortNameServer"
                     | "NSMachBootstrapServer"
                     | "NSMessagePortNameServer"
+                    | "NSSocketPortNameServer"
             ) =>
             {
                 Err(no_method(kind, selector))
@@ -27139,7 +27214,31 @@ impl FoundationRuntime {
             // non-NSPort port raises
             // NSInvalidArgumentException; nothing
             // is coerced or stored.
-            "portForName:" | "portForName:host:" => {
+            "portForName:" | "portForName:host:"
+            | "portForName:host:nameServerPortNumber:" => {
+                // Gate widening 118. The socket
+                // name-server port number is
+                // validated as a uint16 and then
+                // ignored, as Apple documents;
+                // the lookup stays in-process.
+                // The three-argument form is a
+                // socket-server selector only.
+                if selector
+                    == "portForName:host:nameServerPortNumber:"
+                {
+                    if kind != "NSSocketPortNameServer" {
+                        return Err(no_method(kind, selector));
+                    }
+                    let number = a_int(args, 2, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSSocketPortNameServer name server port number must be an integer",
+                        ))?;
+                    if !(0..=65535).contains(&number) {
+                        return Err(provider_invalid(
+                            "NSSocketPortNameServer name server port number must fit uint16",
+                        ));
+                    }
+                }
                 let name =
                     self.port_string_arg(args, 0, selector)?;
                 if name.is_empty() {
@@ -27147,7 +27246,7 @@ impl FoundationRuntime {
                         &format!("{kind} name must not be empty"),
                     ));
                 }
-                if selector == "portForName:host:" {
+                if selector != "portForName:" {
                     if let Some(host_id) = a_opt_obj(args, 1)
                     {
                         self.string_of(host_id, selector)
@@ -27169,7 +27268,24 @@ impl FoundationRuntime {
                     None => Ok(FoundationValue::Null),
                 }
             }
-            "registerPort:name:" => {
+            "registerPort:name:"
+            | "registerPort:name:nameServerPortNumber:" => {
+                if selector
+                    == "registerPort:name:nameServerPortNumber:"
+                {
+                    if kind != "NSSocketPortNameServer" {
+                        return Err(no_method(kind, selector));
+                    }
+                    let number = a_int(args, 2, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSSocketPortNameServer name server port number must be an integer",
+                        ))?;
+                    if !(0..=65535).contains(&number) {
+                        return Err(provider_invalid(
+                            "NSSocketPortNameServer name server port number must fit uint16",
+                        ));
+                    }
+                }
                 let port = match a_opt_obj(args, 0) {
                     Some(id) if matches!(
                         self.objects.get(&id),
@@ -27180,6 +27296,7 @@ impl FoundationRuntime {
                             "NSMachBootstrapServer"
                                 | "NSPortNameServer"
                                 | "NSMessagePortNameServer"
+                                | "NSSocketPortNameServer"
                         )
                     ) => id,
                     _ => return Err(provider_invalid(
@@ -27224,6 +27341,41 @@ impl FoundationRuntime {
                     registered.retain(|(n, _)| *n != name);
                 }
                 Ok(FoundationValue::Bool(true))
+            }
+            // Gate widening 118. The default
+            // name-server port number is held
+            // as a real uint16 value in the
+            // mach_port slot; Apple documents
+            // it as currently ignored, and no
+            // socket name service exists
+            // in-process. Out-of-range values
+            // raise and the old value stays.
+            "defaultNameServerPortNumber" => {
+                if kind != "NSSocketPortNameServer" {
+                    return Err(no_method(kind, selector));
+                }
+                Ok(FoundationValue::Int(mach_port))
+            }
+            "setDefaultNameServerPortNumber:" => {
+                if kind != "NSSocketPortNameServer" {
+                    return Err(no_method(kind, selector));
+                }
+                let number = a_int(args, 0, selector)
+                    .map_err(|_| provider_invalid(
+                        "NSSocketPortNameServer default name server port number must be an integer",
+                    ))?;
+                if !(0..=65535).contains(&number) {
+                    return Err(provider_invalid(
+                        "NSSocketPortNameServer default name server port number must fit uint16",
+                    ));
+                }
+                if let Some(FoundationObject::Port {
+                    mach_port, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *mach_port = number;
+                }
+                Ok(FoundationValue::Void)
             }
             "names" => {
                 let mut ids = Vec::new();
