@@ -2195,7 +2195,24 @@ pub mod libsys_fn {
     pub const LDIV: u32 = 1488;
     pub const LLDIV: u32 = 1489;
     pub const IMAXDIV: u32 = 1490;
-    pub const LAST: u32 = 1490;
+    // Substring search past integer abs/div so no
+    // existing index moves: none of the four had a
+    // symbol alias and all answered ENOSYS, while
+    // memchr/strstr already answer the single-byte
+    // and unbounded forms. memmem/memrchr work on
+    // raw bytes over the given length (embedded NUL
+    // and high bytes included); an empty memmem
+    // needle answers the haystack. strnstr searches
+    // at most len bytes and never past the haystack
+    // NUL, and the needle must fit inside that span.
+    // strcasestr folds ASCII case only (C locale).
+    // Empty strnstr/strcasestr needles answer the
+    // haystack. No errno path.
+    pub const MEMMEM: u32 = 1491;
+    pub const MEMRCHR: u32 = 1492;
+    pub const STRNSTR: u32 = 1493;
+    pub const STRCASESTR: u32 = 1494;
+    pub const LAST: u32 = 1494;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2312,6 +2329,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ldiv" => f::LDIV,
         "_lldiv" => f::LLDIV,
         "_imaxdiv" => f::IMAXDIV,
+        "_memmem" => f::MEMMEM,
+        "_memrchr" => f::MEMRCHR,
+        "_strnstr" => f::STRNSTR,
+        "_strcasestr" => f::STRCASESTR,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -5399,6 +5420,27 @@ fn guest_strcmp(
         aa = aa.wrapping_add(n as u64);
         bb = bb.wrapping_add(n as u64);
     }
+}
+
+/// First offset of `needle` in `haystack`, raw bytes.
+/// An empty needle matches at 0. `fold_case` folds
+/// ASCII only, the C-locale strcasestr rule.
+fn find_subslice(haystack: &[u8], needle: &[u8], fold_case: bool) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    if needle.len() > haystack.len() {
+        return None;
+    }
+    let eq = |a: u8, b: u8| {
+        if fold_case {
+            a.eq_ignore_ascii_case(&b)
+        } else {
+            a == b
+        }
+    };
+    (0..=haystack.len() - needle.len())
+        .find(|&i| haystack[i..i + needle.len()].iter().zip(needle).all(|(&a, &b)| eq(a, b)))
 }
 
 fn write_cstr(core: &mut BridgeCore, addr: u64, text: &str, max: usize) -> usize {
@@ -10899,6 +10941,44 @@ pub fn call_libsys_fn(
             } else {
                 gate.x[0] = a.wrapping_div(b) as u64;
                 gate.x[1] = a.wrapping_rem(b) as u64;
+            }
+        }
+        f::MEMMEM => {
+            let haystack = guest_bytes(core, x[0], x[1] as usize);
+            let needle = guest_bytes(core, x[2], x[3] as usize);
+            // Empty needle answers the haystack even
+            // when the haystack length is zero.
+            if needle.is_empty() && x[3] == 0 {
+                ret(gate, x[0]);
+            } else {
+                match find_subslice(&haystack, &needle, false) {
+                    Some(pos) => ret(gate, x[0] + pos as u64),
+                    None => ret(gate, 0),
+                }
+            }
+        }
+        f::MEMRCHR => {
+            let bytes = guest_bytes(core, x[0], x[2] as usize);
+            match bytes.iter().rposition(|&c| c == x[1] as u8) {
+                Some(pos) => ret(gate, x[0] + pos as u64),
+                None => ret(gate, 0),
+            }
+        }
+        f::STRNSTR => {
+            // At most x[2] bytes, never past the NUL.
+            let haystack = read_cstr_bytes(core, x[0], x[2] as usize);
+            let needle = read_cstr_bytes(core, x[1], usize::MAX);
+            match find_subslice(&haystack, &needle, false) {
+                Some(pos) => ret(gate, x[0] + pos as u64),
+                None => ret(gate, 0),
+            }
+        }
+        f::STRCASESTR => {
+            let haystack = read_cstr_bytes(core, x[0], usize::MAX);
+            let needle = read_cstr_bytes(core, x[1], usize::MAX);
+            match find_subslice(&haystack, &needle, true) {
+                Some(pos) => ret(gate, x[0] + pos as u64),
+                None => ret(gate, 0),
             }
         }
         f::OPENDIR => {
@@ -31718,7 +31798,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31768,7 +31848,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31844,7 +31924,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31924,7 +32004,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32009,7 +32089,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32066,7 +32146,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32110,7 +32190,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32150,7 +32230,7 @@ mod tests {
                    Some(libsys_fn::MINHERIT));
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::MINHERIT));
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32211,7 +32291,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::IMAXDIV);
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -32264,4 +32344,91 @@ mod tests {
                        (i64::MIN as u64, 0));
         }
     }
+    #[test]
+    fn c32_memmem_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_memmem", libsys_fn::MEMMEM),
+            ("_memrchr", libsys_fn::MEMRCHR),
+            ("_strnstr", libsys_fn::STRNSTR),
+            ("_strcasestr", libsys_fn::STRCASESTR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let put = |core: &mut BridgeCore, bytes: &[u8]| -> u64 {
+            let addr = core.data_alloc(bytes.len() + 1, 1);
+            core.write_bytes(addr, bytes).unwrap();
+            core.write_bytes(addr + bytes.len() as u64, &[0]).unwrap();
+            addr
+        };
+        // memmem: raw bytes, embedded NUL and high bytes.
+        let hay = put(&mut core, b"a\0b\xffNeedle\0tail");
+        let needle = put(&mut core, b"\xffNeed");
+        assert_eq!(call(&mut core, libsys_fn::MEMMEM,
+                        [hay, 15, needle, 5, 0, 0, 0, 0, 0]), hay + 3);
+        let nul_needle = put(&mut core, b"\0b");
+        assert_eq!(call(&mut core, libsys_fn::MEMMEM,
+                        [hay, 15, nul_needle, 2, 0, 0, 0, 0, 0]), hay + 1);
+        // Empty needle answers the haystack, even at len 0.
+        assert_eq!(call(&mut core, libsys_fn::MEMMEM,
+                        [hay, 0, needle, 0, 0, 0, 0, 0, 0]), hay);
+        // Needle longer than the span, and not found: NULL.
+        assert_eq!(call(&mut core, libsys_fn::MEMMEM,
+                        [hay, 4, needle, 5, 0, 0, 0, 0, 0]), 0);
+        let absent = put(&mut core, b"xyz");
+        assert_eq!(call(&mut core, libsys_fn::MEMMEM,
+                        [hay, 15, absent, 3, 0, 0, 0, 0, 0]), 0);
+        // memrchr: last occurrence inside the span only.
+        let text = put(&mut core, b"abca\xffc");
+        assert_eq!(call(&mut core, libsys_fn::MEMRCHR,
+                        [text, b'a' as u64, 6, 0, 0, 0, 0, 0, 0]), text + 3);
+        assert_eq!(call(&mut core, libsys_fn::MEMRCHR,
+                        [text, 0xff, 6, 0, 0, 0, 0, 0, 0]), text + 4);
+        assert_eq!(call(&mut core, libsys_fn::MEMRCHR,
+                        [text, b'c' as u64, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MEMRCHR,
+                        [text, b'a' as u64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // strnstr: needle must fit inside len, never past NUL.
+        let hello = put(&mut core, b"hello world");
+        let world = put(&mut core, b"world");
+        assert_eq!(call(&mut core, libsys_fn::STRNSTR,
+                        [hello, world, 11, 0, 0, 0, 0, 0, 0]), hello + 6);
+        assert_eq!(call(&mut core, libsys_fn::STRNSTR,
+                        [hello, world, 10, 0, 0, 0, 0, 0, 0]), 0);
+        let empty = put(&mut core, b"");
+        assert_eq!(call(&mut core, libsys_fn::STRNSTR,
+                        [hello, empty, 0, 0, 0, 0, 0, 0, 0]), hello);
+        let split = put(&mut core, b"ab\0cd");
+        let cd = put(&mut core, b"cd");
+        assert_eq!(call(&mut core, libsys_fn::STRNSTR,
+                        [split, cd, 5, 0, 0, 0, 0, 0, 0]), 0);
+        // strcasestr: ASCII fold, high bytes exact.
+        let mixed = put(&mut core, b"HeLLo WoRLd");
+        assert_eq!(call(&mut core, libsys_fn::STRCASESTR,
+                        [mixed, world, 0, 0, 0, 0, 0, 0, 0]), mixed + 6);
+        let upper = put(&mut core, b"HELLO");
+        assert_eq!(call(&mut core, libsys_fn::STRCASESTR,
+                        [mixed, upper, 0, 0, 0, 0, 0, 0, 0]), mixed);
+        assert_eq!(call(&mut core, libsys_fn::STRCASESTR,
+                        [mixed, empty, 0, 0, 0, 0, 0, 0, 0]), mixed);
+        assert_eq!(call(&mut core, libsys_fn::STRCASESTR,
+                        [mixed, absent, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let high = put(&mut core, b"\xffABC");
+        let high_needle = put(&mut core, b"\xffabc");
+        assert_eq!(call(&mut core, libsys_fn::STRCASESTR,
+                        [high, high_needle, 0, 0, 0, 0, 0, 0, 0]), high);
+    }
+
 }
