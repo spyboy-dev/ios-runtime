@@ -4085,6 +4085,40 @@ enum {
 - (BOOL)isTrue;
 @end
 
+// NSLogicalTest: operator and held
+// subtests as real values in-process.
+// Plain init holds no operator and no
+// subtests, so isTrue is false. And/or/
+// not inits hold validated subtests
+// (host whose tests, or opaque guest
+// addresses never claimed true); isTrue
+// evaluates held host subtests for
+// real, counting each evaluation. No
+// script is executed and no Apple Event
+// is sent. Nil, non-test or non-array
+// values raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values. Logical-test selectors do not
+// leak onto other objects and their
+// selectors do not leak onto the test.
+// Equality and hash are by identity; no
+// copy.
+@interface NSLogicalTest : NSScriptWhoseTest
+- (instancetype)initWithAndTestWith:
+    (NSScriptWhoseTest *)test;
+- (instancetype)initWithAndTestWithTests:
+    (NSArray *)tests;
+- (instancetype)initWithNotTestWith:
+    (NSScriptWhoseTest *)test;
+- (instancetype)initWithNotTestWithTest:
+    (NSScriptWhoseTest *)test;
+- (instancetype)initWithOrTestWith:
+    (NSScriptWhoseTest *)test;
+- (instancetype)initWithOrTestWithTests:
+    (NSArray *)tests;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
