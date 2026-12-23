@@ -1228,7 +1228,28 @@ pub mod libsys_fn {
     // other flavor, are KERN_INVALID_ARGUMENT.
     // Unreadable /proc/stat is KERN_FAILURE.
     pub const HOST_STATISTICS: u32 = 1350;
-    pub const LAST: u32 = 1350;
+    // task_threads past host_statistics so no
+    // existing index moves: it had no symbol
+    // alias and answered ENOSYS, while
+    // mach_task_self/mach_thread_self already
+    // answer ports 1/2 and thread_info serves
+    // port 2. The guest task has the one thread
+    // every other model names (thread_id 1,
+    // name "main"), so the out array holds that
+    // one send right: a fresh send reference is
+    // taken on port 2, as task_threads hands
+    // the caller its own rights. The array is
+    // heap_alloc at vm_allocate alignment, the
+    // allocation vm_deallocate frees, so the
+    // caller's vm_deallocate(task, array,
+    // count * 4) releases it exactly as Mach
+    // requires. Null outs are
+    // KERN_INVALID_ARGUMENT, a null task the
+    // same, a non-self task KERN_INVALID_TASK
+    // (the task_info rule), allocation failure
+    // KERN_RESOURCE_SHORTAGE.
+    pub const TASK_THREADS: u32 = 1351;
+    pub const LAST: u32 = 1351;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1749,6 +1770,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_info" => f::TASK_INFO,
         "_thread_info" => f::THREAD_INFO,
         "_host_statistics" => f::HOST_STATISTICS,
+        "_task_threads" => f::TASK_THREADS,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -14512,6 +14534,54 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::TASK_THREADS => {
+            // (task, &thread_array, &thread_count);
+            // kern_return_t is the return value.
+            let (task, arrayp, countp) =
+                (x[0] as u32, x[1], x[2]);
+            let kr: u32 = if arrayp == 0 || countp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let array = {
+                    let mut state = cell.borrow_mut();
+                    // One send right, vm_allocate-shaped
+                    // allocation so vm_deallocate frees
+                    // it; take the caller's send
+                    // reference on the self thread port
+                    // (MACH_PORT_RIGHT_SEND = 0).
+                    let array =
+                        state.libsys.heap_alloc(core, 4, 16384);
+                    if array != 0 {
+                        let _ = state.libsys.mach_ipc.mod_refs(
+                            darwin_kernel::mach_ipc::THREAD_SELF_PORT,
+                            0,
+                            1,
+                        );
+                    }
+                    array
+                };
+                if array == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(
+                        core,
+                        array,
+                        &darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                            .to_le_bytes(),
+                    );
+                    put_bytes(core, arrayp, &array.to_le_bytes());
+                    put_bytes(core, countp, &1u32.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -23318,7 +23388,7 @@ mod tests {
             );
         }
         // Neighbors stay ENOSYS, never guessed.
-        for name in ["sched_rr_get_interval", "task_threads"] {
+        for name in ["sched_rr_get_interval"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -23669,9 +23739,6 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        for name in ["_task_threads"] {
-            assert_eq!(libsys_fn_for_symbol(name), None, "{name} ENOSYS");
-        }
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -23815,9 +23882,6 @@ mod tests {
             (libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&libsys_fn::THREAD_INFO)
         );
-        for name in ["_task_threads"] {
-            assert_eq!(libsys_fn_for_symbol(name), None, "{name} ENOSYS");
-        }
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, x: [u64; 9]| -> i64 {
@@ -23974,6 +24038,105 @@ mod tests {
             ([1, 3, out, countp, 0, 0, 0, 0, 0], 22),
         ] {
             assert_eq!(call(&mut core, x), want);
+        }
+    }
+
+    #[test]
+    fn task_threads_single_self_thread_array() {
+        assert_eq!(
+            libsys_fn_for_symbol("_task_threads"),
+            Some(libsys_fn::TASK_THREADS)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&libsys_fn::TASK_THREADS)
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let arrayp = core.data_alloc(8, 8);
+        let countp = core.data_alloc(4, 4);
+        // One thread: the self port thread_info
+        // serves, count 1, array vm_deallocate-able
+        // as Mach requires of the caller.
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_THREADS,
+                 [1, arrayp, countp, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let array = u64::from_le_bytes(
+            guest_bytes(&core, arrayp, 8).try_into().unwrap(),
+        );
+        assert!(array != 0);
+        assert_eq!(
+            u32::from_le_bytes(
+                guest_bytes(&core, countp, 4).try_into().unwrap()
+            ),
+            1
+        );
+        let port = u32::from_le_bytes(
+            guest_bytes(&core, array, 4).try_into().unwrap(),
+        );
+        assert_eq!(port, darwin_kernel::mach_ipc::THREAD_SELF_PORT);
+        // The returned right is usable: identifier
+        // info on it answers thread_id 1.
+        let out = core.data_alloc(24, 8);
+        core.write_bytes(countp, &6u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_INFO,
+                 [port as u64, 4, out, countp, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            u64::from_le_bytes(
+                guest_bytes(&core, out, 8).try_into().unwrap()
+            ),
+            1
+        );
+        // Caller cleanup shape: vm_deallocate the
+        // array, then a fresh call still succeeds
+        // with its own array.
+        assert_eq!(
+            call(&mut core, libsys_fn::VM_DEALLOCATE,
+                 [1, array, 4, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_THREADS,
+                 [1, arrayp, countp, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            u32::from_le_bytes(
+                guest_bytes(&core, countp, 4).try_into().unwrap()
+            ),
+            1
+        );
+        // Null task/outs invalid argument, non-self
+        // task invalid task.
+        for (x, want) in [
+            ([0, arrayp, countp, 0, 0, 0, 0, 0, 0], 4),
+            ([1, 0, countp, 0, 0, 0, 0, 0, 0], 4),
+            ([1, arrayp, 0, 0, 0, 0, 0, 0, 0], 4),
+            ([3, arrayp, countp, 0, 0, 0, 0, 0, 0], 16),
+            ([2, arrayp, countp, 0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(
+                call(&mut core, libsys_fn::TASK_THREADS, x),
+                want
+            );
         }
     }
 }
