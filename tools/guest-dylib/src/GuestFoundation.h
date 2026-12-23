@@ -3141,6 +3141,50 @@ authenticationMethod:(NSString *)authenticationMethod;
 - (NSArray *)distinguishedNames;
 @end
 
+// NSURLAuthenticationChallenge: protectionSpace,
+// proposedCredential, previousFailureCount,
+// failureResponse and error held as real values
+// in-process. A nil or non-NSURLProtectionSpace
+// space, a non-NSURLCredential proposed credential,
+// a negative failure count, a non-NSURLResponse
+// failure response or a non-NSError error raises
+// NSInvalidArgumentException; nothing is coerced.
+// Nil proposed credential, failure response and
+// error are held as none. The sender argument is
+// not retained; sender answers a fresh sender
+// object. Plain init holds no space, credential,
+// response or error and zero failures.
+@class NSURLAuthenticationChallenge;
+@protocol NSURLAuthenticationChallengeSender
+- (void)useCredential:(NSURLCredential *)credential
+    forAuthenticationChallenge:
+        (NSURLAuthenticationChallenge *)challenge;
+- (void)continueWithoutCredentialForAuthenticationChallenge:
+    (NSURLAuthenticationChallenge *)challenge;
+- (void)cancelAuthenticationChallenge:
+    (NSURLAuthenticationChallenge *)challenge;
+- (void)performDefaultHandlingForAuthenticationChallenge:
+    (NSURLAuthenticationChallenge *)challenge;
+- (void)rejectProtectionSpaceAndContinueWithChallenge:
+    (NSURLAuthenticationChallenge *)challenge;
+@end
+@interface NSURLAuthenticationChallenge : NSObject
+- (id)initWithProtectionSpace:
+        (NSURLProtectionSpace *)space
+          proposedCredential:
+        (NSURLCredential *)proposedCredential
+        previousFailureCount:(NSInteger)previousFailureCount
+             failureResponse:(NSURLResponse *)failureResponse
+                       error:(NSError *)error
+                      sender:(id)sender;
+- (NSURLProtectionSpace *)protectionSpace;
+- (NSURLCredential *)proposedCredential;
+- (NSInteger)previousFailureCount;
+- (NSURLResponse *)failureResponse;
+- (NSError *)error;
+- (id)sender;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;
