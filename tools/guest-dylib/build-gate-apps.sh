@@ -143,6 +143,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSFileProviderManager, "
          "_OBJC_CLASS_$_NSFileProviderService, "
          "_OBJC_METACLASS_$_NSFileProviderService, "
+         "_OBJC_CLASS_$_NSMetadataQuery, "
+         "_OBJC_METACLASS_$_NSMetadataQuery, "
          "_OBJC_CLASS_$_NSSortDescriptor, "
          "_OBJC_METACLASS_$_NSSortDescriptor, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
@@ -302,3 +304,4 @@ build_one itemprovider GateItemProviderApp com.example.gate.itemprovider
 build_one filepromise GateFilePromiseApp com.example.gate.filepromise
 build_one fileprovider GateFileProviderApp com.example.gate.fileprovider
 build_one fileservice GateFileServiceApp com.example.gate.fileservice
+build_one metadataquery GateMetadataQueryApp com.example.gate.metadataquery

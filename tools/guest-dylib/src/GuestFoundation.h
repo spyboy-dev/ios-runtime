@@ -1947,6 +1947,58 @@ enum {
 - (void)getFileProviderConnectionWithCompletionHandler:
     (void (^)(id connection, id error))completionHandler;
 @end
+// NSMetadataQuery: query state in this guest process
+// only. There is no Spotlight index or metadata daemon
+// here and none is faked: starting posts the gathering
+// notifications and finishes with no results, result
+// access raises NSRangeException, and wrong-type
+// property values, a negative batching interval, and
+// nil enumerate blocks raise
+// NSInvalidArgumentException.
+@class NSPredicate;
+#define NSMetadataQueryDidStartGatheringNotification \
+    @"NSMetadataQueryDidStartGatheringNotification"
+#define NSMetadataQueryDidFinishGatheringNotification \
+    @"NSMetadataQueryDidFinishGatheringNotification"
+#define NSMetadataQueryDidUpdateNotification \
+    @"NSMetadataQueryDidUpdateNotification"
+@interface NSMetadataQuery : NSObject
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSPredicate *)predicate;
+- (void)setPredicate:(NSPredicate *)predicate;
+- (NSArray *)searchScopes;
+- (void)setSearchScopes:(NSArray *)scopes;
+- (NSArray *)searchItems;
+- (void)setSearchItems:(NSArray *)items;
+- (NSArray *)sortDescriptors;
+- (void)setSortDescriptors:(NSArray *)descriptors;
+- (NSArray *)groupingAttributes;
+- (void)setGroupingAttributes:(NSArray *)attributes;
+- (NSArray *)valueListAttributes;
+- (void)setValueListAttributes:(NSArray *)attributes;
+- (id)operationQueue;
+- (void)setOperationQueue:(id)queue;
+- (double)notificationBatchingInterval;
+- (void)setNotificationBatchingInterval:(double)interval;
+- (BOOL)startQuery;
+- (void)stopQuery;
+- (BOOL)isStarted;
+- (BOOL)isGathering;
+- (BOOL)isStopped;
+- (void)disableUpdates;
+- (void)enableUpdates;
+- (NSUInteger)resultCount;
+- (NSArray *)results;
+- (NSArray *)groupedResults;
+- (NSDictionary *)valueLists;
+- (id)resultAtIndex:(NSUInteger)index;
+- (NSUInteger)indexOfResult:(id)result;
+- (id)valueOfAttribute:(NSString *)attribute
+    forResultAtIndex:(NSUInteger)index;
+- (void)enumerateResultsUsingBlock:
+    (void (^)(id result, NSUInteger index, BOOL *stop))block;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;

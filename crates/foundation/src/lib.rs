@@ -733,6 +733,25 @@ enum FoundationObject {
     FileProviderService {
         name: Option<String>,
     },
+    /// NSMetadataQuery (gate widening 83). Query state in
+    /// this guest process only: there is no Spotlight
+    /// index or metadata daemon here and none is faked,
+    /// so a started query gathers nothing and results
+    /// stay empty.
+    MetadataQuery {
+        predicate: Option<ObjectId>,
+        delegate: Option<ObjectId>,
+        operation_queue: Option<ObjectId>,
+        search_scopes: Option<ObjectId>,
+        search_items: Option<ObjectId>,
+        sort_descriptors: Option<ObjectId>,
+        grouping_attributes: Option<ObjectId>,
+        value_list_attributes: Option<ObjectId>,
+        batching_interval: f64,
+        started: bool,
+        stopped: bool,
+        updates_enabled: bool,
+    },
     TaskMetrics(crate::wave1::TaskMetricsState),
     TransactionMetrics(crate::wave1::TransactionMetricsState),
     WebSocketMessage {
@@ -1027,6 +1046,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSFileProviderDomain" => "NSObject",
         "NSFileProviderManager" => "NSObject",
         "NSFileProviderService" => "NSObject",
+        "NSMetadataQuery" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1624,6 +1644,9 @@ impl FoundationRuntime {
             }
             FoundationObject::FileProviderService { .. } => {
                 "NSFileProviderService".to_string()
+            }
+            FoundationObject::MetadataQuery { .. } => {
+                "NSMetadataQuery".to_string()
             }
             FoundationObject::TaskMetrics(_) => "NSURLSessionTaskMetrics".to_string(),
             FoundationObject::TransactionMetrics(_) => {
@@ -14360,6 +14383,91 @@ mod tests {
             let err = result.expect_err("validation must raise");
             assert_eq!(domain_of(&err), "NSInvalidArgumentException", "{selector}");
         }
+    }
+
+    #[test]
+    fn metadata_query_state_empty_results_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(
+            foundation_superclass("NSMetadataQuery"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let cls = "NSMetadataQuery";
+        let query = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "init", query, &[]);
+        assert_eq!(rt.class_name_of(query).unwrap(), cls);
+        // Defaults: nothing set, not started, interval 1.
+        for sel in ["predicate", "delegate", "searchScopes", "operationQueue"] {
+            assert!(matches!(send(&mut rt, cls, sel, query, &[]), FoundationValue::Null), "{sel}");
+        }
+        assert!(matches!(
+            send(&mut rt, cls, "notificationBatchingInterval", query, &[]),
+            FoundationValue::Double(v) if v == 1.0
+        ));
+        assert!(matches!(send(&mut rt, cls, "isStarted", query, &[]), FoundationValue::Bool(false)));
+        // Property round-trips.
+        let predicate = rt.alloc_default("NSPredicate").unwrap();
+        send(&mut rt, cls, "setPredicate:", query, &[ov(predicate)]);
+        assert_eq!(obj(send(&mut rt, cls, "predicate", query, &[])), predicate);
+        let scope = rt.nsstring("NSMetadataQueryUserHomeScope");
+        let scopes = rt.alloc(FoundationObject::Array(vec![scope]));
+        send(&mut rt, cls, "setSearchScopes:", query, &[ov(scopes)]);
+        assert_eq!(obj(send(&mut rt, cls, "searchScopes", query, &[])), scopes);
+        send(&mut rt, cls, "setSearchScopes:", query, &[FoundationValue::Null]);
+        assert!(matches!(send(&mut rt, cls, "searchScopes", query, &[]), FoundationValue::Null));
+        send(&mut rt, cls, "setNotificationBatchingInterval:", query, &[FoundationValue::Double(2.5)]);
+        assert!(matches!(
+            send(&mut rt, cls, "notificationBatchingInterval", query, &[]),
+            FoundationValue::Double(v) if v == 2.5
+        ));
+        send(&mut rt, cls, "disableUpdates", query, &[]);
+        send(&mut rt, cls, "enableUpdates", query, &[]);
+        // Start gathers nothing (no Spotlight daemon here,
+        // none faked) and finishes at once; second start
+        // answers false, stop then restart works.
+        assert!(matches!(send(&mut rt, cls, "startQuery", query, &[]), FoundationValue::Bool(true)));
+        assert!(matches!(send(&mut rt, cls, "isStarted", query, &[]), FoundationValue::Bool(true)));
+        assert!(matches!(send(&mut rt, cls, "isGathering", query, &[]), FoundationValue::Bool(false)));
+        assert!(matches!(send(&mut rt, cls, "startQuery", query, &[]), FoundationValue::Bool(false)));
+        assert_eq!(int(send(&mut rt, cls, "resultCount", query, &[])), 0);
+        let results = obj(send(&mut rt, cls, "results", query, &[]));
+        assert_eq!(int(send(&mut rt, "NSArray", "count", results, &[])), 0);
+        let lists = obj(send(&mut rt, cls, "valueLists", query, &[]));
+        assert_eq!(int(send(&mut rt, "NSDictionary", "count", lists, &[])), 0);
+        assert_eq!(
+            int(send(&mut rt, cls, "indexOfResult:", query, &[ov(scope)])),
+            i64::MAX
+        );
+        // Enumeration never calls its block: no results.
+        send(&mut rt, cls, "enumerateResultsUsingBlock:", query, &[FoundationValue::GuestAddr(4242)]);
+        assert!(rt.take_pending_blocks().is_empty());
+        send(&mut rt, cls, "stopQuery", query, &[]);
+        assert!(matches!(send(&mut rt, cls, "isStopped", query, &[]), FoundationValue::Bool(true)));
+        assert!(matches!(send(&mut rt, cls, "startQuery", query, &[]), FoundationValue::Bool(true)));
+        // Validation raises NSInvalidArgumentException;
+        // result access raises NSRangeException.
+        let domain_of = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        for (selector, args, want) in [
+            ("setPredicate:", vec![ov(scope)], "NSInvalidArgumentException"),
+            ("setSearchScopes:", vec![ov(scope)], "NSInvalidArgumentException"),
+            ("setOperationQueue:", vec![ov(scope)], "NSInvalidArgumentException"),
+            ("setNotificationBatchingInterval:", vec![FoundationValue::Double(-1.0)], "NSInvalidArgumentException"),
+            ("enumerateResultsUsingBlock:", vec![FoundationValue::GuestAddr(0)], "NSInvalidArgumentException"),
+            ("indexOfResult:", vec![FoundationValue::Null], "NSInvalidArgumentException"),
+            ("resultAtIndex:", vec![FoundationValue::Int(0)], "NSRangeException"),
+        ] {
+            let err = rt.send_message(cls, selector, query, &args)
+                .expect_err("validation must raise");
+            assert_eq!(domain_of(&err), want, "{selector}");
+        }
+        let attr = rt.nsstring("kMDItemDisplayName");
+        let err = rt.send_message(cls, "valueOfAttribute:forResultAtIndex:", query,
+            &[ov(attr), FoundationValue::Int(0)]).expect_err("range must raise");
+        assert_eq!(domain_of(&err), "NSRangeException");
     }
 
     #[test]

@@ -3976,6 +3976,53 @@ fn service_classes() -> Vec<ObjCClass> {
             ("copyWithZone:", "@@:@"),
             ("description", "@@:"),
         ]),
+        cls("NSMetadataQuery", &[
+            ("init", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("predicate", "@@:"),
+            ("setPredicate:", "v@:@"),
+            ("searchScopes", "@@:"),
+            ("setSearchScopes:", "v@:@"),
+            ("searchItems", "@@:"),
+            ("setSearchItems:", "v@:@"),
+            ("sortDescriptors", "@@:"),
+            ("setSortDescriptors:", "v@:@"),
+            ("groupingAttributes", "@@:"),
+            ("setGroupingAttributes:", "v@:@"),
+            ("valueListAttributes", "@@:"),
+            ("setValueListAttributes:", "v@:@"),
+            ("operationQueue", "@@:"),
+            ("setOperationQueue:", "v@:@"),
+            ("notificationBatchingInterval", "d@:"),
+            ("setNotificationBatchingInterval:", "v@:d"),
+            ("startQuery", "c@:"),
+            ("start", "c@:"),
+            ("stopQuery", "v@:"),
+            ("stop", "v@:"),
+            ("isStarted", "c@:"),
+            ("started", "c@:"),
+            ("isGathering", "c@:"),
+            ("gathering", "c@:"),
+            ("isStopped", "c@:"),
+            ("stopped", "c@:"),
+            ("disableUpdates", "v@:"),
+            ("enableUpdates", "v@:"),
+            ("resultCount", "Q@:"),
+            ("results", "@@:"),
+            ("groupedResults", "@@:"),
+            ("valueLists", "@@:"),
+            ("resultAtIndex:", "@@:Q"),
+            ("resultAt:", "@@:Q"),
+            ("indexOfResult:", "Q@:@"),
+            ("valueOfAttribute:forResultAtIndex:", "@@:@Q"),
+            ("valueOfAttribute:forResultAt:", "@@:@Q"),
+            ("enumerateResultsUsingBlock:", "v@:@?"),
+            ("enumerateResults:", "v@:@?"),
+            ("enumerateResultsWithOptions:usingBlock:", "v@:Q@?"),
+            ("enumerateResultsOptions:using:", "v@:Q@?"),
+            ("description", "@@:"),
+        ]),
         cls("NSOrthography", &[
             ("orthographyWithDominantScript:languageMap:", "@@:@ @"),
             ("defaultOrthographyForLanguage:", "@@:@"),
@@ -21796,6 +21843,20 @@ impl FoundationRuntime {
             "NSFileProviderService" => {
                 FoundationObject::FileProviderService { name: None }
             }
+            "NSMetadataQuery" => FoundationObject::MetadataQuery {
+                predicate: None,
+                delegate: None,
+                operation_queue: None,
+                search_scopes: None,
+                search_items: None,
+                sort_descriptors: None,
+                grouping_attributes: None,
+                value_list_attributes: None,
+                batching_interval: 1.0,
+                started: false,
+                stopped: false,
+                updates_enabled: true,
+            },
             "NSCalendar" => FoundationObject::Calendar(CalendarState::default()),
             "NSDateComponents" => {
                 FoundationObject::DateComponents(DateComponentsState::default())
@@ -22058,6 +22119,9 @@ impl FoundationRuntime {
             }
             "NSFileProviderService" => {
                 self.file_provider_service_send(selector, receiver, args)
+            }
+            "NSMetadataQuery" => {
+                self.metadata_query_send(selector, receiver, args)
             }
             _ => {
                 if is_network_class(class) {
@@ -46831,6 +46895,272 @@ impl FoundationRuntime {
                 name.unwrap_or_default()
             )))),
             _ => Err(no_method("NSFileProviderService", selector)),
+        }
+    }
+
+    // --- NSMetadataQuery ---
+    // Gate widening 83. Single guest process only: the
+    // query state (predicate, scopes, descriptors,
+    // delegate, queue, batching interval) is real here,
+    // but there is no Spotlight index or metadata daemon
+    // on the other side and none is faked. Starting posts
+    // the real gathering notifications in this process
+    // and finishes at once with no results; result access
+    // raises NSRangeException and enumeration never calls
+    // its block. Updates never arrive, so the update
+    // notification never fires.
+    fn metadata_query_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Snapshot the fields; setters write back below.
+        let fields = match self.objects.get(&receiver) {
+            Some(FoundationObject::MetadataQuery {
+                predicate,
+                delegate,
+                operation_queue,
+                search_scopes,
+                search_items,
+                sort_descriptors,
+                grouping_attributes,
+                value_list_attributes,
+                batching_interval,
+                started,
+                stopped,
+                updates_enabled,
+            }) => (
+                *predicate,
+                *delegate,
+                *operation_queue,
+                *search_scopes,
+                *search_items,
+                *sort_descriptors,
+                *grouping_attributes,
+                *value_list_attributes,
+                *batching_interval,
+                *started,
+                *stopped,
+                *updates_enabled,
+            ),
+            _ => return Err(missing("NSMetadataQuery")),
+        };
+        let (predicate, delegate, queue, scopes, items, sorts, groups, value_attrs, interval, started, stopped, _updates) = fields;
+        let opt = |value: Option<ObjectId>| match value {
+            Some(id) => FoundationValue::Object(id),
+            None => FoundationValue::Null,
+        };
+        // Validate an array-typed property value: nil
+        // clears, anything but an array raises.
+        let array_arg = |rt: &Self| -> Result<Option<ObjectId>, FoundationError> {
+            match a_opt_obj(args, 0) {
+                None => Ok(None),
+                Some(id) => match rt.objects.get(&id) {
+                    Some(FoundationObject::Array(_))
+                    | Some(FoundationObject::MutableArray(_)) => Ok(Some(id)),
+                    _ => Err(provider_invalid(&format!(
+                        "{selector} requires an NSArray or nil"
+                    ))),
+                },
+            }
+        };
+        macro_rules! set_field {
+            ($field:ident, $value:expr) => {{
+                let value = $value;
+                if let Some(FoundationObject::MetadataQuery { $field: slot, .. }) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                return Ok(FoundationValue::Void);
+            }};
+        }
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "delegate" => Ok(opt(delegate)),
+            "setDelegate:" => set_field!(delegate, a_opt_obj(args, 0)),
+            "predicate" => Ok(opt(predicate)),
+            "setPredicate:" => {
+                let value = match a_opt_obj(args, 0) {
+                    None => None,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Predicate(_)) => Some(id),
+                        _ => {
+                            return Err(provider_invalid(
+                                "setPredicate: requires an NSPredicate or nil",
+                            ))
+                        }
+                    },
+                };
+                set_field!(predicate, value)
+            }
+            "searchScopes" => Ok(opt(scopes)),
+            "setSearchScopes:" => set_field!(search_scopes, array_arg(self)?),
+            "searchItems" => Ok(opt(items)),
+            "setSearchItems:" => set_field!(search_items, array_arg(self)?),
+            "sortDescriptors" => Ok(opt(sorts)),
+            "setSortDescriptors:" => {
+                set_field!(sort_descriptors, array_arg(self)?)
+            }
+            "groupingAttributes" => Ok(opt(groups)),
+            "setGroupingAttributes:" => {
+                set_field!(grouping_attributes, array_arg(self)?)
+            }
+            "valueListAttributes" => Ok(opt(value_attrs)),
+            "setValueListAttributes:" => {
+                set_field!(value_list_attributes, array_arg(self)?)
+            }
+            "operationQueue" => Ok(opt(queue)),
+            "setOperationQueue:" => {
+                let value = match a_opt_obj(args, 0) {
+                    None => None,
+                    Some(id)
+                        if self.class_name_of(id).unwrap_or_default()
+                            == "NSOperationQueue" =>
+                    {
+                        Some(id)
+                    }
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "setOperationQueue: requires an NSOperationQueue or nil",
+                        ))
+                    }
+                };
+                set_field!(operation_queue, value)
+            }
+            "notificationBatchingInterval" => {
+                Ok(FoundationValue::Double(interval))
+            }
+            "setNotificationBatchingInterval:" => {
+                let value = a_dbl(args, 0, selector).map_err(|_| {
+                    provider_invalid(
+                        "setNotificationBatchingInterval: requires a number",
+                    )
+                })?;
+                if !value.is_finite() || value < 0.0 {
+                    return Err(provider_invalid(
+                        "setNotificationBatchingInterval: interval must not be negative",
+                    ));
+                }
+                set_field!(batching_interval, value)
+            }
+            "startQuery" | "start" => {
+                if started {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                if let Some(FoundationObject::MetadataQuery {
+                    started: s,
+                    stopped: t,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *s = true;
+                    *t = false;
+                }
+                // No index here: gathering starts and
+                // finishes in this process with nothing.
+                for name in [
+                    "NSMetadataQueryDidStartGatheringNotification",
+                    "NSMetadataQueryDidFinishGatheringNotification",
+                ] {
+                    let center = self.get_or_make_singleton(
+                        "notificationCenter",
+                        FoundationObject::NotificationCenter(
+                            NotificationCenterState::default(),
+                        ),
+                    );
+                    let note = self.alloc(FoundationObject::Notification {
+                        name: name.to_string(),
+                        object: Some(receiver),
+                        user_info: None,
+                    });
+                    self.post_notification(center, note);
+                }
+                Ok(FoundationValue::Bool(true))
+            }
+            "stopQuery" | "stop" => {
+                if let Some(FoundationObject::MetadataQuery {
+                    started: s,
+                    stopped: t,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *s = false;
+                    *t = true;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isStarted" | "started" => Ok(FoundationValue::Bool(started)),
+            // Gathering finishes inside startQuery.
+            "isGathering" | "gathering" => Ok(FoundationValue::Bool(false)),
+            "isStopped" | "stopped" => Ok(FoundationValue::Bool(stopped)),
+            "disableUpdates" => set_field!(updates_enabled, false),
+            "enableUpdates" => set_field!(updates_enabled, true),
+            "resultCount" => Ok(FoundationValue::Int(0)),
+            "results" | "groupedResults" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Array(Vec::new())),
+            )),
+            "valueLists" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::Dictionary {
+                    entries: Vec::new(),
+                    mutable: false,
+                },
+            ))),
+            "resultAtIndex:" | "resultAt:" => {
+                let _ = a_int(args, 0, selector).map_err(|_| {
+                    provider_invalid(&format!("{selector} requires an index"))
+                })?;
+                Err(FoundationError::Cocoa {
+                    domain: "NSRangeException".to_string(),
+                    code: 0,
+                    description: format!(
+                        "{selector} index out of bounds: query has no results"
+                    ),
+                })
+            }
+            "indexOfResult:" => {
+                if a_opt_obj(args, 0).is_none() {
+                    return Err(provider_invalid(
+                        "indexOfResult: requires a non-nil result",
+                    ));
+                }
+                // NSNotFound: no result is ever in the list.
+                Ok(FoundationValue::Int(i64::MAX))
+            }
+            "valueOfAttribute:forResultAtIndex:"
+            | "valueOfAttribute:forResultAt:" => {
+                let _ = self.fp_string_arg(args, 0, selector, "attribute")?;
+                Err(FoundationError::Cocoa {
+                    domain: "NSRangeException".to_string(),
+                    code: 0,
+                    description: format!(
+                        "{selector} index out of bounds: query has no results"
+                    ),
+                })
+            }
+            "enumerateResultsUsingBlock:" | "enumerateResults:" => {
+                let _ = provider_block_arg(args, 0, selector)?;
+                // No results: the block is never called.
+                Ok(FoundationValue::Void)
+            }
+            "enumerateResultsWithOptions:usingBlock:"
+            | "enumerateResultsOptions:using:" => {
+                let options = a_int(args, 0, selector).map_err(|_| {
+                    provider_invalid(&format!("{selector} requires options"))
+                })?;
+                if options & !1 != 0 {
+                    return Err(provider_invalid(&format!(
+                        "{selector} options {options} is not a known option"
+                    )));
+                }
+                let _ = provider_block_arg(args, 1, selector)?;
+                Ok(FoundationValue::Void)
+            }
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!("<NSMetadataQuery: started={started} results=0>"),
+            ))),
+            _ => Err(no_method("NSMetadataQuery", selector)),
         }
     }
 
