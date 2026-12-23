@@ -858,6 +858,15 @@ enum FoundationObject {
         cancelled: bool,
         modes: Vec<String>,
     },
+    UrlDownload {
+        request: Option<ObjectId>,
+        delegate_addr: u64,
+        resume_data: Option<ObjectId>,
+        destination: Option<String>,
+        allow_overwrite: bool,
+        deletes_file_upon_failure: bool,
+        cancelled: bool,
+    },
     AssertionHandler,
     PointerFunctions {
         options: i64,
@@ -1804,6 +1813,7 @@ impl FoundationRuntime {
             }
             FoundationObject::UrlProtocol { .. } => "NSURLProtocol".to_string(),
             FoundationObject::UrlConnection { .. } => "NSURLConnection".to_string(),
+            FoundationObject::UrlDownload { .. } => "NSURLDownload".to_string(),
             FoundationObject::AssertionHandler => "NSAssertionHandler".to_string(),
             FoundationObject::PointerFunctions { .. } => "NSPointerFunctions".to_string(),
             FoundationObject::TextTab { .. } => "NSTextTab".to_string(),
@@ -17965,6 +17975,110 @@ mod tests {
             assert_eq!(domain_of(err),
                 "NSInvalidArgumentException");
         }
+    }
+    #[test]
+    fn url_download_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLDownload";
+        let ov = FoundationValue::Object;
+        // Plain init: no request, resume data or
+        // destination; deletes file upon failure.
+        let dl = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", dl, &[]).unwrap();
+        for selector in ["request", "resumeData"] {
+            assert_eq!(rt.send_message(cls, selector, dl, &[])
+                .unwrap(), FoundationValue::Null, "{selector}");
+        }
+        assert_eq!(rt.send_message(cls,
+            "deletesFileUponFailure", dl, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        let url_text = rt.nsstring("https://example.com/f.zip");
+        let url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(url_text)])
+            .unwrap().as_object().unwrap();
+        let request = rt.send_class_message("NSURLRequest",
+            "requestWithURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        // No decoded resume in-process.
+        let mime = rt.nsstring("application/gzip");
+        assert_eq!(rt.send_class_message(cls,
+            "canResumeDownloadDecodedWithEncodingMIMEType:",
+            &[ov(mime)]).unwrap(), FoundationValue::Bool(false));
+        // Request init holds the request.
+        rt.send_message(cls, "initWithRequest:delegate:", dl,
+            &[ov(request), FoundationValue::GuestAddr(0x42)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "request", dl, &[])
+            .unwrap(), ov(request));
+        assert_eq!(rt.send_message(cls, "resumeData", dl, &[])
+            .unwrap(), FoundationValue::Null);
+        // Destination and flags are real values.
+        let dest = rt.nsstring("/tmp/f.zip");
+        rt.send_message(cls, "setDestination:allowOverwrite:",
+            dl, &[ov(dest), FoundationValue::Bool(true)])
+            .unwrap();
+        rt.send_message(cls, "setDeletesFileUponFailure:", dl,
+            &[FoundationValue::Bool(false)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "deletesFileUponFailure", dl, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        let desc_id = rt.send_message(cls, "description", dl,
+            &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSURLDownload"));
+        assert!(desc.contains("destination: /tmp/f.zip"));
+        assert!(desc.contains("allowOverwrite: true"));
+        // Resume init holds data and path, no request.
+        let data = rt.nsdata(b"resume");
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithResumeData:delegate:path:", other,
+            &[ov(data), FoundationValue::GuestAddr(0), ov(dest)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "resumeData", other,
+            &[]).unwrap(), ov(data));
+        assert_eq!(rt.send_message(cls, "request", other, &[])
+            .unwrap(), FoundationValue::Null);
+        rt.send_message(cls, "cancel", other, &[]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            other, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("cancelled: true"));
+        // Invalid values raise, old values stay.
+        assert!(rt.send_class_message(cls,
+            "canResumeDownloadDecodedWithEncodingMIMEType:",
+            &[ov(url)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "canResumeDownloadDecodedWithEncodingMIMEType:",
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithRequest:delegate:", dl,
+            &[ov(url), FoundationValue::GuestAddr(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithResumeData:delegate:path:", dl,
+            &[ov(url), FoundationValue::GuestAddr(0),
+              ov(dest)]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "initWithResumeData:delegate:path:", dl,
+            &[ov(data), FoundationValue::GuestAddr(0),
+              ov(empty)]).is_err());
+        assert!(rt.send_message(cls,
+            "setDestination:allowOverwrite:", dl,
+            &[FoundationValue::Null,
+              FoundationValue::Bool(true)]).is_err());
+        assert!(rt.send_message(cls,
+            "setDestination:allowOverwrite:", dl,
+            &[ov(empty), FoundationValue::Bool(true)]).is_err());
+        assert_eq!(rt.send_message(cls, "request", dl, &[])
+            .unwrap(), ov(request));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", dl,
+            &[ov(dl)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", dl,
+            &[ov(other)]).unwrap(), FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", dl, &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
     }
     #[test]
     fn url_connection_holds_real_values() {

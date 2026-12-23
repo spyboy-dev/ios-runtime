@@ -3434,6 +3434,7 @@ impl FoundationRuntime {
             | "NSURLSession"
             | "NSURLProtocol"
             | "NSURLConnection"
+            | "NSURLDownload"
         ) {
             return None;
         }
@@ -3530,6 +3531,7 @@ impl FoundationRuntime {
             | "NSURLSession"
             | "NSURLProtocol"
             | "NSURLConnection"
+            | "NSURLDownload"
         ) {
             return None;
         }

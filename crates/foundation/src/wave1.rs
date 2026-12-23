@@ -5660,6 +5660,21 @@ fn network_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSURLDownload", &[
+            ("canResumeDownloadDecodedWithEncodingMIMEType:", "c@:@"),
+            ("initWithRequest:delegate:", "@@:@@"),
+            ("initWithResumeData:delegate:path:", "@@:@@@"),
+            ("request", "@@:"),
+            ("resumeData", "@@:"),
+            ("setDestination:allowOverwrite:", "v@:@c"),
+            ("deletesFileUponFailure", "c@:"),
+            ("setDeletesFileUponFailure:", "v@:c"),
+            ("cancel", "v@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
     ]
 }
 
@@ -22012,6 +22027,15 @@ impl FoundationRuntime {
                 cancelled: false,
                 modes: Vec::new(),
             },
+            "NSURLDownload" => FoundationObject::UrlDownload {
+                request: None,
+                delegate_addr: 0,
+                resume_data: None,
+                destination: None,
+                allow_overwrite: false,
+                deletes_file_upon_failure: true,
+                cancelled: false,
+            },
             "NSMeasurement" => FoundationObject::Measurement {
                 value: 0.0,
                 unit: ObjectId::default(),
@@ -23309,7 +23333,8 @@ pub(crate) fn is_network_class(class: &str) -> bool {
             | "NSCachedURLResponse" | "NSHTTPCookie" | "NSHTTPCookieStorage" | "NSURLCredential"
             | "NSURLCredentialStorage" | "NSURLProtectionSpace" | "NSURLAuthenticationChallenge"
             | "NSURLSessionTaskMetrics" | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionWebSocketMessage" | "NSURLProtocol" | "NSURLConnection" | "NSHost" | "NSNetService"
+            | "NSURLSessionWebSocketMessage" | "NSURLProtocol" | "NSURLConnection" | "NSURLDownload"
+            | "NSHost" | "NSNetService"
             | "NSNetServiceBrowser"
     )
 }
@@ -51134,6 +51159,16 @@ impl FoundationRuntime {
             // non-string mode raises
             // NSInvalidArgumentException; nothing
             // is coerced or stored.
+            // Gate widening 110. No download or
+            // decoded resume happens in-process, so
+            // no encoding MIME type can resume; a
+            // nil or non-string type raises
+            // NSInvalidArgumentException.
+            ("NSURLDownload",
+             "canResumeDownloadDecodedWithEncodingMIMEType:") => {
+                self.download_string_arg(args, 0, selector)?;
+                Ok(FoundationValue::Bool(false))
+            }
             ("NSURLConnection", "canHandleRequest:") => {
                 let request = self.connection_request_arg(args, 0)?;
                 let url = self.request_url_string(request)
@@ -51242,6 +51277,7 @@ impl FoundationRuntime {
             "NSURLSessionWebSocketMessage" => self.websocket_message_send(selector, receiver, args),
             "NSURLProtocol" => self.url_protocol_send(selector, receiver, args),
             "NSURLConnection" => self.url_connection_send(selector, receiver, args),
+            "NSURLDownload" => self.url_download_send(selector, receiver, args),
             _ => Err(no_method(class, selector)),
         }
     }
@@ -56304,6 +56340,183 @@ impl FoundationRuntime {
             _ => Err(no_method("NSURLConnection", selector)),
         }
     }
+    fn download_string_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) => self.string_of(id, selector).map_err(|_| {
+                provider_invalid(
+                    "NSURLDownload argument must be an NSString",
+                )
+            }),
+            None => Err(provider_invalid(
+                "NSURLDownload argument must be an NSString",
+            )),
+        }
+    }
+
+    fn url_download_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 110. Request, delegate,
+        // resume data, destination, overwrite and
+        // deletes-file-upon-failure flags and
+        // cancel state held in-process; plain
+        // init holds none and deletes on failure.
+        // No download happens and no delegate
+        // callback fires. A nil or
+        // non-NSURLRequest request, nil or
+        // non-NSData resume data, or a nil,
+        // non-string or empty path raises
+        // NSInvalidArgumentException and old
+        // values stay. Identity equality, no copy.
+        let (request, resume_data, destination,
+             allow_overwrite, deletes, cancelled) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::UrlDownload {
+                    request, resume_data, destination,
+                    allow_overwrite,
+                    deletes_file_upon_failure, cancelled, ..
+                }) => (*request, *resume_data,
+                       destination.clone(), *allow_overwrite,
+                       *deletes_file_upon_failure, *cancelled),
+                _ => return Err(missing("NSURLDownload")),
+            };
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLDownload: {:#x}> {{ request: {}, resumeData: {}, destination: {}, allowOverwrite: {}, deletesFileUponFailure: {}, cancelled: {} }}",
+                receiver.0,
+                if request.is_some() { "set" } else { "none" },
+                if resume_data.is_some() { "set" } else { "none" },
+                destination.as_deref().unwrap_or("none"),
+                allow_overwrite, deletes, cancelled,
+            )))),
+            "initWithRequest:delegate:" => {
+                let request = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlRequest(_))
+                    ) => id,
+                    _ => return Err(provider_invalid(
+                        "NSURLDownload request must be an NSURLRequest",
+                    )),
+                };
+                let delegate = a_addr(args, 1);
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlDownload {
+                        request: Some(request),
+                        delegate_addr: delegate,
+                        resume_data: None,
+                        destination: None,
+                        allow_overwrite: false,
+                        deletes_file_upon_failure: true,
+                        cancelled: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithResumeData:delegate:path:" => {
+                let resume_data = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Data(_))
+                    ) => id,
+                    _ => return Err(provider_invalid(
+                        "NSURLDownload resumeData must be an NSData",
+                    )),
+                };
+                let delegate = a_addr(args, 1);
+                let path = self.download_string_arg(args, 2, selector)?;
+                if path.is_empty() {
+                    return Err(provider_invalid(
+                        "NSURLDownload path must not be empty",
+                    ));
+                }
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlDownload {
+                        request: None,
+                        delegate_addr: delegate,
+                        resume_data: Some(resume_data),
+                        destination: Some(path),
+                        allow_overwrite: false,
+                        deletes_file_upon_failure: true,
+                        cancelled: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "request" => Ok(match request {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "resumeData" => Ok(match resume_data {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "setDestination:allowOverwrite:" => {
+                let path = self.download_string_arg(args, 0, selector)?;
+                if path.is_empty() {
+                    return Err(provider_invalid(
+                        "NSURLDownload path must not be empty",
+                    ));
+                }
+                let overwrite = a_bool(args, 1, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSURLDownload allowOverwrite must be a BOOL",
+                    )
+                })?;
+                if let Some(FoundationObject::UrlDownload {
+                    destination, allow_overwrite, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *destination = Some(path);
+                    *allow_overwrite = overwrite;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "deletesFileUponFailure" => {
+                Ok(FoundationValue::Bool(deletes))
+            }
+            "setDeletesFileUponFailure:" => {
+                let value = a_bool(args, 0, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSURLDownload deletesFileUponFailure must be a BOOL",
+                    )
+                })?;
+                if let Some(FoundationObject::UrlDownload {
+                    deletes_file_upon_failure, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *deletes_file_upon_failure = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "cancel" => {
+                if let Some(FoundationObject::UrlDownload {
+                    cancelled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *cancelled = true;
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSURLDownload", selector)),
+        }
+    }
+
 }
 
 
