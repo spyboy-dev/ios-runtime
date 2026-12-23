@@ -2496,7 +2496,35 @@ pub mod libsys_fn {
     // EAI code getaddrinfo/getnameinfo return here.
     pub const WORDEXP: u32 = 1549;
     pub const WORDFREE: u32 = 1550;
-    pub const LAST: u32 = 1550;
+    // ftw/nftw past wordfree so no existing index
+    // moves: neither had a symbol alias and both
+    // answered ENOSYS (registry symbols only). The
+    // walk runs over the guest sandbox/system view
+    // (each guest path resolved like stat/lstat),
+    // Darwin typeflags FTW_F 0, FTW_D 1, FTW_DNR 2,
+    // FTW_NS 3, FTW_SL 4, FTW_DP 5, FTW_SLN 6 and
+    // flags FTW_PHYS 0x01, FTW_MOUNT 0x02,
+    // FTW_DEPTH 0x04, FTW_CHDIR 0x08; struct FTW is
+    // {int base, int level}, the stat buffer is the
+    // same 144-byte layout stat fills, and the guest
+    // callback runs via call_guest_fn with no state
+    // borrow held (the qsort/scandir mechanism), a
+    // nonzero callback return stopping the walk and
+    // becoming the result. Limits: the tree is
+    // snapshotted before the first callback, so
+    // callback mutations do not affect the walk;
+    // FTW_CHDIR is accepted but the bridge cwd model
+    // does not move (paths stay as constructed);
+    // nopenfd holds no fd per level here (transient
+    // read_dir only), so any positive value is
+    // accepted; ancestor cycles report FTW_DNR
+    // instead of descending, depth caps at 512 and
+    // the snapshot at 1,000,000 visits (ENOMEM); a
+    // failing callback propagates as a bridge error
+    // like qsort, not a -1 return.
+    pub const FTW: u32 = 1551;
+    pub const NFTW: u32 = 1552;
+    pub const LAST: u32 = 1552;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2671,6 +2699,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_alphasort" => f::ALPHASORT,
         "_wordexp" => f::WORDEXP,
         "_wordfree" => f::WORDFREE,
+        "_ftw" => f::FTW,
+        "_nftw" => f::NFTW,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -9262,6 +9292,229 @@ fn errno_of(err: &std::io::Error) -> i32 {
     }
 }
 
+
+/// One ftw/nftw visit: guest path as constructed from
+/// the root argument, the stat the callback sees
+/// (`None` for FTW_NS, where POSIX leaves it
+/// undefined), Darwin typeflag, and depth (root 0).
+struct FtwVisit {
+    path: String,
+    meta: Option<std::fs::Metadata>,
+    typeflag: i32,
+    level: i32,
+}
+
+struct FtwCtx {
+    nftw: bool,
+    phys: bool,
+    depth_first: bool,
+    mount: bool,
+    root_dev: Option<u64>,
+}
+
+/// Snapshot the ftw/nftw walk over the guest view.
+/// `Err(errno)` only when the root itself cannot be
+/// stat'ed (or the snapshot cap trips); per-node
+/// failures become FTW_NS/FTW_SLN/FTW_DNR visits.
+fn ftw_collect(
+    cell: &HleCell,
+    root: &str,
+    nftw: bool,
+    flags: i32,
+) -> Result<Vec<FtwVisit>, i32> {
+    let trimmed = root.trim_end_matches('/');
+    let root_disp = if trimmed.is_empty() {
+        if root.starts_with('/') {
+            "/"
+        } else {
+            return Err(ENOENT);
+        }
+    } else {
+        trimmed
+    };
+    let mut ctx = FtwCtx {
+        nftw,
+        phys: nftw && flags & 0x01 != 0,
+        depth_first: nftw && flags & 0x04 != 0,
+        mount: nftw && flags & 0x02 != 0,
+        root_dev: None,
+    };
+    let mut visits = Vec::new();
+    let mut ancestors: Vec<(u64, u64)> = Vec::new();
+    ftw_walk(
+        cell,
+        &mut ctx,
+        root_disp,
+        0,
+        true,
+        &mut ancestors,
+        &mut visits,
+    )?;
+    Ok(visits)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ftw_walk(
+    cell: &HleCell,
+    ctx: &mut FtwCtx,
+    guest: &str,
+    level: i32,
+    is_root: bool,
+    ancestors: &mut Vec<(u64, u64)>,
+    visits: &mut Vec<FtwVisit>,
+) -> Result<(), i32> {
+    use std::os::unix::fs::MetadataExt;
+    if visits.len() >= 1_000_000 {
+        return Err(ENOMEM);
+    }
+    let push = |visits: &mut Vec<FtwVisit>,
+                meta: Option<std::fs::Metadata>,
+                typeflag: i32| {
+        visits.push(FtwVisit {
+            path: guest.to_string(),
+            meta,
+            typeflag,
+            level,
+        });
+    };
+    let resolved = cell
+        .borrow_mut()
+        .libsys
+        .resolve_path_checked(guest, !ctx.phys);
+    let host = match resolved {
+        Ok((host, _)) => host,
+        Err(e) => {
+            if is_root {
+                return Err(e);
+            }
+            // Dangling or looping child link: report
+            // it from its lstat when there is one.
+            let lhost = cell
+                .borrow_mut()
+                .libsys
+                .resolve_path_checked(guest, false);
+            let lmeta = match lhost {
+                Ok((host, _)) => std::fs::symlink_metadata(&host).ok(),
+                Err(_) => None,
+            };
+            match lmeta {
+                Some(m) if m.file_type().is_symlink() => {
+                    let typeflag = if e == ELOOP || !ctx.nftw {
+                        3 // FTW_NS
+                    } else {
+                        6 // FTW_SLN
+                    };
+                    push(visits, Some(m), typeflag);
+                }
+                _ => push(visits, None, 3), // FTW_NS
+            }
+            return Ok(());
+        }
+    };
+    let meta = if ctx.phys {
+        match std::fs::symlink_metadata(&host) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let typeflag = if std::fs::metadata(&host).is_ok() {
+                    4 // FTW_SL
+                } else {
+                    6 // FTW_SLN
+                };
+                push(visits, Some(m), typeflag);
+                return Ok(());
+            }
+            Ok(m) => m,
+            Err(e) => {
+                if is_root {
+                    return Err(errno_of(&e));
+                }
+                push(visits, None, 3); // FTW_NS
+                return Ok(());
+            }
+        }
+    } else {
+        match std::fs::metadata(&host) {
+            Ok(m) => m,
+            Err(e) => {
+                if is_root {
+                    return Err(errno_of(&e));
+                }
+                // A dangling child link resolves to its
+                // missing target host path; report it
+                // from its own lstat.
+                let lmeta = cell
+                    .borrow_mut()
+                    .libsys
+                    .resolve_path_checked(guest, false)
+                    .ok()
+                    .and_then(|(host, _)| {
+                        std::fs::symlink_metadata(&host).ok()
+                    });
+                match lmeta {
+                    Some(m) if m.file_type().is_symlink() => {
+                        let typeflag = if ctx.nftw { 6 } else { 3 };
+                        push(visits, Some(m), typeflag);
+                    }
+                    _ => push(visits, None, 3), // FTW_NS
+                }
+                return Ok(());
+            }
+        }
+    };
+    if !meta.is_dir() {
+        push(visits, Some(meta), 0); // FTW_F
+        return Ok(());
+    }
+    if ctx.root_dev.is_none() {
+        ctx.root_dev = Some(meta.dev());
+    }
+    let key = (meta.dev(), meta.ino());
+    if ancestors.contains(&key) || level >= 512 {
+        push(visits, Some(meta), 2); // FTW_DNR
+        return Ok(());
+    }
+    if ctx.mount && !is_root && Some(meta.dev()) != ctx.root_dev {
+        push(visits, Some(meta), 1); // FTW_D, not descended
+        return Ok(());
+    }
+    let names: Vec<String> = match std::fs::read_dir(&host) {
+        Ok(read) => read
+            .flatten()
+            .map(|entry| {
+                entry.file_name().to_string_lossy().into_owned()
+            })
+            .collect(),
+        Err(_) => {
+            push(visits, Some(meta), 2); // FTW_DNR
+            return Ok(());
+        }
+    };
+    if !ctx.depth_first {
+        push(visits, Some(meta.clone()), 1); // FTW_D
+    }
+    ancestors.push(key);
+    for name in names {
+        let child = if guest == "/" {
+            format!("/{name}")
+        } else {
+            format!("{guest}/{name}")
+        };
+        ftw_walk(
+            cell,
+            ctx,
+            &child,
+            level + 1,
+            false,
+            ancestors,
+            visits,
+        )?;
+    }
+    ancestors.pop();
+    if ctx.depth_first {
+        push(visits, Some(meta), 5); // FTW_DP
+    }
+    Ok(())
+}
+
 /// Materialize the cached host CA bundle into the
 /// sandbox and return its host path, rewriting only
 /// when the cached copy differs. `None` when the host
@@ -15424,6 +15677,75 @@ pub fn call_libsys_fn(
                     std::cmp::Ordering::Greater => 1,
                 },
             );
+        }
+        f::FTW | f::NFTW => {
+            // ftw(path, fn, nopenfd);
+            // nftw(path, fn, nopenfd, flags). Count of
+            // the walk is the callback's nonzero return
+            // or 0; -1 with errno when the root cannot
+            // be stat'ed or the arguments are invalid.
+            let nftw = index == f::NFTW;
+            let flags = if nftw { x[3] as i32 } else { 0 };
+            if x[1] == 0 || x[2] as i64 <= 0 || flags & !0x0f != 0 {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let path = read_cstr_lossy(core, x[0]);
+            let visits = match ftw_collect(cell, &path, nftw, flags) {
+                Ok(visits) => visits,
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, e);
+                    return Ok(());
+                }
+            };
+            let width = visits
+                .iter()
+                .map(|visit| visit.path.len())
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let path_buf = core.data_alloc(width, 8);
+            let stat_buf = core.data_alloc(144, 8);
+            let ftw_buf = core.data_alloc(8, 8);
+            for visit in &visits {
+                write_cstr(core, path_buf, &visit.path, width);
+                match &visit.meta {
+                    Some(meta) => fill_stat(core, stat_buf, meta),
+                    None => put_bytes(core, stat_buf, &[0u8; 144]),
+                }
+                let base = if visit.path == "/" {
+                    0
+                } else {
+                    visit.path.rfind('/').map(|i| i + 1).unwrap_or(0)
+                        as i32
+                };
+                put_bytes(core, ftw_buf, &base.to_le_bytes());
+                put_bytes(
+                    core,
+                    ftw_buf + 4,
+                    &visit.level.to_le_bytes(),
+                );
+                // Guest callback, no state borrow held.
+                let args: Vec<u64> = if nftw {
+                    vec![
+                        path_buf,
+                        stat_buf,
+                        visit.typeflag as u64,
+                        ftw_buf,
+                    ]
+                } else {
+                    vec![path_buf, stat_buf, visit.typeflag as u64]
+                };
+                let result =
+                    core.call_guest_fn(x[1], &args, &[])? as i32;
+                if result != 0 {
+                    ret_i64(gate, result as i64);
+                    return Ok(());
+                }
+            }
+            ret_i64(gate, 0);
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -38064,7 +38386,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WORDFREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::NFTW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -38252,7 +38574,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WORDFREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::NFTW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -38356,7 +38678,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WORDFREE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::NFTW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -38533,6 +38855,136 @@ mod tests {
                 text
             );
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ftw_nftw_guest_round_trip() {
+        for (name, index) in [
+            ("_ftw", libsys_fn::FTW),
+            ("_nftw", libsys_fn::NFTW),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::NFTW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-ftw-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        std::fs::write(root.join("sub/b.txt"), b"x").unwrap();
+        std::fs::write(root.join("sub/deep/c.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink("a.txt", root.join("link_file"))
+            .unwrap();
+        std::os::unix::fs::symlink("sub", root.join("link_dir"))
+            .unwrap();
+        std::os::unix::fs::symlink("nope", root.join("dangling"))
+            .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir = Some(root.clone());
+        let by_path = |visits: &[FtwVisit]| {
+            visits
+                .iter()
+                .map(|v| (v.path.clone(), (v.typeflag, v.level)))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        // ftw: links followed, dangling child FTW_NS,
+        // root first preorder.
+        let visits = ftw_collect(&cell, ".", false, 0).unwrap();
+        assert_eq!(visits[0].path, ".");
+        assert_eq!((visits[0].typeflag, visits[0].level), (1, 0));
+        let map = by_path(&visits);
+        assert_eq!(map.len(), 12);
+        assert_eq!(map["./a.txt"], (0, 1));
+        assert_eq!(map["./sub"], (1, 1));
+        assert_eq!(map["./sub/b.txt"], (0, 2));
+        assert_eq!(map["./sub/deep/c.txt"], (0, 3));
+        assert_eq!(map["./link_file"], (0, 1));
+        assert_eq!(map["./link_dir"], (1, 1));
+        assert_eq!(map["./link_dir/deep/c.txt"], (0, 3));
+        assert_eq!(map["./dangling"], (3, 1));
+        // nftw FTW_PHYS: links reported, not descended.
+        let visits = ftw_collect(&cell, ".", true, 0x01).unwrap();
+        let map = by_path(&visits);
+        assert_eq!(map.len(), 9);
+        assert_eq!(map["./link_file"], (4, 1));
+        assert_eq!(map["./link_dir"], (4, 1));
+        assert_eq!(map["./dangling"], (6, 1));
+        assert!(!map.contains_key("./link_dir/b.txt"));
+        // nftw FTW_DEPTH: dirs postorder FTW_DP, root
+        // last; dangling FTW_SLN without PHYS.
+        let visits = ftw_collect(&cell, ".", true, 0x04).unwrap();
+        let last = visits.last().unwrap();
+        assert_eq!((last.path.as_str(), last.typeflag), (".", 5));
+        let pos = |path: &str| {
+            visits.iter().position(|v| v.path == path).unwrap()
+        };
+        assert!(pos("./sub") > pos("./sub/b.txt"));
+        assert!(pos("./sub/deep") > pos("./sub/deep/c.txt"));
+        assert_eq!(by_path(&visits)["./dangling"], (6, 1));
+        // FTW_MOUNT on one filesystem: same walk.
+        let plain = ftw_collect(&cell, ".", true, 0).unwrap();
+        let mounted = ftw_collect(&cell, ".", true, 0x02).unwrap();
+        assert_eq!(plain.len(), mounted.len());
+        // Root file, root dangling link under PHYS,
+        // missing and dangling roots without it.
+        let visits = ftw_collect(&cell, "a.txt", false, 0).unwrap();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].typeflag, 0);
+        let visits = ftw_collect(&cell, "dangling", true, 0x01)
+            .unwrap();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].typeflag, 6);
+        assert_eq!(ftw_collect(&cell, "dangling", false, 0).err(),
+                   Some(ENOENT));
+        assert_eq!(ftw_collect(&cell, "no-such", true, 0).err(),
+                   Some(ENOENT));
+        // Ancestor cycle: reported FTW_DNR, walk ends.
+        std::os::unix::fs::symlink("..", root.join("sub/loop"))
+            .unwrap();
+        let visits = ftw_collect(&cell, ".", false, 0).unwrap();
+        let map = by_path(&visits);
+        assert_eq!(map["./sub/loop"], (2, 2));
+        // Dispatch argument and root errors: -1. The
+        // callback itself is guest code, which the
+        // unit harness cannot run on this host (the
+        // scandir limit); the walk above is the same
+        // snapshot the dispatch feeds it.
+        let dir = write_cstr(&mut core, ".");
+        let missing = write_cstr(&mut core, "no-such");
+        assert_eq!(
+            call(&mut core, libsys_fn::FTW,
+                 [dir, 0, 4, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::FTW,
+                 [dir, 1, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::NFTW,
+                 [dir, 1, 4, 0x10, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::NFTW,
+                 [missing, 1, 4, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
