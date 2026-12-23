@@ -2136,7 +2136,19 @@ pub mod libsys_fn {
     // unwired: its flag values are not in this repo.
     pub const SYNC: u32 = 1471;
     pub const FSYNC_VOLUME_NP: u32 = 1472;
-    pub const LAST: u32 = 1472;
+    // Byte order past volume sync so no existing
+    // index moves: none of the four had a symbol
+    // alias and all answered ENOSYS. The guest is
+    // little-endian arm64 and network order is
+    // big-endian, so host-to-network and back are
+    // the same byte swap at each width: 32-bit for
+    // htonl/ntohl, 16-bit for htons/ntohs. Pure
+    // functions, no errno path.
+    pub const HTONL: u32 = 1473;
+    pub const HTONS: u32 = 1474;
+    pub const NTOHL: u32 = 1475;
+    pub const NTOHS: u32 = 1476;
+    pub const LAST: u32 = 1476;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2236,6 +2248,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fsync" => f::FSYNC,
         "_sync" => f::SYNC,
         "_fsync_volume_np" => f::FSYNC_VOLUME_NP,
+        "_htonl" => f::HTONL,
+        "_htons" => f::HTONS,
+        "_ntohl" => f::NTOHL,
+        "_ntohs" => f::NTOHS,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -10761,6 +10777,12 @@ pub fn call_libsys_fn(
                 }
             }
             ret(gate, 0);
+        }
+        f::HTONL | f::NTOHL => {
+            ret(gate, (x[0] as u32).swap_bytes() as u64);
+        }
+        f::HTONS | f::NTOHS => {
+            ret(gate, (x[0] as u16).swap_bytes() as u64);
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -31574,7 +31596,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31624,7 +31646,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31700,7 +31722,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31780,7 +31802,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31865,7 +31887,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FSYNC_VOLUME_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31909,5 +31931,47 @@ mod tests {
         assert_eq!(errno(&cell, &mut core), EBADF);
         assert_eq!(call(&mut core, libsys_fn::UNLINK,
                         [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn byte_order_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_htonl", libsys_fn::HTONL),
+            ("_htons", libsys_fn::HTONS),
+            ("_ntohl", libsys_fn::NTOHL),
+            ("_ntohs", libsys_fn::NTOHS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // Little-endian host to big-endian network: swap.
+        assert_eq!(call(&mut core, libsys_fn::HTONL,
+                        [0x0102_0304, 0, 0, 0, 0, 0, 0, 0, 0]), 0x0403_0201);
+        assert_eq!(call(&mut core, libsys_fn::HTONS,
+                        [0x0102, 0, 0, 0, 0, 0, 0, 0, 0]), 0x0201);
+        // Back again is the same swap, so round trips hold.
+        assert_eq!(call(&mut core, libsys_fn::NTOHL,
+                        [0x0403_0201, 0, 0, 0, 0, 0, 0, 0, 0]), 0x0102_0304);
+        assert_eq!(call(&mut core, libsys_fn::NTOHS,
+                        [0x0201, 0, 0, 0, 0, 0, 0, 0, 0]), 0x0102);
+        // High bits past the width are dropped, zero stays.
+        assert_eq!(call(&mut core, libsys_fn::HTONL,
+                        [0xffff_ffff_0102_0304, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0x0403_0201);
+        assert_eq!(call(&mut core, libsys_fn::HTONS,
+                        [0xffff_0102, 0, 0, 0, 0, 0, 0, 0, 0]), 0x0201);
+        assert_eq!(call(&mut core, libsys_fn::NTOHL, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::NTOHS, [0; 9]), 0);
     }
 }
