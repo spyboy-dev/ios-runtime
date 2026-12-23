@@ -4263,6 +4263,58 @@ enum {
     : NSScriptObjectSpecifier
 @end
 
+// NSRangeSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and start
+// and end specifiers as real values
+// in-process; guest specifiers held
+// opaque by address. Plain init holds
+// no start or end. Both range init
+// forms hold the validated values and
+// link as the container specifier's
+// child. No object graph is
+// evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key, nil or
+// non-object start or end, or nil
+// coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and start and end. Range
+// selectors do not leak onto the base,
+// index, name or property specifier or
+// other objects and their selectors do
+// not leak onto it. Equality and hash
+// are by identity; no copy. Usable as
+// an NSSpecifierTest specifier.
+@interface NSRangeSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    start:(NSScriptObjectSpecifier *)start
+    end:(NSScriptObjectSpecifier *)end;
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    startSpecifier:
+        (NSScriptObjectSpecifier *)startSpecifier
+    endSpecifier:
+        (NSScriptObjectSpecifier *)endSpecifier;
+- (NSScriptObjectSpecifier *)startSpecifier;
+- (NSScriptObjectSpecifier *)endSpecifier;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
