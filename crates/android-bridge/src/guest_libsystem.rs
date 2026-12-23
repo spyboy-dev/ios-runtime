@@ -2040,7 +2040,21 @@ pub mod libsys_fn {
     pub const PTHREAD_YIELD_NP: u32 = 1456;
     pub const PTHREAD_GETCONCURRENCY: u32 = 1457;
     pub const PTHREAD_SETCONCURRENCY: u32 = 1458;
-    pub const LAST: u32 = 1458;
+    // Pthread <-> Mach thread identity past
+    // concurrency so no existing index moves:
+    // neither had a symbol alias and both answered
+    // ENOSYS, while pthread_self answers 1 and
+    // mach_thread_self the thread self port.
+    // pthread_mach_thread_np(pthread) answers that
+    // port for the one guest thread and
+    // MACH_PORT_NULL for any other pthread value;
+    // pthread_from_mach_thread_np(port) is the
+    // exact inverse, 1 for the self port and NULL
+    // for any other name (no other thread exists
+    // to name, pthread_create is EAGAIN here).
+    pub const PTHREAD_MACH_THREAD_NP: u32 = 1459;
+    pub const PTHREAD_FROM_MACH_THREAD_NP: u32 = 1460;
+    pub const LAST: u32 = 1460;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2651,6 +2665,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::PTHREAD_GETCONCURRENCY,
         "_pthread_setconcurrency" =>
             f::PTHREAD_SETCONCURRENCY,
+        "_pthread_mach_thread_np" =>
+            f::PTHREAD_MACH_THREAD_NP,
+        "_pthread_from_mach_thread_np" =>
+            f::PTHREAD_FROM_MACH_THREAD_NP,
         "_mach_vm_read_overwrite" | "_vm_read_overwrite" =>
             f::MACH_VM_READ_OVERWRITE,
         "_thread_abort" | "_thread_abort_safely" =>
@@ -17988,6 +18006,31 @@ fn call_libsys_fn_tail(
             };
             ret(gate, value as u64);
         }
+        f::PTHREAD_MACH_THREAD_NP
+        | f::PTHREAD_FROM_MACH_THREAD_NP => {
+            // mach_thread_np(pthread) -> mach_port_t;
+            // from_mach_thread_np(port) -> pthread_t.
+            // pthread_self is 1, mach_thread_self is
+            // THREAD_SELF_PORT; exact inverses, any
+            // other value answers null.
+            let value: u64 =
+                if index == f::PTHREAD_MACH_THREAD_NP {
+                    if x[0] == 1 {
+                        u64::from(
+                            darwin_kernel::mach_ipc::THREAD_SELF_PORT,
+                        )
+                    } else {
+                        0 // MACH_PORT_NULL
+                    }
+                } else if x[0] as u32
+                    == darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                {
+                    1 // pthread_self
+                } else {
+                    0 // NULL, no such thread
+                };
+            ret(gate, value);
+        }
         f::HOST_KERNEL_VERSION | f::HOST_GET_BOOT_INFO => {
             // host_*(host, out[512 or 4096]).
             let (host, out) = (x[0] as u32, x[1]);
@@ -31184,8 +31227,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST,
-                   libsys_fn::PTHREAD_SETCONCURRENCY);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::PTHREAD_SETCONCURRENCY));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31237,5 +31280,56 @@ mod tests {
         assert_eq!(call(&mut core,
                         libsys_fn::PTHREAD_GETCONCURRENCY,
                         [0; 9]), 0);
+    }
+
+    #[test]
+    fn pthread_mach_thread_identity_family() {
+        for (name, index) in [
+            ("_pthread_mach_thread_np",
+             libsys_fn::PTHREAD_MACH_THREAD_NP),
+            ("_pthread_from_mach_thread_np",
+             libsys_fn::PTHREAD_FROM_MACH_THREAD_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST,
+                   libsys_fn::PTHREAD_FROM_MACH_THREAD_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // pthread_self (1) <-> mach_thread_self port
+        // round-trip; every other value null.
+        let self_pthread = call(&mut core,
+                                libsys_fn::PTHREAD_SELF, [0; 9]);
+        assert_eq!(self_pthread, 1);
+        let self_port = call(&mut core,
+                             libsys_fn::MACH_THREAD_SELF, [0; 9]);
+        assert!(self_port > 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_MACH_THREAD_NP,
+                        [self_pthread as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   self_port);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_FROM_MACH_THREAD_NP,
+                        [self_port as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   self_pthread);
+        for bad in [0u64, 2, 9999] {
+            assert_eq!(call(&mut core,
+                            libsys_fn::PTHREAD_MACH_THREAD_NP,
+                            [bad, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        for bad in [0u64, 1, 3, 9999] {
+            assert_eq!(call(&mut core,
+                            libsys_fn::PTHREAD_FROM_MACH_THREAD_NP,
+                            [bad, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
     }
 }
