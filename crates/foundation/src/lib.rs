@@ -19746,6 +19746,167 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn logical_test_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSLogicalTest";
+        let ov = FoundationValue::Object;
+        let base = rt.alloc_default("NSScriptWhoseTest")
+            .unwrap();
+        rt.send_message("NSScriptWhoseTest", "init",
+            base, &[]).unwrap();
+        // Plain init: no operator, no
+        // subtests, isTrue false.
+        let test = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", test, &[]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("operator: none"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("tests: 0"));
+        assert_eq!(rt.send_message(cls, "isTrue", test,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        // Not of a false base test is true,
+        // evaluated for real and counted on
+        // both.
+        rt.send_message(cls, "initWithNotTestWithTest:",
+            test, &[ov(base)]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("operator: not"));
+        assert_eq!(rt.send_message(cls, "isTrue", test,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 1"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("lastResult: true"));
+        let bdesc = rt.send_message("NSScriptWhoseTest",
+            "description", base, &[]).unwrap()
+            .as_object().unwrap();
+        assert!(rt.string_value(bdesc).unwrap()
+            .contains("evaluations: 1"));
+        // And/or over held arrays: and of
+        // [not-base, base] false, or of
+        // [base, not-base] true, empty and
+        // vacuously true, empty or false.
+        let not_base = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithNotTestWith:",
+            not_base, &[ov(base)]).unwrap();
+        let pair = rt.alloc(FoundationObject::Array(
+            vec![not_base, base]));
+        let and_test = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithAndTestWithTests:",
+            and_test, &[ov(pair)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue",
+            and_test, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        let or_test = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithOrTestWithTests:",
+            or_test, &[ov(pair)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue",
+            or_test, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        let empty = rt.alloc(FoundationObject::Array(
+            vec![]));
+        let empty_and = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithAndTestWithTests:",
+            empty_and, &[ov(empty)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue",
+            empty_and, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        let empty_or = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithOrTestWithTests:",
+            empty_or, &[ov(empty)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue",
+            empty_or, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        // Single and/or forms hold one
+        // subtest each.
+        let single_and = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithAndTestWith:",
+            single_and, &[ov(not_base)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue",
+            single_and, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        let single_or = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithOrTestWith:",
+            single_or, &[ov(base)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue",
+            single_or, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        // Opaque guest subtest is held but
+        // never claimed true, even under
+        // not.
+        let guest = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithNotTestWithTest:",
+            guest, &[FoundationValue::GuestAddr(0x1234)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue",
+            guest, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        // Self-cycle is unproven, no hang.
+        let cycle = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithNotTestWithTest:",
+            cycle, &[ov(cycle)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue",
+            cycle, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalid values raise, old stay.
+        let five = rt.nsnumber_int(5);
+        assert!(rt.send_message(cls,
+            "initWithNotTestWithTest:", test,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithAndTestWith:", test,
+            &[ov(five)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithOrTestWithTests:", test,
+            &[ov(five)]).is_err());
+        let bad = rt.alloc(FoundationObject::Array(
+            vec![five]));
+        assert!(rt.send_message(cls,
+            "initWithAndTestWithTests:", test,
+            &[ov(bad)]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            test, &[FoundationValue::Null]).is_err());
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("operator: not"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 1"));
+        // Re-init clears held values.
+        rt.send_message(cls, "init", test, &[]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("operator: none"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 0"));
+        // Selectors do not leak either way.
+        assert!(rt.send_message("NSNumber", "isTrue",
+            five, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", test,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            test, &[ov(test)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            test, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", test,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn script_whose_test_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSScriptWhoseTest";
