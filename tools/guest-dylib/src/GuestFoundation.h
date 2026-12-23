@@ -3541,6 +3541,55 @@ enum {
 - (NSConnection *)connectionForProxy;
 @end
 
+// NSConnection: receive and send ports,
+// root object, delegate, request modes
+// and timeouts held as real values
+// in-process. Plain init holds no ports,
+// no root object and no delegate, with
+// the default request mode and zero
+// timeouts, and is valid.
+// initWithReceivePort:sendPort: and the
+// factory hold the validated ports.
+// setRootObject: and setDelegate: hold
+// or clear, addRequestMode: and
+// removeRequestMode: hold modes without
+// duplicates, and setRequestTimeout: and
+// setReplyTimeout: hold finite
+// non-negative seconds. invalidate makes
+// isValid false and re-init restores
+// validity. No port message is sent or
+// received and no distant object is
+// vended. A non-NSPort port, a non-object
+// root or delegate, a bad timeout, or a
+// bad request mode raises
+// NSInvalidArgumentException with old
+// values staying. Connection selectors
+// do not leak onto ports and port
+// selectors do not leak onto the
+// connection. Equality and hash are by
+// identity; there is no copy.
+@interface NSConnection : NSObject
++ (NSConnection *)connectionWithReceivePort:(NSPort *)receivePort
+    sendPort:(NSPort *)sendPort;
+- (id)initWithReceivePort:(NSPort *)receivePort
+    sendPort:(NSPort *)sendPort;
+- (NSPort *)receivePort;
+- (NSPort *)sendPort;
+- (id)rootObject;
+- (void)setRootObject:(id)rootObject;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSArray *)requestModes;
+- (void)addRequestMode:(NSString *)mode;
+- (void)removeRequestMode:(NSString *)mode;
+- (double)requestTimeout;
+- (void)setRequestTimeout:(double)timeout;
+- (double)replyTimeout;
+- (void)setReplyTimeout:(double)timeout;
+- (BOOL)isValid;
+- (void)invalidate;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
