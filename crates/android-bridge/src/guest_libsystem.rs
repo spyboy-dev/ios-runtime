@@ -1199,13 +1199,36 @@ pub mod libsys_fn {
     // pthread_getname_np model), times in ns.
     // Short capacity or a non-self port is
     // KERN_INVALID_ARGUMENT, unreadable /proc
-    // KERN_FAILURE. host_statistics stays
-    // ENOSYS: HOST_VM_INFO page classes
-    // (wire/speculative/purgeable, lookups/hits)
-    // have no verified source here, so none of
-    // its counts are invented.
+    // KERN_FAILURE.
     pub const THREAD_INFO: u32 = 1349;
-    pub const LAST: u32 = 1349;
+    // host_statistics past thread_info so no
+    // existing index moves: it had no symbol
+    // alias and answered ENOSYS. Only
+    // HOST_CPU_LOAD_INFO (3, 4 words) is served:
+    // cpu_ticks user/system/idle/nice from the
+    // aggregate /proc/stat cpu line of the
+    // machine the guest runs on (the getloadavg
+    // grounding), USER_HZ ticks like Darwin hz
+    // ticks, truncated to natural_t as XNU
+    // casts. Linux splits what Darwin does not,
+    // so user+nice is USER (XNU never increments
+    // NICE, it stays 0), system+irq+softirq is
+    // SYSTEM, idle+iowait is IDLE; steal/guest
+    // have no Darwin state and are dropped
+    // (guest is already inside user/nice).
+    // Short capacity is KERN_FAILURE and a null
+    // or non-host port KERN_INVALID_HOST, the
+    // XNU host_statistics shape. HOST_LOAD_INFO
+    // stays unserved: avenrun has a /proc/loadavg
+    // source but mach_factor's averaging has no
+    // verified formula here, and HOST_VM_INFO
+    // page classes (wire/speculative/purgeable,
+    // lookups/hits) have no verified source, so
+    // neither is invented; both, like every
+    // other flavor, are KERN_INVALID_ARGUMENT.
+    // Unreadable /proc/stat is KERN_FAILURE.
+    pub const HOST_STATISTICS: u32 = 1350;
+    pub const LAST: u32 = 1350;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1725,6 +1748,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_host_info" => f::HOST_INFO,
         "_task_info" => f::TASK_INFO,
         "_thread_info" => f::THREAD_INFO,
+        "_host_statistics" => f::HOST_STATISTICS,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -14423,6 +14447,71 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::HOST_STATISTICS => {
+            // (host, flavor, info_out, &count_words);
+            // kern_return_t is the return value.
+            let (port, flavor, out, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let cap = if countp == 0 {
+                0
+            } else {
+                u32::from_le_bytes(
+                    guest_bytes(core, countp, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                )
+            };
+            let kr: u32 = if out == 0 || countp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if port
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST, XNU null-host rule
+            } else if flavor != 3 {
+                4 // only HOST_CPU_LOAD_INFO served
+            } else if cap < 4 {
+                5 // KERN_FAILURE, XNU short-count rule
+            } else {
+                // Aggregate /proc/stat cpu line:
+                // user nice system idle iowait irq
+                // softirq steal guest guest_nice.
+                let fields: Vec<u64> =
+                    std::fs::read_to_string("/proc/stat")
+                        .unwrap_or_default()
+                        .lines()
+                        .find(|line| {
+                            line.starts_with("cpu ")
+                        })
+                        .map(|line| {
+                            line.split_whitespace()
+                                .skip(1)
+                                .filter_map(|v| v.parse().ok())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                if fields.len() < 7 {
+                    5 // KERN_FAILURE
+                } else {
+                    let ticks: [u32; 4] = [
+                        (fields[0] + fields[1]) as u32,
+                        (fields[2] + fields[5] + fields[6])
+                            as u32,
+                        (fields[3] + fields[4]) as u32,
+                        0, // XNU never increments NICE
+                    ];
+                    for (i, w) in ticks.iter().enumerate() {
+                        put_bytes(
+                            core,
+                            out + (i as u64) * 4,
+                            &w.to_le_bytes(),
+                        );
+                    }
+                    put_bytes(core, countp, &4u32.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -23229,7 +23318,7 @@ mod tests {
             );
         }
         // Neighbors stay ENOSYS, never guessed.
-        for name in ["sched_rr_get_interval", "host_statistics", "task_threads"] {
+        for name in ["sched_rr_get_interval", "task_threads"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -23580,7 +23669,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        for name in ["_host_statistics", "_task_threads"] {
+        for name in ["_task_threads"] {
             assert_eq!(libsys_fn_for_symbol(name), None, "{name} ENOSYS");
         }
         let mut core = BridgeCore::new().unwrap();
@@ -23726,7 +23815,7 @@ mod tests {
             (libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&libsys_fn::THREAD_INFO)
         );
-        for name in ["_host_statistics", "_task_threads"] {
+        for name in ["_task_threads"] {
             assert_eq!(libsys_fn_for_symbol(name), None, "{name} ENOSYS");
         }
         let mut core = BridgeCore::new().unwrap();
@@ -23806,5 +23895,85 @@ mod tests {
         }
         set_count(&mut core, 9);
         assert_eq!(call(&mut core, [2, 3, out, countp, 0, 0, 0, 0, 0]), 4);
+    }
+
+    #[test]
+    fn host_statistics_cpu_load_from_proc_stat() {
+        assert_eq!(
+            libsys_fn_for_symbol("_host_statistics"),
+            Some(libsys_fn::HOST_STATISTICS)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&libsys_fn::HOST_STATISTICS)
+        );
+        // Unserved flavors are not symbols, they are
+        // flavors: LOAD/VM answer invalid argument
+        // below, never invented counts.
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: libsys_fn::HOST_STATISTICS as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(
+                &cell, core, libsys_fn::HOST_STATISTICS, &mut gate,
+            )
+            .unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(16, 8);
+        let countp = core.data_alloc(4, 4);
+        let set_count = |core: &mut BridgeCore, n: u32| {
+            core.write_bytes(countp, &n.to_le_bytes()).unwrap();
+        };
+        let count = |core: &BridgeCore| -> u32 {
+            u32::from_le_bytes(guest_bytes(core, countp, 4).try_into().unwrap())
+        };
+        let word = |core: &BridgeCore, i: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, out + i * 4, 4).try_into().unwrap(),
+            )
+        };
+        // HOST_CPU_LOAD_INFO: real /proc/stat ticks,
+        // idle and user nonzero on a booted host,
+        // NICE 0 as XNU leaves it, count 4. A second
+        // read never goes backwards (wrapping aside,
+        // same-boot deltas are small).
+        set_count(&mut core, 4);
+        assert_eq!(call(&mut core, [3, 3, out, countp, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count(&core), 4);
+        let first: Vec<u32> = (0..4).map(|i| word(&core, i)).collect();
+        assert!(first[0] > 0 && first[2] > 0);
+        assert_eq!(first[3], 0);
+        set_count(&mut core, 16);
+        assert_eq!(call(&mut core, [3, 3, out, countp, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(count(&core), 4);
+        for i in 0..3 {
+            assert!(word(&core, i as u64) >= first[i]);
+        }
+        // Short capacity KERN_FAILURE (XNU rule);
+        // LOAD/VM/unknown flavors, nulls invalid
+        // argument; null/non-host port invalid host.
+        set_count(&mut core, 3);
+        assert_eq!(call(&mut core, [3, 3, out, countp, 0, 0, 0, 0, 0]), 5);
+        set_count(&mut core, 16);
+        for (x, want) in [
+            ([3, 1, out, countp, 0, 0, 0, 0, 0], 4),
+            ([3, 2, out, countp, 0, 0, 0, 0, 0], 4),
+            ([3, 99, out, countp, 0, 0, 0, 0, 0], 4),
+            ([3, 3, 0, countp, 0, 0, 0, 0, 0], 4),
+            ([3, 3, out, 0, 0, 0, 0, 0, 0], 4),
+            ([0, 3, out, countp, 0, 0, 0, 0, 0], 22),
+            ([1, 3, out, countp, 0, 0, 0, 0, 0], 22),
+        ] {
+            assert_eq!(call(&mut core, x), want);
+        }
     }
 }
