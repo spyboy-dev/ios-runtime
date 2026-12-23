@@ -2322,7 +2322,32 @@ pub mod libsys_fn {
     pub const MBSINIT: u32 = 1522;
     pub const BTOWC: u32 = 1523;
     pub const WCTOB: u32 = 1524;
-    pub const LAST: u32 = 1524;
+    // Secure-memory family past wctob so no existing
+    // index moves: none of the six had a symbol alias
+    // and all answered ENOSYS, while bzero/memcmp/
+    // calloc/realloc/free already run the same heap.
+    // explicit_bzero zeroes like bzero (the bridge
+    // never elides the write). timingsafe_bcmp
+    // answers 0 equal / 1 different and
+    // timingsafe_memcmp the first differing byte
+    // difference, both scanning the whole span.
+    // reallocarray is realloc with nmemb*size
+    // overflow answering NULL/ENOMEM and the original
+    // block untouched. recallocarray additionally
+    // zeroes newly grown memory and the discarded
+    // tail/old block; oldnmemb*size overflow with a
+    // non-NULL ptr answers NULL/EINVAL. freezero
+    // zeroes the given span, then frees the whole
+    // block; NULL is a no-op. Bridge limit: NULL or
+    // unmapped spans read as zeroes and zeroing stops
+    // at the first unwritable chunk, like bcmp/bzero.
+    pub const EXPLICIT_BZERO: u32 = 1525;
+    pub const TIMINGSAFE_BCMP: u32 = 1526;
+    pub const TIMINGSAFE_MEMCMP: u32 = 1527;
+    pub const REALLOCARRAY: u32 = 1528;
+    pub const RECALLOCARRAY: u32 = 1529;
+    pub const FREEZERO: u32 = 1530;
+    pub const LAST: u32 = 1530;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2471,6 +2496,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mbsinit" => f::MBSINIT,
         "_btowc" => f::BTOWC,
         "_wctob" => f::WCTOB,
+        "_explicit_bzero" => f::EXPLICIT_BZERO,
+        "_timingsafe_bcmp" => f::TIMINGSAFE_BCMP,
+        "_timingsafe_memcmp" => f::TIMINGSAFE_MEMCMP,
+        "_reallocarray" => f::REALLOCARRAY,
+        "_recallocarray" => f::RECALLOCARRAY,
+        "_freezero" => f::FREEZERO,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -5807,6 +5838,24 @@ fn mb_first(bytes: &[u8]) -> MbFirst {
 fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
+    }
+}
+
+/// Zero a guest span in chunks without allocating
+/// the whole span; stops at the first unwritable
+/// chunk (NULL/unmapped bridge limit).
+fn zero_guest(core: &mut BridgeCore, addr: u64, len: u64) {
+    if addr == 0 {
+        return;
+    }
+    let zeros = [0u8; 4096];
+    let mut done = 0u64;
+    while done < len {
+        let chunk = (len - done).min(4096) as usize;
+        if core.write_bytes(addr + done, &zeros[..chunk]).is_err() {
+            break;
+        }
+        done += chunk as u64;
     }
 }
 
@@ -11731,6 +11780,150 @@ pub fn call_libsys_fn(
             } else {
                 ret_i64(gate, -1);
             }
+        }
+        f::EXPLICIT_BZERO => {
+            zero_guest(core, x[0], x[1]);
+            ret(gate, 0);
+        }
+        f::TIMINGSAFE_BCMP | f::TIMINGSAFE_MEMCMP => {
+            // Scan the whole span even after a
+            // difference; bcmp folds to 0/1, memcmp
+            // keeps the first differing byte difference.
+            let len = x[2];
+            let mut first_diff = 0i64;
+            let mut any_diff = 0u8;
+            let mut done = 0u64;
+            while done < len {
+                let chunk = (len - done).min(4096) as usize;
+                let a = guest_bytes(core, x[0] + done, chunk);
+                let b = guest_bytes(core, x[1] + done, chunk);
+                if a.is_empty() && b.is_empty() {
+                    break;
+                }
+                for i in 0..chunk {
+                    let av = a.get(i).copied().unwrap_or(0);
+                    let bv = b.get(i).copied().unwrap_or(0);
+                    any_diff |= av ^ bv;
+                    if first_diff == 0 && av != bv {
+                        first_diff = av as i64 - bv as i64;
+                    }
+                }
+                done += chunk as u64;
+            }
+            if index == f::TIMINGSAFE_BCMP {
+                ret(gate, (any_diff != 0) as u64);
+            } else {
+                ret_i64(gate, first_diff);
+            }
+        }
+        f::REALLOCARRAY | f::RECALLOCARRAY => {
+            // reallocarray(ptr, nmemb, size);
+            // recallocarray(ptr, oldnmemb, newnmemb,
+            // size) with zeroed growth/discards.
+            let recalloc = index == f::RECALLOCARRAY;
+            let ptr = x[0];
+            let (old_nmemb, new_nmemb, size) = if recalloc {
+                (x[1], x[2], x[3])
+            } else {
+                (0, x[1], x[2])
+            };
+            let Some(new_total) = new_nmemb.checked_mul(size) else {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, ENOMEM);
+                gate.x[0] = 0;
+                return Ok(());
+            };
+            let old_total = if recalloc && ptr != 0 {
+                match old_nmemb.checked_mul(size) {
+                    Some(total) => total,
+                    None => {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate, EINVAL);
+                        gate.x[0] = 0;
+                        return Ok(());
+                    }
+                }
+            } else {
+                0
+            };
+            if ptr == 0 {
+                // recallocarray(NULL, ...) is calloc;
+                // heap_alloc hands out zeroed blocks.
+                let mut state = cell.borrow_mut();
+                let addr = state.libsys.heap_alloc(core, new_total, 16);
+                if addr == 0 {
+                    fail(core, &mut state, gate, ENOMEM);
+                    gate.x[0] = 0;
+                } else {
+                    ret(gate, addr);
+                }
+                return Ok(());
+            }
+            if new_total == 0 {
+                if recalloc {
+                    let known = cell.borrow().libsys.heap_size_of(ptr);
+                    let span = if known > 0 {
+                        old_total.min(known)
+                    } else {
+                        old_total
+                    };
+                    zero_guest(core, ptr, span);
+                }
+                cell.borrow_mut().libsys.heap_free_block(ptr);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let known = cell.borrow().libsys.heap_size_of(ptr);
+            let old_span = if recalloc {
+                if known > 0 { old_total.min(known) } else { old_total }
+            } else {
+                known
+            };
+            let in_place = if recalloc { old_span } else { known };
+            if known > 0 && new_total <= in_place {
+                // Shrink/equal in place via realloc;
+                // recalloc zeroes the discarded tail
+                // first so it cannot leak on reuse.
+                if recalloc && old_span > new_total {
+                    zero_guest(core, ptr + new_total, old_span - new_total);
+                }
+                gate.x[1] = new_total;
+                return call_libsys_fn(cell, core, f::REALLOC, gate);
+            }
+            let mut state = cell.borrow_mut();
+            let addr = state.libsys.heap_alloc(core, new_total, 16);
+            if addr == 0 {
+                // Original block stays untouched.
+                fail(core, &mut state, gate, ENOMEM);
+                gate.x[0] = 0;
+                return Ok(());
+            }
+            let copy_len = old_span.min(new_total);
+            let bytes = guest_bytes(core, ptr, copy_len as usize);
+            put_bytes(core, addr, &bytes);
+            if recalloc {
+                // Grown span is already zero from
+                // heap_alloc; make it explicit, then
+                // discard the old block's contents.
+                drop(state);
+                if new_total > copy_len {
+                    zero_guest(core, addr + copy_len, new_total - copy_len);
+                }
+                zero_guest(core, ptr, old_span);
+                cell.borrow_mut().libsys.heap_free_block(ptr);
+            } else {
+                state.libsys.heap_free_block(ptr);
+            }
+            ret(gate, addr);
+        }
+        f::FREEZERO => {
+            if x[0] != 0 {
+                let known = cell.borrow().libsys.heap_size_of(x[0]);
+                let span = if known > 0 { x[1].min(known) } else { x[1] };
+                zero_guest(core, x[0], span);
+                cell.borrow_mut().libsys.heap_free_block(x[0]);
+            }
+            ret(gate, 0);
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -33696,7 +33889,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCTOB);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FREEZERO);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
