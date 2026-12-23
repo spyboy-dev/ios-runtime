@@ -1125,7 +1125,25 @@ pub mod libsys_fn {
     // supplementary set never moves for uid 501.
     pub const GETGROUPLIST: u32 = 1343;
     pub const INITGROUPS: u32 = 1344;
-    pub const LAST: u32 = 1344;
+    // pthread scheduling past grouplist so no
+    // existing index moves: pthread_getschedparam/
+    // setschedparam had no symbol alias and
+    // answered ENOSYS, while the sched_* family
+    // above already owns the guest policy/priority
+    // state (OTHER/31 start, band 15..=47, RR/FIFO
+    // EPERM for uid 501). The pthread pair reads
+    // and moves that same state, so sched_getparam
+    // and pthread_getschedparam never disagree.
+    // pthread shape: the error number is the
+    // return value, errno untouched; a null
+    // thread is ESRCH (the pthread_getcpuclockid
+    // rule), null out/param pointers EINVAL.
+    // sched_rr_get_interval stays ENOSYS: the
+    // guest runs SCHED_OTHER and no Darwin RR
+    // quantum is modeled, so none is invented.
+    pub const PTHREAD_GETSCHEDPARAM: u32 = 1345;
+    pub const PTHREAD_SETSCHEDPARAM: u32 = 1346;
+    pub const LAST: u32 = 1346;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1640,6 +1658,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sched_setparam" => f::SCHED_SETPARAM,
         "_getgrouplist" => f::GETGROUPLIST,
         "_initgroups" => f::INITGROUPS,
+        "_pthread_getschedparam" => f::PTHREAD_GETSCHEDPARAM,
+        "_pthread_setschedparam" => f::PTHREAD_SETSCHEDPARAM,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -13985,6 +14005,51 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::PTHREAD_GETSCHEDPARAM | f::PTHREAD_SETSCHEDPARAM => {
+            // getschedparam(thread, &policy, &param);
+            // setschedparam(thread, policy, &param).
+            // Errors return the number itself.
+            let mut state = cell.borrow_mut();
+            let result: i32 = if x[0] == 0 {
+                ESRCH
+            } else if index == f::PTHREAD_GETSCHEDPARAM {
+                if x[1] == 0 || x[2] == 0 {
+                    EINVAL
+                } else {
+                    put_bytes(
+                        core,
+                        x[1],
+                        &state.libsys.sched_policy.to_le_bytes(),
+                    );
+                    put_bytes(
+                        core,
+                        x[2],
+                        &state.libsys.sched_priority.to_le_bytes(),
+                    );
+                    0
+                }
+            } else {
+                let policy = x[1] as i32;
+                if x[2] == 0 || ![1, 2, 4].contains(&policy) {
+                    EINVAL
+                } else {
+                    let b = guest_bytes(core, x[2], 4);
+                    let prio = i32::from_le_bytes(
+                        b.try_into().unwrap_or([0; 4]),
+                    );
+                    if !(15..=47).contains(&prio) {
+                        EINVAL
+                    } else if policy != 1 {
+                        EPERM
+                    } else {
+                        state.libsys.sched_policy = policy;
+                        state.libsys.sched_priority = prio;
+                        0
+                    }
+                }
+            };
+            ret_i64(gate, i64::from(result));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -22791,7 +22856,7 @@ mod tests {
             );
         }
         // Neighbors stay ENOSYS, never guessed.
-        for name in ["sched_rr_get_interval", "pthread_getschedparam"] {
+        for name in ["sched_rr_get_interval", "host_info", "task_info"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
