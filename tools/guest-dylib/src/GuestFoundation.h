@@ -3988,6 +3988,80 @@ enum {
     (id)container count:(NSUInteger *)count;
 @end
 
+// NSScriptSuiteRegistry: loaded suites,
+// registered descriptions and loaded
+// bundles held as real values
+// in-process. Plain init holds none.
+// The shared registry is one singleton;
+// setShared: replaces it with a
+// validated registry. loadSuiteWith:
+// from: parses a host-readable suite
+// dictionary for real (Name,
+// AppleEventCode, Classes and Commands
+// entries with their codes); a guest
+// dictionary is held opaque with no
+// suite name claimed. Reloading a named
+// suite replaces it. loadSuitesFrom:
+// holds the bundle; no scriptSuite
+// resource is read from disk, so it
+// adds no suites by itself. register:
+// folds a host script class or command
+// description into its named suite for
+// real; any other object is held
+// registered with no suite invented.
+// suiteNames, appleEventCodeForSuite:,
+// suiteForAppleEventCode: and
+// bundleForSuite: read held values.
+// classDescriptionsInSuite: and
+// commandDescriptionsInSuite: answer
+// real cached description objects for a
+// known suite and nil for an unknown
+// one; class and command descriptions
+// are also found by Apple event codes.
+// aeteResource: answers nil: no aete
+// resource is synthesized or loaded
+// in-process. No Apple Event is sent.
+// Nil or non-object dictionary, bundle,
+// coder or registered description, a
+// suite dictionary with no non-empty
+// Name, a non-dictionary Classes or
+// Commands section, a nil, non-string
+// or empty suite name, a non-integer
+// Apple event code, or a non-registry
+// shared value raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears all
+// held values. Registry selectors do
+// not leak onto other objects and their
+// selectors do not leak onto the
+// registry. Equality and hash are by
+// identity; no copy.
+@interface NSScriptSuiteRegistry : NSObject
++ (NSScriptSuiteRegistry *)sharedScriptSuiteRegistry;
++ (NSScriptSuiteRegistry *)shared;
++ (void)setShared:(NSScriptSuiteRegistry *)registry;
+- (void)loadSuitesFrom:(NSBundle *)bundle;
+- (void)loadSuiteWith:(NSDictionary *)suiteDictionary
+    from:(NSBundle *)bundle;
+- (void)register:(id)description;
+- (NSArray *)suiteNames;
+- (unsigned int)appleEventCodeForSuite:
+    (NSString *)suiteName;
+- (NSString *)suiteForAppleEventCode:
+    (unsigned int)code;
+- (NSBundle *)bundleForSuite:(NSString *)suiteName;
+- (id)aeteResource:(NSString *)suiteName;
+- (NSArray *)classDescriptionsInSuite:
+    (NSString *)suiteName;
+- (NSArray *)commandDescriptionsInSuite:
+    (NSString *)suiteName;
+- (id)classDescriptionWithAppleEventCode:
+    (unsigned int)code;
+- (id)commandDescriptionWithAppleEventClass:
+    (unsigned int)classCode
+    andAppleEventCode:(unsigned int)code;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
