@@ -3074,6 +3074,27 @@ enum {
 - (void)removeAllCachedResponses;
 @end
 
+// NSURLSessionWebSocketMessage: type and payload
+// held as real values in-process, data kind 0
+// holding NSData and string kind 1 holding the
+// string, the other payload nil. Nil or
+// non-NSData data and nil or non-string string
+// raise NSInvalidArgumentException; nothing is
+// coerced. Plain init is a data message with no
+// payload.
+typedef NSInteger NSURLSessionWebSocketMessageType;
+enum {
+    NSURLSessionWebSocketMessageTypeData = 0,
+    NSURLSessionWebSocketMessageTypeString = 1
+};
+@interface NSURLSessionWebSocketMessage : NSObject
+- (id)initWithData:(NSData *)data;
+- (id)initWithString:(NSString *)string;
+- (NSURLSessionWebSocketMessageType)type;
+- (NSData *)data;
+- (NSString *)string;
+@end
+
 // NSURLCredential: user, password and persistence
 // held as real values in-process. A nil password is
 // no password; an empty password is a password. A
