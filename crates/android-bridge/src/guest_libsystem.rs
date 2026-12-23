@@ -2148,7 +2148,22 @@ pub mod libsys_fn {
     pub const HTONS: u32 = 1474;
     pub const NTOHL: u32 = 1475;
     pub const NTOHS: u32 = 1476;
-    pub const LAST: u32 = 1476;
+    // Find-first/last-set past byte order so no
+    // existing index moves: none of the six had a
+    // symbol alias and all answered ENOSYS. ffs is
+    // one plus the trailing-zero count, fls the
+    // one-based position of the highest set bit,
+    // both 0 for a zero argument. Widths follow
+    // Darwin LP64: int forms read 32 bits, the l
+    // and ll forms the full 64-bit register. Pure
+    // functions, no errno path.
+    pub const FFS: u32 = 1477;
+    pub const FFSL: u32 = 1478;
+    pub const FFSLL: u32 = 1479;
+    pub const FLS: u32 = 1480;
+    pub const FLSL: u32 = 1481;
+    pub const FLSLL: u32 = 1482;
+    pub const LAST: u32 = 1482;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2252,6 +2267,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_htons" => f::HTONS,
         "_ntohl" => f::NTOHL,
         "_ntohs" => f::NTOHS,
+        "_ffs" => f::FFS,
+        "_ffsl" => f::FFSL,
+        "_ffsll" => f::FFSLL,
+        "_fls" => f::FLS,
+        "_flsl" => f::FLSL,
+        "_flsll" => f::FLSLL,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -10783,6 +10804,22 @@ pub fn call_libsys_fn(
         }
         f::HTONS | f::NTOHS => {
             ret(gate, (x[0] as u16).swap_bytes() as u64);
+        }
+        f::FFS => {
+            let v = x[0] as u32;
+            ret(gate, if v == 0 { 0 } else { v.trailing_zeros() as u64 + 1 });
+        }
+        f::FFSL | f::FFSLL => {
+            let v = x[0];
+            ret(gate, if v == 0 { 0 } else { v.trailing_zeros() as u64 + 1 });
+        }
+        f::FLS => {
+            let v = x[0] as u32;
+            ret(gate, if v == 0 { 0 } else { 32 - v.leading_zeros() as u64 });
+        }
+        f::FLSL | f::FLSLL => {
+            let v = x[0];
+            ret(gate, if v == 0 { 0 } else { 64 - v.leading_zeros() as u64 });
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -31596,7 +31633,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31646,7 +31683,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31722,7 +31759,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31802,7 +31839,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31887,7 +31924,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31944,7 +31981,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NTOHS);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31973,5 +32010,52 @@ mod tests {
                         [0xffff_0102, 0, 0, 0, 0, 0, 0, 0, 0]), 0x0201);
         assert_eq!(call(&mut core, libsys_fn::NTOHL, [0; 9]), 0);
         assert_eq!(call(&mut core, libsys_fn::NTOHS, [0; 9]), 0);
+    }
+
+    #[test]
+    fn ffs_fls_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_ffs", libsys_fn::FFS),
+            ("_ffsl", libsys_fn::FFSL),
+            ("_ffsll", libsys_fn::FFSLL),
+            ("_fls", libsys_fn::FLS),
+            ("_flsl", libsys_fn::FLSL),
+            ("_flsll", libsys_fn::FLSLL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let one = |v: u64| [v, 0, 0, 0, 0, 0, 0, 0, 0];
+        // Zero answers 0 at every width.
+        for index in [libsys_fn::FFS, libsys_fn::FFSL, libsys_fn::FFSLL,
+                      libsys_fn::FLS, libsys_fn::FLSL, libsys_fn::FLSLL] {
+            assert_eq!(call(&mut core, index, one(0)), 0);
+        }
+        // ffs: lowest set bit, one-based.
+        assert_eq!(call(&mut core, libsys_fn::FFS, one(1)), 1);
+        assert_eq!(call(&mut core, libsys_fn::FFS, one(0x18)), 4);
+        assert_eq!(call(&mut core, libsys_fn::FFS, one(0x8000_0000)), 32);
+        assert_eq!(call(&mut core, libsys_fn::FFSL, one(1 << 40)), 41);
+        assert_eq!(call(&mut core, libsys_fn::FFSLL, one(1 << 63)), 64);
+        // int form drops high bits: only bit 40 set is 0.
+        assert_eq!(call(&mut core, libsys_fn::FFS, one(1 << 40)), 0);
+        // fls: highest set bit, one-based.
+        assert_eq!(call(&mut core, libsys_fn::FLS, one(1)), 1);
+        assert_eq!(call(&mut core, libsys_fn::FLS, one(0x18)), 5);
+        assert_eq!(call(&mut core, libsys_fn::FLS, one(0x8000_0000)), 32);
+        assert_eq!(call(&mut core, libsys_fn::FLSL, one(1 << 40)), 41);
+        assert_eq!(call(&mut core, libsys_fn::FLSLL, one(1 << 63)), 64);
+        assert_eq!(call(&mut core, libsys_fn::FLS, one(1 << 40)), 0);
     }
 }
