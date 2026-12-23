@@ -3454,6 +3454,7 @@ impl FoundationRuntime {
             | "NSClassDescription"
             | "NSScriptClassDescription"
             | "NSScriptCoercionHandler"
+            | "NSScriptCommand"
         ) {
             return None;
         }
@@ -3570,6 +3571,7 @@ impl FoundationRuntime {
             | "NSClassDescription"
             | "NSScriptClassDescription"
             | "NSScriptCoercionHandler"
+            | "NSScriptCommand"
         ) {
             return None;
         }

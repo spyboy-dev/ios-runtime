@@ -882,6 +882,36 @@ enum FoundationObject {
             String,
         )>,
     },
+    /// NSScriptCommand (gate widening
+    /// 130). Command description, arguments,
+    /// direct parameter, receivers specifier,
+    /// Apple event and script error state
+    /// held as real values in-process. The
+    /// base command has no verb
+    /// implementation in-process and no
+    /// Apple Event is sent or received
+    /// anywhere.
+    ScriptCommand {
+        command_description: Option<ObjectId>,
+        command_description_addr: u64,
+        arguments: Option<ObjectId>,
+        arguments_addr: u64,
+        direct_parameter: Option<ObjectId>,
+        direct_parameter_addr: u64,
+        receivers_specifier: Option<ObjectId>,
+        receivers_specifier_addr: u64,
+        apple_event: Option<ObjectId>,
+        apple_event_addr: u64,
+        script_error_number: i64,
+        script_error_string: Option<String>,
+        offending_descriptor: Option<ObjectId>,
+        offending_descriptor_addr: u64,
+        expected_type_descriptor: Option<ObjectId>,
+        expected_type_descriptor_addr: u64,
+        suspended: bool,
+        result: Option<ObjectId>,
+        result_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1951,6 +1981,9 @@ impl FoundationRuntime {
             FoundationObject::ScriptCoercionHandler {
                 ..
             } => "NSScriptCoercionHandler".to_string(),
+            FoundationObject::ScriptCommand {
+                ..
+            } => "NSScriptCommand".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

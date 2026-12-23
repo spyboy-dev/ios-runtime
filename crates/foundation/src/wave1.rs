@@ -4250,6 +4250,41 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptCommand", &[
+            ("currentCommand", "@@:"),
+            ("current", "@@:"),
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22543,6 +22578,29 @@ impl FoundationRuntime {
                     coercers: Vec::new(),
                 }
             }
+            "NSScriptCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22872,6 +22930,10 @@ impl FoundationRuntime {
                 self.script_coercion_handler_send(
                     selector, receiver, args)
             }
+            "NSScriptCommand" => {
+                self.script_command_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -23099,6 +23161,16 @@ impl FoundationRuntime {
                             },
                         ),
                     ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSScriptCommand" => match selector {
+                // Gate widening 130. No command
+                // is executing in-process outside
+                // an execute call, so the
+                // current command is nil.
+                "currentCommand" | "current" => {
+                    Ok(FoundationValue::Null)
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -51499,6 +51571,489 @@ impl FoundationRuntime {
             }
             _ => Err(no_method(
                 "NSScriptCoercionHandler",
+                selector)),
+        }
+    }
+
+    fn script_command_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 130. Command
+        // description, arguments, direct
+        // parameter, receivers specifier,
+        // Apple event and script error state
+        // held as real values in-process.
+        // Plain init holds none of them and
+        // is not well formed;
+        // initWithCommandDescription: holds
+        // the validated description and is
+        // well formed. evaluatedArguments
+        // answers the held arguments
+        // dictionary itself, or an empty
+        // dictionary when none is held;
+        // evaluatedReceivers answers the
+        // held receivers specifier in an
+        // array, or an empty array. The base
+        // command has no verb implementation
+        // in-process, so
+        // performDefaultImplementation and
+        // execute answer nil and no Apple
+        // Event is sent or received anywhere.
+        // suspendExecution marks the command
+        // suspended for real and answers
+        // true; resumeExecutionWithResult:
+        // holds the result and clears the
+        // suspension. A nil or non-object
+        // command description or coder, a
+        // non-object arguments, direct
+        // parameter, receivers specifier,
+        // Apple event or descriptor value, a
+        // non-integer script error number or
+        // a non-string script error string
+        // raises NSInvalidArgumentException
+        // with old values staying; nil
+        // clears the object setters. Command
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the command. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::ScriptCommand {
+                command_description,
+                command_description_addr,
+                arguments,
+                arguments_addr,
+                direct_parameter,
+                direct_parameter_addr,
+                receivers_specifier,
+                receivers_specifier_addr,
+                apple_event,
+                apple_event_addr,
+                script_error_number,
+                script_error_string,
+                offending_descriptor,
+                offending_descriptor_addr,
+                expected_type_descriptor,
+                expected_type_descriptor_addr,
+                suspended,
+                result,
+                result_addr,
+            }) => (
+                *command_description,
+                *command_description_addr,
+                *arguments,
+                *arguments_addr,
+                *direct_parameter,
+                *direct_parameter_addr,
+                *receivers_specifier,
+                *receivers_specifier_addr,
+                *apple_event,
+                *apple_event_addr,
+                *script_error_number,
+                script_error_string.clone(),
+                *offending_descriptor,
+                *offending_descriptor_addr,
+                *expected_type_descriptor,
+                *expected_type_descriptor_addr,
+                *suspended,
+                *result,
+                *result_addr,
+            ),
+            _ => return Err(missing("NSScriptCommand")),
+        };
+        let (command_description,
+            command_description_addr, arguments,
+            arguments_addr, direct_parameter,
+            direct_parameter_addr, receivers_specifier,
+            receivers_specifier_addr, apple_event,
+            apple_event_addr, script_error_number,
+            script_error_string, offending_descriptor,
+            offending_descriptor_addr,
+            expected_type_descriptor,
+            expected_type_descriptor_addr, suspended,
+            result, result_addr) = state;
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match (id, addr) {
+                (Some(id), _) => {
+                    FoundationValue::Object(id)
+                }
+                (None, addr) if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                _ => FoundationValue::Null,
+            }
+        };
+        let object_arg = |args: &[FoundationValue],
+                          required: bool,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(0) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                Some(FoundationValue::Null) | None
+                    if !required =>
+                {
+                    Ok((None, 0))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    object_arg(
+                        args,
+                        true,
+                        "NSScriptCommand coder must be an object",
+                    )?;
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptCommand {
+                        command_description: None,
+                        command_description_addr: 0,
+                        arguments: None,
+                        arguments_addr: 0,
+                        direct_parameter: None,
+                        direct_parameter_addr: 0,
+                        receivers_specifier: None,
+                        receivers_specifier_addr: 0,
+                        apple_event: None,
+                        apple_event_addr: 0,
+                        script_error_number: 0,
+                        script_error_string: None,
+                        offending_descriptor: None,
+                        offending_descriptor_addr: 0,
+                        expected_type_descriptor: None,
+                        expected_type_descriptor_addr: 0,
+                        suspended: false,
+                        result: None,
+                        result_addr: 0,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCommandDescription:" => {
+                let (id, addr) = object_arg(
+                    args,
+                    true,
+                    "NSScriptCommand command description must be an object",
+                )?;
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        command_description: slot,
+                        command_description_addr:
+                            addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "commandDescription" => Ok(held(
+                command_description,
+                command_description_addr,
+            )),
+            "appleEvent" => {
+                Ok(held(apple_event, apple_event_addr))
+            }
+            "arguments" => {
+                Ok(held(arguments, arguments_addr))
+            }
+            "directParameter" => Ok(held(
+                direct_parameter,
+                direct_parameter_addr,
+            )),
+            "receiversSpecifier" => Ok(held(
+                receivers_specifier,
+                receivers_specifier_addr,
+            )),
+            "scriptErrorOffendingObjectDescriptor" => {
+                Ok(held(
+                    offending_descriptor,
+                    offending_descriptor_addr,
+                ))
+            }
+            "scriptErrorExpectedTypeDescriptor" => {
+                Ok(held(
+                    expected_type_descriptor,
+                    expected_type_descriptor_addr,
+                ))
+            }
+            "setAppleEvent:" | "setArguments:"
+            | "setDirectParameter:"
+            | "setReceiversSpecifier:"
+            | "setScriptErrorOffendingObjectDescriptor:"
+            | "setScriptErrorExpectedTypeDescriptor:" => {
+                let what = match selector {
+                    "setAppleEvent:" => {
+                        "NSScriptCommand Apple event must be an object"
+                    }
+                    "setArguments:" => {
+                        "NSScriptCommand arguments must be an object"
+                    }
+                    "setDirectParameter:" => {
+                        "NSScriptCommand direct parameter must be an object"
+                    }
+                    "setReceiversSpecifier:" => {
+                        "NSScriptCommand receivers specifier must be an object"
+                    }
+                    "setScriptErrorOffendingObjectDescriptor:" => {
+                        "NSScriptCommand offending descriptor must be an object"
+                    }
+                    _ => {
+                        "NSScriptCommand expected type descriptor must be an object"
+                    }
+                };
+                let (id, addr) =
+                    object_arg(args, false, what)?;
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        apple_event: ae,
+                        apple_event_addr: ae_addr,
+                        arguments: ar,
+                        arguments_addr: ar_addr,
+                        direct_parameter: dp,
+                        direct_parameter_addr: dp_addr,
+                        receivers_specifier: rs,
+                        receivers_specifier_addr: rs_addr,
+                        offending_descriptor: od,
+                        offending_descriptor_addr: od_addr,
+                        expected_type_descriptor: et,
+                        expected_type_descriptor_addr:
+                            et_addr,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    let (slot, addr_slot) = match selector
+                    {
+                        "setAppleEvent:" => (ae, ae_addr),
+                        "setArguments:" => (ar, ar_addr),
+                        "setDirectParameter:" => {
+                            (dp, dp_addr)
+                        }
+                        "setReceiversSpecifier:" => {
+                            (rs, rs_addr)
+                        }
+                        "setScriptErrorOffendingObjectDescriptor:" => {
+                            (od, od_addr)
+                        }
+                        _ => (et, et_addr),
+                    };
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "evaluatedArguments" => Ok(match arguments {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Object(
+                    self.nsdictionary(&[])
+                        .unwrap_or_else(|_| {
+                            self.alloc(
+                                FoundationObject::Dictionary {
+                                    entries: Vec::new(),
+                                    mutable: false,
+                                },
+                            )
+                        }),
+                ),
+            }),
+            "evaluatedReceivers" => {
+                let items: Vec<ObjectId> =
+                    match receivers_specifier {
+                        Some(id) => vec![id],
+                        None => Vec::new(),
+                    };
+                Ok(FoundationValue::Object(
+                    self.nsarray(&items),
+                ))
+            }
+            "isWellFormed" => Ok(FoundationValue::Bool(
+                command_description.is_some()
+                    || command_description_addr != 0,
+            )),
+            "executeCommand" | "execute"
+            | "performDefaultImplementation" => {
+                Ok(FoundationValue::Null)
+            }
+            "suspendExecution" => {
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        suspended: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = true;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
+            "resumeExecutionWithResult:" => {
+                let (id, addr) = object_arg(
+                    args,
+                    false,
+                    "NSScriptCommand result must be an object",
+                )?;
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        suspended: slot,
+                        result: result_slot,
+                        result_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = false;
+                    *result_slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scriptErrorNumber" => Ok(
+                FoundationValue::Int(script_error_number),
+            ),
+            "setScriptErrorNumber:" => {
+                let number = match args.get(0) {
+                    Some(FoundationValue::Int(v)) => *v,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptCommand script error number must be an integer",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        script_error_number: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = number;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scriptErrorString" => {
+                Ok(match script_error_string {
+                    Some(text) => FoundationValue::Object(
+                        self.nsstring(&text),
+                    ),
+                    None => FoundationValue::Null,
+                })
+            }
+            "setScriptErrorString:" => {
+                let text = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        Some(
+                            self.string_value(*id)
+                                .ok_or_else(|| {
+                                    provider_invalid(
+                                        "NSScriptCommand script error string must be an NSString",
+                                    )
+                                })?,
+                        )
+                    }
+                    Some(FoundationValue::String(
+                        text,
+                    )) => Some(text.clone()),
+                    Some(FoundationValue::Null)
+                    | None => None,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptCommand script error string must be an NSString",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        script_error_string: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = text;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptCommand: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {} }}",
+                    receiver.0,
+                    if command_description.is_some()
+                        || command_description_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if arguments.is_some()
+                        || arguments_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if direct_parameter.is_some()
+                        || direct_parameter_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if receivers_specifier.is_some()
+                        || receivers_specifier_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if apple_event.is_some()
+                        || apple_event_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    script_error_number,
+                    script_error_string
+                        .as_deref()
+                        .unwrap_or("none"),
+                    suspended,
+                    if result.is_some()
+                        || result_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptCommand",
                 selector)),
         }
     }
