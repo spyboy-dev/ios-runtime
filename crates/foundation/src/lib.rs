@@ -17954,6 +17954,95 @@ mod tests {
         }
     }
     #[test]
+    fn websocket_message_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionWebSocketMessage";
+        let ov = FoundationValue::Object;
+        // Data message: type 0, data held, string nil.
+        let data = rt.alloc(FoundationObject::Data(b"hello".to_vec()));
+        let msg = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithData:", msg,
+            &[ov(data)]).unwrap();
+        assert_eq!(rt.class_name_of(msg).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "type", msg, &[])
+            .unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "data", msg, &[])
+            .unwrap(), ov(data));
+        assert_eq!(rt.send_message(cls, "string", msg, &[])
+            .unwrap(), FoundationValue::Null);
+        // String message: type 1, string held, data nil.
+        let text = rt.nsstring("gate-102");
+        let smsg = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithString:", smsg,
+            &[ov(text)]).unwrap();
+        assert_eq!(rt.send_message(cls, "type", smsg, &[])
+            .unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "data", smsg, &[])
+            .unwrap(), FoundationValue::Null);
+        let held = rt.send_message(cls, "string", smsg, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate-102");
+        assert_eq!(rt.send_message(cls, "isEqual:", msg,
+            &[ov(smsg)]).unwrap(), FoundationValue::Bool(false));
+        // Copy distinct and equal, same hash; description
+        // names class and type.
+        let copy = rt.send_message(cls, "copy", smsg, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, smsg);
+        assert_eq!(rt.send_message(cls, "isEqual:", smsg,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", smsg, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", smsg,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        let value = rt.send_message(cls, "description",
+            smsg, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionWebSocketMessage"));
+        assert!(desc.contains("type: 1"));
+        // Same bytes in a fresh NSData are equal.
+        let data2 = rt.alloc(FoundationObject::Data(b"hello".to_vec()));
+        let msg2 = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithData:", msg2,
+            &[ov(data2)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", msg,
+            &[ov(msg2)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", msg, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", msg2, &[]).unwrap());
+        // Plain init: data type, no payload.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "type", plain, &[])
+            .unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "data", plain, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "string", plain, &[])
+            .unwrap(), FoundationValue::Null);
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_typed = rt.alloc(FoundationObject::Array(Vec::new()));
+        for (sel, args) in [
+            ("initWithData:", vec![FoundationValue::Null]),
+            ("initWithData:", vec![ov(not_typed)]),
+            ("initWithData:", vec![ov(text)]),
+            ("initWithString:", vec![FoundationValue::Null]),
+            ("initWithString:", vec![ov(not_typed)]),
+            ("initWithString:", vec![ov(data)]),
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls, sel, bad, &args)
+                .unwrap_err();
+            assert_eq!(domain_of(err),
+                "NSInvalidArgumentException");
+        }
+    }
+    #[test]
     fn url_credential_storage_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSURLCredentialStorage";

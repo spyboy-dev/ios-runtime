@@ -3426,6 +3426,7 @@ impl FoundationRuntime {
             | "NSURLAuthenticationChallenge"
             | "NSURLCredentialStorage"
             | "NSURLCache"
+            | "NSURLSessionWebSocketMessage"
         ) {
             return None;
         }
@@ -3514,6 +3515,7 @@ impl FoundationRuntime {
             | "NSURLAuthenticationChallenge"
             | "NSURLCredentialStorage"
             | "NSURLCache"
+            | "NSURLSessionWebSocketMessage"
         ) {
             return None;
         }

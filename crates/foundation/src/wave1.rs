@@ -5585,6 +5585,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("type", "q@:"),
             ("data", "@@:"),
             ("string", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLProtocol", &[
             ("canInitWithRequest:", "c@:@"),
@@ -55123,9 +55129,23 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 102. Type and payload are
+        // real values held in-process: kind 0 holds
+        // NSData, kind 1 holds a string, and the
+        // other payload answers nil. A nil or
+        // non-NSData data argument or a nil or
+        // non-string string argument raises
+        // NSInvalidArgumentException; nothing is
+        // coerced. Plain init is a data message with
+        // no payload.
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithData:" => {
-                let data = a_obj(args, 0, selector)?;
+                let data = a_opt_obj(args, 0)
+                    .filter(|id| self.data_value(*id).is_some())
+                    .ok_or_else(|| provider_invalid(
+                        "NSURLSessionWebSocketMessage data must be an NSData",
+                    ))?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::WebSocketMessage {
                         kind: 0,
@@ -55136,7 +55156,16 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithString:" => {
-                let string = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let string = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionWebSocketMessage string must be an NSString",
+                        )
+                    })?,
+                    None => return Err(provider_invalid(
+                        "NSURLSessionWebSocketMessage string must be an NSString",
+                    )),
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::WebSocketMessage {
                         kind: 1,
@@ -55169,6 +55198,72 @@ impl FoundationRuntime {
                     _ => return Err(missing("NSURLSessionWebSocketMessage")),
                 };
                 Ok(opt_string_value(self, string))
+            }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let (kind, data, string) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::WebSocketMessage { kind, data, string }) => {
+                        (*kind, *data, string.clone())
+                    }
+                    _ => return Err(missing("NSURLSessionWebSocketMessage")),
+                };
+                let bytes = data.and_then(|id| self.data_value(id));
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::WebSocketMessage {
+                        kind: other_kind,
+                        data: other_data,
+                        string: other_string,
+                    }) => {
+                        kind == *other_kind
+                            && string == *other_string
+                            && bytes
+                                == other_data.and_then(|id| self.data_value(id))
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let (kind, data, string) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::WebSocketMessage { kind, data, string }) => {
+                        (*kind, *data, string.clone())
+                    }
+                    _ => return Err(missing("NSURLSessionWebSocketMessage")),
+                };
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                hash = (hash ^ kind).wrapping_mul(1099511628211);
+                if let Some(bytes) = data.and_then(|id| self.data_value(id)) {
+                    for byte in bytes {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                }
+                if let Some(string) = string {
+                    for byte in string.bytes() {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => {
+                let (kind, data, string) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::WebSocketMessage { kind, data, string }) => {
+                        (*kind, *data, string.clone())
+                    }
+                    _ => return Err(missing("NSURLSessionWebSocketMessage")),
+                };
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::WebSocketMessage { kind, data, string },
+                )))
+            }
+            "description" => {
+                let kind = match self.objects.get(&receiver) {
+                    Some(FoundationObject::WebSocketMessage { kind, .. }) => *kind,
+                    _ => return Err(missing("NSURLSessionWebSocketMessage")),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSURLSessionWebSocketMessage: {:#x}> {{ type: {} }}",
+                    receiver.0, kind,
+                ))))
             }
             _ => Err(no_method("NSURLSessionWebSocketMessage", selector)),
         }
