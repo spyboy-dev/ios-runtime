@@ -1011,6 +1011,22 @@ enum FoundationObject {
         evaluations: i64,
         last_result: bool,
     },
+    /// NSLogicalTest (gate widening
+    /// 136). Operator (0 none, 1 and,
+    /// 2 or, 3 not) and held subtests
+    /// as real values in-process;
+    /// guest-address subtests are held
+    /// opaque and never claimed true.
+    /// isTrue evaluates held host
+    /// subtests for real; no script is
+    /// executed and no Apple Event is
+    /// sent.
+    LogicalTest {
+        operator: i64,
+        tests: Vec<(Option<ObjectId>, u64)>,
+        evaluations: i64,
+        last_result: bool,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2098,6 +2114,9 @@ impl FoundationRuntime {
             FoundationObject::ScriptWhoseTest {
                 ..
             } => "NSScriptWhoseTest".to_string(),
+            FoundationObject::LogicalTest {
+                ..
+            } => "NSLogicalTest".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

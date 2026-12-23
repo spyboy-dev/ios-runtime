@@ -4375,6 +4375,20 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSLogicalTest", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAndTestWith:", "@@:@"),
+            ("initWithAndTestWithTests:", "@@:@"),
+            ("initWithNotTestWith:", "@@:@"),
+            ("initWithNotTestWithTest:", "@@:@"),
+            ("initWithOrTestWith:", "@@:@"),
+            ("initWithOrTestWithTests:", "@@:@"),
+            ("isTrue", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22739,6 +22753,14 @@ impl FoundationRuntime {
                     last_result: false,
                 }
             }
+            "NSLogicalTest" => {
+                FoundationObject::LogicalTest {
+                    operator: 0,
+                    tests: Vec::new(),
+                    evaluations: 0,
+                    last_result: false,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -23090,6 +23112,10 @@ impl FoundationRuntime {
             }
             "NSScriptWhoseTest" => {
                 self.script_whose_test_send(
+                    selector, receiver, args)
+            }
+            "NSLogicalTest" => {
+                self.logical_test_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -54371,6 +54397,310 @@ impl FoundationRuntime {
             _ => Err(no_method(
                 "NSScriptWhoseTest",
                 selector)),
+        }
+    }
+
+    fn logical_test_held(
+        &self,
+        value: Option<&FoundationValue>,
+    ) -> Result<(Option<ObjectId>, u64), FoundationError> {
+        // A held subtest must be a whose
+        // test (base or logical) on the
+        // host, or an opaque guest
+        // address. Anything else raises.
+        match value {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(
+                        FoundationObject::ScriptWhoseTest { .. },
+                    )
+                    | Some(
+                        FoundationObject::LogicalTest { .. },
+                    ) => Ok((Some(*id), 0)),
+                    _ => Err(provider_invalid(
+                        "NSLogicalTest subtest must be an NSScriptWhoseTest",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(addr))
+                if *addr != 0 =>
+            {
+                Ok((None, *addr))
+            }
+            _ => Err(provider_invalid(
+                "NSLogicalTest subtest must be an NSScriptWhoseTest",
+            )),
+        }
+    }
+
+    fn evaluate_whose_test(
+        &mut self,
+        id: ObjectId,
+        seen: &mut Vec<ObjectId>,
+    ) -> Option<bool> {
+        // Real evaluation of a held host
+        // subtest. A cycle or a missing
+        // object is unproven (None), never
+        // claimed true. Each evaluation is
+        // counted on the subtest itself.
+        if seen.contains(&id) || seen.len() > 32 {
+            return None;
+        }
+        seen.push(id);
+        let result = match self.objects.get(&id) {
+            Some(
+                FoundationObject::ScriptWhoseTest { .. },
+            ) => {
+                if let Some(
+                    FoundationObject::ScriptWhoseTest {
+                        evaluations,
+                        last_result,
+                    },
+                ) = self.objects.get_mut(&id)
+                {
+                    *evaluations += 1;
+                    *last_result = false;
+                }
+                Some(false)
+            }
+            Some(FoundationObject::LogicalTest {
+                operator,
+                tests,
+                ..
+            }) => {
+                let operator = *operator;
+                let tests = tests.clone();
+                let mut values: Vec<Option<bool>> =
+                    Vec::new();
+                for (sub, _addr) in &tests {
+                    match sub {
+                        Some(sub_id) => values.push(
+                            self.evaluate_whose_test(
+                                *sub_id, seen),
+                        ),
+                        None => values.push(None),
+                    }
+                }
+                let value = match operator {
+                    1 => {
+                        // And: true only when
+                        // every subtest is proven
+                        // true (empty and is
+                        // vacuously true).
+                        Some(
+                            values
+                                .iter()
+                                .all(|v| *v == Some(true)),
+                        )
+                    }
+                    2 => Some(
+                        values
+                            .iter()
+                            .any(|v| *v == Some(true)),
+                    ),
+                    3 => match values.first() {
+                        Some(Some(b)) => Some(!b),
+                        _ => None,
+                    },
+                    _ => Some(false),
+                };
+                if let Some(
+                    FoundationObject::LogicalTest {
+                        evaluations,
+                        last_result,
+                        ..
+                    },
+                ) = self.objects.get_mut(&id)
+                {
+                    *evaluations += 1;
+                    *last_result = value == Some(true);
+                }
+                value
+            }
+            _ => None,
+        };
+        seen.pop();
+        result
+    }
+
+    fn logical_test_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 136. Operator and
+        // held subtests as real values
+        // in-process. Plain init holds no
+        // operator and no subtests, so
+        // isTrue is false. And/or/not
+        // inits hold validated subtests
+        // (host whose tests, or opaque
+        // guest addresses never claimed
+        // true); isTrue evaluates held
+        // host subtests for real, counting
+        // each evaluation. No script is
+        // executed and no Apple Event is
+        // sent anywhere. Nil, non-test or
+        // non-array values raise
+        // NSInvalidArgumentException with
+        // old values staying. Logical-test
+        // selectors do not leak onto other
+        // objects and their selectors do
+        // not leak onto the test. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::LogicalTest {
+                operator,
+                tests,
+                evaluations,
+                last_result,
+            }) => (
+                *operator,
+                tests.clone(),
+                *evaluations,
+                *last_result,
+            ),
+            _ => return Err(missing("NSLogicalTest")),
+        };
+        let (operator, tests, evaluations, last_result) =
+            state;
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    match args.get(0) {
+                        Some(
+                            FoundationValue::Object(id),
+                        ) if id.0 != 0 => {}
+                        Some(
+                            FoundationValue::GuestAddr(
+                                addr,
+                            ),
+                        ) if *addr != 0 => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSLogicalTest coder must be an object",
+                            ))
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::LogicalTest {
+                        operator: 0,
+                        tests: Vec::new(),
+                        evaluations: 0,
+                        last_result: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAndTestWith:"
+            | "initWithOrTestWith:"
+            | "initWithNotTestWith:"
+            | "initWithNotTestWithTest:" => {
+                let held =
+                    self.logical_test_held(args.get(0))?;
+                let op = match selector {
+                    "initWithAndTestWith:" => 1,
+                    "initWithOrTestWith:" => 2,
+                    _ => 3,
+                };
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::LogicalTest {
+                        operator: op,
+                        tests: vec![held],
+                        evaluations: 0,
+                        last_result: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAndTestWithTests:"
+            | "initWithOrTestWithTests:" => {
+                let array = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        *id
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSLogicalTest tests must be an array of NSScriptWhoseTest",
+                        ))
+                    }
+                };
+                let items = self
+                    .array_items(array)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSLogicalTest tests must be an array of NSScriptWhoseTest",
+                        )
+                    })?;
+                let mut held = Vec::new();
+                for item in items {
+                    held.push(self.logical_test_held(
+                        Some(&FoundationValue::Object(item)),
+                    )?);
+                }
+                let op =
+                    if selector == "initWithAndTestWithTests:" {
+                        1
+                    } else {
+                        2
+                    };
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::LogicalTest {
+                        operator: op,
+                        tests: held,
+                        evaluations: 0,
+                        last_result: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isTrue" => {
+                let mut seen = Vec::new();
+                let value =
+                    self.evaluate_whose_test(receiver, &mut seen);
+                // evaluate_whose_test counted
+                // this evaluation and held the
+                // result; unproven is false.
+                Ok(FoundationValue::Bool(value == Some(true)))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let op_name = match operator {
+                    1 => "and",
+                    2 => "or",
+                    3 => "not",
+                    _ => "none",
+                };
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSLogicalTest: {:#x}> {{ operator: {}, tests: {}, evaluations: {}, lastResult: {} }}",
+                        receiver.0,
+                        op_name,
+                        tests.len(),
+                        evaluations,
+                        last_result,
+                    ),
+                )))
+            }
+            _ => Err(no_method("NSLogicalTest", selector)),
         }
     }
 

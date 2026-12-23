@@ -1583,6 +1583,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSLogicalTest", "initWithNotTestWithTest:"),
     ("NSLogicalTest", "initWithOrTestWith:"),
     ("NSLogicalTest", "initWithOrTestWithTests:"),
+    ("NSLogicalTest", "isTrue"),
     ("NSMachBootstrapServer", "servicePortWithName:"),
     ("NSMachPort", "initWithMachPort:"),
     ("NSMachPort", "initWithMachPort:options:"),
@@ -3460,6 +3461,7 @@ impl FoundationRuntime {
             | "NSScriptObjectSpecifier"
             | "NSScriptSuiteRegistry"
             | "NSScriptWhoseTest"
+            | "NSLogicalTest"
         ) {
             return None;
         }
@@ -3582,6 +3584,7 @@ impl FoundationRuntime {
             | "NSScriptObjectSpecifier"
             | "NSScriptSuiteRegistry"
             | "NSScriptWhoseTest"
+            | "NSLogicalTest"
         ) {
             return None;
         }
