@@ -968,7 +968,8 @@ enum FoundationObject {
         /// 4 NSRangeSpecifier (141),
         /// 5 NSUniqueIDSpecifier (142),
         /// 6 NSRelativeSpecifier (143),
-        /// 7 NSWhoseSpecifier (144).
+        /// 7 NSWhoseSpecifier (144),
+        /// 8 NSMiddleSpecifier (145).
         specifier_kind: i64,
         index_value: i64,
         has_index: bool,
@@ -1482,6 +1483,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSUniqueIDSpecifier" => "NSScriptObjectSpecifier",
         "NSRelativeSpecifier" => "NSScriptObjectSpecifier",
         "NSWhoseSpecifier" => "NSScriptObjectSpecifier",
+        "NSMiddleSpecifier" => "NSScriptObjectSpecifier",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2172,6 +2174,7 @@ impl FoundationRuntime {
                 5 => "NSUniqueIDSpecifier".to_string(),
                 6 => "NSRelativeSpecifier".to_string(),
                 7 => "NSWhoseSpecifier".to_string(),
+                8 => "NSMiddleSpecifier".to_string(),
                 _ => "NSScriptObjectSpecifier".to_string(),
             },
             FoundationObject::ScriptSuiteRegistry {

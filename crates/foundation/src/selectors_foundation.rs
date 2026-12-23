@@ -1678,6 +1678,8 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSMetadataQueryResultGroup", "results"),
     ("NSMetadataQueryResultGroup", "subgroups"),
     ("NSMetadataQueryResultGroup", "value"),
+    ("NSMiddleSpecifier", "initWithCoder:"),
+    ("NSMiddleSpecifier", "initWithContainerClassDescription:containerSpecifier:key:"),
     ("NSMorphology", "customPronounForLanguage:"),
     ("NSMorphology", "definiteness"),
     ("NSMorphology", "determination"),
@@ -3479,6 +3481,7 @@ impl FoundationRuntime {
             | "NSUniqueIDSpecifier"
             | "NSRelativeSpecifier"
             | "NSWhoseSpecifier"
+            | "NSMiddleSpecifier"
         ) {
             return None;
         }
@@ -3610,6 +3613,7 @@ impl FoundationRuntime {
             | "NSUniqueIDSpecifier"
             | "NSRelativeSpecifier"
             | "NSWhoseSpecifier"
+            | "NSMiddleSpecifier"
         ) {
             return None;
         }

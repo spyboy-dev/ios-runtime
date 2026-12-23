@@ -4579,6 +4579,29 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSMiddleSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -23225,6 +23248,45 @@ impl FoundationRuntime {
                     end_subelement_index: 0,
                 }
             }
+            "NSMiddleSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 8,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
             "NSScriptSuiteRegistry" => {
                 FoundationObject::ScriptSuiteRegistry {
                     suites: Vec::new(),
@@ -23605,7 +23667,8 @@ impl FoundationRuntime {
             | "NSRangeSpecifier"
             | "NSUniqueIDSpecifier"
             | "NSRelativeSpecifier"
-            | "NSWhoseSpecifier" => {
+            | "NSWhoseSpecifier"
+            | "NSMiddleSpecifier" => {
                 self.script_object_specifier_send(
                     selector, receiver, args)
             }
@@ -53665,6 +53728,7 @@ impl FoundationRuntime {
             5 => "NSUniqueIDSpecifier",
             6 => "NSRelativeSpecifier",
             7 => "NSWhoseSpecifier",
+            8 => "NSMiddleSpecifier",
             _ => "NSScriptObjectSpecifier",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -54312,7 +54376,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {}, property: {}, start: {}, end: {}, uniqueID: {}, relative: {}, base: {}, whoseTest: {}, startSubelement: {}/{}, endSubelement: {}/{} }}",
+                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {}, property: {}, start: {}, end: {}, uniqueID: {}, relative: {}, base: {}, whoseTest: {}, startSubelement: {}/{}, endSubelement: {}/{}, middle: {} }}",
                     class_name,
                     receiver.0,
                     key_text.as_deref().unwrap_or(
@@ -54412,6 +54476,19 @@ impl FoundationRuntime {
                     start_subelement_index,
                     end_subelement_identifier,
                     end_subelement_index,
+                    if specifier_kind == 8 {
+                        key_text.as_deref().unwrap_or(
+                            if key.is_some()
+                                || key_addr != 0
+                            {
+                                "held"
+                            } else {
+                                "none"
+                            },
+                        )
+                    } else {
+                        "none"
+                    },
                 )),
             )),
             _ => Err(no_method(
