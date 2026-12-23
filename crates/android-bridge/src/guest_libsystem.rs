@@ -2018,7 +2018,29 @@ pub mod libsys_fn {
     // threaded.
     pub const TASK_CREATE: u32 = 1453;
     pub const PTHREAD_IS_THREADED_NP: u32 = 1454;
-    pub const LAST: u32 = 1454;
+    // Pthread CPU/yield/concurrency past
+    // is_threaded_np so no existing index moves:
+    // none of the four had a symbol alias and all
+    // answered ENOSYS, while sched_yield already
+    // answers and pthread_self is 1.
+    // pthread_cpu_number_np(&cpu) writes the one
+    // guest thread's CPU, 0, as a size_t and
+    // answers 0; a null or unmapped out is EINVAL
+    // (22), the pthread errno-number shape.
+    // pthread_yield_np() is the sched_yield shape
+    // and answers 0. Concurrency is a stored
+    // level, 0 (system default) until
+    // pthread_setconcurrency moves it; a negative
+    // level is EINVAL and leaves it unmoved, the
+    // POSIX rule. The level moves nothing else:
+    // pthread_create stays EAGAIN here, so no
+    // kernel thread is ever spawned for it
+    // (bridge limit, stated plainly).
+    pub const PTHREAD_CPU_NUMBER_NP: u32 = 1455;
+    pub const PTHREAD_YIELD_NP: u32 = 1456;
+    pub const PTHREAD_GETCONCURRENCY: u32 = 1457;
+    pub const PTHREAD_SETCONCURRENCY: u32 = 1458;
+    pub const LAST: u32 = 1458;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2622,6 +2644,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_create" => f::TASK_CREATE,
         "_pthread_is_threaded_np" =>
             f::PTHREAD_IS_THREADED_NP,
+        "_pthread_cpu_number_np" =>
+            f::PTHREAD_CPU_NUMBER_NP,
+        "_pthread_yield_np" => f::PTHREAD_YIELD_NP,
+        "_pthread_getconcurrency" =>
+            f::PTHREAD_GETCONCURRENCY,
+        "_pthread_setconcurrency" =>
+            f::PTHREAD_SETCONCURRENCY,
         "_mach_vm_read_overwrite" | "_vm_read_overwrite" =>
             f::MACH_VM_READ_OVERWRITE,
         "_thread_abort" | "_thread_abort_safely" =>
@@ -3565,6 +3594,9 @@ pub struct LibSysState {
     /// 31 until setscheduler/setparam move them.
     sched_policy: i32,
     sched_priority: i32,
+    /// pthread_setconcurrency level, 0 (system
+    /// default) until set; moves nothing else.
+    pthread_concurrency: i32,
     /// Guest-model processor ports by slot, 0 until
     /// host_processors first allocates them.
     processor_ports: [u32; 4],
@@ -3882,6 +3914,7 @@ impl LibSysState {
             rand48_seed_buf: 0,
             sched_policy: 1,
             sched_priority: 31,
+            pthread_concurrency: 0,
             processor_ports: [0; 4],
             processor_set_port: 0,
             processor_set_max_priority: 47,
@@ -17916,6 +17949,45 @@ fn call_libsys_fn_tail(
             };
             ret(gate, kr);
         }
+        f::PTHREAD_CPU_NUMBER_NP | f::PTHREAD_YIELD_NP
+        | f::PTHREAD_GETCONCURRENCY
+        | f::PTHREAD_SETCONCURRENCY => {
+            // cpu_number_np(&cpu); yield_np();
+            // getconcurrency(); setconcurrency(level).
+            // Pthread errno-number returns.
+            let value: i64 = match index {
+                f::PTHREAD_YIELD_NP => 0,
+                f::PTHREAD_GETCONCURRENCY => i64::from(
+                    cell.borrow().libsys.pthread_concurrency,
+                ),
+                f::PTHREAD_SETCONCURRENCY => {
+                    let level = x[0] as i32;
+                    if level < 0 {
+                        22 // EINVAL, level unmoved
+                    } else {
+                        cell.borrow_mut()
+                            .libsys
+                            .pthread_concurrency = level;
+                        0
+                    }
+                }
+                _ => {
+                    if x[0] == 0
+                        || core.guest_span(x[0]).is_none()
+                    {
+                        22 // EINVAL, no out word
+                    } else {
+                        put_bytes(
+                            core,
+                            x[0],
+                            &0u64.to_le_bytes(),
+                        );
+                        0 // the one guest CPU
+                    }
+                }
+            };
+            ret(gate, value as u64);
+        }
         f::HOST_KERNEL_VERSION | f::HOST_GET_BOOT_INFO => {
             // host_*(host, out[512 or 4096]).
             let (host, out) = (x[0] as u32, x[1]);
@@ -31094,6 +31166,76 @@ mod tests {
                      [out, 0, out, 0, 0, 0, 0, 0, 0]);
         assert_eq!(call(&mut core,
                         libsys_fn::PTHREAD_IS_THREADED_NP,
+                        [0; 9]), 0);
+    }
+
+    #[test]
+    fn pthread_cpu_yield_concurrency_family() {
+        for (name, index) in [
+            ("_pthread_cpu_number_np",
+             libsys_fn::PTHREAD_CPU_NUMBER_NP),
+            ("_pthread_yield_np",
+             libsys_fn::PTHREAD_YIELD_NP),
+            ("_pthread_getconcurrency",
+             libsys_fn::PTHREAD_GETCONCURRENCY),
+            ("_pthread_setconcurrency",
+             libsys_fn::PTHREAD_SETCONCURRENCY),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST,
+                   libsys_fn::PTHREAD_SETCONCURRENCY);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(64, 8);
+        put_bytes(&mut core, out, &0x5a5au64.to_le_bytes());
+        // CPU 0 written as size_t; null out EINVAL.
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_CPU_NUMBER_NP,
+                        [out, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            u64::from_le_bytes(
+                guest_bytes(&core, out, 8).try_into().unwrap()
+            ),
+            0
+        );
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_CPU_NUMBER_NP,
+                        [0; 9]), 22);
+        // Yield succeeds; concurrency defaults 0,
+        // round-trips, negative refused unmoved.
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_YIELD_NP,
+                        [0; 9]), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_GETCONCURRENCY,
+                        [0; 9]), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_SETCONCURRENCY,
+                        [4, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_GETCONCURRENCY,
+                        [0; 9]), 4);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_SETCONCURRENCY,
+                        [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]), 22);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_GETCONCURRENCY,
+                        [0; 9]), 4);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_SETCONCURRENCY,
+                        [0; 9]), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PTHREAD_GETCONCURRENCY,
                         [0; 9]), 0);
     }
 }
