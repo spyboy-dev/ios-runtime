@@ -2382,7 +2382,41 @@ pub mod libsys_fn {
     pub const SRAND: u32 = 1532;
     pub const GETOPT: u32 = 1533;
     pub const GETOPT_LONG: u32 = 1534;
-    pub const LAST: u32 = 1534;
+    // Collation + fnmatch + getopt_long_only past
+    // getopt_long so no existing index moves: none
+    // of the six had a symbol alias and all answered
+    // ENOSYS. The guest locale model is fixed "C"
+    // (setlocale always answers "C"), so collation
+    // is honestly byte/wchar order: strcoll is
+    // strcmp order, wcscoll compares 32-bit wchar_t
+    // values, and strxfrm/wcsxfrm are the identity
+    // transform (copy truncated to n-1 plus the
+    // terminator, answer the full length needed).
+    // fnmatch implements *, ?, bracket classes with
+    // ranges, negation and [:class:] forms, and
+    // backslash quoting, under FNM_PATHNAME 0x01,
+    // FNM_NOESCAPE 0x02, FNM_PERIOD 0x04,
+    // FNM_LEADING_DIR 0x08 and FNM_CASEFOLD 0x10
+    // (ASCII fold, C locale); answers 0 or
+    // FNM_NOMATCH 1. Limits: no FNM_EXTGLOB
+    // +(...) forms and no [. .]/[= =] collating
+    // elements (those bytes match literally), and
+    // NULL/unreadable pattern or string reads as
+    // empty, the bridge string limit.
+    // getopt_long_only adds single-dash long
+    // options to getopt_long: an exact long match
+    // wins, otherwise a first character that is a
+    // short option parses as a short cluster,
+    // otherwise an unambiguous long prefix wins,
+    // and anything else answers '?' as an unknown
+    // or ambiguous long option.
+    pub const STRCOLL: u32 = 1535;
+    pub const STRXFRM: u32 = 1536;
+    pub const WCSCOLL: u32 = 1537;
+    pub const WCSXFRM: u32 = 1538;
+    pub const FNMATCH: u32 = 1539;
+    pub const GETOPT_LONG_ONLY: u32 = 1540;
+    pub const LAST: u32 = 1540;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2541,6 +2575,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_srand" => f::SRAND,
         "_getopt" => f::GETOPT,
         "_getopt_long" => f::GETOPT_LONG,
+        "_strcoll" => f::STRCOLL,
+        "_strxfrm" => f::STRXFRM,
+        "_wcscoll" => f::WCSCOLL,
+        "_wcsxfrm" => f::WCSXFRM,
+        "_fnmatch" => f::FNMATCH,
+        "_getopt_long_only" => f::GETOPT_LONG_ONLY,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -5853,6 +5893,272 @@ fn find_subslice(haystack: &[u8], needle: &[u8], fold_case: bool) -> Option<usiz
     };
     (0..=haystack.len() - needle.len())
         .find(|&i| haystack[i..i + needle.len()].iter().zip(needle).all(|(&a, &b)| eq(a, b)))
+}
+
+
+/// Guest wide string as 32-bit wchar_t values,
+/// terminator excluded. NULL or unreadable reads
+/// as empty, the bridge string limit.
+fn read_wide_string(core: &BridgeCore, addr: u64) -> Vec<i32> {
+    let mut out = Vec::new();
+    if addr == 0 {
+        return out;
+    }
+    while out.len() < (1 << 20) {
+        let b = guest_bytes(core, addr + 4 * out.len() as u64, 4);
+        if b.len() < 4 {
+            break;
+        }
+        let wc = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        if wc == 0 {
+            break;
+        }
+        out.push(wc);
+    }
+    out
+}
+
+enum FnTok {
+    Lit(u8),
+    Any,
+    Star,
+    Class {
+        negated: bool,
+        ranges: Vec<(u8, u8)>,
+        classes: Vec<&'static [u8]>,
+    },
+}
+
+fn fnmatch_posix_class(name: &[u8]) -> Option<&'static [u8]> {
+    Some(match name {
+        b"alnum" => b"alnum",
+        b"alpha" => b"alpha",
+        b"blank" => b"blank",
+        b"cntrl" => b"cntrl",
+        b"digit" => b"digit",
+        b"graph" => b"graph",
+        b"lower" => b"lower",
+        b"print" => b"print",
+        b"punct" => b"punct",
+        b"space" => b"space",
+        b"upper" => b"upper",
+        b"xdigit" => b"xdigit",
+        _ => return None,
+    })
+}
+
+fn fnmatch_class_has(class: &[u8], c: u8) -> bool {
+    // ASCII, the C-locale classes.
+    match class {
+        b"alnum" => c.is_ascii_alphanumeric(),
+        b"alpha" => c.is_ascii_alphabetic(),
+        b"blank" => c == b' ' || c == b'\t',
+        b"cntrl" => c.is_ascii_control(),
+        b"digit" => c.is_ascii_digit(),
+        b"graph" => c.is_ascii_graphic(),
+        b"lower" => c.is_ascii_lowercase(),
+        b"print" => (0x20..=0x7e).contains(&c),
+        b"punct" => c.is_ascii_punctuation(),
+        b"space" => c.is_ascii_whitespace(),
+        b"upper" => c.is_ascii_uppercase(),
+        b"xdigit" => c.is_ascii_hexdigit(),
+        _ => false,
+    }
+}
+
+/// fnmatch(3) over raw bytes: *, ?, bracket
+/// classes (ranges, !/^ negation, [:class:]),
+/// backslash quoting unless FNM_NOESCAPE.
+/// FNM_PATHNAME keeps wildcards off '/', FNM_PERIOD
+/// keeps them off a leading '.' (at the start, or
+/// after '/' under FNM_PATHNAME), FNM_CASEFOLD
+/// folds ASCII, FNM_LEADING_DIR accepts a match
+/// ending at a '/'. Dynamic programming, so star
+/// backtracking stays polynomial.
+fn guest_fnmatch(pattern: &[u8], text: &[u8], flags: i32) -> bool {
+    const PATHNAME: i32 = 0x01;
+    const NOESCAPE: i32 = 0x02;
+    const PERIOD: i32 = 0x04;
+    const LEADING_DIR: i32 = 0x08;
+    const CASEFOLD: i32 = 0x10;
+    let noescape = flags & NOESCAPE != 0;
+    let mut toks: Vec<FnTok> = Vec::new();
+    let mut i = 0usize;
+    while i < pattern.len() {
+        match pattern[i] {
+            b'*' => {
+                if !matches!(toks.last(), Some(FnTok::Star)) {
+                    toks.push(FnTok::Star);
+                }
+                i += 1;
+            }
+            b'?' => {
+                toks.push(FnTok::Any);
+                i += 1;
+            }
+            b'\\' if !noescape && i + 1 < pattern.len() => {
+                toks.push(FnTok::Lit(pattern[i + 1]));
+                i += 2;
+            }
+            b'[' => {
+                let mut j = i + 1;
+                let negated = j < pattern.len()
+                    && (pattern[j] == b'!' || pattern[j] == b'^');
+                if negated {
+                    j += 1;
+                }
+                let content_start = j;
+                if j < pattern.len() && pattern[j] == b']' {
+                    j += 1;
+                }
+                while j < pattern.len() && pattern[j] != b']' {
+                    // A [:class:] form may contain ']'
+                    // only as its closing ":]".
+                    if pattern[j] == b'['
+                        && pattern.get(j + 1) == Some(&b':')
+                    {
+                        if let Some(end) = pattern[j + 2..]
+                            .windows(2)
+                            .position(|w| w == b":]")
+                        {
+                            j += 2 + end + 2;
+                            continue;
+                        }
+                    }
+                    j += 1;
+                }
+                if j >= pattern.len() {
+                    // Unterminated: '[' is literal.
+                    toks.push(FnTok::Lit(b'['));
+                    i += 1;
+                    continue;
+                }
+                let content = &pattern[content_start..j];
+                let mut ranges: Vec<(u8, u8)> = Vec::new();
+                let mut classes: Vec<&'static [u8]> = Vec::new();
+                let mut k = 0usize;
+                let mut read_char = |k: &mut usize| -> u8 {
+                    let mut c = content[*k];
+                    *k += 1;
+                    if c == b'\\' && !noescape && *k < content.len() {
+                        c = content[*k];
+                        *k += 1;
+                    }
+                    c
+                };
+                while k < content.len() {
+                    if content[k] == b'['
+                        && content.get(k + 1) == Some(&b':')
+                    {
+                        if let Some(end) = content[k + 2..]
+                            .windows(2)
+                            .position(|w| w == b":]")
+                        {
+                            if let Some(class) = fnmatch_posix_class(
+                                &content[k + 2..k + 2 + end],
+                            ) {
+                                classes.push(class);
+                                k += 2 + end + 2;
+                                continue;
+                            }
+                        }
+                    }
+                    let lo = read_char(&mut k);
+                    if k + 1 < content.len() && content[k] == b'-' {
+                        k += 1;
+                        let hi = read_char(&mut k);
+                        ranges.push((lo.min(hi), lo.max(hi)));
+                    } else {
+                        ranges.push((lo, lo));
+                    }
+                }
+                toks.push(FnTok::Class { negated, ranges, classes });
+                i = j + 1;
+            }
+            c => {
+                toks.push(FnTok::Lit(c));
+                i += 1;
+            }
+        }
+    }
+    let fold = |c: u8| {
+        if flags & CASEFOLD != 0 {
+            c.to_ascii_lowercase()
+        } else {
+            c
+        }
+    };
+    let wildcard_ok = |pos: usize| -> bool {
+        let c = text[pos];
+        if flags & PATHNAME != 0 && c == b'/' {
+            return false;
+        }
+        if flags & PERIOD != 0
+            && c == b'.'
+            && (pos == 0
+                || (flags & PATHNAME != 0 && text[pos - 1] == b'/'))
+        {
+            return false;
+        }
+        true
+    };
+    let single_ok = |tok: &FnTok, pos: usize| -> bool {
+        let c = text[pos];
+        match tok {
+            FnTok::Lit(lit) => fold(*lit) == fold(c),
+            FnTok::Any => wildcard_ok(pos),
+            FnTok::Star => false,
+            FnTok::Class { negated, ranges, classes } => {
+                if !wildcard_ok(pos) {
+                    return false;
+                }
+                let mut inside = ranges
+                    .iter()
+                    .any(|&(lo, hi)| lo <= c && c <= hi)
+                    || classes
+                        .iter()
+                        .any(|class| fnmatch_class_has(class, c));
+                if flags & CASEFOLD != 0 && !inside {
+                    let swapped = if c.is_ascii_lowercase() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c.to_ascii_lowercase()
+                    };
+                    inside = ranges
+                        .iter()
+                        .any(|&(lo, hi)| lo <= swapped && swapped <= hi)
+                        || classes.iter().any(|class| {
+                            fnmatch_class_has(class, swapped)
+                        });
+                }
+                inside != *negated
+            }
+        }
+    };
+    // dp[t][pos]: toks[t..] matches text[pos..].
+    let (nt, ns) = (toks.len(), text.len());
+    let mut dp = vec![vec![false; ns + 1]; nt + 1];
+    dp[nt][ns] = true;
+    for t in (0..nt).rev() {
+        for pos in (0..=ns).rev() {
+            dp[t][pos] = match &toks[t] {
+                FnTok::Star => {
+                    dp[t + 1][pos]
+                        || (pos < ns
+                            && wildcard_ok(pos)
+                            && dp[t][pos + 1])
+                }
+                tok => {
+                    pos < ns && single_ok(tok, pos) && dp[t + 1][pos + 1]
+                }
+            };
+        }
+    }
+    if dp[0][ns] {
+        return true;
+    }
+    flags & LEADING_DIR != 0
+        && (0..ns).any(|k| text[k] == b'/' && dp[0][k])
 }
 
 /// libgen basename/dirname over raw path bytes.
@@ -10516,6 +10822,7 @@ fn getopt_impl(
     optstring_addr: u64,
     longopts: u64,
     longindex: u64,
+    long_only: bool,
 ) -> i64 {
     let ls = &mut state.libsys;
     ls.getopt_sync_in(core);
@@ -10573,10 +10880,29 @@ fn getopt_impl(
             }
             if longopts != 0 && elem[1] == b'-' {
                 break getopt_long_step(
-                    core, ls, argc, argv, elem_addr, &elem,
+                    core, ls, argc, argv, elem_addr, &elem, 2,
                     longopts, longindex, colon_mode, &prog,
                     &mut error,
                 );
+            }
+            if long_only && longopts != 0 {
+                // Single-dash long option, unless the
+                // first character is a short option and
+                // no exact long name matches.
+                let body = &elem[1..];
+                let name_part = match body.iter().position(|&b| b == b'=') {
+                    Some(i) => &body[..i],
+                    None => body,
+                };
+                let (exact, prefixes) =
+                    long_option_matches(core, longopts, name_part);
+                if exact || !optstring.contains(&elem[1]) || prefixes == 1 {
+                    break getopt_long_step(
+                        core, ls, argc, argv, elem_addr, &elem, 1,
+                        longopts, longindex, colon_mode, &prog,
+                        &mut error,
+                    );
+                }
             }
             ls.getopt_next = elem_addr + 1;
         }
@@ -10652,6 +10978,32 @@ fn getopt_impl(
     result
 }
 
+/// Exact/prefix match census over a guest
+/// `struct option` array, for getopt_long_only's
+/// short-vs-long decision.
+fn long_option_matches(
+    core: &BridgeCore,
+    longopts: u64,
+    name_part: &[u8],
+) -> (bool, usize) {
+    let mut prefixes = 0usize;
+    for i in 0..1024u64 {
+        let name_addr =
+            core.read_u64(longopts + 32 * i).unwrap_or(0);
+        if name_addr == 0 {
+            break;
+        }
+        let name = read_cstr_bytes(core, name_addr, 4096);
+        if name == name_part {
+            return (true, prefixes);
+        }
+        if !name_part.is_empty() && name.starts_with(name_part) {
+            prefixes += 1;
+        }
+    }
+    (false, prefixes)
+}
+
 /// One `--name[=value]` step of getopt_long:
 /// exact match wins, otherwise an unambiguous
 /// prefix; ambiguous/unknown answer '?'.
@@ -10663,19 +11015,22 @@ fn getopt_long_step(
     argv: u64,
     elem_addr: u64,
     elem: &[u8],
+    dashes: usize,
     longopts: u64,
     longindex: u64,
     colon_mode: bool,
     prog: &str,
     error: &mut Option<String>,
 ) -> i64 {
-    let body = &elem[2..];
+    let body = &elem[dashes..];
     let eq = body.iter().position(|&b| b == b'=');
     let name_part = match eq {
         Some(i) => &body[..i],
         None => body,
     };
-    let inline_arg = eq.map(|i| elem_addr + 2 + i as u64 + 1);
+    let inline_arg =
+        eq.map(|i| elem_addr + dashes as u64 + i as u64 + 1);
+    let dash = "-".repeat(dashes);
     // (index, has_arg, flag, val, name)
     let mut exact: Option<(i64, i32, u64, i32, Vec<u8>)> = None;
     let mut prefix: Vec<(i64, i32, u64, i32, Vec<u8>)> = Vec::new();
@@ -10726,7 +11081,7 @@ fn getopt_long_step(
                 ls.optopt = 0;
                 if ls.opterr != 0 && !colon_mode {
                     *error = Some(format!(
-                        "{prog}: option '--{}' is ambiguous\n",
+                        "{prog}: option '{dash}{}' is ambiguous\n",
                         String::from_utf8_lossy(name_part)
                     ));
                 }
@@ -10740,7 +11095,7 @@ fn getopt_long_step(
         ls.optopt = 0;
         if ls.opterr != 0 && !colon_mode {
             *error = Some(format!(
-                "{prog}: unrecognized option '--{}'\n",
+                "{prog}: unrecognized option '{dash}{}'\n",
                 String::from_utf8_lossy(name_part)
             ));
         }
@@ -10765,7 +11120,7 @@ fn getopt_long_step(
                 ls.optopt = 0;
                 if ls.opterr != 0 && !colon_mode {
                     *error = Some(format!(
-                        "{prog}: option '--{}' requires an argument\n",
+                        "{prog}: option '{dash}{}' requires an argument\n",
                         String::from_utf8_lossy(&name)
                     ));
                 }
@@ -10790,7 +11145,7 @@ fn getopt_long_step(
                 ls.optopt = 0;
                 if ls.opterr != 0 && !colon_mode {
                     *error = Some(format!(
-                        "{prog}: option '--{}' doesn't allow an argument\n",
+                        "{prog}: option '{dash}{}' doesn't allow an argument\n",
                         String::from_utf8_lossy(&name)
                     ));
                 }
@@ -12378,8 +12733,8 @@ pub fn call_libsys_fn(
                 (u64::from(x[0] as u32) << 16) | 0x330e;
             ret(gate, 0);
         }
-        f::GETOPT | f::GETOPT_LONG => {
-            let long = index == f::GETOPT_LONG;
+        f::GETOPT | f::GETOPT_LONG | f::GETOPT_LONG_ONLY => {
+            let long = index != f::GETOPT;
             let mut state = cell.borrow_mut();
             let result = getopt_impl(
                 core,
@@ -12389,8 +12744,61 @@ pub fn call_libsys_fn(
                 x[2],
                 if long { x[3] } else { 0 },
                 if long { x[4] } else { 0 },
+                index == f::GETOPT_LONG_ONLY,
             );
             ret_i64(gate, result);
+        }
+        f::STRCOLL => {
+            // C locale: collation order is strcmp's.
+            ret_i64(gate, guest_strcmp(core, x[0], x[1], usize::MAX, false));
+        }
+        f::STRXFRM => {
+            let src = read_cstr_bytes(core, x[1], usize::MAX);
+            if x[0] != 0 && x[2] > 0 {
+                let copy = src.len().min(x[2] as usize - 1);
+                put_bytes(core, x[0], &src[..copy]);
+                put_bytes(core, x[0] + copy as u64, &[0]);
+            }
+            ret(gate, src.len() as u64);
+        }
+        f::WCSCOLL => {
+            let a = read_wide_string(core, x[0]);
+            let b = read_wide_string(core, x[1]);
+            let mut result = 0i64;
+            for i in 0..a.len().max(b.len()) {
+                let ca = a.get(i).copied().unwrap_or(0);
+                let cb = b.get(i).copied().unwrap_or(0);
+                if ca != cb {
+                    result = i64::from(ca) - i64::from(cb);
+                    break;
+                }
+                if ca == 0 {
+                    break;
+                }
+            }
+            ret_i64(gate, result);
+        }
+        f::WCSXFRM => {
+            let src = read_wide_string(core, x[1]);
+            if x[0] != 0 && x[2] > 0 {
+                let copy = src.len().min(x[2] as usize - 1);
+                for (i, wc) in src[..copy].iter().enumerate() {
+                    put_bytes(
+                        core,
+                        x[0] + 4 * i as u64,
+                        &wc.to_le_bytes(),
+                    );
+                }
+                put_bytes(core, x[0] + 4 * copy as u64, &[0; 4]);
+            }
+            ret(gate, src.len() as u64);
+        }
+        f::FNMATCH => {
+            let pattern = read_cstr_bytes(core, x[0], usize::MAX);
+            let text = read_cstr_bytes(core, x[1], usize::MAX);
+            let matched =
+                guest_fnmatch(&pattern, &text, x[2] as i32);
+            ret_i64(gate, if matched { 0 } else { 1 });
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -34602,8 +35010,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETOPT_LONG);
-        assert_eq!(libsys_fn_for_symbol("_getopt_long_only"), None);
+        assert!(libsys_fn::LAST >= libsys_fn::GETOPT_LONG);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
