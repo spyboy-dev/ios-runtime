@@ -822,12 +822,30 @@ pub mod libsys_fn {
     // already mobile), so that is the login name;
     // setlogin needs the superuser, so it answers
     // EPERM and the name never moves.
-    // gethostid/sethostid/getdomainname stay
-    // unmapped: no host-id or NIS domain model.
     pub const GETLOGIN: u32 = 1264;
     pub const GETLOGIN_R: u32 = 1265;
     pub const SETLOGIN: u32 = 1266;
-    pub const LAST: u32 = 1266;
+    // Host identity completion past login name so
+    // no existing index moves: sethostname,
+    // getdomainname/setdomainname and
+    // gethostid/sethostid had no symbol alias and
+    // answered ENOSYS, while gethostname/uname/
+    // kern.hostname already named the guest
+    // iphone. That name is now modelled state
+    // shared by all three readers; there is no
+    // NIS domain, so the domain name is empty,
+    // and the host id is a stable value derived
+    // from the hostname. Every setter needs the
+    // superuser, so each answers EPERM for guest
+    // uid 501 and nothing moves. getloadavg and
+    // times stay unmapped: no load or process-time
+    // accounting model is wired here.
+    pub const SETHOSTNAME: u32 = 1267;
+    pub const GETDOMAINNAME: u32 = 1268;
+    pub const SETDOMAINNAME: u32 = 1269;
+    pub const GETHOSTID: u32 = 1270;
+    pub const SETHOSTID: u32 = 1271;
+    pub const LAST: u32 = 1271;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1264,6 +1282,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getlogin" => f::GETLOGIN,
         "_getlogin_r" => f::GETLOGIN_R,
         "_setlogin" => f::SETLOGIN,
+        "_sethostname" => f::SETHOSTNAME,
+        "_getdomainname" => f::GETDOMAINNAME,
+        "_setdomainname" => f::SETDOMAINNAME,
+        "_gethostid" => f::GETHOSTID,
+        "_sethostid" => f::SETHOSTID,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2040,6 +2063,16 @@ pub struct LibSysState {
     /// once; 0 until first use.
     login_name: String,
     login_name_addr: u64,
+    /// Host identity: hostname iphone, shared by
+    /// gethostname, uname and kern.hostname; no
+    /// NIS domain, so domain_name is empty;
+    /// host_id is a stable nonzero value derived
+    /// from the hostname. Setters need the
+    /// superuser and answer EPERM, so none of
+    /// these ever moves for guest uid 501.
+    hostname: String,
+    domain_name: String,
+    host_id: i64,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2303,6 +2336,19 @@ impl LibSysState {
             },
             login_name: "mobile".to_string(),
             login_name_addr: 0,
+            hostname: "iphone".to_string(),
+            domain_name: String::new(),
+            host_id: {
+                // FNV-1a over the hostname, kept
+                // positive and nonzero: stable across
+                // runs for the one guest host.
+                let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+                for byte in b"iphone" {
+                    hash ^= u64::from(*byte);
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                ((hash & 0x7fff_ffff) as i64).max(1)
+            },
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -5648,6 +5694,54 @@ fn setlogin_guest(
     Err(EPERM)
 }
 
+/// gethostname/getdomainname(name, namelen): NULL
+/// or unmapped buffer is EFAULT; a buffer that
+/// cannot hold the name plus its NUL is
+/// ENAMETOOLONG with nothing written, never a
+/// silent truncation. The domain name is empty
+/// (no NIS domain), so one byte suffices there.
+fn get_host_name_guest(
+    core: &mut BridgeCore,
+    x: &[u64],
+    name: &str,
+) -> Result<i64, i32> {
+    if x[0] == 0 {
+        return Err(EFAULT);
+    }
+    let needed = name.len() + 1;
+    if (x[1] as usize) < needed {
+        return Err(ENAMETOOLONG);
+    }
+    if core.read_bytes(x[0], needed).is_err() {
+        return Err(EFAULT);
+    }
+    write_cstr(core, x[0], name, needed);
+    Ok(0)
+}
+
+/// sethostname/setdomainname(name, namelen):
+/// pointer and length validation first (NULL or
+/// unmapped is EFAULT, longer than
+/// MAXHOSTNAMELEN 255 is EINVAL), then the
+/// privilege rule: only the superuser may set
+/// either name and guest uid 501 is not it, so
+/// EPERM and the modelled name never moves.
+fn set_host_name_guest(
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    if x[0] == 0 {
+        return Err(EFAULT);
+    }
+    if x[1] > 255 {
+        return Err(EINVAL);
+    }
+    if x[1] > 0 && core.read_bytes(x[0], x[1] as usize).is_err() {
+        return Err(EFAULT);
+    }
+    Err(EPERM)
+}
+
 /// Filesystem control: fsctl (242) and quotactl
 /// (165). Honest limits, stated plainly: the one
 /// guest volume is the host sandbox directory, so
@@ -8412,13 +8506,18 @@ pub fn call_libsys_fn(
         f::GETUID | f::GETEUID => ret_i64(gate, 501),
         f::GETGID | f::GETEGID => ret_i64(gate, 20),
         f::GETHOSTNAME => {
-            write_cstr(core, x[0], "iphone", x[1] as usize);
-            ret(gate, 0);
+            let mut state = cell.borrow_mut();
+            let name = state.libsys.hostname.clone();
+            match get_host_name_guest(core, &x, &name) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
         }
         f::UNAME => {
+            let hostname = cell.borrow().libsys.hostname.clone();
             let fields = [
                 "Darwin",
-                "iphone",
+                hostname.as_str(),
                 "24.0.0",
                 "Darwin Kernel Version 24.0.0",
                 "iPhone16,1",
@@ -8500,7 +8599,8 @@ pub fn call_libsys_fn(
                     ret(gate, 0);
                 }
                 "kern.hostname" => {
-                    write_str(core, "iphone");
+                    let name = state.libsys.hostname.clone();
+                    write_str(core, &name);
                     ret(gate, 0);
                 }
                 _ => fail(core, &mut state, gate, ENOENT),
@@ -12035,6 +12135,30 @@ fn call_libsys_fn_tail(
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
+        }
+        f::SETHOSTNAME | f::SETDOMAINNAME => {
+            let mut state = cell.borrow_mut();
+            match set_host_name_guest(core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::GETDOMAINNAME => {
+            let mut state = cell.borrow_mut();
+            let name = state.libsys.domain_name.clone();
+            match get_host_name_guest(core, &x, &name) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::GETHOSTID => {
+            let state = cell.borrow();
+            ret_i64(gate, state.libsys.host_id);
+        }
+        f::SETHOSTID => {
+            // Superuser only, like the name setters.
+            let mut state = cell.borrow_mut();
+            fail(core, &mut state, gate, EPERM);
         }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
@@ -18820,8 +18944,8 @@ mod tests {
     #[test]
     fn login_symbols_and_guest_round_trip() {
         // getlogin/getlogin_r/setlogin had no alias
-        // and answered ENOSYS. Host-id and NIS
-        // domain names stay ENOSYS: no such model.
+        // and answered ENOSYS. Load and process-time
+        // accounting stay ENOSYS: no such model.
         for (symbol, index) in [
             ("_getlogin", libsys_fn::GETLOGIN),
             ("_getlogin_r", libsys_fn::GETLOGIN_R),
@@ -18832,7 +18956,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in ["gethostid", "sethostid", "getdomainname"] {
+        for name in ["getloadavg", "times"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -18912,5 +19036,101 @@ mod tests {
             0
         );
         assert_eq!(guest_bytes(&core, buf, 7), b"mobile\0".to_vec());
+    }
+
+    #[test]
+    fn host_identity_symbols_and_guest_round_trip() {
+        // sethostname, the domain-name pair and the
+        // host-id pair had no alias and answered
+        // ENOSYS. getloadavg/times stay ENOSYS.
+        for (symbol, index) in [
+            ("_sethostname", libsys_fn::SETHOSTNAME),
+            ("_getdomainname", libsys_fn::GETDOMAINNAME),
+            ("_setdomainname", libsys_fn::SETDOMAINNAME),
+            ("_gethostid", libsys_fn::GETHOSTID),
+            ("_sethostid", libsys_fn::SETHOSTID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in ["getloadavg", "times"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let args = |a: u64, b: u64| -> [u64; 9] {
+            [a, b, 0, 0, 0, 0, 0, 0, 0]
+        };
+        let buf = {
+            let mut state = cell.borrow_mut();
+            state.libsys.heap_alloc(&core, 64, 16)
+        };
+
+        // gethostname now validates: iphone in a
+        // roomy buffer, ENAMETOOLONG (nothing
+        // written) when too small, EFAULT for NULL.
+        put_bytes(&mut core, buf, &[0xa5; 64]);
+        assert_eq!(call(&mut core, libsys_fn::GETHOSTNAME, args(buf, 64)), 0);
+        assert_eq!(guest_bytes(&core, buf, 7), b"iphone\0".to_vec());
+        put_bytes(&mut core, buf, &[0xa5; 64]);
+        assert_eq!(call(&mut core, libsys_fn::GETHOSTNAME, args(buf, 6)), -1);
+        assert_eq!(errno(&cell, &mut core), ENAMETOOLONG);
+        assert_eq!(guest_bytes(&core, buf, 8), vec![0xa5; 8]);
+        assert_eq!(call(&mut core, libsys_fn::GETHOSTNAME, args(0, 64)), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        // No NIS domain: empty name, one byte fits,
+        // zero-length buffer is ENAMETOOLONG.
+        assert_eq!(call(&mut core, libsys_fn::GETDOMAINNAME, args(buf, 1)), 0);
+        assert_eq!(guest_bytes(&core, buf, 1), vec![0]);
+        assert_eq!(call(&mut core, libsys_fn::GETDOMAINNAME, args(buf, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), ENAMETOOLONG);
+
+        // Setters: EPERM for uid 501 after
+        // validation; NULL is EFAULT, overlong is
+        // EINVAL; the hostname does not move.
+        put_bytes(&mut core, buf, b"evilhost");
+        for index in [libsys_fn::SETHOSTNAME, libsys_fn::SETDOMAINNAME] {
+            assert_eq!(call(&mut core, index, args(buf, 8)), -1);
+            assert_eq!(errno(&cell, &mut core), EPERM);
+            assert_eq!(call(&mut core, index, args(0, 8)), -1);
+            assert_eq!(errno(&cell, &mut core), EFAULT);
+            assert_eq!(call(&mut core, index, args(buf, 256)), -1);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        assert_eq!(call(&mut core, libsys_fn::GETHOSTNAME, args(buf, 64)), 0);
+        assert_eq!(guest_bytes(&core, buf, 7), b"iphone\0".to_vec());
+
+        // Host id: stable, positive, same on repeat;
+        // sethostid is EPERM and it does not move.
+        let id = call(&mut core, libsys_fn::GETHOSTID, args(0, 0));
+        assert!(id > 0, "host id {id}");
+        assert_eq!(call(&mut core, libsys_fn::GETHOSTID, args(0, 0)), id);
+        assert_eq!(call(&mut core, libsys_fn::SETHOSTID, args(12345, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(call(&mut core, libsys_fn::GETHOSTID, args(0, 0)), id);
     }
 }
