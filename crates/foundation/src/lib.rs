@@ -4472,6 +4472,20 @@ impl FoundationRuntime {
                 Some(s) => Ok(FoundationValue::String(s)),
                 None => Ok(FoundationValue::Null),
             },
+            _ if crate::selectors_foundation::wave1_real_class(class) => {
+                // Wave1 first so real semantics win; the
+                // batch tiers only cover declared selectors
+                // wave1 does not implement.
+                match self.wave1_send_message(class, selector, receiver, args) {
+                    Err(
+                        e @ (FoundationError::NoMethod { .. }
+                        | FoundationError::UnknownSelector(_)),
+                    ) => self
+                        .selectors_foundation_fallback_send(class, selector, receiver, args)
+                        .unwrap_or(Err(e)),
+                    other => other,
+                }
+            }
             _ => match self.selectors_foundation_send(class, selector, receiver, args) {
                 Some(result) => result,
                 None => self.wave1_send_message(class, selector, receiver, args),
@@ -4555,6 +4569,17 @@ impl FoundationRuntime {
                     }
                 };
                 Ok(FoundationValue::Object(self.nsnumber_double(d)))
+            }
+            _ if crate::selectors_foundation::wave1_real_class(class) => {
+                match self.wave1_send_class_message(class, selector, args) {
+                    Err(
+                        e @ (FoundationError::NoMethod { .. }
+                        | FoundationError::UnknownSelector(_)),
+                    ) => self
+                        .selectors_foundation_fallback_send_class(class, selector, args)
+                        .unwrap_or(Err(e)),
+                    other => other,
+                }
             }
             _ => match self.selectors_foundation_send_class(class, selector, args) {
                 Some(result) => result,

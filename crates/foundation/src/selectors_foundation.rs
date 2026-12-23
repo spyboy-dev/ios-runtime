@@ -3338,6 +3338,117 @@ fn setter_property(selector: &str) -> Option<String> {
 
 type FResult = Result<FoundationValue, FoundationError>;
 
+/// Classes with a real wave1 implementation. The batch
+/// tier must not shadow wave1 selectors on these classes
+/// (initWithContentsOfFile: on a missing file is nil, not
+/// the receiver), so dispatch tries wave1 first and only
+/// falls back to the batch property-storage / typed-default
+/// tiers for declared selectors wave1 does not implement.
+/// Without the fallback those batch declarations (merged
+/// into the registry by merge_batch_classes) would claim
+/// selectors that answer NoMethod.
+pub(crate) fn wave1_real_class(class: &str) -> bool {
+    matches!(
+        class,
+        "NSCharacterSet"
+        | "NSMutableCharacterSet"
+        | "NSISO8601DateFormatter"
+        | "NSByteCountFormatter"
+        | "NSDateInterval"
+        | "NSRelativeDateTimeFormatter"
+        | "NSDateComponentsFormatter"
+        | "NSListFormatter"
+        | "NSPersonNameComponentsFormatter"
+        | "NSEnergyFormatter"
+        | "NSMassFormatter"
+        | "NSLengthFormatter"
+        | "NSUndoManager"
+        | "NSProgress"
+        | "NSOperation"
+        | "NSBlockOperation"
+        | "NSInvocationOperation"
+        | "NSOperationQueue"
+        | "NSAffineTransform"
+        | "NSValueTransformer"
+        | "NSLock"
+        | "NSRecursiveLock"
+        | "NSCondition"
+        | "NSConditionLock"
+        | "NSHashTable"
+        | "NSMapTable"
+        | "NSPointerArray"
+        | "NSPipe"
+        | "NSFileHandle"
+        | "NSDataDetector"
+        | "NSOrthography"
+        | "NSLinguisticTagger"
+        | "NSXMLParser"
+        | "NSFileWrapper"
+        | "NSStream"
+        | "NSInputStream"
+        | "NSOutputStream"
+        | "NSHTTPCookie"
+        | "NSHTTPCookieStorage"
+        | "NSHost"
+        | "NSNetService"
+        | "NSNetServiceBrowser"
+        | "NSUbiquitousKeyValueStore"
+        | "NSFileCoordinator"
+        | "NSFileAccessIntent"
+        | "NSItemProvider"
+        | "NSFilePromiseProvider"
+        | "NSFileProviderDomain"
+        | "NSFileProviderManager"
+        | "NSFileProviderService"
+        | "NSMetadataItem"
+        | "NSMetadataQueryResultGroup"
+        | "NSMetadataQueryAttributeValueTuple"
+        | "NSMetadataQuery"
+        | "NSNotificationQueue"
+        | "NSExtensionItem"
+        | "NSBackgroundActivityScheduler"
+        | "NSAttributedStringMarkdownSourcePosition"
+        | "NSDecimalNumberHandler"
+        | "NSException"
+        | "NSAssertionHandler"
+        | "NSProcessInfo"
+        | "NSURLResponse"
+        | "NSHTTPURLResponse"
+        | "NSCachedURLResponse"
+        | "NSURLCredential"
+        | "NSURLProtectionSpace"
+        | "NSURLAuthenticationChallenge"
+        | "NSURLCredentialStorage"
+        | "NSURLCache"
+        | "NSURLSessionWebSocketMessage"
+        | "NSURLSessionTaskMetrics"
+        | "NSURLSessionTaskTransactionMetrics"
+        | "NSURLSessionConfiguration"
+        | "NSURLSessionTask"
+        | "NSURLSession"
+        | "NSURLProtocol"
+        | "NSURLConnection"
+        | "NSURLDownload"
+        | "NSPort"
+        | "NSBundleResourceRequest"
+        | "NSFileVersion"
+        | "NSMachPort"
+        | "NSMessagePort"
+        | "NSMachBootstrapServer"
+        | "NSMessagePortNameServer"
+        | "NSSocketPortNameServer"
+        | "NSSocketPort"
+        | "NSDistributedLock"
+        | "NSPortCoder"
+        | "NSDistantObject"
+        | "NSConnection"
+        | "NSProtocolChecker"
+        | "NSDistantObjectRequest"
+        | "NSAttributedStringMarkdownParsingOptions"
+        | "NSClassDescription"
+    )
+}
+
 impl FoundationRuntime {
     /// Batch instance dispatch. `None` when the pair is not
     /// in the batch, so the caller falls through to wave1.
@@ -3354,105 +3465,7 @@ impl FoundationRuntime {
         // including its Swift-name aliases; the batch stub
         // must not shadow it (initWithContentsOfFile: on a
         // missing file is nil, not the receiver).
-        if matches!(
-            class,
-            "NSCharacterSet"
-            | "NSMutableCharacterSet"
-            | "NSISO8601DateFormatter"
-            | "NSByteCountFormatter"
-            | "NSDateInterval"
-            | "NSRelativeDateTimeFormatter"
-            | "NSDateComponentsFormatter"
-            | "NSListFormatter"
-            | "NSPersonNameComponentsFormatter"
-            | "NSEnergyFormatter"
-            | "NSMassFormatter"
-            | "NSLengthFormatter"
-            | "NSUndoManager"
-            | "NSProgress"
-            | "NSOperation"
-            | "NSBlockOperation"
-            | "NSInvocationOperation"
-            | "NSOperationQueue"
-            | "NSAffineTransform"
-            | "NSValueTransformer"
-            | "NSLock"
-            | "NSRecursiveLock"
-            | "NSCondition"
-            | "NSConditionLock"
-            | "NSHashTable"
-            | "NSMapTable"
-            | "NSPointerArray"
-            | "NSPipe"
-            | "NSFileHandle"
-            | "NSDataDetector"
-            | "NSOrthography"
-            | "NSLinguisticTagger"
-            | "NSXMLParser"
-            | "NSFileWrapper"
-            | "NSStream"
-            | "NSInputStream"
-            | "NSOutputStream"
-            | "NSHTTPCookie"
-            | "NSHTTPCookieStorage"
-            | "NSHost"
-            | "NSNetService"
-            | "NSNetServiceBrowser"
-            | "NSUbiquitousKeyValueStore"
-            | "NSFileCoordinator"
-            | "NSFileAccessIntent"
-            | "NSItemProvider"
-            | "NSFilePromiseProvider"
-            | "NSFileProviderDomain"
-            | "NSFileProviderManager"
-            | "NSFileProviderService"
-            | "NSMetadataItem"
-            | "NSMetadataQueryResultGroup"
-            | "NSMetadataQueryAttributeValueTuple"
-            | "NSMetadataQuery"
-            | "NSNotificationQueue"
-            | "NSExtensionItem"
-            | "NSBackgroundActivityScheduler"
-            | "NSAttributedStringMarkdownSourcePosition"
-            | "NSDecimalNumberHandler"
-            | "NSException"
-            | "NSAssertionHandler"
-            | "NSProcessInfo"
-            | "NSURLResponse"
-            | "NSHTTPURLResponse"
-            | "NSCachedURLResponse"
-            | "NSURLCredential"
-            | "NSURLProtectionSpace"
-            | "NSURLAuthenticationChallenge"
-            | "NSURLCredentialStorage"
-            | "NSURLCache"
-            | "NSURLSessionWebSocketMessage"
-            | "NSURLSessionTaskMetrics"
-            | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionConfiguration"
-            | "NSURLSessionTask"
-            | "NSURLSession"
-            | "NSURLProtocol"
-            | "NSURLConnection"
-            | "NSURLDownload"
-            | "NSPort"
-            | "NSBundleResourceRequest"
-            | "NSFileVersion"
-            | "NSMachPort"
-            | "NSMessagePort"
-            | "NSMachBootstrapServer"
-            | "NSMessagePortNameServer"
-            | "NSSocketPortNameServer"
-            | "NSSocketPort"
-            | "NSDistributedLock"
-            | "NSPortCoder"
-            | "NSDistantObject"
-            | "NSConnection"
-            | "NSProtocolChecker"
-            | "NSDistantObjectRequest"
-            | "NSAttributedStringMarkdownParsingOptions"
-            | "NSClassDescription"
-        ) {
+        if wave1_real_class(class) {
             return None;
         }
         if !batch_contains(class, selector) {
@@ -3468,107 +3481,39 @@ impl FoundationRuntime {
         selector: &str,
         args: &[FoundationValue],
     ) -> Option<FResult> {
-        if matches!(
-            class,
-            "NSCharacterSet"
-            | "NSMutableCharacterSet"
-            | "NSISO8601DateFormatter"
-            | "NSByteCountFormatter"
-            | "NSDateInterval"
-            | "NSRelativeDateTimeFormatter"
-            | "NSDateComponentsFormatter"
-            | "NSListFormatter"
-            | "NSPersonNameComponentsFormatter"
-            | "NSEnergyFormatter"
-            | "NSMassFormatter"
-            | "NSLengthFormatter"
-            | "NSUndoManager"
-            | "NSProgress"
-            | "NSOperation"
-            | "NSBlockOperation"
-            | "NSInvocationOperation"
-            | "NSOperationQueue"
-            | "NSAffineTransform"
-            | "NSValueTransformer"
-            | "NSLock"
-            | "NSRecursiveLock"
-            | "NSCondition"
-            | "NSConditionLock"
-            | "NSHashTable"
-            | "NSMapTable"
-            | "NSPointerArray"
-            | "NSPipe"
-            | "NSFileHandle"
-            | "NSDataDetector"
-            | "NSOrthography"
-            | "NSLinguisticTagger"
-            | "NSXMLParser"
-            | "NSFileWrapper"
-            | "NSStream"
-            | "NSInputStream"
-            | "NSOutputStream"
-            | "NSHTTPCookie"
-            | "NSHTTPCookieStorage"
-            | "NSHost"
-            | "NSNetService"
-            | "NSNetServiceBrowser"
-            | "NSUbiquitousKeyValueStore"
-            | "NSFileCoordinator"
-            | "NSFileAccessIntent"
-            | "NSItemProvider"
-            | "NSFilePromiseProvider"
-            | "NSFileProviderDomain"
-            | "NSFileProviderManager"
-            | "NSFileProviderService"
-            | "NSMetadataItem"
-            | "NSMetadataQueryResultGroup"
-            | "NSMetadataQueryAttributeValueTuple"
-            | "NSMetadataQuery"
-            | "NSNotificationQueue"
-            | "NSExtensionItem"
-            | "NSBackgroundActivityScheduler"
-            | "NSAttributedStringMarkdownSourcePosition"
-            | "NSDecimalNumberHandler"
-            | "NSException"
-            | "NSAssertionHandler"
-            | "NSProcessInfo"
-            | "NSURLResponse"
-            | "NSHTTPURLResponse"
-            | "NSCachedURLResponse"
-            | "NSURLCredential"
-            | "NSURLProtectionSpace"
-            | "NSURLAuthenticationChallenge"
-            | "NSURLCredentialStorage"
-            | "NSURLCache"
-            | "NSURLSessionWebSocketMessage"
-            | "NSURLSessionTaskMetrics"
-            | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionConfiguration"
-            | "NSURLSessionTask"
-            | "NSURLSession"
-            | "NSURLProtocol"
-            | "NSURLConnection"
-            | "NSURLDownload"
-            | "NSPort"
-            | "NSBundleResourceRequest"
-            | "NSFileVersion"
-            | "NSMachPort"
-            | "NSMessagePort"
-            | "NSMachBootstrapServer"
-            | "NSMessagePortNameServer"
-            | "NSSocketPortNameServer"
-            | "NSSocketPort"
-            | "NSDistributedLock"
-            | "NSPortCoder"
-            | "NSDistantObject"
-            | "NSConnection"
-            | "NSProtocolChecker"
-            | "NSDistantObjectRequest"
-            | "NSAttributedStringMarkdownParsingOptions"
-            | "NSClassDescription"
-        ) {
+        if wave1_real_class(class) {
             return None;
         }
+        if !batch_contains(class, selector) {
+            return None;
+        }
+        Some(self.batch_send_class(class, selector, args))
+    }
+
+    /// Batch fallback for a wave1-real class: only called
+    /// after wave1 answered NoMethod/UnknownSelector, so
+    /// real wave1 semantics always win and the batch tiers
+    /// cover the remaining declared selectors.
+    pub(crate) fn selectors_foundation_fallback_send(
+        &mut self,
+        class: &str,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> Option<FResult> {
+        if !batch_contains(class, selector) {
+            return None;
+        }
+        Some(self.batch_send(class, selector, receiver, args))
+    }
+
+    /// Class-dispatch twin of the fallback above.
+    pub(crate) fn selectors_foundation_fallback_send_class(
+        &mut self,
+        class: &str,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> Option<FResult> {
         if !batch_contains(class, selector) {
             return None;
         }
@@ -4002,8 +3947,10 @@ mod tests {
     #[test]
     fn batch_property_storage_and_typed_defaults() {
         let mut rt = FoundationRuntime::new();
-        // Batch-only class: class factory, property
-        // round-trip, predicate and count defaults.
+        // NSConnection is wave1-real: defaultConnection
+        // is the shared valid default connection, not a
+        // batch stub. NSMetadataQuery property round-trip
+        // below still exercises batch storage.
         let conn = rt
             .send_class_message("NSConnection", "defaultConnection", &[])
             .unwrap()
@@ -4036,7 +3983,7 @@ mod tests {
         assert_eq!(
             rt.send_message("NSConnection", "isValid", conn, &[])
                 .unwrap(),
-            FoundationValue::Bool(false)
+            FoundationValue::Bool(true)
         );
     }
 }

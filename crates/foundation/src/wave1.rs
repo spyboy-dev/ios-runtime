@@ -4135,6 +4135,7 @@ fn service_classes() -> Vec<ObjCClass> {
             ("description", "@@:"),
         ]),
         cls("NSConnection", &[
+            ("defaultConnection", "@@:"),
             ("connectionWithReceivePort:sendPort:", "@@:@@"),
             ("init", "@@:"),
             ("initWithReceivePort:sendPort:", "@@:@@"),
@@ -23222,6 +23223,27 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSConnection" => match selector {
+                // The process-wide default connection: one
+                // shared valid connection with no ports, no
+                // root object and no delegate, held
+                // in-process like the factory below.
+                "defaultConnection" => Ok(FoundationValue::Object(
+                    self.get_or_make_singleton(
+                        "defaultConnection",
+                        FoundationObject::Connection {
+                            receive_port: None,
+                            send_port: None,
+                            root_object: None,
+                            delegate: None,
+                            request_modes: vec![
+                                "NSDefaultRunLoopMode".to_string(),
+                            ],
+                            request_timeout: 0.0,
+                            reply_timeout: 0.0,
+                            valid: true,
+                        },
+                    ),
+                )),
                 // Gate widening 123. The factory
                 // holds the validated ports as
                 // real values; a non-NSPort port
