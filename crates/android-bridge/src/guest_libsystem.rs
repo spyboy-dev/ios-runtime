@@ -1731,7 +1731,22 @@ pub mod libsys_fn {
     // ipc_info_space/name/tree layouts.
     pub const MACH_PORT_GET_SRIGHTS: u32 = 1413;
     pub const MACH_PORT_SET_SEQNO: u32 = 1414;
-    pub const LAST: u32 = 1414;
+    // task_for_pid/task_terminate past set_seqno:
+    // neither had a symbol alias. task_for_pid
+    // answers the task self port with a fresh send
+    // ref for the guest pid only (name/read/control
+    // flavors share the one self name here, bridge
+    // limit); another pid is KERN_FAILURE (no other
+    // task exists to hand out), non-positive pid or
+    // null out KERN_INVALID_ARGUMENT, non-self
+    // caller task KERN_INVALID_TASK. task_terminate
+    // on the self task ends the guest (exit path,
+    // never returns, thread_terminate rule); null
+    // task KERN_INVALID_ARGUMENT, any other name
+    // KERN_INVALID_TASK.
+    pub const TASK_FOR_PID: u32 = 1415;
+    pub const TASK_TERMINATE: u32 = 1416;
+    pub const LAST: u32 = 1416;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2330,6 +2345,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_port_get_srights" =>
             f::MACH_PORT_GET_SRIGHTS,
         "_mach_port_set_seqno" => f::MACH_PORT_SET_SEQNO,
+        "_task_for_pid" => f::TASK_FOR_PID,
+        "_task_terminate" => f::TASK_TERMINATE,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -17157,6 +17174,45 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::TASK_FOR_PID | f::TASK_TERMINATE => {
+            // task_for_pid(task, pid, &target);
+            // task_terminate(task).
+            let task = x[0] as u32;
+            if task == 0 {
+                ret(gate, 4); // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                ret(gate, 16); // KERN_INVALID_TASK
+            } else if index == f::TASK_TERMINATE {
+                // Sole guest task: terminate ends it
+                // (exit path, never returns).
+                let mut state = cell.borrow_mut();
+                exit_guest(&mut state, core, gate, 0, false);
+            } else {
+                let pid = x[1] as i32;
+                let kr: u32 = if x[2] == 0 || pid <= 0 {
+                    4
+                } else if pid as u32 != std::process::id() {
+                    5 // KERN_FAILURE: no such task here
+                } else {
+                    let mut state = cell.borrow_mut();
+                    let _ = state.libsys.mach_ipc.mod_refs(
+                        darwin_kernel::mach_ipc::TASK_SELF_PORT,
+                        0,
+                        1,
+                    );
+                    put_bytes(
+                        core,
+                        x[2],
+                        &darwin_kernel::mach_ipc::TASK_SELF_PORT
+                            .to_le_bytes(),
+                    );
+                    0
+                };
+                ret(gate, u64::from(kr));
+            }
+        }
         f::MACH_VM_REGION | f::MACH_VM_REGION_RECURSE => {
             // region(task, &address, &size, flavor,
             // info, &count, &object_name);
@@ -29013,7 +29069,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1414);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::MACH_PORT_SET_SEQNO));
         // Kernel-object/space-info layouts unverified
         // locally: stay unwired.
         assert_eq!(libsys_fn_for_symbol("_mach_port_kernel_object"), None);
@@ -29073,5 +29130,67 @@ mod tests {
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
+    }
+
+    #[test]
+    fn task_for_pid_and_task_terminate() {
+        for (name, index) in [
+            ("_task_for_pid", libsys_fn::TASK_FOR_PID),
+            ("_task_terminate", libsys_fn::TASK_TERMINATE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1416);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(1024, 8);
+        // Self pid: task self port, one fresh send ref.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_REFS,
+                         [1, 1, 0, out + 8, 0, 0, 0, 0, 0]), 0);
+        let before = rd32(&core, out + 8);
+        assert_eq!(call(&mut core, libsys_fn::TASK_FOR_PID,
+                         [1, std::process::id() as u64, out,
+                          0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 1);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_REFS,
+                         [1, 1, 0, out + 8, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), before + 1);
+        for (index, x, want) in [
+            (libsys_fn::TASK_FOR_PID,
+             [1, i32::MAX as u64, out, 0, 0, 0, 0, 0, 0], 5),
+            (libsys_fn::TASK_FOR_PID,
+             [1, 0, out, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_FOR_PID,
+             [1, u64::MAX, out, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_FOR_PID,
+             [1, std::process::id() as u64, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_FOR_PID,
+             [9999, std::process::id() as u64, out,
+              0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::TASK_TERMINATE,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_TERMINATE,
+             [9999, 0, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::TASK_TERMINATE,
+             [2, 0, 0, 0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        assert_eq!(cell.borrow().libsys.exit_code, None);
+        // Terminate self ends the sole guest task.
+        assert_eq!(call(&mut core, libsys_fn::TASK_TERMINATE,
+                         [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(0));
     }
 }
