@@ -1830,7 +1830,24 @@ pub mod libsys_fn {
     // thread here, so KERN_ABORTED never fires
     // (bridge limit, stated plainly).
     pub const MACH_WAIT_UNTIL: u32 = 1427;
-    pub const LAST: u32 = 1427;
+    // host_kernel_version/host_get_boot_info past
+    // mach_wait_until: neither had a symbol alias
+    // and both answered ENOSYS, while host_info and
+    // uname already publish this host's identity.
+    // Both take (host, out): kernel_version_t is a
+    // 512-byte char array, kernel_boot_info_t a
+    // 4096-byte one; only the C string and its NUL
+    // are written, the rest of the caller's array
+    // is left alone. The version string is the
+    // same one uname reports; boot info is the
+    // empty string, this guest boots with no boot
+    // arguments. A non-host port is
+    // KERN_INVALID_HOST (22, host_statistics rule),
+    // a null or unmapped out buffer
+    // KERN_INVALID_ARGUMENT (4, null-out rule).
+    pub const HOST_KERNEL_VERSION: u32 = 1428;
+    pub const HOST_GET_BOOT_INFO: u32 = 1429;
+    pub const LAST: u32 = 1429;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2446,6 +2463,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::VM_INHERIT,
         "_vm_msync" | "_mach_vm_msync" => f::VM_MSYNC,
         "_mach_wait_until" => f::MACH_WAIT_UNTIL,
+        "_host_kernel_version" => f::HOST_KERNEL_VERSION,
+        "_host_get_boot_info" => f::HOST_GET_BOOT_INFO,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -17273,6 +17292,29 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::HOST_KERNEL_VERSION | f::HOST_GET_BOOT_INFO => {
+            // host_*(host, out[512 or 4096]).
+            let (host, out) = (x[0] as u32, x[1]);
+            let kr: u32 = if host
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if out == 0 || core.guest_span(out).is_none() {
+                4 // KERN_INVALID_ARGUMENT
+            } else if index == f::HOST_KERNEL_VERSION {
+                write_cstr(
+                    core,
+                    out,
+                    "Darwin Kernel Version 24.0.0",
+                    512,
+                );
+                0
+            } else {
+                put_bytes(core, out, &[0]); // no boot args
+                0
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_WAIT_UNTIL => {
             // mach_wait_until(deadline) in
             // mach_absolute_time ticks.
@@ -29686,7 +29728,8 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::MACH_WAIT_UNTIL));
-        assert_eq!(libsys_fn::LAST, 1427);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::MACH_WAIT_UNTIL));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -29711,5 +29754,53 @@ mod tests {
         let after = call(&mut core, libsys_fn::MACH_ABSOLUTE_TIME,
                          [0; 9]);
         assert!(after + 24 >= deadline, "{after} < {deadline}");
+    }
+
+    #[test]
+    fn host_kernel_version_and_boot_info() {
+        for (name, index) in [
+            ("_host_kernel_version", libsys_fn::HOST_KERNEL_VERSION),
+            ("_host_get_boot_info", libsys_fn::HOST_GET_BOOT_INFO),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1429);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(8192, 8);
+        assert_ne!(out, 0);
+        // Host self port is 3; version matches uname.
+        assert_eq!(call(&mut core, libsys_fn::HOST_KERNEL_VERSION,
+                        [3, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_cstr(out).unwrap(),
+                   "Darwin Kernel Version 24.0.0");
+        // Boot info: empty string, prefilled byte cleared.
+        put_bytes(&mut core, out, b"X");
+        assert_eq!(call(&mut core, libsys_fn::HOST_GET_BOOT_INFO,
+                        [3, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_cstr(out).unwrap(), "");
+        for (index, x, want) in [
+            (libsys_fn::HOST_KERNEL_VERSION,
+             [0, out, 0, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_KERNEL_VERSION,
+             [1, out, 0, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_GET_BOOT_INFO,
+             [9999, out, 0, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_KERNEL_VERSION,
+             [3, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_GET_BOOT_INFO,
+             [3, 0x10, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
     }
 }
