@@ -1433,7 +1433,74 @@ pub mod libsys_fn {
     pub const CLOCK_SLEEP: u32 = 1370;
     pub const MACH_PORT_KOBJECT: u32 = 1371;
     pub const MACH_PORT_KOBJECT_DESCRIPTION: u32 = 1372;
-    pub const LAST: u32 = 1372;
+    // Mach lock sets past port kobject so no
+    // existing index moves: lock_set_create/
+    // destroy and lock_acquire/release/
+    // try_acquire had no symbol alias and
+    // answered ENOSYS (semaphores were already
+    // wired). A lock set is a name in the Mach
+    // namespace (receive + send right, the
+    // clock-service shape) holding n_ulocks
+    // unheld locks; policy is SYNC_POLICY_FIFO
+    // (0), FIXED_PRIORITY (1) or REVERSED (2),
+    // recorded only through validation since
+    // one guest thread has no wait queue to
+    // order. lock_acquire on a held lock would
+    // park the one guest thread, so it answers
+    // KERN_OPERATION_TIMED_OUT (49), the
+    // semaphore_wait rule, never a fake acquire;
+    // lock_try_acquire on a held lock and
+    // lock_release of a lock nobody holds are
+    // KERN_FAILURE (5). Unknown/destroyed set
+    // KERN_INVALID_NAME (15), bad lock id, null
+    // out, n_ulocks 0 or over the 4096 bridge
+    // cap, or unknown policy
+    // KERN_INVALID_ARGUMENT, non-self task
+    // KERN_INVALID_TASK. lock_handoff{,_accept}
+    // stay unwired: handoff needs a waiter.
+    pub const LOCK_SET_CREATE: u32 = 1373;
+    pub const LOCK_SET_DESTROY: u32 = 1374;
+    pub const LOCK_ACQUIRE: u32 = 1375;
+    pub const LOCK_RELEASE: u32 = 1376;
+    pub const LOCK_TRY_ACQUIRE: u32 = 1377;
+    // Exception ports past lock sets so no
+    // existing index moves: task/thread/host
+    // set/get_exception_ports had no symbol
+    // alias and answered ENOSYS. Each level
+    // (task, thread, host) keeps its own
+    // per-exception-bit (port, behavior,
+    // flavor) entries; set replaces the bits
+    // in its mask, a null port clears them,
+    // get returns the entries intersecting its
+    // mask grouped by identical
+    // (port, behavior, flavor) with masks
+    // combined, the XNU shape. Valid mask bits
+    // are EXC_MASK_* for exceptions 1..=13
+    // (EXC_MASK_ALL 0x3ffe); behavior is
+    // EXCEPTION_DEFAULT/STATE/STATE_IDENTITY
+    // (1..=3) optionally ORed with
+    // MACH_EXCEPTION_CODES (0x8000_0000);
+    // flavor is stored as given. No exception
+    // is ever delivered here (no fault model
+    // raises one), so this is the registration
+    // state guest code sets and reads back,
+    // stated plainly. Short get capacity is
+    // KERN_FAILURE with the needed count
+    // written; null arrays/count, empty or
+    // out-of-range mask, or bad behavior
+    // KERN_INVALID_ARGUMENT; non-self task
+    // KERN_INVALID_TASK, thread
+    // KERN_INVALID_ARGUMENT (thread_info
+    // rule), host KERN_INVALID_HOST (22). The
+    // swap variants take ten arguments, past
+    // the nine-register gate, and stay unwired.
+    pub const TASK_SET_EXCEPTION_PORTS: u32 = 1378;
+    pub const TASK_GET_EXCEPTION_PORTS: u32 = 1379;
+    pub const THREAD_SET_EXCEPTION_PORTS: u32 = 1380;
+    pub const THREAD_GET_EXCEPTION_PORTS: u32 = 1381;
+    pub const HOST_SET_EXCEPTION_PORTS: u32 = 1382;
+    pub const HOST_GET_EXCEPTION_PORTS: u32 = 1383;
+    pub const LAST: u32 = 1383;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1977,6 +2044,23 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_port_kobject" => f::MACH_PORT_KOBJECT,
         "_mach_port_kobject_description" =>
             f::MACH_PORT_KOBJECT_DESCRIPTION,
+        "_lock_set_create" => f::LOCK_SET_CREATE,
+        "_lock_set_destroy" => f::LOCK_SET_DESTROY,
+        "_lock_acquire" => f::LOCK_ACQUIRE,
+        "_lock_release" => f::LOCK_RELEASE,
+        "_lock_try_acquire" => f::LOCK_TRY_ACQUIRE,
+        "_task_set_exception_ports" =>
+            f::TASK_SET_EXCEPTION_PORTS,
+        "_task_get_exception_ports" =>
+            f::TASK_GET_EXCEPTION_PORTS,
+        "_thread_set_exception_ports" =>
+            f::THREAD_SET_EXCEPTION_PORTS,
+        "_thread_get_exception_ports" =>
+            f::THREAD_GET_EXCEPTION_PORTS,
+        "_host_set_exception_ports" =>
+            f::HOST_SET_EXCEPTION_PORTS,
+        "_host_get_exception_ports" =>
+            f::HOST_GET_EXCEPTION_PORTS,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2872,6 +2956,14 @@ pub struct LibSysState {
     /// Clock service ports by clock id (0 system,
     /// 1 calendar), 0 until first handed out.
     clock_ports: [u32; 2],
+    /// Mach lock sets by namespace name: held
+    /// flag per lock id.
+    lock_sets: HashMap<u32, Vec<bool>>,
+    /// Exception-port registrations by level
+    /// (0 task, 1 thread, 2 host): one
+    /// (exception mask bit, port, behavior,
+    /// flavor) entry per registered bit.
+    exception_ports: [Vec<(u32, u32, u32, i32)>; 3],
     strerror_buf: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
@@ -3144,6 +3236,8 @@ impl LibSysState {
             processor_ports: [0; 4],
             processor_set_port: 0,
             clock_ports: [0; 2],
+            lock_sets: HashMap::new(),
+            exception_ports: [Vec::new(), Vec::new(), Vec::new()],
             strerror_buf: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
@@ -5033,6 +5127,51 @@ fn kobject_of(
         }
         _ => (0, ""), // IKOT_NONE
     })
+}
+
+/// Exception-port entries at one level whose
+/// bit intersects `mask`, grouped by identical
+/// (port, behavior, flavor) with masks combined
+/// (the task_get_exception_ports shape), in
+/// first-registered order.
+fn exception_entries(
+    state: &LibSysState, level: usize, mask: u32,
+) -> Vec<(u32, u32, u32, i32)> {
+    let mut grouped: Vec<(u32, u32, u32, i32)> = Vec::new();
+    for &(bit, port, behavior, flavor) in
+        &state.exception_ports[level]
+    {
+        if bit & mask == 0 {
+            continue;
+        }
+        match grouped.iter_mut().find(|e| {
+            e.1 == port && e.2 == behavior && e.3 == flavor
+        }) {
+            Some(entry) => entry.0 |= bit,
+            None => grouped.push((bit, port, behavior, flavor)),
+        }
+    }
+    grouped
+}
+
+/// Replace the exception-port entries at one
+/// level for every bit in `mask`; a null port
+/// clears those bits instead of registering.
+fn set_exception_ports(
+    state: &mut LibSysState, level: usize, mask: u32,
+    port: u32, behavior: u32, flavor: i32,
+) {
+    state.exception_ports[level]
+        .retain(|&(bit, ..)| bit & mask == 0);
+    if port != 0 {
+        for exc in 1..=13u32 {
+            let bit = 1u32 << exc;
+            if bit & mask != 0 {
+                state.exception_ports[level]
+                    .push((bit, port, behavior, flavor));
+            }
+        }
+    }
 }
 
 /// Per-processor info words for the 4-cpu guest model
@@ -15628,6 +15767,236 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::LOCK_SET_CREATE
+        | f::LOCK_SET_DESTROY
+        | f::LOCK_ACQUIRE
+        | f::LOCK_RELEASE
+        | f::LOCK_TRY_ACQUIRE => {
+            // create(task, &lock_set, n_ulocks,
+            // policy); destroy(task, lock_set);
+            // acquire/release/try_acquire(lock_set,
+            // lock_id).
+            let mut state = cell.borrow_mut();
+            let libsys = &mut state.libsys;
+            let kr: u32 = match index {
+                f::LOCK_SET_CREATE => {
+                    let (task, outp, n, policy) = (
+                        x[0] as u32,
+                        x[1],
+                        x[2] as u32,
+                        x[3] as u32,
+                    );
+                    if task
+                        != darwin_kernel::mach_ipc::TASK_SELF_PORT
+                    {
+                        16 // KERN_INVALID_TASK
+                    } else if outp == 0
+                        || n == 0
+                        || n > 4096
+                        || policy > 2
+                    {
+                        4 // KERN_INVALID_ARGUMENT
+                    } else {
+                        match libsys.mach_ipc.allocate(1) {
+                            Ok(name) => {
+                                let _ = libsys
+                                    .mach_ipc
+                                    .insert_right(name, 0);
+                                libsys.lock_sets.insert(
+                                    name,
+                                    vec![false; n as usize],
+                                );
+                                put_bytes(
+                                    core,
+                                    outp,
+                                    &name.to_le_bytes(),
+                                );
+                                0
+                            }
+                            Err(kr) => kr,
+                        }
+                    }
+                }
+                f::LOCK_SET_DESTROY => {
+                    let (task, name) = (x[0] as u32, x[1] as u32);
+                    if task
+                        != darwin_kernel::mach_ipc::TASK_SELF_PORT
+                    {
+                        16 // KERN_INVALID_TASK
+                    } else if libsys.lock_sets.remove(&name).is_some()
+                    {
+                        let _ = libsys.mach_ipc.deallocate(name);
+                        0
+                    } else {
+                        15 // KERN_INVALID_NAME
+                    }
+                }
+                _ => {
+                    let (name, id) = (x[0] as u32, x[1] as u32);
+                    let live = libsys
+                        .mach_ipc
+                        .rights()
+                        .port_names()
+                        .contains(&name);
+                    match libsys.lock_sets.get_mut(&name) {
+                        _ if !live => 15, // KERN_INVALID_NAME
+                        None => 15,
+                        Some(locks) => {
+                            match locks.get_mut(id as usize) {
+                                None => 4, // bad lock id
+                                Some(held) => match index {
+                                    f::LOCK_ACQUIRE => {
+                                        if *held {
+                                            // Would park the
+                                            // one guest thread.
+                                            49 // KERN_OPERATION_TIMED_OUT
+                                        } else {
+                                            *held = true;
+                                            0
+                                        }
+                                    }
+                                    f::LOCK_TRY_ACQUIRE => {
+                                        if *held {
+                                            5 // KERN_FAILURE
+                                        } else {
+                                            *held = true;
+                                            0
+                                        }
+                                    }
+                                    _ => {
+                                        // LOCK_RELEASE
+                                        if *held {
+                                            *held = false;
+                                            0
+                                        } else {
+                                            5 // KERN_FAILURE
+                                        }
+                                    }
+                                },
+                            }
+                        }
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::TASK_SET_EXCEPTION_PORTS
+        | f::TASK_GET_EXCEPTION_PORTS
+        | f::THREAD_SET_EXCEPTION_PORTS
+        | f::THREAD_GET_EXCEPTION_PORTS
+        | f::HOST_SET_EXCEPTION_PORTS
+        | f::HOST_GET_EXCEPTION_PORTS => {
+            // set(target, mask, port, behavior,
+            // flavor); get(target, mask, masks,
+            // &count, ports, behaviors, flavors).
+            let (level, get) = match index {
+                f::TASK_SET_EXCEPTION_PORTS => (0, false),
+                f::TASK_GET_EXCEPTION_PORTS => (0, true),
+                f::THREAD_SET_EXCEPTION_PORTS => (1, false),
+                f::THREAD_GET_EXCEPTION_PORTS => (1, true),
+                f::HOST_SET_EXCEPTION_PORTS => (2, false),
+                _ => (2, true),
+            };
+            let (target, mask) = (x[0] as u32, x[1] as u32);
+            let target_kr: u32 = match level {
+                0 if target
+                    != darwin_kernel::mach_ipc::TASK_SELF_PORT =>
+                {
+                    16 // KERN_INVALID_TASK
+                }
+                1 if target
+                    != darwin_kernel::mach_ipc::THREAD_SELF_PORT =>
+                {
+                    4 // KERN_INVALID_ARGUMENT
+                }
+                2 if target
+                    != darwin_kernel::mach_ipc::HOST_SELF_PORT =>
+                {
+                    22 // KERN_INVALID_HOST
+                }
+                _ => 0,
+            };
+            let mask_ok =
+                mask != 0 && mask & !0x3ffe == 0;
+            let kr: u32 = if target_kr != 0 {
+                target_kr
+            } else if !mask_ok {
+                4 // KERN_INVALID_ARGUMENT
+            } else if get {
+                let (masksp, countp, portsp, behaviorsp, flavorsp) =
+                    (x[2], x[3], x[4], x[5], x[6]);
+                if masksp == 0
+                    || countp == 0
+                    || portsp == 0
+                    || behaviorsp == 0
+                    || flavorsp == 0
+                {
+                    4
+                } else {
+                    let entries = {
+                        let state = cell.borrow();
+                        exception_entries(&state.libsys, level, mask)
+                    };
+                    let cap = u32::from_le_bytes(
+                        guest_bytes(core, countp, 4)
+                            .try_into()
+                            .unwrap_or([0; 4]),
+                    );
+                    put_bytes(
+                        core,
+                        countp,
+                        &(entries.len() as u32).to_le_bytes(),
+                    );
+                    if (cap as usize) < entries.len() {
+                        5 // KERN_FAILURE, needed count written
+                    } else {
+                        for (i, &(m, port, behavior, flavor)) in
+                            entries.iter().enumerate()
+                        {
+                            let off = i as u64 * 4;
+                            put_bytes(
+                                core, masksp + off, &m.to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                portsp + off,
+                                &port.to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                behaviorsp + off,
+                                &behavior.to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                flavorsp + off,
+                                &flavor.to_le_bytes(),
+                            );
+                        }
+                        0
+                    }
+                }
+            } else {
+                let (port, behavior, flavor) =
+                    (x[2] as u32, x[3] as u32, x[4] as i32);
+                let base = behavior & !0x8000_0000;
+                if !(1..=3).contains(&base) {
+                    4 // KERN_INVALID_ARGUMENT
+                } else {
+                    let mut state = cell.borrow_mut();
+                    set_exception_ports(
+                        &mut state.libsys,
+                        level,
+                        mask,
+                        port,
+                        behavior,
+                        flavor,
+                    );
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -26050,6 +26419,259 @@ mod tests {
              [1, 1, 0, out + 16, 0, 0, 0, 0, 0], 4),
             (libsys_fn::MACH_PORT_KOBJECT_DESCRIPTION,
              [1, 1, out + 8, out + 16, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn mach_lock_sets_and_exception_ports() {
+        for (name, index) in [
+            ("_lock_set_create", libsys_fn::LOCK_SET_CREATE),
+            ("_lock_set_destroy", libsys_fn::LOCK_SET_DESTROY),
+            ("_lock_acquire", libsys_fn::LOCK_ACQUIRE),
+            ("_lock_release", libsys_fn::LOCK_RELEASE),
+            ("_lock_try_acquire", libsys_fn::LOCK_TRY_ACQUIRE),
+            ("_task_set_exception_ports",
+             libsys_fn::TASK_SET_EXCEPTION_PORTS),
+            ("_task_get_exception_ports",
+             libsys_fn::TASK_GET_EXCEPTION_PORTS),
+            ("_thread_set_exception_ports",
+             libsys_fn::THREAD_SET_EXCEPTION_PORTS),
+            ("_thread_get_exception_ports",
+             libsys_fn::THREAD_GET_EXCEPTION_PORTS),
+            ("_host_set_exception_ports",
+             libsys_fn::HOST_SET_EXCEPTION_PORTS),
+            ("_host_get_exception_ports",
+             libsys_fn::HOST_GET_EXCEPTION_PORTS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1383);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(1024, 8);
+        // Lock set: create 3 locks, acquire/release.
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_SET_CREATE,
+                 [1, out, 3, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let set = u64::from(rd32(&core, out));
+        assert!(set != 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_ACQUIRE,
+                 [set, 1, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Held: acquire times out (no parking),
+        // try_acquire fails, other lock is free.
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_ACQUIRE,
+                 [set, 1, 0, 0, 0, 0, 0, 0, 0]),
+            49
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_TRY_ACQUIRE,
+                 [set, 1, 0, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_TRY_ACQUIRE,
+                 [set, 2, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_RELEASE,
+                 [set, 1, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Release of an unheld lock fails; the
+        // freed lock acquires again.
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_RELEASE,
+                 [set, 1, 0, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_ACQUIRE,
+                 [set, 1, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Bad id, unknown set, bad create args.
+        for (index, x, want) in [
+            (libsys_fn::LOCK_ACQUIRE,
+             [set, 3, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::LOCK_ACQUIRE,
+             [9999, 0, 0, 0, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::LOCK_SET_CREATE,
+             [9999, out, 1, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::LOCK_SET_CREATE,
+             [1, 0, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::LOCK_SET_CREATE,
+             [1, out, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::LOCK_SET_CREATE,
+             [1, out, 4097, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::LOCK_SET_CREATE,
+             [1, out, 1, 3, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::LOCK_SET_DESTROY,
+             [9999, set, 0, 0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        // Destroy: gone for every op after.
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_SET_DESTROY,
+                 [1, set, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        for index in [
+            libsys_fn::LOCK_ACQUIRE,
+            libsys_fn::LOCK_RELEASE,
+            libsys_fn::LOCK_TRY_ACQUIRE,
+        ] {
+            assert_eq!(
+                call(&mut core, index, [set, 0, 0, 0, 0, 0, 0, 0, 0]),
+                15
+            );
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCK_SET_DESTROY,
+                 [1, set, 0, 0, 0, 0, 0, 0, 0]),
+            15
+        );
+        // Exception ports: a receive port to
+        // register, task level first.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                 [1, 1, out, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let eport = u64::from(rd32(&core, out));
+        let (masks, countp, ports, behaviors, flavors) =
+            (out + 64, out + 128, out + 192, out + 256, out + 320);
+        let get_task = |core: &mut BridgeCore, mask: u64, cap: u32|
+         -> i64 {
+            core.write_bytes(countp, &cap.to_le_bytes()).unwrap();
+            call(core, libsys_fn::TASK_GET_EXCEPTION_PORTS,
+                 [1, mask, masks, countp, ports, behaviors, flavors,
+                  0, 0])
+        };
+        // Empty at first.
+        assert_eq!(get_task(&mut core, 0x3ffe, 8), 0);
+        assert_eq!(rd32(&core, countp), 0);
+        // Set BAD_ACCESS|BAD_INSTRUCTION (bits
+        // 1|2) to eport, EXCEPTION_DEFAULT.
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_SET_EXCEPTION_PORTS,
+                 [1, 0b110, eport, 1, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Grouped as one entry, mask combined.
+        assert_eq!(get_task(&mut core, 0x3ffe, 8), 0);
+        assert_eq!(rd32(&core, countp), 1);
+        assert_eq!(rd32(&core, masks), 0b110);
+        assert_eq!(u64::from(rd32(&core, ports)), eport);
+        assert_eq!(rd32(&core, behaviors), 1);
+        assert_eq!(rd32(&core, flavors), 0);
+        // Mask filter: only the asked bit.
+        assert_eq!(get_task(&mut core, 0b010, 8), 0);
+        assert_eq!(rd32(&core, masks), 0b010);
+        // Short capacity: failure, needed count.
+        assert_eq!(get_task(&mut core, 0x3ffe, 0), 5);
+        assert_eq!(rd32(&core, countp), 1);
+        // Replace one bit with a different
+        // behavior/flavor: now two entries.
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_SET_EXCEPTION_PORTS,
+                 [1, 0b100, eport, 0x8000_0003, 6, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_task(&mut core, 0x3ffe, 8), 0);
+        assert_eq!(rd32(&core, countp), 2);
+        // Null port clears its bits.
+        assert_eq!(
+            call(&mut core, libsys_fn::TASK_SET_EXCEPTION_PORTS,
+                 [1, 0b110, 0, 1, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_task(&mut core, 0x3ffe, 8), 0);
+        assert_eq!(rd32(&core, countp), 0);
+        // Thread and host levels are separate.
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_SET_EXCEPTION_PORTS,
+                 [2, 0b1000, eport, 2, 6, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_SET_EXCEPTION_PORTS,
+                 [3, 0b10000, eport, 1, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_task(&mut core, 0x3ffe, 8), 0);
+        assert_eq!(rd32(&core, countp), 0);
+        core.write_bytes(countp, &8u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::THREAD_GET_EXCEPTION_PORTS,
+                 [2, 0x3ffe, masks, countp, ports, behaviors,
+                  flavors, 0, 0]),
+            0
+        );
+        assert_eq!(rd32(&core, countp), 1);
+        assert_eq!(rd32(&core, masks), 0b1000);
+        assert_eq!(rd32(&core, behaviors), 2);
+        assert_eq!(rd32(&core, flavors), 6);
+        core.write_bytes(countp, &8u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_GET_EXCEPTION_PORTS,
+                 [3, 0x3ffe, masks, countp, ports, behaviors,
+                  flavors, 0, 0]),
+            0
+        );
+        assert_eq!(rd32(&core, masks), 0b10000);
+        // Bad targets, masks, behavior, nulls.
+        for (index, x, want) in [
+            (libsys_fn::TASK_SET_EXCEPTION_PORTS,
+             [9999, 0b10, eport, 1, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::THREAD_SET_EXCEPTION_PORTS,
+             [9999, 0b10, eport, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_SET_EXCEPTION_PORTS,
+             [9999, 0b10, eport, 1, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::TASK_SET_EXCEPTION_PORTS,
+             [1, 0, eport, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_SET_EXCEPTION_PORTS,
+             [1, 1, eport, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_SET_EXCEPTION_PORTS,
+             [1, 0x4000, eport, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_SET_EXCEPTION_PORTS,
+             [1, 0b10, eport, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_SET_EXCEPTION_PORTS,
+             [1, 0b10, eport, 4, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_GET_EXCEPTION_PORTS,
+             [1, 0b10, 0, countp, ports, behaviors, flavors,
+              0, 0], 4),
+            (libsys_fn::TASK_GET_EXCEPTION_PORTS,
+             [1, 0b10, masks, 0, ports, behaviors, flavors,
+              0, 0], 4),
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
