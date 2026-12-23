@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.236.0 (2026-12-23)
+
+SwiftUI Button node: the dictionary-grow patch masked the loaded register in place at every copy, which strips tag bits from values later stored, compared, or read as an enum case and can silently drop a graph subtree. Only the proven dictionary-storage crash copy keeps the in-place mask; every other copy now masks address-only at the capacity load, leaving the register tag-intact. ATTRCALL and HOSTINGCALL diagnostics now go through tap_diag with attributed text, so the tester log shows whether Increment reaches attributed construction. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.235.0 (2026-12-23)
 
 SwiftUI Button materialize: the retain _xN cave copied the live saved register into the x0 return before restoring it from the stack, but the _swift_retain_x1 body clobbers x1 with the refcount word, so callers storing that return into an enum or attribute box got the refcount word instead of the tagged object and the Button subtree never materialized. The cave now restores the saved register first, then copies it to x0. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
