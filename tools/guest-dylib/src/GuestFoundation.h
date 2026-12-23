@@ -2764,6 +2764,24 @@ typedef void (^NSBackgroundActivityCompletionHandler)(
 - (void)invalidate;
 @end
 
+// NSAttributedStringMarkdownSourcePosition: one-based
+// line/column span held as real values. rangeInString:
+// walks the given string (UTF-16 offsets) and answers
+// the span, or {NSNotFound, 0} outside it. No markdown
+// parser service here, none faked. Negative
+// coordinates, end before start, and a nil or
+// non-string argument raise NSInvalidArgumentException.
+@interface NSAttributedStringMarkdownSourcePosition : NSObject
+- (instancetype)initWithStartLine:(int)startLine
+    startColumn:(int)startColumn
+    endLine:(int)endLine endColumn:(int)endColumn;
+- (int)startLine;
+- (int)startColumn;
+- (int)endLine;
+- (int)endColumn;
+- (NSRange)rangeInString:(NSString *)string;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;

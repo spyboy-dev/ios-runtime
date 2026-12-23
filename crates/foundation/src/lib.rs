@@ -550,6 +550,16 @@ enum FoundationObject {
         quality_of_service: i64,
         pending_block: u64,
     },
+    /// NSAttributedStringMarkdownSourcePosition (gate
+    /// widening 89). One-based line/column span held as
+    /// real values; rangeInString: walks the given
+    /// string. No markdown parser service is faked.
+    MarkdownSourcePosition {
+        start_line: i64,
+        start_column: i64,
+        end_line: i64,
+        end_column: i64,
+    },
     Timer(crate::wave1::TimerState),
     RunLoop(crate::wave1::RunLoopState),
     Operation(crate::wave1::OperationState),
@@ -1620,6 +1630,9 @@ impl FoundationRuntime {
             }
             FoundationObject::BackgroundActivityScheduler { .. } => {
                 "NSBackgroundActivityScheduler".to_string()
+            }
+            FoundationObject::MarkdownSourcePosition { .. } => {
+                "NSAttributedStringMarkdownSourcePosition".to_string()
             }
             FoundationObject::Timer(_) => "NSTimer".to_string(),
             FoundationObject::RunLoop(_) => "NSRunLoop".to_string(),
@@ -17364,6 +17377,44 @@ mod tests {
         let bad2 = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
         assert!(rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", bad2,
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
+    }
+    #[test]
+    fn markdown_source_position_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAttributedStringMarkdownSourcePosition";
+        let pos = rt.alloc_default(cls).unwrap();
+        let v = rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", pos, &[FoundationValue::Int(2), FoundationValue::Int(1), FoundationValue::Int(3), FoundationValue::Int(1)]).unwrap();
+        assert_eq!(v.as_object(), Some(pos));
+        assert_eq!(rt.send_message(cls, "startLine", pos, &[]).unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "startColumn", pos, &[]).unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "endLine", pos, &[]).unwrap(), FoundationValue::Int(3));
+        assert_eq!(rt.send_message(cls, "endColumn", pos, &[]).unwrap(), FoundationValue::Int(1));
+        // "ab\ncdef\ngh": line 2 col 1 to line 3 col 1
+        // is offset 3 length 5 ("cdef\n").
+        let text = rt.nsstring("ab\ncdef\ngh");
+        assert_eq!(rt.send_message(cls, "rangeInString:", pos, &[FoundationValue::Object(text)]).unwrap(), FoundationValue::Range { location: 3, length: 5 });
+        // Same-line span and copy/equality by values.
+        let one = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", one, &[FoundationValue::Int(1), FoundationValue::Int(2), FoundationValue::Int(1), FoundationValue::Int(3)]).unwrap();
+        assert_eq!(rt.send_message(cls, "rangeInString:", one, &[FoundationValue::Object(text)]).unwrap(), FoundationValue::Range { location: 1, length: 1 });
+        let copy = rt.send_message(cls, "copy", pos, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", pos, &[FoundationValue::Object(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", pos, &[FoundationValue::Object(one)]).unwrap(), FoundationValue::Bool(false));
+        // Outside the string: NSNotFound, zero length.
+        let far = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", far, &[FoundationValue::Int(9), FoundationValue::Int(1), FoundationValue::Int(9), FoundationValue::Int(2)]).unwrap();
+        assert_eq!(rt.send_message(cls, "rangeInString:", far, &[FoundationValue::Object(text)]).unwrap(), FoundationValue::Range { location: i64::MAX as u64, length: 0 });
+        // Plain init is zeroes, outside any string.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "startLine", plain, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "rangeInString:", plain, &[FoundationValue::Object(text)]).unwrap(), FoundationValue::Range { location: i64::MAX as u64, length: 0 });
+        // Invalid input raises.
+        assert!(rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", pos, &[FoundationValue::Int(-1), FoundationValue::Int(1), FoundationValue::Int(1), FoundationValue::Int(1)]).is_err());
+        assert!(rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", pos, &[FoundationValue::Int(2), FoundationValue::Int(1), FoundationValue::Int(1), FoundationValue::Int(1)]).is_err());
+        assert!(rt.send_message(cls, "rangeInString:", pos, &[FoundationValue::Null]).is_err());
+        let not_string = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "rangeInString:", pos, &[FoundationValue::Object(not_string)]).is_err());
     }
     #[test]
     fn background_activity_scheduler_holds_real_values() {

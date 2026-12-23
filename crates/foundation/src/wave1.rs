@@ -3260,6 +3260,20 @@ fn service_classes() -> Vec<ObjCClass> {
             ("deferred", "q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSAttributedStringMarkdownSourcePosition", &[
+            ("init", "@@:"),
+            ("initWithStartLine:startColumn:endLine:endColumn:", "@@:iiii"),
+            ("startLine", "i@:"),
+            ("startColumn", "i@:"),
+            ("endLine", "i@:"),
+            ("endColumn", "i@:"),
+            ("rangeInString:", &format!("{R}@:@")),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
         cls("NSTimer", &[
             ("timerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
             ("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
@@ -21638,6 +21652,14 @@ impl FoundationRuntime {
                     pending_block: 0,
                 }
             }
+            "NSAttributedStringMarkdownSourcePosition" => {
+                FoundationObject::MarkdownSourcePosition {
+                    start_line: 0,
+                    start_column: 0,
+                    end_line: 0,
+                    end_column: 0,
+                }
+            }
             "NSNotification" => FoundationObject::Notification {
                 name: String::new(),
                 object: None,
@@ -22071,6 +22093,8 @@ impl FoundationRuntime {
             }
             "NSBackgroundActivityScheduler" => self
                 .background_activity_scheduler_send(selector, receiver, args),
+            "NSAttributedStringMarkdownSourcePosition" => self
+                .markdown_source_position_send(selector, receiver, args),
             "NSTimer" => self.timer_send(selector, receiver, args),
             "NSRunLoop" => self.runloop_send(selector, receiver, args),
             "NSOperation" => self.operation_send(selector, receiver, args),
@@ -47925,6 +47949,167 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSBackgroundActivityScheduler",
+                selector,
+            )),
+        }
+    }
+
+    // --- NSAttributedStringMarkdownSourcePosition ---
+    // Gate widening 89. Pure value: one-based line and
+    // column span held in-process. rangeInString: walks
+    // the real string (UTF-16 offsets, lines split on
+    // newline) and answers the span, or NSNotFound with
+    // zero length when the span falls outside it. No
+    // markdown parser service exists here or is faked.
+    // Negative coordinates, an end before the start,
+    // and a nil or non-string argument raise
+    // NSInvalidArgumentException. Plain init is all
+    // zeroes, which is outside any string.
+    fn markdown_source_position_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let held = match self.objects.get(&receiver) {
+            Some(FoundationObject::MarkdownSourcePosition {
+                start_line,
+                start_column,
+                end_line,
+                end_column,
+            }) => (*start_line, *start_column, *end_line, *end_column),
+            _ => return Err(missing("NSAttributedStringMarkdownSourcePosition")),
+        };
+        // UTF-16 offset of a one-based line/column, or
+        // None when outside the string. Column may point
+        // one past the last character of its line.
+        let offset = |text: &str, line: i64, column: i64| -> Option<u64> {
+            if line < 1 || column < 1 {
+                return None;
+            }
+            let mut base: u64 = 0;
+            for (i, part) in text.split('\n').enumerate() {
+                let len = part.encode_utf16().count() as u64;
+                if i as i64 + 1 == line {
+                    if column as u64 - 1 > len {
+                        return None;
+                    }
+                    return Some(base + column as u64 - 1);
+                }
+                base += len + 1;
+            }
+            None
+        };
+        match selector {
+            "init" => {
+                if let Some(FoundationObject::MarkdownSourcePosition {
+                    start_line,
+                    start_column,
+                    end_line,
+                    end_column,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *start_line = 0;
+                    *start_column = 0;
+                    *end_line = 0;
+                    *end_column = 0;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithStartLine:startColumn:endLine:endColumn:" => {
+                let sl = a_int(args, 0, selector)?;
+                let sc = a_int(args, 1, selector)?;
+                let el = a_int(args, 2, selector)?;
+                let ec = a_int(args, 3, selector)?;
+                if sl < 0 || sc < 0 || el < 0 || ec < 0 {
+                    return Err(provider_invalid(
+                        "initWithStartLine: negative line or column",
+                    ));
+                }
+                if (el, ec) < (sl, sc) {
+                    return Err(provider_invalid(
+                        "initWithStartLine: end before start",
+                    ));
+                }
+                if let Some(FoundationObject::MarkdownSourcePosition {
+                    start_line,
+                    start_column,
+                    end_line,
+                    end_column,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *start_line = sl;
+                    *start_column = sc;
+                    *end_line = el;
+                    *end_column = ec;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "startLine" => Ok(FoundationValue::Int(held.0)),
+            "startColumn" => Ok(FoundationValue::Int(held.1)),
+            "endLine" => Ok(FoundationValue::Int(held.2)),
+            "endColumn" => Ok(FoundationValue::Int(held.3)),
+            "rangeInString:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("rangeInString: requires a string")
+                })?;
+                let text = self.string_value(id).ok_or_else(|| {
+                    provider_invalid("rangeInString: requires an NSString")
+                })?;
+                let not_found = FoundationValue::Range {
+                    location: i64::MAX as u64,
+                    length: 0,
+                };
+                match (
+                    offset(&text, held.0, held.1),
+                    offset(&text, held.2, held.3),
+                ) {
+                    (Some(start), Some(end)) if end >= start => {
+                        Ok(FoundationValue::Range {
+                            location: start,
+                            length: end - start,
+                        })
+                    }
+                    _ => Ok(not_found),
+                }
+            }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::MarkdownSourcePosition {
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    }) => {
+                        held == (*start_line, *start_column, *end_line, *end_column)
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                (held.0.wrapping_mul(31) ^ held.1)
+                    .wrapping_mul(31)
+                    ^ held.2.wrapping_mul(31)
+                    ^ held.3,
+            )),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::MarkdownSourcePosition {
+                    start_line: held.0,
+                    start_column: held.1,
+                    end_line: held.2,
+                    end_column: held.3,
+                },
+            ))),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSAttributedStringMarkdownSourcePosition: {}:{}-{}:{}>",
+                    held.0, held.1, held.2, held.3
+                ),
+            ))),
+            _ => Err(no_method(
+                "NSAttributedStringMarkdownSourcePosition",
                 selector,
             )),
         }

@@ -1315,6 +1315,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSNotificationQueue" => "NSObject",
         "NSExtensionItem" => "NSObject",
         "NSBackgroundActivityScheduler" => "NSObject",
+        "NSAttributedStringMarkdownSourcePosition" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",

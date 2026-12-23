@@ -3413,6 +3413,7 @@ impl FoundationRuntime {
             | "NSNotificationQueue"
             | "NSExtensionItem"
             | "NSBackgroundActivityScheduler"
+            | "NSAttributedStringMarkdownSourcePosition"
         ) {
             return None;
         }
@@ -3488,6 +3489,7 @@ impl FoundationRuntime {
             | "NSNotificationQueue"
             | "NSExtensionItem"
             | "NSBackgroundActivityScheduler"
+            | "NSAttributedStringMarkdownSourcePosition"
         ) {
             return None;
         }
