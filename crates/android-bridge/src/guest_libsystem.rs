@@ -22201,7 +22201,7 @@ mod tests {
         );
 
         // xsubi forms: X=(1<<16)|0x330e steps to
-        // 0xaa84_9495_5101, written back.
+        // 0x0aa8_4949_5101, written back.
         let xsubi = core.data_alloc(6, 2);
         let seed_words = |core: &mut BridgeCore| {
             let mut b = [0u8; 6];
@@ -22226,7 +22226,7 @@ mod tests {
         );
         assert_eq!(
             u16::from_le_bytes([back[4], back[5]]),
-            0xaa84
+            0x0aa8
         );
         seed_words(&mut core);
         assert_eq!(
