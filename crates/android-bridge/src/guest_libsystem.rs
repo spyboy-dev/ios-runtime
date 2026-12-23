@@ -813,7 +813,21 @@ pub mod libsys_fn {
     pub const GETPRIORITY: u32 = 1261;
     pub const SETPRIORITY: u32 = 1262;
     pub const NICE: u32 = 1263;
-    pub const LAST: u32 = 1263;
+    // Login name (syscalls.master getlogin 49,
+    // setlogin 50; getlogin_r is the libSystem
+    // reentrant form) past scheduling priority so
+    // no existing index moves: all three had no
+    // symbol alias and answered ENOSYS. The guest
+    // identity is mobile (uid 501, USER/LOGNAME
+    // already mobile), so that is the login name;
+    // setlogin needs the superuser, so it answers
+    // EPERM and the name never moves.
+    // gethostid/sethostid/getdomainname stay
+    // unmapped: no host-id or NIS domain model.
+    pub const GETLOGIN: u32 = 1264;
+    pub const GETLOGIN_R: u32 = 1265;
+    pub const SETLOGIN: u32 = 1266;
+    pub const LAST: u32 = 1266;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1247,6 +1261,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getpriority" => f::GETPRIORITY,
         "_setpriority" => f::SETPRIORITY,
         "_nice" => f::NICE,
+        "_getlogin" => f::GETLOGIN,
+        "_getlogin_r" => f::GETLOGIN_R,
+        "_setlogin" => f::SETLOGIN,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2013,6 +2030,16 @@ pub struct LibSysState {
     /// privilege the guest uid 501 does not hold,
     /// so that direction answers EACCES.
     nice_value: i32,
+    /// Login name (getlogin/getlogin_r/setlogin):
+    /// the guest identity mobile, matching the
+    /// USER/LOGNAME environment and the passwd
+    /// name for uid 501. setlogin needs the
+    /// superuser, so it answers EPERM and this
+    /// never moves. The guest address caches the
+    /// static buffer getlogin returns, allocated
+    /// once; 0 until first use.
+    login_name: String,
+    login_name_addr: u64,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2274,6 +2301,8 @@ impl LibSysState {
                 let host = unsafe { libc::getpriority(0, 0) };
                 if (-20..=20).contains(&host) { host } else { 0 }
             },
+            login_name: "mobile".to_string(),
+            login_name_addr: 0,
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -5554,6 +5583,69 @@ fn nice_guest(
     }
     state.libsys.nice_value = target;
     Ok(target as i64)
+}
+
+/// getlogin: returns the login name in a static
+/// guest buffer, allocated once and reused, so
+/// repeat calls return the same pointer like
+/// libSystem. The name is the guest identity
+/// mobile; it cannot be NULL here because a
+/// login name always exists for the one guest
+/// process.
+fn getlogin_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+) -> u64 {
+    if state.libsys.login_name_addr == 0 {
+        let size = state.libsys.login_name.len() as u64 + 1;
+        let addr = state.libsys.heap_alloc(core, size, 16);
+        let name = state.libsys.login_name.clone();
+        write_cstr(core, addr, &name, size as usize);
+        state.libsys.login_name_addr = addr;
+    }
+    state.libsys.login_name_addr
+}
+
+/// getlogin_r(buf, size): returns the errno
+/// itself, 0 on success, never -1. NULL buffer
+/// is EFAULT; a buffer too small for the name
+/// plus its NUL is ERANGE with nothing written;
+/// an unmapped buffer is EFAULT. A larger
+/// buffer keeps its tail untouched.
+fn getlogin_r_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> i32 {
+    if x[0] == 0 {
+        return EFAULT;
+    }
+    let needed = state.libsys.login_name.len() + 1;
+    if (x[1] as usize) < needed {
+        return ERANGE;
+    }
+    if core.read_bytes(x[0], needed).is_err() {
+        return EFAULT;
+    }
+    let name = state.libsys.login_name.clone();
+    write_cstr(core, x[0], &name, needed);
+    0
+}
+
+/// setlogin(name): pointer validation first (a
+/// NULL or unmapped name is EFAULT), then the
+/// privilege rule: only the superuser may set
+/// the login name and the guest uid 501 is not
+/// it, so EPERM and the name never moves, the
+/// same honest shape as setgroups/setauid.
+fn setlogin_guest(
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    if x[0] == 0 || core.read_bytes(x[0], 1).is_err() {
+        return Err(EFAULT);
+    }
+    Err(EPERM)
 }
 
 /// Filesystem control: fsctl (242) and quotactl
@@ -11923,6 +12015,23 @@ fn call_libsys_fn_tail(
         f::NICE => {
             let mut state = cell.borrow_mut();
             match nice_guest(&mut state, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::GETLOGIN => {
+            let mut state = cell.borrow_mut();
+            let addr = getlogin_guest(&mut state, core);
+            ret(gate, addr);
+        }
+        f::GETLOGIN_R => {
+            let mut state = cell.borrow_mut();
+            let rc = getlogin_r_guest(&mut state, core, &x);
+            ret_i64(gate, rc as i64);
+        }
+        f::SETLOGIN => {
+            let mut state = cell.borrow_mut();
+            match setlogin_guest(core, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -18706,5 +18815,102 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::NICE, args(0, 0, 0)), 20);
         assert_eq!(call(&mut core, libsys_fn::NICE, args(-1, 0, 0)), -1);
         assert_eq!(errno(&cell, &mut core), EACCES);
+    }
+
+    #[test]
+    fn login_symbols_and_guest_round_trip() {
+        // getlogin/getlogin_r/setlogin had no alias
+        // and answered ENOSYS. Host-id and NIS
+        // domain names stay ENOSYS: no such model.
+        for (symbol, index) in [
+            ("_getlogin", libsys_fn::GETLOGIN),
+            ("_getlogin_r", libsys_fn::GETLOGIN_R),
+            ("_setlogin", libsys_fn::SETLOGIN),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in ["gethostid", "sethostid", "getdomainname"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let args = |a: u64, b: u64| -> [u64; 9] {
+            [a, b, 0, 0, 0, 0, 0, 0, 0]
+        };
+
+        // getlogin: static buffer, same pointer on
+        // repeat, holds the guest identity mobile.
+        let addr = call(&mut core, libsys_fn::GETLOGIN, args(0, 0));
+        assert!(addr > 0, "getlogin addr {addr}");
+        assert_eq!(
+            guest_bytes(&core, addr as u64, 7),
+            b"mobile\0".to_vec()
+        );
+        assert_eq!(call(&mut core, libsys_fn::GETLOGIN, args(0, 0)), addr);
+
+        // getlogin_r: 0 and the name in a roomy
+        // buffer with its tail untouched; ERANGE
+        // returned (not -1) when too small, EFAULT
+        // for NULL.
+        let buf = {
+            let mut state = cell.borrow_mut();
+            state.libsys.heap_alloc(&core, 64, 16)
+        };
+        put_bytes(&mut core, buf, &[0xa5; 64]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETLOGIN_R, args(buf, 64)),
+            0
+        );
+        assert_eq!(guest_bytes(&core, buf, 7), b"mobile\0".to_vec());
+        assert_eq!(guest_bytes(&core, buf + 7, 8), vec![0xa5; 8]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETLOGIN_R, args(buf, 6)),
+            ERANGE as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETLOGIN_R, args(0, 64)),
+            EFAULT as i64
+        );
+
+        // setlogin: EPERM for uid 501 and the name
+        // does not move; NULL name is EFAULT first.
+        let name = {
+            let mut state = cell.borrow_mut();
+            state.libsys.heap_alloc(&core, 16, 16)
+        };
+        put_bytes(&mut core, name, b"root\0");
+        assert_eq!(call(&mut core, libsys_fn::SETLOGIN, args(name, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(call(&mut core, libsys_fn::SETLOGIN, args(0, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETLOGIN_R, args(buf, 64)),
+            0
+        );
+        assert_eq!(guest_bytes(&core, buf, 7), b"mobile\0".to_vec());
     }
 }
