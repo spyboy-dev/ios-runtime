@@ -1818,7 +1818,19 @@ pub mod libsys_fn {
     pub const VM_BEHAVIOR_SET: u32 = 1424;
     pub const VM_INHERIT: u32 = 1425;
     pub const VM_MSYNC: u32 = 1426;
-    pub const LAST: u32 = 1426;
+    // mach_wait_until past vm_msync: it had no symbol
+    // alias and answered ENOSYS, while
+    // mach_absolute_time already answers from the
+    // session MachClock. Deadline is in that same
+    // 24 MHz tick unit: a past deadline returns
+    // KERN_SUCCESS at once, a future one really
+    // sleeps (in chunks, rechecking the clock, no
+    // early success) until the tick count reaches
+    // it. No signal can interrupt the one guest
+    // thread here, so KERN_ABORTED never fires
+    // (bridge limit, stated plainly).
+    pub const MACH_WAIT_UNTIL: u32 = 1427;
+    pub const LAST: u32 = 1427;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2433,6 +2445,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_vm_inherit" | "_mach_vm_inherit" =>
             f::VM_INHERIT,
         "_vm_msync" | "_mach_vm_msync" => f::VM_MSYNC,
+        "_mach_wait_until" => f::MACH_WAIT_UNTIL,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -17260,6 +17273,22 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_WAIT_UNTIL => {
+            // mach_wait_until(deadline) in
+            // mach_absolute_time ticks.
+            loop {
+                let now = cell.borrow().libsys.clock.ticks();
+                if x[0] <= now {
+                    break;
+                }
+                let wait_ns = mach_ns_from_ticks(x[0] - now)
+                    .min(10_000_000_000);
+                std::thread::sleep(
+                    std::time::Duration::from_nanos(wait_ns),
+                );
+            }
+            ret(gate, 0); // KERN_SUCCESS
+        }
         f::VM_BEHAVIOR_SET | f::VM_INHERIT
         | f::VM_MSYNC => {
             // vm_*(task, address, size, value).
@@ -29597,7 +29626,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1426);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::VM_MSYNC));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29646,5 +29676,40 @@ mod tests {
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
+    }
+
+    #[test]
+    fn mach_wait_until_deadline() {
+        assert_eq!(
+            libsys_fn_for_symbol("_mach_wait_until"),
+            Some(libsys_fn::MACH_WAIT_UNTIL)
+        );
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::MACH_WAIT_UNTIL));
+        assert_eq!(libsys_fn::LAST, 1427);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // Past deadline: immediate success.
+        assert_eq!(call(&mut core, libsys_fn::MACH_WAIT_UNTIL,
+                         [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Future deadline ~2 ms out (48000 ticks at
+        // 24 MHz): success only once the clock
+        // reaches it (one tick of rounding slack).
+        let now = call(&mut core, libsys_fn::MACH_ABSOLUTE_TIME,
+                       [0; 9]);
+        let deadline = now + 48_000;
+        assert_eq!(call(&mut core, libsys_fn::MACH_WAIT_UNTIL,
+                         [deadline, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let after = call(&mut core, libsys_fn::MACH_ABSOLUTE_TIME,
+                         [0; 9]);
+        assert!(after + 24 >= deadline, "{after} < {deadline}");
     }
 }
