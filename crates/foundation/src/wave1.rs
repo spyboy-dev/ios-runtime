@@ -4367,6 +4367,14 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptWhoseTest", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isTrue", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22725,6 +22733,12 @@ impl FoundationRuntime {
                     loaded_bundles: Vec::new(),
                 }
             }
+            "NSScriptWhoseTest" => {
+                FoundationObject::ScriptWhoseTest {
+                    evaluations: 0,
+                    last_result: false,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -23072,6 +23086,10 @@ impl FoundationRuntime {
             }
             "NSScriptSuiteRegistry" => {
                 self.script_suite_registry_send(
+                    selector, receiver, args)
+            }
+            "NSScriptWhoseTest" => {
+                self.script_whose_test_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -54228,6 +54246,130 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSScriptSuiteRegistry",
+                selector)),
+        }
+    }
+
+    fn script_whose_test_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 135. Evaluation
+        // count and last result held as real
+        // values in-process. Plain init
+        // holds no evaluations. The base
+        // whose test holds no criteria of
+        // its own, so isTrue answers false
+        // whether or not the shared
+        // execution context holds an object
+        // being tested (read for real); each
+        // evaluation is counted and its
+        // result held. No script is executed
+        // and no Apple Event is sent
+        // anywhere. A nil or non-object
+        // coder raises
+        // NSInvalidArgumentException with old
+        // values staying. Whose-test
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the test. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptWhoseTest {
+                    evaluations,
+                    last_result,
+                },
+            ) => (*evaluations, *last_result),
+            _ => {
+                return Err(missing(
+                    "NSScriptWhoseTest",
+                ))
+            }
+        };
+        let (evaluations, last_result) = state;
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    match args.get(0) {
+                        Some(
+                            FoundationValue::Object(id),
+                        ) if id.0 != 0 => {}
+                        Some(
+                            FoundationValue::GuestAddr(
+                                addr,
+                            ),
+                        ) if *addr != 0 => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptWhoseTest coder must be an object",
+                            ))
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::ScriptWhoseTest {
+                            evaluations: 0,
+                            last_result: false,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isTrue" => {
+                // Read the held execution
+                // context for real; the base
+                // test has no criteria to
+                // match against it.
+                let _object_being_tested = self
+                    .objects
+                    .values()
+                    .any(|obj| match obj {
+                        FoundationObject::ScriptExecutionContext {
+                            object_being_tested,
+                            object_being_tested_addr,
+                            ..
+                        } => {
+                            object_being_tested
+                                .is_some()
+                                || *object_being_tested_addr
+                                    != 0
+                        }
+                        _ => false,
+                    });
+                if let Some(
+                    FoundationObject::ScriptWhoseTest {
+                        evaluations: count,
+                        last_result: result,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *count += 1;
+                    *result = false;
+                }
+                Ok(FoundationValue::Bool(false))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptWhoseTest: {:#x}> {{ evaluations: {}, lastResult: {} }}",
+                    receiver.0,
+                    evaluations,
+                    last_result,
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptWhoseTest",
                 selector)),
         }
     }

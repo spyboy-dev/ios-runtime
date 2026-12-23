@@ -1000,6 +1000,17 @@ enum FoundationObject {
         registered: Vec<(Option<ObjectId>, u64)>,
         loaded_bundles: Vec<(Option<ObjectId>, u64)>,
     },
+    /// NSScriptWhoseTest (gate widening
+    /// 135). Evaluation count and last
+    /// result held as real values
+    /// in-process. The base test holds no
+    /// criteria, so isTrue is false; no
+    /// script is executed and no Apple
+    /// Event is sent.
+    ScriptWhoseTest {
+        evaluations: i64,
+        last_result: bool,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2084,6 +2095,9 @@ impl FoundationRuntime {
             FoundationObject::ScriptSuiteRegistry {
                 ..
             } => "NSScriptSuiteRegistry".to_string(),
+            FoundationObject::ScriptWhoseTest {
+                ..
+            } => "NSScriptWhoseTest".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

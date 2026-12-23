@@ -3459,6 +3459,7 @@ impl FoundationRuntime {
             | "NSScriptExecutionContext"
             | "NSScriptObjectSpecifier"
             | "NSScriptSuiteRegistry"
+            | "NSScriptWhoseTest"
         ) {
             return None;
         }
@@ -3580,6 +3581,7 @@ impl FoundationRuntime {
             | "NSScriptExecutionContext"
             | "NSScriptObjectSpecifier"
             | "NSScriptSuiteRegistry"
+            | "NSScriptWhoseTest"
         ) {
             return None;
         }
