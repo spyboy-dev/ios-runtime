@@ -5296,6 +5296,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("setProtocolClasses:", "v@:@"),
             ("shouldUseExtendedBackgroundIdleMode", "c@:"),
             ("setShouldUseExtendedBackgroundIdleMode:", "v@:c"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionTask", &[
             ("taskIdentifier", "Q@:"),
@@ -50781,7 +50787,15 @@ impl FoundationRuntime {
                 )))
             }
             ("NSURLSessionConfiguration", "backgroundSessionConfigurationWithIdentifier:") => {
-                let identifier = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let identifier = a_opt_obj(args, 0)
+                    .ok_or_else(|| provider_invalid(
+                        "NSURLSessionConfiguration identifier must be an NSString",
+                    ))
+                    .and_then(|id| self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionConfiguration identifier must be an NSString",
+                        )
+                    }))?;
                 let mut state = UrlSessionConfigurationState::default();
                 state.identifier = Some(identifier);
                 Ok(FoundationValue::Object(self.alloc(
@@ -51708,11 +51722,32 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 105. Identifier, cellular and
+        // connectivity flags, timeouts, connection
+        // limit, additional headers, cookie/cache/
+        // credential storages, policies, service and
+        // multipath types, TLS bounds, cookie and
+        // launch-event flags, shared container, proxy
+        // dictionary, protocol classes and idle mode
+        // are real values held in-process. A nil or
+        // non-string background identifier, a negative
+        // or NaN timeout, a negative connection
+        // limit, an out-of-range policy, service,
+        // multipath or TLS value, a non-dictionary
+        // headers or proxy value, a non-string header
+        // name or shared container, a wrong-type
+        // storage, or a non-array protocol classes
+        // value raises NSInvalidArgumentException;
+        // nothing is coerced. Nil headers, storages,
+        // shared container, proxy dictionary and
+        // protocol classes are held as none or empty.
+        // Plain init holds the default configuration.
         let state = match self.objects.get(&receiver) {
             Some(FoundationObject::UrlSessionConfiguration(state)) => state.clone(),
             _ => return Err(missing("NSURLSessionConfiguration")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "identifier" => Ok(opt_string_value(self, state.identifier)),
             "allowsCellularAccess" => Ok(FoundationValue::Bool(state.allows_cellular)),
             "setAllowsCellularAccess:" => {
@@ -51726,19 +51761,37 @@ impl FoundationRuntime {
             }
             "timeoutIntervalForRequest" => Ok(FoundationValue::Double(state.timeout_request)),
             "setTimeoutIntervalForRequest:" => {
-                let value = a_dbl(args, 0, selector)?; self.set_configuration(receiver, |s| s.timeout_request = value);
+                let value = a_dbl(args, 0, selector)?;
+                if value < 0.0 || value.is_nan() {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration timeout must not be negative",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.timeout_request = value);
                 Ok(FoundationValue::Void)
             }
             "timeoutIntervalForResource" => Ok(FoundationValue::Double(state.timeout_resource)),
             "setTimeoutIntervalForResource:" => {
-                let value = a_dbl(args, 0, selector)?; self.set_configuration(receiver, |s| s.timeout_resource = value);
+                let value = a_dbl(args, 0, selector)?;
+                if value < 0.0 || value.is_nan() {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration timeout must not be negative",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.timeout_resource = value);
                 Ok(FoundationValue::Void)
             }
             "HTTPMaximumConnectionsPerHost" => {
                 Ok(FoundationValue::Int(state.max_connections_per_host))
             }
             "setHTTPMaximumConnectionsPerHost:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.max_connections_per_host = value);
+                let value = a_int(args, 0, selector)?;
+                if value < 0 {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration HTTPMaximumConnectionsPerHost must not be negative",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.max_connections_per_host = value);
                 Ok(FoundationValue::Void)
             }
             "HTTPAdditionalHeaders" => {
@@ -51755,8 +51808,18 @@ impl FoundationRuntime {
             "setHTTPAdditionalHeaders:" => {
                 let mut headers = Vec::new();
                 if let Some(dict) = a_opt_obj(args, 0) {
-                    for (k, v) in self.dict_entries(dict)? {
-                        headers.push((self.string_of(k, selector)?, v));
+                    let entries = self.dict_entries(dict).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionConfiguration HTTPAdditionalHeaders must be an NSDictionary",
+                        )
+                    })?;
+                    for (k, v) in entries {
+                        let name = self.string_of(k, selector).map_err(|_| {
+                            provider_invalid(
+                                "NSURLSessionConfiguration header name must be an NSString",
+                            )
+                        })?;
+                        headers.push((name, v));
                     }
                 }
                 self.set_configuration(receiver, |s| s.headers = headers);
@@ -51767,7 +51830,16 @@ impl FoundationRuntime {
                 None => FoundationValue::Object(self.shared_cookie_storage()),
             }),
             "setHTTPCookieStorage:" => {
-                let value = a_opt_obj(args, 0);
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::HttpCookieStorage(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLSessionConfiguration storage must be an NSHTTPCookieStorage",
+                    )),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.http_cookie_storage = value);
                 Ok(FoundationValue::Void)
             }
@@ -51784,7 +51856,16 @@ impl FoundationRuntime {
                 )),
             }),
             "setURLCache:" => {
-                let value = a_opt_obj(args, 0);
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlCache(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLSessionConfiguration storage must be an NSURLCache",
+                    )),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.url_cache = value);
                 Ok(FoundationValue::Void)
             }
@@ -51796,23 +51877,50 @@ impl FoundationRuntime {
                 )),
             }),
             "setURLCredentialStorage:" => {
-                let value = a_opt_obj(args, 0);
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlCredentialStorage(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLSessionConfiguration storage must be an NSURLCredentialStorage",
+                    )),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.url_credential_storage = value);
                 Ok(FoundationValue::Void)
             }
             "HTTPCookieAcceptPolicy" => Ok(FoundationValue::Int(state.cookie_accept_policy)),
             "setHTTPCookieAcceptPolicy:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.cookie_accept_policy = value);
+                let value = a_int(args, 0, selector)?;
+                if !(0..=2).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration HTTPCookieAcceptPolicy is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.cookie_accept_policy = value);
                 Ok(FoundationValue::Void)
             }
             "requestCachePolicy" => Ok(FoundationValue::Int(state.request_cache_policy)),
             "setRequestCachePolicy:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.request_cache_policy = value);
+                let value = a_int(args, 0, selector)?;
+                if !(0..=5).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration requestCachePolicy is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.request_cache_policy = value);
                 Ok(FoundationValue::Void)
             }
             "networkServiceType" => Ok(FoundationValue::Int(state.network_service_type)),
             "setNetworkServiceType:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.network_service_type = value);
+                let value = a_int(args, 0, selector)?;
+                if !(0..=8).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration networkServiceType is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.network_service_type = value);
                 Ok(FoundationValue::Void)
             }
             "sessionSendsLaunchEvents" => Ok(FoundationValue::Bool(state.session_sends_launch_events)),
@@ -51827,17 +51935,35 @@ impl FoundationRuntime {
             }
             "multipathServiceType" => Ok(FoundationValue::Int(state.multipath_service_type)),
             "setMultipathServiceType:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.multipath_service_type = value);
+                let value = a_int(args, 0, selector)?;
+                if !(0..=3).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration multipathServiceType is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.multipath_service_type = value);
                 Ok(FoundationValue::Void)
             }
             "TLSMinimumSupportedProtocolVersion" => Ok(FoundationValue::Int(state.tls_min)),
             "setTLSMinimumSupportedProtocolVersion:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.tls_min = value);
+                let value = a_int(args, 0, selector)?;
+                if !(769..=772).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration TLSMinimumSupportedProtocolVersion is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.tls_min = value);
                 Ok(FoundationValue::Void)
             }
             "TLSMaximumSupportedProtocolVersion" => Ok(FoundationValue::Int(state.tls_max)),
             "setTLSMaximumSupportedProtocolVersion:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.tls_max = value);
+                let value = a_int(args, 0, selector)?;
+                if !(769..=772).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration TLSMaximumSupportedProtocolVersion is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.tls_max = value);
                 Ok(FoundationValue::Void)
             }
             "HTTPShouldSetCookies" => Ok(FoundationValue::Bool(state.should_set_cookies)),
@@ -51847,9 +51973,14 @@ impl FoundationRuntime {
             }
             "sharedContainerIdentifier" => Ok(opt_string_value(self, state.shared_container)),
             "setSharedContainerIdentifier:" => {
-                let value = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionConfiguration sharedContainerIdentifier must be an NSString",
+                        )
+                    })?),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.shared_container = value);
                 Ok(FoundationValue::Void)
             }
@@ -51858,7 +51989,16 @@ impl FoundationRuntime {
                 None => FoundationValue::Null,
             }),
             "setConnectionProxyDictionary:" => {
-                let value = a_opt_obj(args, 0);
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Dictionary { .. })
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLSessionConfiguration connectionProxyDictionary must be an NSDictionary",
+                    )),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.connection_proxy_dict = value);
                 Ok(FoundationValue::Void)
             }
@@ -51868,7 +52008,14 @@ impl FoundationRuntime {
                 ))
             }
             "setProtocolClasses:" => {
-                let classes = self.array_items(a_obj(args, 0, selector)?)?;
+                let classes = match a_opt_obj(args, 0) {
+                    Some(id) => self.array_items(id).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionConfiguration protocolClasses must be an NSArray",
+                        )
+                    })?,
+                    None => Vec::new(),
+                };
                 self.set_configuration(receiver, |s| s.protocol_classes = classes);
                 Ok(FoundationValue::Void)
             }
@@ -51879,6 +52026,74 @@ impl FoundationRuntime {
                 let value = a_bool(args, 0, selector)?; self.set_configuration(receiver, |s| s.extended_background_idle = value);
                 Ok(FoundationValue::Void)
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlSessionConfiguration(other_state)) => {
+                        state == *other_state
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                let mut mix = |value: i64| {
+                    hash = (hash ^ value).wrapping_mul(1099511628211);
+                };
+                for byte in state.identifier.as_deref().unwrap_or("").bytes() {
+                    mix(byte as i64);
+                }
+                for value in [
+                    state.allows_cellular as i64,
+                    state.waits_for_connectivity as i64,
+                    state.timeout_request.to_bits() as i64,
+                    state.timeout_resource.to_bits() as i64,
+                    state.max_connections_per_host,
+                    state.cookie_accept_policy,
+                    state.request_cache_policy,
+                    state.network_service_type,
+                    state.session_sends_launch_events as i64,
+                    state.discretionary as i64,
+                    state.multipath_service_type,
+                    state.tls_min,
+                    state.tls_max,
+                    state.should_set_cookies as i64,
+                    state.extended_background_idle as i64,
+                ] {
+                    mix(value);
+                }
+                for (name, value) in &state.headers {
+                    for byte in name.bytes() {
+                        mix(byte as i64);
+                    }
+                    mix(value.0 as i64);
+                }
+                for value in [
+                    state.http_cookie_storage,
+                    state.url_cache,
+                    state.url_credential_storage,
+                    state.connection_proxy_dict,
+                ] {
+                    mix(value.map(|id| id.0 as i64).unwrap_or(0));
+                }
+                for byte in state.shared_container.as_deref().unwrap_or("").bytes() {
+                    mix(byte as i64);
+                }
+                for id in &state.protocol_classes {
+                    mix(id.0 as i64);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UrlSessionConfiguration(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLSessionConfiguration: {:#x}> {{ identifier: {}, timeoutForRequest: {} }}",
+                receiver.0,
+                state.identifier.as_deref().unwrap_or("none"),
+                state.timeout_request,
+            )))),
             _ => Err(no_method("NSURLSessionConfiguration", selector)),
         }
     }

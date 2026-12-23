@@ -17954,6 +17954,186 @@ mod tests {
         }
     }
     #[test]
+    fn session_configuration_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionConfiguration";
+        let ov = FoundationValue::Object;
+        // Default factory holds the default values.
+        let config = rt.send_class_message(cls,
+            "defaultSessionConfiguration", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.class_name_of(config).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "identifier",
+            config, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "allowsCellularAccess",
+            config, &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "waitsForConnectivity",
+            config, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "timeoutIntervalForRequest",
+            config, &[]).unwrap(), FoundationValue::Double(60.0));
+        assert_eq!(rt.send_message(cls, "timeoutIntervalForResource",
+            config, &[]).unwrap(), FoundationValue::Double(604800.0));
+        assert_eq!(rt.send_message(cls, "HTTPMaximumConnectionsPerHost",
+            config, &[]).unwrap(), FoundationValue::Int(6));
+        assert_eq!(rt.send_message(cls, "TLSMinimumSupportedProtocolVersion",
+            config, &[]).unwrap(), FoundationValue::Int(771));
+        assert_eq!(rt.send_message(cls, "TLSMaximumSupportedProtocolVersion",
+            config, &[]).unwrap(), FoundationValue::Int(772));
+        // Setters hold real values.
+        rt.send_message(cls, "setAllowsCellularAccess:", config,
+            &[FoundationValue::Bool(false)]).unwrap();
+        rt.send_message(cls, "setWaitsForConnectivity:", config,
+            &[FoundationValue::Bool(true)]).unwrap();
+        rt.send_message(cls, "setTimeoutIntervalForRequest:", config,
+            &[FoundationValue::Double(15.0)]).unwrap();
+        rt.send_message(cls, "setTimeoutIntervalForResource:", config,
+            &[FoundationValue::Double(120.0)]).unwrap();
+        rt.send_message(cls, "setHTTPMaximumConnectionsPerHost:", config,
+            &[FoundationValue::Int(2)]).unwrap();
+        rt.send_message(cls, "setHTTPCookieAcceptPolicy:", config,
+            &[FoundationValue::Int(1)]).unwrap();
+        rt.send_message(cls, "setRequestCachePolicy:", config,
+            &[FoundationValue::Int(2)]).unwrap();
+        rt.send_message(cls, "setNetworkServiceType:", config,
+            &[FoundationValue::Int(3)]).unwrap();
+        rt.send_message(cls, "setMultipathServiceType:", config,
+            &[FoundationValue::Int(1)]).unwrap();
+        rt.send_message(cls, "setTLSMinimumSupportedProtocolVersion:",
+            config, &[FoundationValue::Int(772)]).unwrap();
+        let container = rt.nsstring("group.example");
+        rt.send_message(cls, "setSharedContainerIdentifier:", config,
+            &[ov(container)]).unwrap();
+        let header_name = rt.nsstring("X-Gate");
+        let header_value = rt.nsstring("on");
+        let headers = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(header_name, header_value)],
+            mutable: false,
+        });
+        rt.send_message(cls, "setHTTPAdditionalHeaders:", config,
+            &[ov(headers)]).unwrap();
+        let proxy = rt.alloc(FoundationObject::Dictionary {
+            entries: Vec::new(),
+            mutable: false,
+        });
+        rt.send_message(cls, "setConnectionProxyDictionary:", config,
+            &[ov(proxy)]).unwrap();
+        let classes = rt.alloc(FoundationObject::Array(Vec::new()));
+        rt.send_message(cls, "setProtocolClasses:", config,
+            &[ov(classes)]).unwrap();
+        assert_eq!(rt.send_message(cls, "allowsCellularAccess",
+            config, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "timeoutIntervalForRequest",
+            config, &[]).unwrap(), FoundationValue::Double(15.0));
+        assert_eq!(rt.send_message(cls, "HTTPMaximumConnectionsPerHost",
+            config, &[]).unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "HTTPCookieAcceptPolicy",
+            config, &[]).unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "requestCachePolicy",
+            config, &[]).unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "networkServiceType",
+            config, &[]).unwrap(), FoundationValue::Int(3));
+        assert_eq!(rt.send_message(cls, "multipathServiceType",
+            config, &[]).unwrap(), FoundationValue::Int(1));
+        let held = rt.send_message(cls, "sharedContainerIdentifier",
+            config, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "group.example");
+        assert_eq!(rt.send_message(cls, "connectionProxyDictionary",
+            config, &[]).unwrap(), ov(proxy));
+        // Nil clears headers, proxy and protocol classes.
+        rt.send_message(cls, "setHTTPAdditionalHeaders:", config,
+            &[FoundationValue::Null]).unwrap();
+        rt.send_message(cls, "setConnectionProxyDictionary:", config,
+            &[FoundationValue::Null]).unwrap();
+        rt.send_message(cls, "setProtocolClasses:", config,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "connectionProxyDictionary",
+            config, &[]).unwrap(), FoundationValue::Null);
+        // Background factory holds the identifier;
+        // ephemeral holds its own storages.
+        let ident = rt.nsstring("gate.background");
+        let background = rt.send_class_message(cls,
+            "backgroundSessionConfigurationWithIdentifier:",
+            &[ov(ident)]).unwrap().as_object().unwrap();
+        let held = rt.send_message(cls, "identifier",
+            background, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate.background");
+        let ephemeral = rt.send_class_message(cls,
+            "ephemeralSessionConfiguration", &[])
+            .unwrap().as_object().unwrap();
+        for selector in ["HTTPCookieStorage", "URLCache",
+            "URLCredentialStorage"] {
+            assert!(rt.send_message(cls, selector,
+                ephemeral, &[]).unwrap().as_object().is_some());
+        }
+        // Invalid values raise, nothing coerced.
+        let not_string = rt.alloc_default("NSURLRequest").unwrap();
+        for (selector, arg) in [
+            ("setTimeoutIntervalForRequest:",
+                FoundationValue::Double(-1.0)),
+            ("setTimeoutIntervalForResource:",
+                FoundationValue::Double(f64::NAN)),
+            ("setHTTPMaximumConnectionsPerHost:",
+                FoundationValue::Int(-1)),
+            ("setHTTPCookieAcceptPolicy:", FoundationValue::Int(3)),
+            ("setRequestCachePolicy:", FoundationValue::Int(6)),
+            ("setNetworkServiceType:", FoundationValue::Int(9)),
+            ("setMultipathServiceType:", FoundationValue::Int(4)),
+            ("setTLSMinimumSupportedProtocolVersion:",
+                FoundationValue::Int(768)),
+            ("setTLSMaximumSupportedProtocolVersion:",
+                FoundationValue::Int(773)),
+            ("setSharedContainerIdentifier:", ov(not_string)),
+            ("setHTTPAdditionalHeaders:", ov(not_string)),
+            ("setConnectionProxyDictionary:", ov(not_string)),
+            ("setProtocolClasses:", ov(not_string)),
+            ("setURLCache:", ov(not_string)),
+            ("setHTTPCookieStorage:", ov(not_string)),
+            ("setURLCredentialStorage:", ov(not_string)),
+        ] {
+            assert!(rt.send_message(cls, selector, config,
+                &[arg]).is_err(), "{selector} must raise");
+        }
+        assert!(rt.send_class_message(cls,
+            "backgroundSessionConfigurationWithIdentifier:",
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls,
+            "backgroundSessionConfigurationWithIdentifier:",
+            &[ov(not_string)]).is_err());
+        // Copy distinct and equal, same hash;
+        // description names class and identifier.
+        let copy = rt.send_message(cls, "copy", background, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, background);
+        assert_eq!(rt.send_message(cls, "isEqual:", background,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", background, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", background,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        let value = rt.send_message(cls, "description",
+            background, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionConfiguration"));
+        assert!(desc.contains("identifier: gate.background"));
+        // Plain init holds the default configuration,
+        // equal to a fresh default, same hash.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        let fresh = rt.send_class_message(cls,
+            "defaultSessionConfiguration", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", plain,
+            &[ov(fresh)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", plain, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", fresh, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", plain,
+            &[ov(background)]).unwrap(),
+            FoundationValue::Bool(false));
+    }
+    #[test]
     fn transaction_metrics_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSURLSessionTaskTransactionMetrics";

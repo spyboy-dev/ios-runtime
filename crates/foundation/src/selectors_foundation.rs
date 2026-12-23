@@ -3429,6 +3429,7 @@ impl FoundationRuntime {
             | "NSURLSessionWebSocketMessage"
             | "NSURLSessionTaskMetrics"
             | "NSURLSessionTaskTransactionMetrics"
+            | "NSURLSessionConfiguration"
         ) {
             return None;
         }
@@ -3520,6 +3521,7 @@ impl FoundationRuntime {
             | "NSURLSessionWebSocketMessage"
             | "NSURLSessionTaskMetrics"
             | "NSURLSessionTaskTransactionMetrics"
+            | "NSURLSessionConfiguration"
         ) {
             return None;
         }
