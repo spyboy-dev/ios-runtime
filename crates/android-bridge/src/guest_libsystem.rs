@@ -23107,4 +23107,94 @@ mod tests {
             3
         );
     }
+
+    #[test]
+    fn pthread_schedparam_symbols_and_shared_state_round_trip() {
+        for (symbol, index) in [
+            ("_pthread_getschedparam", libsys_fn::PTHREAD_GETSCHEDPARAM),
+            ("_pthread_setschedparam", libsys_fn::PTHREAD_SETSCHEDPARAM),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        // No modeled RR quantum: stays ENOSYS.
+        assert_eq!(libsys_fn_for_symbol("_sched_rr_get_interval"), None);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let policy = core.data_alloc(4, 4);
+        let param = core.data_alloc(4, 4);
+        let read_i32 = |core: &BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(guest_bytes(core, at, 4).try_into().unwrap())
+        };
+        // Default OTHER/31, pthread_self is 1.
+        assert_eq!(
+            call(&mut core, libsys_fn::PTHREAD_GETSCHEDPARAM,
+                 [1, policy, param, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_i32(&core, policy), 1);
+        assert_eq!(read_i32(&core, param), 31);
+        // Errors return the number itself.
+        for (index, x, want) in [
+            (libsys_fn::PTHREAD_GETSCHEDPARAM,
+             [0, policy, param, 0, 0, 0, 0, 0, 0], i64::from(ESRCH)),
+            (libsys_fn::PTHREAD_GETSCHEDPARAM,
+             [1, 0, param, 0, 0, 0, 0, 0, 0], i64::from(EINVAL)),
+            (libsys_fn::PTHREAD_GETSCHEDPARAM,
+             [1, policy, 0, 0, 0, 0, 0, 0, 0], i64::from(EINVAL)),
+            (libsys_fn::PTHREAD_SETSCHEDPARAM,
+             [0, 1, param, 0, 0, 0, 0, 0, 0], i64::from(ESRCH)),
+            (libsys_fn::PTHREAD_SETSCHEDPARAM,
+             [1, 99, param, 0, 0, 0, 0, 0, 0], i64::from(EINVAL)),
+            (libsys_fn::PTHREAD_SETSCHEDPARAM,
+             [1, 1, 0, 0, 0, 0, 0, 0, 0], i64::from(EINVAL)),
+            (libsys_fn::PTHREAD_SETSCHEDPARAM,
+             [1, 2, param, 0, 0, 0, 0, 0, 0], i64::from(EPERM)),
+            (libsys_fn::PTHREAD_SETSCHEDPARAM,
+             [1, 4, param, 0, 0, 0, 0, 0, 0], i64::from(EPERM)),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        // Out-of-band priority is EINVAL, state unmoved.
+        core.write_bytes(param, &48i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::PTHREAD_SETSCHEDPARAM,
+                 [1, 1, param, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL)
+        );
+        // In-band set moves the shared state: the
+        // sched_* family reads the same priority.
+        core.write_bytes(param, &40i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::PTHREAD_SETSCHEDPARAM,
+                 [1, 1, param, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_GETPARAM,
+                 [0, param, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_i32(&core, param), 40);
+        assert_eq!(
+            call(&mut core, libsys_fn::PTHREAD_GETSCHEDPARAM,
+                 [1, policy, param, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_i32(&core, policy), 1);
+        assert_eq!(read_i32(&core, param), 40);
+    }
 }
