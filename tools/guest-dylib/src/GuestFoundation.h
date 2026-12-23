@@ -3374,6 +3374,52 @@ enum {
 + (NSMessagePort *)port;
 @end
 
+// NSPortNameServer: abstract base for the
+// port name servers. Registered names are
+// held as real values in-process: a
+// registered name answers its port, a
+// duplicate name is refused with the old
+// port staying, removing an absent name
+// answers NO, and names lists the held
+// names. There is no name-server service
+// or remote host in-process, so a non-nil
+// host lookup answers nil. A nil,
+// non-string or empty name, a non-string
+// host, or a nil or non-NSPort port raises
+// NSInvalidArgumentException; nothing is
+// coerced or stored and the registry
+// stays. Equality and hash are by
+// identity; there is no copy.
+@interface NSPortNameServer : NSObject
++ (NSPortNameServer *)systemDefaultPortNameServer;
+- (NSPort *)portForName:(NSString *)name;
+- (NSPort *)portForName:(NSString *)name
+    host:(NSString *)host;
+- (BOOL)registerPort:(NSPort *)port
+    name:(NSString *)name;
+- (BOOL)removePortForName:(NSString *)name;
+- (NSArray *)names;
+@end
+
+// NSMachBootstrapServer: one shared
+// registry in-process; sharedInstance
+// always answers the same server and
+// registered names are held as real
+// values. There is no bootstrap service
+// or remote host in-process, so a non-nil
+// host lookup answers nil.
+// systemDefaultPortNameServer is an
+// NSPortNameServer selector, not a
+// bootstrap-server selector, and the port
+// selectors do not leak onto the name
+// server. Invalid names, hosts and ports
+// raise NSInvalidArgumentException with
+// the registry staying. Equality and hash
+// are by identity; there is no copy.
+@interface NSMachBootstrapServer : NSPortNameServer
++ (NSMachBootstrapServer *)sharedInstance;
+@end
+
 // NSURLDownload: request, delegate, resume
 // data, destination, allow-overwrite,
 // deletes-file-upon-failure and cancel state
