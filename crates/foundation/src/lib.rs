@@ -19769,6 +19769,138 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn specifier_test_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSSpecifierTest";
+        let ov = FoundationValue::Object;
+        let spec = rt.alloc_default(
+            "NSScriptObjectSpecifier").unwrap();
+        rt.send_message("NSScriptObjectSpecifier",
+            "init", spec, &[]).unwrap();
+        let value = rt.nsstring("hello");
+        // Plain init: nothing held, false.
+        let test = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", test, &[]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("specifier: none"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("operator: none"));
+        assert_eq!(rt.send_message(cls, "isTrue", test,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        // Held specifier/operator/test
+        // object; evaluation yields no
+        // objects so isTrue false, counted.
+        rt.send_message(cls,
+            "initWithObjectSpecifier:comparisonOperator:testObject:",
+            test, &[ov(spec),
+                FoundationValue::Int(0), ov(value)])
+            .unwrap();
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("specifier: held"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("operator: equalTo"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("testObject: held"));
+        assert_eq!(rt.send_message(cls, "isTrue", test,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 1"));
+        // test: form and every operator
+        // 0-7 held by name.
+        let names = ["equalTo", "lessThanOrEqualTo",
+            "lessThan", "greaterThanOrEqualTo",
+            "greaterThan", "beginsWith",
+            "endsWith", "contains"];
+        for (op, name) in names.iter().enumerate() {
+            rt.send_message(cls,
+                "initWithObjectSpecifier:comparisonOperator:test:",
+                test, &[ov(spec),
+                    FoundationValue::Int(op as i64),
+                    ov(value)]).unwrap();
+            let desc = rt.send_message(cls,
+                "description", test, &[]).unwrap()
+                .as_object().unwrap();
+            assert!(rt.string_value(desc).unwrap()
+                .contains(&format!("operator: {name}")));
+        }
+        // Usable as a logical subtest: not
+        // of it is true.
+        let not_test = rt.alloc_default("NSLogicalTest")
+            .unwrap();
+        rt.send_message("NSLogicalTest",
+            "initWithNotTestWithTest:", not_test,
+            &[ov(test)]).unwrap();
+        assert_eq!(rt.send_message("NSLogicalTest",
+            "isTrue", not_test, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // Invalid values raise, old stay.
+        let five = rt.nsnumber_int(5);
+        assert!(rt.send_message(cls,
+            "initWithObjectSpecifier:comparisonOperator:test:",
+            test, &[FoundationValue::Null,
+                FoundationValue::Int(0), ov(value)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithObjectSpecifier:comparisonOperator:test:",
+            test, &[ov(five),
+                FoundationValue::Int(0), ov(value)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithObjectSpecifier:comparisonOperator:test:",
+            test, &[ov(spec),
+                FoundationValue::Int(8), ov(value)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithObjectSpecifier:comparisonOperator:test:",
+            test, &[ov(spec),
+                FoundationValue::Int(-1), ov(value)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithObjectSpecifier:comparisonOperator:testObject:",
+            test, &[ov(spec),
+                FoundationValue::Int(0),
+                FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            test, &[FoundationValue::Null]).is_err());
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("operator: contains"));
+        // Re-init clears held values.
+        rt.send_message(cls, "init", test, &[]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("operator: none"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 0"));
+        // Selectors do not leak either way.
+        assert!(rt.send_message("NSNumber", "isTrue",
+            five, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", test,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            test, &[ov(test)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            test, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", test,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn logical_test_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSLogicalTest";
