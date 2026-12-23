@@ -34009,4 +34009,119 @@ mod tests {
                             [bad, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
         }
     }
+
+    #[test]
+    fn secure_memory_family_guest_round_trip() {
+        for (name, index) in [
+            ("_explicit_bzero", libsys_fn::EXPLICIT_BZERO),
+            ("_timingsafe_bcmp", libsys_fn::TIMINGSAFE_BCMP),
+            ("_timingsafe_memcmp", libsys_fn::TIMINGSAFE_MEMCMP),
+            ("_reallocarray", libsys_fn::REALLOCARRAY),
+            ("_recallocarray", libsys_fn::RECALLOCARRAY),
+            ("_freezero", libsys_fn::FREEZERO),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::FREEZERO);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // explicit_bzero zeroes exactly the span.
+        let buf = write_raw(&mut core, b"secret!!");
+        call(&mut core, libsys_fn::EXPLICIT_BZERO,
+             [buf, 6, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 8).unwrap(), b"\0\0\0\0\0\0!!");
+        call(&mut core, libsys_fn::EXPLICIT_BZERO, [0; 9]);
+        // timingsafe compares: equal, first-diff sign,
+        // zero length, embedded NUL/high bytes.
+        let a = write_raw(&mut core, &[0x00, 0x80, b'x', 0xff]);
+        let b = write_raw(&mut core, &[0x00, 0x80, b'x', 0xff]);
+        let c = write_raw(&mut core, &[0x00, 0x7f, b'z', 0x00]);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_BCMP,
+                        [a, b, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_MEMCMP,
+                        [a, b, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_BCMP,
+                        [a, c, 4, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_MEMCMP,
+                        [a, c, 4, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_MEMCMP,
+                        [c, a, 4, 0, 0, 0, 0, 0, 0]),
+                   (-1i64) as u64);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_BCMP,
+                        [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_MEMCMP,
+                        [a, c, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // reallocarray NULL allocates, grow preserves,
+        // overflow answers NULL/ENOMEM untouched.
+        let p = call(&mut core, libsys_fn::REALLOCARRAY,
+                     [0, 4, 4, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(p, 0);
+        core.write_bytes(p, b"0123456789abcdef").unwrap();
+        let q = call(&mut core, libsys_fn::REALLOCARRAY,
+                     [p, 8, 4, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(q, 0);
+        assert_eq!(core.read_bytes(q, 16).unwrap(), b"0123456789abcdef");
+        assert_eq!(call(&mut core, libsys_fn::REALLOCARRAY,
+                        [q, u64::MAX / 2 + 1, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core, &mut call), 12);
+        assert_eq!(core.read_bytes(q, 16).unwrap(), b"0123456789abcdef");
+        // Shrink in place, then zero total frees.
+        assert_eq!(call(&mut core, libsys_fn::REALLOCARRAY,
+                        [q, 2, 4, 0, 0, 0, 0, 0, 0]), q);
+        assert_eq!(call(&mut core, libsys_fn::REALLOCARRAY,
+                        [q, 0, 4, 0, 0, 0, 0, 0, 0]), 0);
+        // recallocarray NULL is calloc (zeroed); grow
+        // preserves head and zeroes the new span.
+        let r = call(&mut core, libsys_fn::RECALLOCARRAY,
+                     [0, 999, 4, 4, 0, 0, 0, 0, 0]);
+        assert_ne!(r, 0);
+        assert_eq!(core.read_bytes(r, 16).unwrap(), [0u8; 16]);
+        core.write_bytes(r, b"keykeykeykeykey!").unwrap();
+        let r2 = call(&mut core, libsys_fn::RECALLOCARRAY,
+                      [r, 4, 8, 4, 0, 0, 0, 0, 0]);
+        assert_ne!(r2, 0);
+        assert_eq!(core.read_bytes(r2, 32).unwrap(),
+                   b"keykeykeykeykey!\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+        // Old block contents were discarded on grow
+        // (when the block actually moved).
+        if r2 != r {
+            assert_eq!(core.read_bytes(r, 16).unwrap(), [0u8; 16]);
+        }
+        // Shrink zeroes the discarded tail in place.
+        assert_eq!(call(&mut core, libsys_fn::RECALLOCARRAY,
+                        [r2, 8, 2, 4, 0, 0, 0, 0, 0]), r2);
+        assert_eq!(core.read_bytes(r2, 16).unwrap(),
+                   b"keykeyke\0\0\0\0\0\0\0\0");
+        // New-size overflow ENOMEM, old-size overflow
+        // EINVAL, both NULL with the block untouched.
+        assert_eq!(call(&mut core, libsys_fn::RECALLOCARRAY,
+                        [r2, 2, u64::MAX / 2 + 1, 4, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core, &mut call), 12);
+        assert_eq!(call(&mut core, libsys_fn::RECALLOCARRAY,
+                        [r2, u64::MAX / 2 + 1, 2, 4, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core, &mut call), 22);
+        assert_eq!(core.read_bytes(r2, 8).unwrap(), b"keykeyke");
+        // freezero zeroes then frees; NULL is a no-op.
+        call(&mut core, libsys_fn::FREEZERO, [0, 16, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::FREEZERO, [r2, 8, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(r2, 8).unwrap(), [0u8; 8]);
+    }
 }
