@@ -3590,6 +3590,30 @@ enum {
 - (void)invalidate;
 @end
 
+// NSProtocolChecker: target and protocol
+// held as real values in-process. Plain
+// init holds no target and no protocol.
+// initWithTarget:protocol: and the factory
+// hold the validated target and protocol,
+// answered back by target and protocol.
+// No message is checked against the
+// protocol or forwarded to the target.
+// A nil or non-object target or protocol
+// raises NSInvalidArgumentException with
+// old values staying. Checker selectors
+// do not leak onto other objects and
+// their selectors do not leak onto the
+// checker. Equality and hash are by
+// identity; there is no copy.
+@interface NSProtocolChecker : NSObject
++ (NSProtocolChecker *)protocolCheckerWithTarget:(id)target
+    protocol:(void *)protocol;
+- (id)initWithTarget:(id)target
+    protocol:(void *)protocol;
+- (id)target;
+- (void *)protocol;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
