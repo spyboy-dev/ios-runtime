@@ -1550,7 +1550,11 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "CALayer" => "NSObject",
         "CAGradientLayer" => "CALayer",
         "CAAnimation" => "NSObject",
-        "CABasicAnimation" => "CAAnimation",
+        "CAPropertyAnimation" => "CAAnimation",
+        "CABasicAnimation" => "CAPropertyAnimation",
+        "CAKeyframeAnimation" => "CAPropertyAnimation",
+        "CAAnimationGroup" => "CAAnimation",
+        "CATransition" => "CAAnimation",
         "UIImage" => "NSObject",
         "NSLayoutConstraint" => "NSObject",
         "UIVisualEffect" => "NSObject",
@@ -6634,6 +6638,7 @@ fn foundation_state_dispatch(
         }
     }
     let args = convert_foundation_args(state, core, call, types.as_deref());
+    let mut receiver_id = None;
     let result = if call.is_class_method {
         state.foundation.send_class_message(class, selector, &args)
     } else {
@@ -6644,6 +6649,7 @@ fn foundation_state_dispatch(
                 None => return Err(unknown_selector(&call.class, selector)),
             },
         };
+        receiver_id = Some(id);
         state.foundation.send_message(class, selector, id, &args)
     };
     match result {
@@ -6715,12 +6721,18 @@ fn foundation_state_dispatch(
             // the guest object itself, except NSData: host
             // initWithData:/base64/file state lives in the
             // materialized host object, so the bridge result
-            // is the initialized data.
-            if is_init_selector(selector)
-                && is_guest_receiver(core, call)
-                && !matches!(class, "NSData" | "NSMutableData")
-            {
-                return Ok(MsgSendResult::Value(call.object_addr));
+            // is the initialized data. The snapshot no longer
+            // mirrors the guest alloc, so its materialized
+            // identity mapping must drop or object_result
+            // answers the empty guest object again.
+            if is_init_selector(selector) && is_guest_receiver(core, call) {
+                if matches!(class, "NSData" | "NSMutableData") {
+                    if let Some(id) = receiver_id {
+                        state.materialized_guest.remove(&id);
+                    }
+                } else {
+                    return Ok(MsgSendResult::Value(call.object_addr));
+                }
             }
             Ok(foundation_result(state, core, value, types.as_deref(), call))
         }
