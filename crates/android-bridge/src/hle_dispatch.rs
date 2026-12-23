@@ -21558,6 +21558,98 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
     true
 }
 
+/// Tagged dictionary-grow storage repair for the pinned
+/// guest SwiftUI. The v0.228.0 tester passed the
+/// retain/release entries, then died SIGSEGV (fault 0)
+/// at SwiftUI+0x399918 (`ldr x8,[x25,#24]`, the
+/// capacity load) inside the Dictionary grow/rehash
+/// helper at 0x3998ec, reached from the mutation
+/// function at 0x8b41f4 via the 0x39487c thunk. The
+/// helper loads the storage from the inout slot
+/// (`ldr x25,[x20]` at 0x399914) and dereferences it
+/// throughout: capacity, count, bucket base, keys and
+/// values pointers, then releases it and stores the
+/// new storage into the slot. The loaded value is the
+/// same enum-box-tagged storage (0x4000000f02024000)
+/// the earlier patches mask at each dereference;
+/// genuine arm64 tolerates the tag via top-byte-ignore,
+/// ndk_translation faults on it.
+///
+/// Patching each dereference in this helper would
+/// repeat per specialization: the pinned image carries
+/// 103 copies of the grow shape (`ldr xN,[x20]` then
+/// `ldr x8,[xN,#24]`), none of which tests the tag
+/// bits or stores the loaded value back into the slot
+/// (checked over each copy's body), so masking the
+/// loaded register once at the load is the identity
+/// under top-byte-ignore and makes every later
+/// dereference, pass and release in the copy safe.
+/// Each site branches with plain `b` (x30 untouched)
+/// to a per-site cave in the __TEXT tail zero padding
+/// between the dict-header caves and the deref-sweep
+/// caves; the cave replays the load, masks bits 63:62
+/// out of the destination, and branches back. Guarded
+/// on the pinned crash site carrying the exact shape,
+/// a sane site count, and every cave word zero; any
+/// mismatch refuses the whole patch.
+fn patch_guest_swiftui_dict_grow_tagged(install_name: &str, bytes: &mut [u8]) -> bool {
+    const CAVE_BASE: usize = 0xaf8650;
+    const CAVE_END: usize = 0xaf9070;
+    const CRASH_SITE: usize = 0x399914;
+    if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    // Grow shape: ldr xN,[x20] ; ldr x8,[xN,#24].
+    let mut sites: Vec<(usize, u32)> = Vec::new();
+    let mut off = 0usize;
+    while off + 8 <= bytes.len().min(CAVE_BASE) {
+        if let Some(w) = word(bytes, off) {
+            let dest = w & 0x1f;
+            if w & !0x1f == 0xf940_0280
+                && dest != 20
+                && word(bytes, off + 4) == Some(0xf940_0c00 | (dest << 5) | 8)
+            {
+                sites.push((off, dest));
+            }
+        }
+        off += 4;
+    }
+    if sites.is_empty()
+        || sites.len() > (CAVE_END - CAVE_BASE) / 12
+        || !sites.iter().any(|(site, _)| *site == CRASH_SITE)
+    {
+        return false;
+    }
+    for i in 0..sites.len() * 3 {
+        if word(bytes, CAVE_BASE + i * 4) != Some(0) {
+            return false;
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (i, (site, dest)) in sites.iter().enumerate() {
+        let cave = CAVE_BASE + i * 12;
+        let cave_words = [
+            0xf940_0280 | dest,                    // ldr xN,[x20]
+            0xd340_f400 | (dest << 5) | dest,      // ubfx xN,xN,#0,#62
+            branch(cave + 8, site + 4),            // b site+4
+        ];
+        for (j, w) in cave_words.iter().enumerate() {
+            bytes[cave + j * 4..cave + j * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(*site, cave);
+        bytes[*site..*site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
 /// +0x32dabc, which null-checks the same return.
 fn patch_guest_swiftcore_small_metadata_guard(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave)
@@ -26499,6 +26591,7 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftui_tagged_deref_sweep(&shipped.install_name, &mut patched);
         patch_guest_swiftui_tagged_dict_storage(&shipped.install_name, &mut patched);
         patch_guest_swiftui_tagged_dict_header(&shipped.install_name, &mut patched);
+        patch_guest_swiftui_dict_grow_tagged(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_small_metadata_guard(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_uniquely_referenced_tagged(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_retain_release_tagged(&shipped.install_name, &mut patched);
@@ -30894,6 +30987,66 @@ mod tests {
         // Second run refuses: sites no longer carry the
         // load words and caves are no longer zero.
         assert!(!patch_guest_swiftui_tagged_dict_header(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+    }
+    #[test]
+    fn guest_swiftui_dict_grow_tagged_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0xafc000];
+        let put = |bytes: &mut [u8], off: usize, w: u32| {
+            bytes[off..off + 4].copy_from_slice(&w.to_le_bytes());
+        };
+        // v0.228.0 crash copy: ldr x25,[x20] at 0x399914,
+        // capacity load ldr x8,[x25,#24] at 0x399918.
+        put(&mut bytes, 0x399914, 0xf940_0299);
+        put(&mut bytes, 0x399918, 0xf940_0f28);
+        // Sibling specialization with a different register.
+        put(&mut bytes, 0x3948b0, 0xf940_0295); // ldr x21,[x20]
+        put(&mut bytes, 0x3948b4, 0xf940_0ea8); // ldr x8,[x21,#24]
+        // Near shapes that must stay untouched: capacity
+        // load not immediately after, and slot-register
+        // destination.
+        put(&mut bytes, 0x10000, 0xf940_0295);
+        put(&mut bytes, 0x10008, 0xf940_0ea8);
+        put(&mut bytes, 0x10010, 0xf940_0294); // ldr x20,[x20]
+        put(&mut bytes, 0x10014, 0xf940_0e88); // ldr x8,[x20,#24]
+        assert!(!patch_guest_swiftui_dict_grow_tagged(
+            "/System/Library/Frameworks/UIKit.framework/UIKit",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftui_dict_grow_tagged(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        let at = |bytes: &[u8], off: usize| {
+            u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+        };
+        let target = |bytes: &[u8], off: usize| {
+            let w = at(bytes, off);
+            assert_eq!(w & 0xfc00_0000, 0x1400_0000, "plain b at {off:#x}");
+            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
+            (off as i64 + imm as i64 * 4) as usize
+        };
+        // Sites are patched in scan order into sequential
+        // caves: replay the load, mask the destination,
+        // branch back to site+4.
+        for (site, cave, load, ubfx) in [
+            (0x3948b0usize, 0xaf8650usize, 0xf940_0295u32, 0xd340_f6b5u32),
+            (0x399914, 0xaf865c, 0xf940_0299, 0xd340_f739),
+        ] {
+            assert_eq!(target(&bytes, site), cave);
+            assert_eq!(at(&bytes, cave), load);
+            assert_eq!(at(&bytes, cave + 4), ubfx, "ubfx xN,xN,#0,#62");
+            assert_eq!(target(&bytes, cave + 8), site + 4);
+            // Capacity load itself is not rewritten.
+            assert_eq!(at(&bytes, site + 4) & 0xfc00_0000, 0xf800_0000);
+        }
+        assert_eq!(at(&bytes, 0x10000), 0xf940_0295);
+        assert_eq!(at(&bytes, 0x10010), 0xf940_0294);
+        // Second run refuses: crash site no longer carries
+        // the load word.
+        assert!(!patch_guest_swiftui_dict_grow_tagged(
             "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
             &mut bytes
         ));
