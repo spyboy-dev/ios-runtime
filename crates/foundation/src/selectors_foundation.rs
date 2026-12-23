@@ -3423,6 +3423,7 @@ impl FoundationRuntime {
             | "NSCachedURLResponse"
             | "NSURLCredential"
             | "NSURLProtectionSpace"
+            | "NSURLAuthenticationChallenge"
         ) {
             return None;
         }
@@ -3508,6 +3509,7 @@ impl FoundationRuntime {
             | "NSCachedURLResponse"
             | "NSURLCredential"
             | "NSURLProtectionSpace"
+            | "NSURLAuthenticationChallenge"
         ) {
             return None;
         }

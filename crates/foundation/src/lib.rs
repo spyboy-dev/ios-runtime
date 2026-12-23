@@ -17808,6 +17808,114 @@ mod tests {
         assert_eq!(domain_of(err), "NSInvalidArgumentException");
     }
     #[test]
+    fn url_authentication_challenge_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLAuthenticationChallenge";
+        let ov = FoundationValue::Object;
+        let sel = "initWithProtectionSpace:proposedCredential:previousFailureCount:failureResponse:error:sender:";
+        let host = rt.nsstring("example.com");
+        let https = rt.nsstring("https");
+        let basic = rt.nsstring("NSURLAuthenticationMethodHTTPBasic");
+        let space = rt.alloc_default("NSURLProtectionSpace").unwrap();
+        rt.send_message("NSURLProtectionSpace",
+            "initWithHost:port:protocol:realm:authenticationMethod:",
+            space, &[ov(host), FoundationValue::Int(443), ov(https),
+                FoundationValue::Null, ov(basic)]).unwrap();
+        let user = rt.nsstring("gate-user");
+        let cred = rt.alloc_default("NSURLCredential").unwrap();
+        rt.send_message("NSURLCredential",
+            "initWithUser:password:persistence:", cred,
+            &[ov(user), FoundationValue::Null,
+                FoundationValue::Int(1)]).unwrap();
+        let response = rt.alloc_default("NSHTTPURLResponse").unwrap();
+        let error = rt.alloc_default("NSError").unwrap();
+        let challenge = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, sel, challenge,
+            &[ov(space), ov(cred), FoundationValue::Int(2),
+                ov(response), ov(error), FoundationValue::Null]).unwrap();
+        assert_eq!(rt.class_name_of(challenge).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "protectionSpace", challenge, &[])
+            .unwrap(), ov(space));
+        assert_eq!(rt.send_message(cls, "proposedCredential", challenge, &[])
+            .unwrap(), ov(cred));
+        assert_eq!(rt.send_message(cls, "previousFailureCount", challenge, &[])
+            .unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "failureResponse", challenge, &[])
+            .unwrap(), ov(response));
+        assert_eq!(rt.send_message(cls, "error", challenge, &[])
+            .unwrap(), ov(error));
+        let sender = rt.send_message(cls, "sender", challenge, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(sender, challenge);
+        // Copy distinct and equal, same hash; description
+        // names class and failure count.
+        let copy = rt.send_message(cls, "copy", challenge, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, challenge);
+        assert_eq!(rt.send_message(cls, "isEqual:", challenge, &[ov(copy)])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", challenge, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description", challenge, &[])
+            .unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLAuthenticationChallenge"));
+        assert!(text.contains("previousFailureCount: 2"));
+        // Nil proposed credential, response and error
+        // held as none; zero failures.
+        let bare = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, sel, bare,
+            &[ov(space), FoundationValue::Null, FoundationValue::Int(0),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "proposedCredential", bare, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "failureResponse", bare, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "error", bare, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isEqual:", challenge, &[ov(bare)])
+            .unwrap(), FoundationValue::Bool(false));
+        // Plain init: no space, credential, response or
+        // error, zero failures.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "protectionSpace", plain, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "previousFailureCount", plain, &[])
+            .unwrap(), FoundationValue::Int(0));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_typed = rt.alloc(FoundationObject::Array(Vec::new()));
+        for args in [
+            vec![FoundationValue::Null, ov(cred), FoundationValue::Int(0),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(not_typed), ov(cred), FoundationValue::Int(0),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(space), ov(not_typed), FoundationValue::Int(0),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(space), ov(cred), FoundationValue::Int(-1),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(space), ov(cred), FoundationValue::Int(0),
+                ov(not_typed), FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(space), ov(cred), FoundationValue::Int(0),
+                FoundationValue::Null, ov(not_typed),
+                FoundationValue::Null],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls, sel, bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+    }
+    #[test]
     fn http_url_response_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSHTTPURLResponse";

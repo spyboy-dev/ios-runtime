@@ -1316,7 +1316,7 @@ pub struct UrlProtectionSpaceState {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct UrlAuthenticationChallengeState {
-    pub protection_space: ObjectId,
+    pub protection_space: Option<ObjectId>,
     pub credential: Option<ObjectId>,
     pub proposed_credential: Option<ObjectId>,
     pub previous_failures: i64,
@@ -5526,6 +5526,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("failureResponse", "@@:"),
             ("error", "@@:"),
             ("sender", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionTaskMetrics", &[
             ("taskInterval", "@@:"),
@@ -54556,16 +54562,72 @@ impl FoundationRuntime {
             _ => return Err(missing("NSURLAuthenticationChallenge")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithProtectionSpace:proposedCredential:previousFailureCount:failureResponse:error:sender:" => {
-                let space = a_obj(args, 0, selector)?;
-                let proposed = a_opt_obj(args, 1);
+                // Gate widening 99. Protection space,
+                // proposed credential, failure count,
+                // failure response and error are real
+                // values held in-process. A nil or
+                // non-NSURLProtectionSpace space, a
+                // non-NSURLCredential proposed
+                // credential, a negative failure count,
+                // a non-NSURLResponse failure response
+                // or a non-NSError error raises
+                // NSInvalidArgumentException; nothing
+                // is coerced. Nil proposed credential,
+                // failure response and error are held
+                // as none. The sender argument is not
+                // retained; sender answers a fresh
+                // sender object whose decisions land
+                // on this challenge.
+                let space = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLAuthenticationChallenge protectionSpace must be an NSURLProtectionSpace",
+                ))?;
+                let proposed = match a_opt_obj(args, 1) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlCredential(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLAuthenticationChallenge proposedCredential must be an NSURLCredential",
+                    )),
+                    None => None,
+                };
                 let failures = a_int(args, 2, selector)?;
-                let failure_response = a_opt_obj(args, 3);
-                let error = a_opt_obj(args, 4);
+                if failures < 0 {
+                    return Err(provider_invalid(
+                        "NSURLAuthenticationChallenge previousFailureCount must not be negative",
+                    ));
+                }
+                let failure_response = match a_opt_obj(args, 3) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlResponse(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLAuthenticationChallenge failureResponse must be an NSURLResponse",
+                    )),
+                    None => None,
+                };
+                let error = match a_opt_obj(args, 4) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Error { .. })
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLAuthenticationChallenge error must be an NSError",
+                    )),
+                    None => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlAuthenticationChallenge(
                         UrlAuthenticationChallengeState {
-                            protection_space: space,
+                            protection_space: Some(space),
                             credential: None,
                             proposed_credential: proposed,
                             previous_failures: failures,
@@ -54577,7 +54639,10 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "protectionSpace" => Ok(FoundationValue::Object(state.protection_space)),
+            "protectionSpace" => Ok(match state.protection_space {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
             "proposedCredential" => Ok(match state.proposed_credential {
                 Some(id) => FoundationValue::Object(id),
                 None => FoundationValue::Null,
@@ -54595,6 +54660,52 @@ impl FoundationRuntime {
                 addr: receiver.0,
                 class: "NSURLAuthenticationChallengeSender".to_string(),
             }))),
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlAuthenticationChallenge(other_state)) => {
+                        state.protection_space == other_state.protection_space
+                            && state.proposed_credential
+                                == other_state.proposed_credential
+                            && state.previous_failures
+                                == other_state.previous_failures
+                            && state.failure_response
+                                == other_state.failure_response
+                            && state.error == other_state.error
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for part in [
+                    state.protection_space.map(|id| id.0 as i64).unwrap_or(0),
+                    state.proposed_credential.map(|id| id.0 as i64).unwrap_or(0),
+                    state.previous_failures,
+                    state.failure_response.map(|id| id.0 as i64).unwrap_or(0),
+                    state.error.map(|id| id.0 as i64).unwrap_or(0),
+                ] {
+                    hash = (hash ^ part).wrapping_mul(1099511628211);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UrlAuthenticationChallenge(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLAuthenticationChallenge: {:#x}> {{ protectionSpace: {}, previousFailureCount: {}, proposedCredential: {}, failureResponse: {}, error: {} }}",
+                receiver.0,
+                state.protection_space.map(|id| format!("{:#x}", id.0))
+                    .unwrap_or_else(|| "(null)".to_string()),
+                state.previous_failures,
+                state.proposed_credential.map(|id| format!("{:#x}", id.0))
+                    .unwrap_or_else(|| "(null)".to_string()),
+                state.failure_response.map(|id| format!("{:#x}", id.0))
+                    .unwrap_or_else(|| "(null)".to_string()),
+                state.error.map(|id| format!("{:#x}", id.0))
+                    .unwrap_or_else(|| "(null)".to_string()),
+            )))),
             _ => Err(no_method("NSURLAuthenticationChallenge", selector)),
         }
     }
@@ -55327,7 +55438,7 @@ impl FoundationRuntime {
         }));
         self.alloc(FoundationObject::UrlAuthenticationChallenge(
             UrlAuthenticationChallengeState {
-                protection_space: space,
+                protection_space: Some(space),
                 credential: None,
                 proposed_credential: None,
                 previous_failures,
