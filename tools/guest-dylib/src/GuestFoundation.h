@@ -3440,6 +3440,55 @@ enum {
 + (NSMessagePortNameServer *)sharedInstance;
 @end
 
+// NSSocketPort: protocol family, socket
+// type, protocol, socket descriptor and
+// address bytes held as real values
+// in-process; no socket is created, bound,
+// connected or closed. Plain init and the
+// port factory hold valid TCP-shaped
+// defaults with no descriptor and no
+// address. initWithTCPPort: and
+// initRemoteWithTCPPort:host: hold the
+// sockaddr_in bytes for the validated
+// uint16 port, the remote form needing a
+// non-empty host. The family, socket-type
+// and protocol inits hold the validated
+// values with address bytes copied or nil
+// holding none, and the socket form holds
+// the descriptor as a value only. Invalid
+// family, type, protocol, address, host,
+// port or descriptor values raise
+// NSInvalidArgumentException with nothing
+// coerced or stored and old values
+// staying. Socket selectors do not leak
+// onto other ports, and machPort and the
+// name-server selectors do not leak onto
+// the socket port. Equality and hash are
+// by identity; there is no copy.
+@interface NSSocketPort : NSPort
++ (NSSocketPort *)port;
+- (id)initWithTCPPort:(unsigned short)port;
+- (id)initRemoteWithTCPPort:(unsigned short)port
+    host:(NSString *)host;
+- (id)initWithProtocolFamily:(int)family
+    socketType:(int)type
+    protocol:(int)protocol
+    address:(NSData *)address;
+- (id)initRemoteWithProtocolFamily:(int)family
+    socketType:(int)type
+    protocol:(int)protocol
+    address:(NSData *)address;
+- (id)initWithProtocolFamily:(int)family
+    socketType:(int)type
+    protocol:(int)protocol
+    socket:(int)socket;
+- (int)protocolFamily;
+- (int)socketType;
+- (int)protocol;
+- (int)socket;
+- (NSData *)address;
+@end
+
 // NSSocketPortNameServer: one shared
 // registry in-process, its own apart from
 // the bootstrap and message servers.
