@@ -1143,7 +1143,30 @@ pub mod libsys_fn {
     // quantum is modeled, so none is invented.
     pub const PTHREAD_GETSCHEDPARAM: u32 = 1345;
     pub const PTHREAD_SETSCHEDPARAM: u32 = 1346;
-    pub const LAST: u32 = 1346;
+    // Mach host/task info past pthread sched so
+    // no existing index moves: host_info/task_info
+    // had no symbol alias and answered ENOSYS,
+    // while mach_host_self/mach_task_self already
+    // answer ports 3/1. Only flavors whose values
+    // the guest model already fixes are served.
+    // HOST_BASIC_INFO (1) reads the sysctl model:
+    // 4 cpus (hw.ncpu), max_mem 8 GiB
+    // (hw.memsize), cpu_type ARM64, subtype
+    // ARM64E (the processor_info model);
+    // memory_size is the 32-bit truncation of
+    // 8 GiB, i.e. 0, the XNU natural_t shape
+    // max_mem exists to replace. Count under the
+    // old 5-word form is KERN_FAILURE, 5..12
+    // writes the old form, 12+ the full form.
+    // MACH_TASK_BASIC_INFO (20) sizes/times are
+    // the host process's own /proc values (the
+    // clock/times source), policy timeshare,
+    // suspend 0; unreadable /proc is
+    // KERN_FAILURE, never invented sizes. Every
+    // other flavor is KERN_INVALID_ARGUMENT.
+    pub const HOST_INFO: u32 = 1347;
+    pub const TASK_INFO: u32 = 1348;
+    pub const LAST: u32 = 1348;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1660,6 +1683,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_initgroups" => f::INITGROUPS,
         "_pthread_getschedparam" => f::PTHREAD_GETSCHEDPARAM,
         "_pthread_setschedparam" => f::PTHREAD_SETSCHEDPARAM,
+        "_host_info" => f::HOST_INFO,
+        "_task_info" => f::TASK_INFO,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -14050,6 +14075,145 @@ fn call_libsys_fn_tail(
             };
             ret_i64(gate, i64::from(result));
         }
+
+        f::HOST_INFO | f::TASK_INFO => {
+            // (port, flavor, info_out, &count_words);
+            // kern_return_t is the return value.
+            let (port, flavor, out, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let kr: u32 = if out == 0 || countp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if index == f::HOST_INFO {
+                let cap = guest_bytes(core, countp, 4);
+                let cap = u32::from_le_bytes(
+                    cap.try_into().unwrap_or([0; 4]),
+                );
+                if port == 0 {
+                    4
+                } else if port
+                    != darwin_kernel::mach_ipc::HOST_SELF_PORT
+                {
+                    22 // KERN_INVALID_HOST
+                } else if flavor != 1 {
+                    4
+                } else if cap < 5 {
+                    5 // KERN_FAILURE, XNU old-count rule
+                } else {
+                    // host_basic_info words; max_mem
+                    // u64 at word 10 (offset 40).
+                    let words: [u32; 10] = [
+                        4, 4, 0, 0x0100_000c, 2, 0, 4, 4, 4, 4,
+                    ];
+                    let n = if cap >= 12 { 12 } else { 5 };
+                    for (i, w) in words.iter().take(n).enumerate() {
+                        put_bytes(
+                            core,
+                            out + (i as u64) * 4,
+                            &w.to_le_bytes(),
+                        );
+                    }
+                    if n == 12 {
+                        put_bytes(
+                            core,
+                            out + 40,
+                            &(8u64 * 1024 * 1024 * 1024)
+                                .to_le_bytes(),
+                        );
+                    }
+                    put_bytes(core, countp, &(n as u32).to_le_bytes());
+                    0
+                }
+            } else {
+                let cap = guest_bytes(core, countp, 4);
+                let cap = u32::from_le_bytes(
+                    cap.try_into().unwrap_or([0; 4]),
+                );
+                if port == 0 {
+                    4
+                } else if port
+                    != darwin_kernel::mach_ipc::TASK_SELF_PORT
+                {
+                    16 // KERN_INVALID_TASK
+                } else if flavor != 20 {
+                    4
+                } else if cap < 12 {
+                    4
+                } else {
+                    // mach_task_basic_info from /proc:
+                    // VmSize/VmRSS/VmHWM kB and stat
+                    // utime/stime ticks (USER_HZ 100).
+                    let status = std::fs::read_to_string(
+                        "/proc/self/status",
+                    )
+                    .unwrap_or_default();
+                    let kb = |key: &str| -> Option<u64> {
+                        status.lines().find_map(|line| {
+                            line.strip_prefix(key)?
+                                .split_whitespace()
+                                .next()?
+                                .parse::<u64>()
+                                .ok()
+                        })
+                    };
+                    let stat = std::fs::read_to_string(
+                        "/proc/self/stat",
+                    )
+                    .unwrap_or_default();
+                    let ticks: Vec<i64> = stat
+                        .rsplit_once(')')
+                        .map(|(_, rest)| {
+                            rest.split_whitespace()
+                                .skip(11)
+                                .take(2)
+                                .filter_map(|v| v.parse().ok())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    match (kb("VmSize:"), kb("VmRSS:"), kb("VmHWM:"))
+                    {
+                        (Some(vs), Some(rss), Some(hwm))
+                            if ticks.len() == 2 =>
+                        {
+                            let tv = |t: i64| -> [i32; 2] {
+                                let t = t.max(0);
+                                [(t / 100) as i32,
+                                 ((t % 100) * 10_000) as i32]
+                            };
+                            let mut buf = [0u8; 48];
+                            buf[0..8].copy_from_slice(
+                                &(vs * 1024).to_le_bytes(),
+                            );
+                            buf[8..16].copy_from_slice(
+                                &(rss * 1024).to_le_bytes(),
+                            );
+                            buf[16..24].copy_from_slice(
+                                &(hwm * 1024).to_le_bytes(),
+                            );
+                            for (i, v) in tv(ticks[0])
+                                .iter()
+                                .chain(tv(ticks[1]).iter())
+                                .enumerate()
+                            {
+                                buf[24 + i * 4..28 + i * 4]
+                                    .copy_from_slice(
+                                        &v.to_le_bytes(),
+                                    );
+                            }
+                            // policy/suspend stay 0.
+                            put_bytes(core, out, &buf);
+                            put_bytes(
+                                core,
+                                countp,
+                                &12u32.to_le_bytes(),
+                            );
+                            0
+                        }
+                        _ => 5, // KERN_FAILURE
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -22856,7 +23020,7 @@ mod tests {
             );
         }
         // Neighbors stay ENOSYS, never guessed.
-        for name in ["sched_rr_get_interval", "host_info", "task_info"] {
+        for name in ["sched_rr_get_interval", "host_statistics", "task_threads"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
