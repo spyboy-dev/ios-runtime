@@ -22017,33 +22017,38 @@ fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [
         (0x2e8b00, 0xaa1a03e8, 0x4a34a0, 26, 8),
         (0x2e8b90, 0xaa1b03e8, 0x4a34b8, 27, 8),
         (0x2e8c20, 0xaa1c03e8, 0x4a34d0, 28, 8),
-        (0x2e6efc, 0xaa0103e0, 0x4a34e8, 1, 0),
-        (0x2e6f8c, 0xaa0203e0, 0x4a3500, 2, 0),
-        (0x2e701c, 0xaa0303e0, 0x4a3518, 3, 0),
-        (0x2e70ac, 0xaa0403e0, 0x4a3530, 4, 0),
-        (0x2e713c, 0xaa0503e0, 0x4a3548, 5, 0),
-        (0x2e71cc, 0xaa0603e0, 0x4a3560, 6, 0),
-        (0x2e725c, 0xaa0703e0, 0x4a3578, 7, 0),
-        (0x2e72ec, 0xaa0803e0, 0x4a3590, 8, 0),
-        (0x2e737c, 0xaa0903e0, 0x4a35a8, 9, 0),
-        (0x2e740c, 0xaa0a03e0, 0x4a35c0, 10, 0),
-        (0x2e749c, 0xaa0b03e0, 0x4a35d8, 11, 0),
-        (0x2e752c, 0xaa0c03e0, 0x4a35f0, 12, 0),
-        (0x2e75bc, 0xaa0d03e0, 0x4a3608, 13, 0),
-        (0x2e764c, 0xaa0e03e0, 0x4a3620, 14, 0),
-        (0x2e76dc, 0xaa0f03e0, 0x4a3638, 15, 0),
-        (0x2e776c, 0xaa1303e0, 0x4a3650, 19, 0),
-        (0x2e77fc, 0xaa1403e0, 0x4a3668, 20, 0),
-        (0x2e788c, 0xaa1503e0, 0x4a3680, 21, 0),
-        (0x2e791c, 0xaa1603e0, 0x4a3698, 22, 0),
-        (0x2e79ac, 0xaa1703e0, 0x4a36b0, 23, 0),
-        (0x2e7a3c, 0xaa1803e0, 0x4a36c8, 24, 0),
-        (0x2e7acc, 0xaa1903e0, 0x4a36e0, 25, 0),
-        (0x2e7b5c, 0xaa1a03e0, 0x4a36f8, 26, 0),
-        (0x2e7bec, 0xaa1b03e0, 0x4a3710, 27, 0),
-        (0x2e7c7c, 0xaa1c03e0, 0x4a3728, 28, 0),
+        (0x2e6efc, 0xaa0103e0, 0x4a3760, 1, 0),
+        (0x2e6f8c, 0xaa0203e0, 0x4a377c, 2, 0),
+        (0x2e701c, 0xaa0303e0, 0x4a3798, 3, 0),
+        (0x2e70ac, 0xaa0403e0, 0x4a37b4, 4, 0),
+        (0x2e713c, 0xaa0503e0, 0x4a37d0, 5, 0),
+        (0x2e71cc, 0xaa0603e0, 0x4a37ec, 6, 0),
+        (0x2e725c, 0xaa0703e0, 0x4a3808, 7, 0),
+        (0x2e72ec, 0xaa0803e0, 0x4a3824, 8, 0),
+        (0x2e737c, 0xaa0903e0, 0x4a3840, 9, 0),
+        (0x2e740c, 0xaa0a03e0, 0x4a385c, 10, 0),
+        (0x2e749c, 0xaa0b03e0, 0x4a3878, 11, 0),
+        (0x2e752c, 0xaa0c03e0, 0x4a3894, 12, 0),
+        (0x2e75bc, 0xaa0d03e0, 0x4a38b0, 13, 0),
+        (0x2e764c, 0xaa0e03e0, 0x4a38cc, 14, 0),
+        (0x2e76dc, 0xaa0f03e0, 0x4a38e8, 15, 0),
+        (0x2e776c, 0xaa1303e0, 0x4a3904, 19, 0),
+        (0x2e77fc, 0xaa1403e0, 0x4a3920, 20, 0),
+        (0x2e788c, 0xaa1503e0, 0x4a393c, 21, 0),
+        (0x2e791c, 0xaa1603e0, 0x4a3958, 22, 0),
+        (0x2e79ac, 0xaa1703e0, 0x4a3974, 23, 0),
+        (0x2e7a3c, 0xaa1803e0, 0x4a3990, 24, 0),
+        (0x2e7acc, 0xaa1903e0, 0x4a39ac, 25, 0),
+        (0x2e7b5c, 0xaa1a03e0, 0x4a39c8, 26, 0),
+        (0x2e7bec, 0xaa1b03e0, 0x4a39e4, 27, 0),
+        (0x2e7c7c, 0xaa1c03e0, 0x4a3a00, 28, 0),
     ];
-    const CAVE_WORDS: usize = 6;
+    // Retain _xN caves carry a seventh word (below) and
+    // live after the null-destructor cave at 0x4a3740;
+    // the rest keep the six-word shape.
+    let cave_words = |saved: u32, masked: u32| {
+        if saved != 0 && masked == 0 { 7 } else { 6 }
+    };
     if !install_name.ends_with("/libswiftCore.dylib") {
         return false;
     }
@@ -22052,11 +22057,11 @@ fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [
             .get(off..off + 4)
             .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
     };
-    for (site, site_word, cave, ..) in SITES {
+    for (site, site_word, cave, saved, masked) in SITES {
         if word(bytes, site) != Some(site_word) {
             return false;
         }
-        for i in 0..CAVE_WORDS {
+        for i in 0..cave_words(saved, masked) {
             if word(bytes, cave + i * 4) != Some(0) {
                 return false;
             }
@@ -22084,14 +22089,26 @@ fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [
         } else {
             site_word
         };
-        let words = [
+        // Retain _xN returns the object in x0: the mask
+        // above cleared the enum-box tag bits 63:62 out
+        // of that return, so a caller storing x0 back
+        // into an enum (Dictionary variant, attribute
+        // box) silently flipped its case. OR the saved
+        // register back in before restoring it: masked
+        // x0 is a bit subset of xS, so the result is
+        // the caller's original tagged pointer, matching
+        // the x0 family whose cave restores x0 whole.
+        let mut words = vec![
             0xa9bf_7be0 | saved, // stp xS,x30,[sp,#-16]!
             replay,
             0xd340_f400 | (masked << 5) | masked, // ubfx xM,xM,#0,#62
             call(cave + 12, site + 4),
-            0xa8c1_7be0 | saved, // ldp xS,x30,[sp],#16
-            0xd65f_03c0,         // ret
         ];
+        if saved != 0 && masked == 0 {
+            words.push(0xaa00_03e0 | (saved << 16)); // orr x0,x0,xS
+        }
+        words.push(0xa8c1_7be0 | saved); // ldp xS,x30,[sp],#16
+        words.push(0xd65f_03c0); // ret
         for (i, w) in words.iter().enumerate() {
             bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
@@ -30233,6 +30250,30 @@ impl RealAppSession {
                     stack.push((*child, depth + 1));
                 }
             }
+            // Guest class census at first present: how
+            // many CGDrawingViews / hosting / gesture
+            // objects the graph materialized, so a Button
+            // dropped at graph insertion (no label drawing
+            // view, no extra gesture) is separable from
+            // one inserted but laid out empty.
+            {
+                let mut census: std::collections::BTreeMap<&str, usize> =
+                    std::collections::BTreeMap::new();
+                for class in state.guest_object_classes.values() {
+                    if class.contains("SwiftUI")
+                        || class.contains("Drawing")
+                        || class.contains("Hosting")
+                        || class.contains("Button")
+                        || class.contains("Gesture")
+                    {
+                        *census.entry(class.as_str()).or_default() += 1;
+                    }
+                }
+                tap_diag(format!(
+                    "button_probe class_census guest_objects={} swiftui_classes={census:?}",
+                    state.guest_object_classes.len()
+                ));
+            }
             tap_diag(format!("button_probe view_tree\n{}", views.join("\n")));
             if let Ok(tree) = state.uikit.layer_tree(root) {
                 let mut layers: Vec<String> = Vec::new();
@@ -32427,7 +32468,7 @@ mod tests {
 
     #[test]
     fn guest_swiftcore_retain_release_tagged_patch_is_guarded() {
-        let mut bytes = vec![0u8; 0x4a3740];
+        let mut bytes = vec![0u8; 0x4a4000];
         let put = |bytes: &mut [u8], off: usize, w: u32| {
             bytes[off..off + 4].copy_from_slice(&w.to_le_bytes());
         };
@@ -32539,6 +32580,18 @@ mod tests {
         assert_eq!(at(&bytes, cave + 8), 0xd340_f508); // ubfx x8,x8,#0,#62
         assert_eq!(at(&bytes, cave + 16), 0xa8c1_7bf4); // ldp x20,x30,[sp],#16
         assert_eq!(at(&bytes, 0x337c00), 0xf100_041f);
+        // Retain _x20 cave is seven words after the
+        // null-destructor cave: the orr restores the
+        // enum-box tag bits into the x0 return before
+        // x20 itself is restored.
+        let (site, cave) = (0x2e77fcusize, 0x4a3920usize);
+        assert_eq!(target(&bytes, site), cave);
+        assert_eq!(at(&bytes, cave), 0xa9bf_7bf4); // stp x20,x30,[sp,#-16]!
+        assert_eq!(at(&bytes, cave + 4), 0xaa14_03e0); // mov x0,x20
+        assert_eq!(at(&bytes, cave + 8), 0xd340_f400); // ubfx x0,x0,#0,#62
+        assert_eq!(at(&bytes, cave + 16), 0xaa14_03e0); // orr x0,x0,x20
+        assert_eq!(at(&bytes, cave + 20), 0xa8c1_7bf4); // ldp x20,x30,[sp],#16
+        assert_eq!(at(&bytes, cave + 24), 0xd65f_03c0); // ret
         // Second application refuses.
         assert!(!patch_guest_swiftcore_retain_release_tagged(
             "/usr/lib/swift/libswiftCore.dylib",
