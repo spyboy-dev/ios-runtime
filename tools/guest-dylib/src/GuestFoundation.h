@@ -2832,6 +2832,39 @@ enum {
     rightOperand:(NSDecimalNumber *)rightOperand;
 @end
 
+// NSException: name, reason and userInfo held as real
+// values in-process. raise and raise:format: raise
+// the named exception on the host (bridge vararg and
+// va_list expansion included); no guest @try
+// unwinding is faked, so an uncaught raise ends the
+// guest call. No guest call stack is captured at
+// creation, so callStackReturnAddresses and
+// callStackSymbols answer empty arrays rather than
+// fabricated frames. Nil or empty or non-string
+// name, non-string reason, and non-dictionary
+// userInfo raise NSInvalidArgumentException. Plain
+// init holds an empty name and nil reason/userInfo.
+typedef NSString *NSExceptionName;
+@interface NSException : NSObject
++ (NSException *)exceptionWithName:(NSExceptionName)name
+    reason:(NSString *)reason
+    userInfo:(NSDictionary *)userInfo;
++ (void)raise:(NSExceptionName)name
+    format:(NSString *)format, ...;
++ (void)raise:(NSExceptionName)name
+    format:(NSString *)format
+    arguments:(__builtin_va_list)arguments;
+- (instancetype)initWithName:(NSExceptionName)name
+    reason:(NSString *)reason
+    userInfo:(NSDictionary *)userInfo;
+- (NSExceptionName)name;
+- (NSString *)reason;
+- (NSDictionary *)userInfo;
+- (void)raise;
+- (NSArray *)callStackReturnAddresses;
+- (NSArray *)callStackSymbols;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;

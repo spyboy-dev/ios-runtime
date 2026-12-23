@@ -164,6 +164,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
+         "_OBJC_CLASS_$_NSException, _OBJC_METACLASS_$_NSException, "
          "_OBJC_CLASS_$_NSOrderedSet, _OBJC_METACLASS_$_NSOrderedSet, "
          "_OBJC_CLASS_$_NSMutableOrderedSet, _OBJC_METACLASS_$_NSMutableOrderedSet, "
          "_OBJC_CLASS_$_NSCountedSet, _OBJC_METACLASS_$_NSCountedSet, "
@@ -326,3 +327,4 @@ build_one extensionitem GateExtensionItemApp com.example.gate.extensionitem
 build_one bgactivity GateBGActivityApp com.example.gate.bgactivity
 build_one mdposition GateMDPositionApp com.example.gate.mdposition
 build_one decimalhandler GateDecimalHandlerApp com.example.gate.decimalhandler
+build_one exception GateExceptionApp com.example.gate.exception
