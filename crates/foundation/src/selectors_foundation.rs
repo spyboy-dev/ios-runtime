@@ -3441,6 +3441,7 @@ impl FoundationRuntime {
             | "NSMachPort"
             | "NSMessagePort"
             | "NSMachBootstrapServer"
+            | "NSMessagePortNameServer"
         ) {
             return None;
         }
@@ -3544,6 +3545,7 @@ impl FoundationRuntime {
             | "NSMachPort"
             | "NSMessagePort"
             | "NSMachBootstrapServer"
+            | "NSMessagePortNameServer"
         ) {
             return None;
         }
