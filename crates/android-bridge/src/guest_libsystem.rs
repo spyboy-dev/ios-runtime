@@ -1950,7 +1950,23 @@ pub mod libsys_fn {
     pub const HOST_SET_UND_SERVER: u32 = 1445;
     pub const HOST_GET_ATM_DIAGNOSTIC_FLAG: u32 = 1446;
     pub const HOST_SET_ATM_DIAGNOSTIC_FLAG: u32 = 1447;
-    pub const LAST: u32 = 1447;
+    // clock_gettime_nsec_np past host UND/ATM so no
+    // existing index moves: it had no symbol alias and
+    // answered ENOSYS, while clock_gettime already
+    // serves both clock families. It answers the same
+    // instants as one uint64_t nanosecond count:
+    // CLOCK_REALTIME (0) from the guest wall clock,
+    // the monotonic/uptime ids (4, 5, 6, 8, 9) from
+    // the session monotonic clock (no sleep model,
+    // the clock_gettime rule), and the process/thread
+    // CPU ids (12, 16) from that same elapsed count
+    // (one guest thread, no CPU accounting here,
+    // bridge limit). An unknown id answers 0 with
+    // errno EINVAL, the Libc failure shape.
+    // mach_error stays unwired: its buffer format is
+    // not verified against a local header.
+    pub const CLOCK_GETTIME_NSEC_NP: u32 = 1448;
+    pub const LAST: u32 = 1448;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2104,6 +2120,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___cxa_guard_abort" => f::CXA_GUARD_ABORT,
         "___cxa_throw" => f::CXA_THROW,
         "_clock_gettime" => f::CLOCK_GETTIME,
+        "_clock_gettime_nsec_np" => f::CLOCK_GETTIME_NSEC_NP,
         "_clock_getres" => f::CLOCK_GETRES,
         "_gettimeofday" => f::GETTIMEOFDAY,
         "_time" => f::TIME,
@@ -10811,6 +10828,37 @@ pub fn call_libsys_fn(
             b[8..16].copy_from_slice(&nsec.to_le_bytes());
             put_bytes(core, x[1], &b);
             ret(gate, 0);
+        }
+        f::CLOCK_GETTIME_NSEC_NP => {
+            // clock_gettime_nsec_np(clock_id) -> ns.
+            let clk = x[0] as i32;
+            let ns: Option<u64> = match clk {
+                0 => {
+                    let state = cell.borrow();
+                    let (sec, nsec) =
+                        guest_wall_now(&state.libsys);
+                    Some(sec.max(0) as u64 * 1_000_000_000
+                        + nsec.clamp(0, 999_999_999) as u64)
+                }
+                4 | 5 | 6 | 8 | 9 | 12 | 16 => {
+                    let state = cell.borrow();
+                    let (sec, nsec) = state
+                        .libsys
+                        .clock
+                        .monotonic_timespec();
+                    Some(sec.max(0) as u64 * 1_000_000_000
+                        + nsec.clamp(0, 999_999_999) as u64)
+                }
+                _ => None,
+            };
+            match ns {
+                Some(ns) => ret(gate, ns),
+                None => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.set_errno(core, EINVAL);
+                    ret(gate, 0);
+                }
+            }
         }
         f::CLOCK_GETRES => {
             // Monotonic resolution is one 24 MHz tick
@@ -28704,7 +28752,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1412);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28955,7 +29003,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1412);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29164,7 +29212,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1412);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29332,7 +29380,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1412);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29451,7 +29499,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1412);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29596,7 +29644,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1412);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29680,7 +29728,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1412);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30363,7 +30411,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1447);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30478,7 +30526,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL));
-        assert_eq!(libsys_fn::LAST, 1447);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30564,7 +30612,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1447);
+        assert_eq!(libsys_fn::LAST, 1448);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30630,6 +30678,61 @@ mod tests {
              [3, 0, 0, 0, 0, 0, 0, 0, 0], 4),
         ] {
             assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn clock_gettime_nsec_np_family() {
+        assert_eq!(
+            libsys_fn_for_symbol("_clock_gettime_nsec_np"),
+            Some(libsys_fn::CLOCK_GETTIME_NSEC_NP),
+        );
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::CLOCK_GETTIME_NSEC_NP));
+        assert_eq!(libsys_fn::LAST, 1448);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let out = core.data_alloc(64, 8);
+        // Realtime: ns since epoch, agreeing with
+        // clock_gettime(CLOCK_REALTIME) to the second.
+        let wall = call(&mut core,
+                        libsys_fn::CLOCK_GETTIME_NSEC_NP,
+                        [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(wall > 1_700_000_000_000_000_000, "{wall}");
+        assert_eq!(call(&mut core, libsys_fn::CLOCK_GETTIME,
+                        [0, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let sec = u64::from_le_bytes(
+            guest_bytes(&core, out, 8).try_into().unwrap());
+        assert!(wall / 1_000_000_000 <= sec
+            && sec <= wall / 1_000_000_000 + 1);
+        // Monotonic family + CPU ids: positive and
+        // nondecreasing across calls.
+        for id in [4u64, 5, 6, 8, 9, 12, 16] {
+            let a = call(&mut core,
+                         libsys_fn::CLOCK_GETTIME_NSEC_NP,
+                         [id, 0, 0, 0, 0, 0, 0, 0, 0]);
+            let b = call(&mut core,
+                         libsys_fn::CLOCK_GETTIME_NSEC_NP,
+                         [id, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert!(a > 0 && b >= a, "id {id}: {a} {b}");
+            assert!(a < wall, "id {id} not epoch-based");
+        }
+        // Unknown ids: 0 with errno EINVAL (22).
+        for id in [1u64, 2, 3, 7, 999] {
+            assert_eq!(call(&mut core,
+                            libsys_fn::CLOCK_GETTIME_NSEC_NP,
+                            [id, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(
+                cell.borrow_mut().libsys.errno_value(&mut core),
+                22, "id {id}");
         }
     }
 }
