@@ -1875,7 +1875,43 @@ pub mod libsys_fn {
     pub const THREAD_ASSIGN: u32 = 1435;
     pub const THREAD_ASSIGN_DEFAULT: u32 = 1436;
     pub const THREAD_GET_ASSIGNMENT: u32 = 1437;
-    pub const LAST: u32 = 1437;
+    // Clock control past processor-set assignment
+    // so no existing index moves: none of the five
+    // had a symbol alias and all answered ENOSYS,
+    // while host_get_clock_service/clock_get_time/
+    // clock_get_attributes already model the two
+    // clocks. host_get_clock_control hands out a
+    // control port per clock id, allocated once
+    // with a fresh send reference per handout (the
+    // clock-service rule), distinct from the
+    // service port. clock_set_time takes
+    // mach_timespec_t by value (sec low word,
+    // nsec high, the clock_sleep packing) and
+    // moves the calendar clock through the same
+    // guest wall offset clock_settime(CLOCK_
+    // REALTIME) moves, so clock_get_time and
+    // gettimeofday read it back; the system clock
+    // is the session monotonic clock and is not
+    // settable here (KERN_INVALID_ARGUMENT, the
+    // clock_settime monotonic rule). clock_get_res
+    // is the one-word form of clock_get_attributes
+    // (flavors 1..=4, same values); clock_set_res
+    // and clock_set_attributes move only
+    // CLOCK_ALARM_CURRES (2), and only to the
+    // published 1 ms, since min and max res are
+    // both 1 ms here, so any other value or
+    // flavor is KERN_INVALID_ARGUMENT. Unknown
+    // clock id, a port never handed out, a null
+    // out, or nsec >= 1e9 is the same; a non-host
+    // host port is KERN_INVALID_HOST (22).
+    // vm_purgable_control stays unwired: no local
+    // header verifies its control/state constants.
+    pub const HOST_GET_CLOCK_CONTROL: u32 = 1438;
+    pub const CLOCK_SET_TIME: u32 = 1439;
+    pub const CLOCK_GET_RES: u32 = 1440;
+    pub const CLOCK_SET_RES: u32 = 1441;
+    pub const CLOCK_SET_ATTRIBUTES: u32 = 1442;
+    pub const LAST: u32 = 1442;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2411,6 +2447,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_priority" => f::TASK_PRIORITY,
         "_thread_priority" => f::THREAD_PRIORITY,
         "_host_get_clock_service" => f::HOST_GET_CLOCK_SERVICE,
+        "_host_get_clock_control" =>
+            f::HOST_GET_CLOCK_CONTROL,
+        "_clock_set_time" => f::CLOCK_SET_TIME,
+        "_clock_get_res" => f::CLOCK_GET_RES,
+        "_clock_set_res" => f::CLOCK_SET_RES,
+        "_clock_set_attributes" =>
+            f::CLOCK_SET_ATTRIBUTES,
         "_clock_get_time" => f::CLOCK_GET_TIME,
         "_mach_port_names" => f::MACH_PORT_NAMES,
         "_mach_port_get_set_status" => f::MACH_PORT_GET_SET_STATUS,
@@ -3400,6 +3443,9 @@ pub struct LibSysState {
     /// Clock service ports by clock id (0 system,
     /// 1 calendar), 0 until first handed out.
     clock_ports: [u32; 2],
+    /// Clock control ports by clock id, distinct
+    /// from the service ports, 0 until handed out.
+    clock_ctrl_ports: [u32; 2],
     /// Mach lock sets by namespace name: held
     /// flag per lock id.
     lock_sets: HashMap<u32, Vec<bool>>,
@@ -3698,6 +3744,7 @@ impl LibSysState {
             processor_ports: [0; 4],
             processor_set_port: 0,
             clock_ports: [0; 2],
+            clock_ctrl_ports: [0; 2],
             lock_sets: HashMap::new(),
             exception_ports: [Vec::new(), Vec::new(), Vec::new()],
             port_contexts: HashMap::new(),
@@ -5563,6 +5610,38 @@ fn clock_id_of(state: &LibSysState, port: u32) -> Option<usize> {
     if port != 0 && port == state.clock_ports[0] {
         Some(0)
     } else if port != 0 && port == state.clock_ports[1] {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Clock control port for clock id 0/1, the
+/// clock_service_port shape on its own names.
+fn clock_control_port(state: &mut LibSysState, id: usize) -> u32 {
+    if state.clock_ctrl_ports[id] == 0 {
+        if let Ok(name) = state.mach_ipc.allocate(1) {
+            let _ = state.mach_ipc.insert_right(name, 0);
+            state.clock_ctrl_ports[id] = name;
+        }
+    }
+    let name = state.clock_ctrl_ports[id];
+    if name != 0 {
+        let _ = state.mach_ipc.mod_refs(name, 0, 1);
+    }
+    name
+}
+
+/// Clock id behind a handed-out clock control
+/// port, `None` for any other name.
+fn clock_ctrl_id_of(
+    state: &LibSysState, port: u32,
+) -> Option<usize> {
+    if port != 0 && port == state.clock_ctrl_ports[0] {
+        Some(0)
+    } else if port != 0
+        && port == state.clock_ctrl_ports[1]
+    {
         Some(1)
     } else {
         None
@@ -16160,6 +16239,114 @@ fn call_libsys_fn_tail(
                 }
             } else {
                 15 // KERN_INVALID_NAME: not a set
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::HOST_GET_CLOCK_CONTROL => {
+            // (host_priv, clock_id, &clock_ctrl).
+            let (port, id, outp) = (x[0] as u32, x[1] as u32, x[2]);
+            let kr: u32 = if outp == 0 || id > 1 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if port
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                let name = {
+                    let mut state = cell.borrow_mut();
+                    clock_control_port(
+                        &mut state.libsys, id as usize,
+                    )
+                };
+                if name == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(core, outp, &name.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::CLOCK_SET_TIME => {
+            // (clock_ctrl, mach_timespec_t by value:
+            // sec low word, nsec high).
+            let (port, packed) = (x[0] as u32, x[1]);
+            let (sec, nsec) =
+                (packed as u32 as i64, (packed >> 32) as u32);
+            let id = {
+                let state = cell.borrow();
+                clock_ctrl_id_of(&state.libsys, port)
+            };
+            let kr: u32 = if id != Some(1)
+                || nsec >= 1_000_000_000
+            {
+                // Unknown control port, the system
+                // clock, or a bad nsec.
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let requested = sec
+                    .saturating_mul(1_000_000_000)
+                    .saturating_add(i64::from(nsec));
+                let mut state = cell.borrow_mut();
+                match state.libsys.wall_clock.set_wall_ns(
+                    requested,
+                    host_now_ns(),
+                ) {
+                    Ok(_) => 0,
+                    Err(_) => 4,
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::CLOCK_GET_RES => {
+            // (clock_serv, flavor, &clock_res_t).
+            let (port, flavor, outp) =
+                (x[0] as u32, x[1] as u32, x[2]);
+            let known = {
+                let state = cell.borrow();
+                clock_id_of(&state.libsys, port).is_some()
+            };
+            let kr: u32 = if outp == 0 || !known
+                || !(1..=4).contains(&flavor)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                let res: i32 =
+                    if flavor == 1 { 1 } else { 1_000_000 };
+                put_bytes(core, outp, &res.to_le_bytes());
+                0
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::CLOCK_SET_RES | f::CLOCK_SET_ATTRIBUTES => {
+            // set_res(clock_ctrl, flavor, res);
+            // set_attributes(clock_ctrl, flavor,
+            // attr, count) with one res word.
+            let (port, flavor) = (x[0] as u32, x[1] as u32);
+            let known = {
+                let state = cell.borrow();
+                clock_ctrl_id_of(&state.libsys, port)
+                    .is_some()
+            };
+            let res: i32 = if index == f::CLOCK_SET_RES {
+                x[2] as u32 as i32
+            } else if x[2] == 0 || x[3] == 0 {
+                0
+            } else {
+                i32::from_le_bytes(
+                    guest_bytes(core, x[2], 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                )
+            };
+            // Only CLOCK_ALARM_CURRES (2) moves, and
+            // only to the published 1 ms (min = max).
+            let kr: u32 = if !known || flavor != 2
+                || res != 1_000_000
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                0
             };
             ret(gate, u64::from(kr));
         }
@@ -29939,7 +30126,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1437);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::THREAD_GET_ASSIGNMENT));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30018,6 +30206,127 @@ mod tests {
              [2, 0, 0, 0, 0, 0, 0, 0, 0], 4),
             (libsys_fn::PROCESSOR_GET_ASSIGNMENT,
              [cpu, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn clock_control_family() {
+        for (name, index) in [
+            ("_host_get_clock_control",
+             libsys_fn::HOST_GET_CLOCK_CONTROL),
+            ("_clock_set_time", libsys_fn::CLOCK_SET_TIME),
+            ("_clock_get_res", libsys_fn::CLOCK_GET_RES),
+            ("_clock_set_res", libsys_fn::CLOCK_SET_RES),
+            ("_clock_set_attributes",
+             libsys_fn::CLOCK_SET_ATTRIBUTES),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1442);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(64, 8);
+        // Control ports: one per id, stable, distinct
+        // from the service ports.
+        assert_eq!(call(&mut core,
+                        libsys_fn::HOST_GET_CLOCK_CONTROL,
+                        [3, 0, out, 0, 0, 0, 0, 0, 0]), 0);
+        let sys_ctrl = u64::from(rd32(&core, out));
+        assert_ne!(sys_ctrl, 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::HOST_GET_CLOCK_CONTROL,
+                        [3, 1, out + 4, 0, 0, 0, 0, 0, 0]), 0);
+        let cal_ctrl = u64::from(rd32(&core, out + 4));
+        assert_ne!(cal_ctrl, 0);
+        assert_ne!(cal_ctrl, sys_ctrl);
+        assert_eq!(call(&mut core,
+                        libsys_fn::HOST_GET_CLOCK_SERVICE,
+                        [3, 1, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        let cal_serv = u64::from(rd32(&core, out + 8));
+        assert_ne!(cal_serv, cal_ctrl);
+        // Set the calendar clock; clock_get_time reads
+        // it back (host keeps ticking, allow slack).
+        let want_sec: u64 = 1_700_000_000;
+        let packed = want_sec | (500_000_000u64 << 32);
+        assert_eq!(call(&mut core, libsys_fn::CLOCK_SET_TIME,
+                        [cal_ctrl, packed, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, libsys_fn::CLOCK_GET_TIME,
+                        [cal_serv, out + 16, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        let got_sec = u64::from(rd32(&core, out + 16));
+        assert!((want_sec..want_sec + 10).contains(&got_sec),
+                "{got_sec}");
+        // Resolutions mirror clock_get_attributes.
+        for (flavor, want) in
+            [(1u64, 1u32), (2, 1_000_000), (3, 1_000_000),
+             (4, 1_000_000)]
+        {
+            assert_eq!(call(&mut core, libsys_fn::CLOCK_GET_RES,
+                            [cal_serv, flavor, out + 24,
+                             0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(rd32(&core, out + 24), want);
+        }
+        put_bytes(&mut core, out + 28, &1_000_000i32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::CLOCK_SET_RES,
+                        [cal_ctrl, 2, 1_000_000,
+                         0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::CLOCK_SET_ATTRIBUTES,
+                        [cal_ctrl, 2, out + 28, 1,
+                         0, 0, 0, 0, 0]), 0);
+        // Errors: system clock set, bad nsec/flavor/
+        // value, unknown ports, non-host, bad id, null.
+        for (index, x, want) in [
+            (libsys_fn::CLOCK_SET_TIME,
+             [sys_ctrl, packed, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_SET_TIME,
+             [cal_ctrl, want_sec | (1_000_000_000u64 << 32),
+              0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_SET_TIME,
+             [9999, packed, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_SET_TIME,
+             [cal_serv, packed, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_GET_RES,
+             [cal_serv, 0, out, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_GET_RES,
+             [cal_serv, 5, out, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_GET_RES,
+             [cal_ctrl, 1, out, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_GET_RES,
+             [cal_serv, 1, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_SET_RES,
+             [cal_ctrl, 2, 500_000, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_SET_RES,
+             [cal_ctrl, 1, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_SET_RES,
+             [cal_serv, 2, 1_000_000, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_SET_ATTRIBUTES,
+             [cal_ctrl, 2, out + 28, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_SET_ATTRIBUTES,
+             [cal_ctrl, 3, out + 28, 1, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_GET_CLOCK_CONTROL,
+             [1, 1, out, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::HOST_GET_CLOCK_CONTROL,
+             [3, 2, out, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_GET_CLOCK_CONTROL,
+             [3, 1, 0, 0, 0, 0, 0, 0, 0], 4),
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
