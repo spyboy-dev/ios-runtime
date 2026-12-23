@@ -46887,11 +46887,17 @@ impl FoundationRuntime {
                     .fp_domain_fields(domain)
                     .and_then(|(identifier, _, _)| identifier);
                 let before = self.file_provider_domains.len();
-                self.file_provider_domains.retain(|id| {
-                    self.fp_domain_fields(*id)
-                        .and_then(|(other, _, _)| other)
-                        != identifier
-                });
+                let kept: Vec<_> = self
+                    .file_provider_domains
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        self.fp_domain_fields(*id)
+                            .and_then(|(other, _, _)| other)
+                            != identifier
+                    })
+                    .collect();
+                self.file_provider_domains = kept;
                 if self.file_provider_domains.len() == before {
                     // Nothing registered under that
                     // identifier: noSuchItem, not success.

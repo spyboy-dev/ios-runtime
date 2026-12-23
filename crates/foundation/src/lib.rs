@@ -14196,8 +14196,9 @@ mod tests {
             manager,
             &[],
         ));
-        let path = obj(send(&mut rt, "NSURL", "path", url, &[]));
-        assert_eq!(text(&rt, path), "/tmp/fileprovider/default");
+        let path_value = send(&mut rt, "NSURL", "path", url, &[]);
+        let path = strval(&rt, path_value);
+        assert_eq!(path, "/tmp/fileprovider/default");
         // Registry: empty, add two, re-add replaces in
         // place, list in order, remove, remove-missing
         // answers noSuchItem -1000.
@@ -14267,8 +14268,9 @@ mod tests {
             scoped,
             &[],
         ));
-        let path = obj(send(&mut rt, "NSURL", "path", url, &[]));
-        assert_eq!(text(&rt, path), "/tmp/fileprovider/com.example.beta");
+        let path_value = send(&mut rt, "NSURL", "path", url, &[]);
+        let path = strval(&rt, path_value);
+        assert_eq!(path, "/tmp/fileprovider/com.example.beta");
         // Signaling needs the daemon that is not here:
         // server-unreachable -1003, never fake success.
         let container = rt.nsstring("NSFileProviderRootContainerItemIdentifier");
