@@ -5497,6 +5497,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("defaultCredentialForProtectionSpace:", "@@:@"),
             ("setDefaultCredential:forProtectionSpace:", "v@:@ @"),
             ("allCredentials", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLProtectionSpace", &[
             ("initWithHost:port:protocol:realm:authenticationMethod:", "@@:@ q@@@"),
@@ -54244,7 +54250,25 @@ impl FoundationRuntime {
     ) -> FResult {
         match selector {
             "credentialsForProtectionSpace:" => {
-                let space = a_obj(args, 0, selector)?;
+                // Gate widening 100. Credentials and
+                // defaults are real values held
+                // in-process keyed by protection
+                // space equality and credential user.
+                // A nil or non-NSURLProtectionSpace
+                // space, a nil or non-NSURLCredential
+                // credential (nil only clears the
+                // default), or non-dictionary remove
+                // options raises
+                // NSInvalidArgumentException; nothing
+                // is coerced.
+                let space = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
                 let credentials = match self.objects.get(&receiver) {
                     Some(FoundationObject::UrlCredentialStorage(state)) => state.credentials.clone(),
                     _ => return Err(missing("NSURLCredentialStorage")),
@@ -54266,8 +54290,22 @@ impl FoundationRuntime {
                 })))
             }
             "setCredential:forProtectionSpace:" => {
-                let credential = a_obj(args, 0, selector)?;
-                let space = a_obj(args, 1, selector)?;
+                let credential = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlCredential(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage credential must be an NSURLCredential",
+                ))?;
+                let space = a_opt_obj(args, 1).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
                 let user = match self.objects.get(&credential) {
                     Some(FoundationObject::UrlCredential(state)) => state.user.clone(),
                     _ => String::new(),
@@ -54296,8 +54334,34 @@ impl FoundationRuntime {
             }
             "removeCredential:forProtectionSpace:"
             | "removeCredential:forProtectionSpace:options:" => {
-                let credential = a_obj(args, 0, selector)?;
-                let space = a_obj(args, 1, selector)?;
+                let credential = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlCredential(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage credential must be an NSURLCredential",
+                ))?;
+                let space = a_opt_obj(args, 1).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
+                if selector == "removeCredential:forProtectionSpace:options:" {
+                    if let Some(options) = a_opt_obj(args, 2) {
+                        if !matches!(
+                            self.objects.get(&options),
+                            Some(FoundationObject::Dictionary { .. })
+                        ) {
+                            return Err(provider_invalid(
+                                "NSURLCredentialStorage options must be an NSDictionary",
+                            ));
+                        }
+                    }
+                }
                 let existing = match self.objects.get(&receiver) {
                     Some(FoundationObject::UrlCredentialStorage(state)) => state.credentials.clone(),
                     _ => return Err(missing("NSURLCredentialStorage")),
@@ -54318,7 +54382,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "defaultCredentialForProtectionSpace:" => {
-                let space = a_obj(args, 0, selector)?;
+                let space = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
                 let defaults = match self.objects.get(&receiver) {
                     Some(FoundationObject::UrlCredentialStorage(state)) => state.defaults.clone(),
                     _ => return Err(missing("NSURLCredentialStorage")),
@@ -54331,8 +54402,24 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Null)
             }
             "setDefaultCredential:forProtectionSpace:" => {
-                let credential = a_opt_obj(args, 0);
-                let space = a_obj(args, 1, selector)?;
+                let credential = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlCredential(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLCredentialStorage credential must be an NSURLCredential",
+                    )),
+                    None => None,
+                };
+                let space = a_opt_obj(args, 1).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
                 let existing = match self.objects.get(&receiver) {
                     Some(FoundationObject::UrlCredentialStorage(state)) => state.defaults.clone(),
                     _ => return Err(missing("NSURLCredentialStorage")),
@@ -54387,6 +54474,58 @@ impl FoundationRuntime {
                     entries,
                     mutable: false,
                 })))
+            }
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCredentialStorage(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCredentialStorage")),
+                };
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlCredentialStorage(other_state)) => {
+                        state.credentials == other_state.credentials
+                            && state.defaults == other_state.defaults
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCredentialStorage(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCredentialStorage")),
+                };
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for (space, credential) in
+                    state.credentials.iter().chain(state.defaults.iter())
+                {
+                    for part in [space.0 as i64, credential.0 as i64] {
+                        hash = (hash ^ part).wrapping_mul(1099511628211);
+                    }
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCredentialStorage(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCredentialStorage")),
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlCredentialStorage(state)),
+                ))
+            }
+            "description" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCredentialStorage(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCredentialStorage")),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSURLCredentialStorage: {:#x}> {{ credentials: {}, defaults: {} }}",
+                    receiver.0,
+                    state.credentials.len(),
+                    state.defaults.len(),
+                ))))
             }
             _ => Err(no_method("NSURLCredentialStorage", selector)),
         }

@@ -17808,6 +17808,124 @@ mod tests {
         assert_eq!(domain_of(err), "NSInvalidArgumentException");
     }
     #[test]
+    fn url_credential_storage_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLCredentialStorage";
+        let ov = FoundationValue::Object;
+        let host = rt.nsstring("example.com");
+        let https = rt.nsstring("https");
+        let basic = rt.nsstring("NSURLAuthenticationMethodHTTPBasic");
+        let space = rt.alloc_default("NSURLProtectionSpace").unwrap();
+        rt.send_message("NSURLProtectionSpace",
+            "initWithHost:port:protocol:realm:authenticationMethod:",
+            space, &[ov(host), FoundationValue::Int(443), ov(https),
+                FoundationValue::Null, ov(basic)]).unwrap();
+        let user = rt.nsstring("gate-user");
+        let cred = rt.alloc_default("NSURLCredential").unwrap();
+        rt.send_message("NSURLCredential",
+            "initWithUser:password:persistence:", cred,
+            &[ov(user), FoundationValue::Null,
+                FoundationValue::Int(1)]).unwrap();
+        let storage = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", storage, &[]).unwrap();
+        assert_eq!(rt.class_name_of(storage).unwrap(), cls);
+        // Empty at first: no credentials, no default,
+        // empty allCredentials.
+        let empty = rt.send_message(cls,
+            "credentialsForProtectionSpace:", storage,
+            &[ov(space)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary", "count",
+            empty, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "defaultCredentialForProtectionSpace:", storage,
+            &[ov(space)]).unwrap(), FoundationValue::Null);
+        // Set credential and default; held by user key.
+        rt.send_message(cls, "setCredential:forProtectionSpace:",
+            storage, &[ov(cred), ov(space)]).unwrap();
+        rt.send_message(cls,
+            "setDefaultCredential:forProtectionSpace:",
+            storage, &[ov(cred), ov(space)]).unwrap();
+        let held = rt.send_message(cls,
+            "credentialsForProtectionSpace:", storage,
+            &[ov(space)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary", "count",
+            held, &[]).unwrap(), FoundationValue::Int(1));
+        let key = rt.nsstring("gate-user");
+        assert_eq!(rt.send_message("NSDictionary",
+            "objectForKey:", held, &[ov(key)]).unwrap(),
+            ov(cred));
+        assert_eq!(rt.send_message(cls,
+            "defaultCredentialForProtectionSpace:", storage,
+            &[ov(space)]).unwrap(), ov(cred));
+        let all = rt.send_message(cls, "allCredentials",
+            storage, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary", "count",
+            all, &[]).unwrap(), FoundationValue::Int(1));
+        // Copy distinct and equal, same hash; description
+        // names class and counts.
+        let copy = rt.send_message(cls, "copy", storage, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, storage);
+        assert_eq!(rt.send_message(cls, "isEqual:", storage,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", storage, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description",
+            storage, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLCredentialStorage"));
+        assert!(text.contains("credentials: 1"));
+        // Nil default clears; remove drops the credential.
+        rt.send_message(cls,
+            "setDefaultCredential:forProtectionSpace:",
+            storage, &[FoundationValue::Null, ov(space)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "defaultCredentialForProtectionSpace:", storage,
+            &[ov(space)]).unwrap(), FoundationValue::Null);
+        rt.send_message(cls,
+            "removeCredential:forProtectionSpace:options:",
+            storage, &[ov(cred), ov(space),
+                FoundationValue::Null]).unwrap();
+        let after = rt.send_message(cls,
+            "credentialsForProtectionSpace:", storage,
+            &[ov(space)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary", "count",
+            after, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isEqual:", storage,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(false));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_typed = rt.alloc(FoundationObject::Array(Vec::new()));
+        for (sel, args) in [
+            ("credentialsForProtectionSpace:",
+                vec![FoundationValue::Null]),
+            ("credentialsForProtectionSpace:",
+                vec![ov(not_typed)]),
+            ("setCredential:forProtectionSpace:",
+                vec![FoundationValue::Null, ov(space)]),
+            ("setCredential:forProtectionSpace:",
+                vec![ov(not_typed), ov(space)]),
+            ("setCredential:forProtectionSpace:",
+                vec![ov(cred), ov(not_typed)]),
+            ("removeCredential:forProtectionSpace:options:",
+                vec![ov(cred), ov(space), ov(not_typed)]),
+            ("defaultCredentialForProtectionSpace:",
+                vec![ov(not_typed)]),
+            ("setDefaultCredential:forProtectionSpace:",
+                vec![ov(not_typed), ov(space)]),
+        ] {
+            let err = rt.send_message(cls, sel, storage, &args)
+                .unwrap_err();
+            assert_eq!(domain_of(err),
+                "NSInvalidArgumentException");
+        }
+    }
+    #[test]
     fn url_authentication_challenge_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSURLAuthenticationChallenge";
