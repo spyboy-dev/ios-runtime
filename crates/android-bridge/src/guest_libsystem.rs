@@ -962,7 +962,23 @@ pub mod libsys_fn {
     pub const WAITPID: u32 = 1304;
     pub const WAIT3: u32 = 1305;
     pub const WAIT4: u32 = 1306;
-    pub const LAST: u32 = 1306;
+    // Session completion past wait so no existing
+    // index moves: getpgid/getsid/setpgid/setsid
+    // and getpgrp were already wired (1240-1244)
+    // over the round10 session table, but the BSD
+    // forms setpgrp (== setpgid(0, 0)) and killpg
+    // had no symbol alias and answered ENOSYS, and
+    // kill ignored its group selectors. Both now
+    // ride the same one-guest session model: the
+    // only groups that exist are pid 1's and the
+    // guest's own, signalling pid 1's group is
+    // EPERM (not the guest's to signal), an unknown
+    // group is ESRCH, and a signal to the guest's
+    // own group posts nothing, exactly like kill
+    // to self on this bridge (no delivery model).
+    pub const SETPGRP: u32 = 1307;
+    pub const KILLPG: u32 = 1308;
+    pub const LAST: u32 = 1308;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1439,6 +1455,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_waitpid" => f::WAITPID,
         "_wait3" => f::WAIT3,
         "_wait4" => f::WAIT4,
+        "_setpgrp" => f::SETPGRP,
+        "_killpg" => f::KILLPG,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -5414,6 +5432,36 @@ fn procgroup_guest(
             .setsid10(self_pid)
             .map(|sid| sid as i64)
             .map_err(errno_of_kernel),
+        // BSD setpgrp() is setpgid(0, 0): own group,
+        // same leader rules, 0 on success.
+        f::SETPGRP => table
+            .setpgid10(self_pid, 0, 0)
+            .map(|()| 0)
+            .map_err(errno_of_kernel),
+        f::KILLPG => {
+            let signo = x[1] as i32;
+            if !(0..=31).contains(&signo) {
+                return Err(EINVAL);
+            }
+            let pgrp = x[0] as i32;
+            if pgrp < 0 {
+                return Err(EINVAL);
+            }
+            let own = table.getpgid10(self_pid).map_err(errno_of_kernel)?;
+            let target = if pgrp == 0 { own } else { pgrp };
+            if target == own {
+                // Own group holds only the guest (and,
+                // before any move, pid 1 as leader):
+                // posts nothing, like kill to self.
+                Ok(0)
+            } else if target == 1 {
+                // Pid 1's group exists but is not the
+                // guest's to signal.
+                Err(EPERM)
+            } else {
+                Err(ESRCH)
+            }
+        }
         _ => Err(ENOSYS),
     }
 }
@@ -12685,7 +12733,7 @@ fn call_libsys_fn_tail(
             }
         }
         f::GETGROUPS | f::SETGROUPS | f::GETPGRP | f::SETPGID | f::SETSID
-        | f::GETPGID | f::GETSID => {
+        | f::GETPGID | f::GETSID | f::SETPGRP | f::KILLPG => {
             let mut state = cell.borrow_mut();
             match procgroup_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
@@ -12935,11 +12983,46 @@ fn call_libsys_fn_tail(
         }
         f::RAISE => ret(gate, 0),
         f::KILL => {
+            // kill(pid, sig): sig 0 is the existence
+            // probe, past Darwin NSIG-1 is EINVAL.
+            // pid > 0 names the guest (posts nothing,
+            // no delivery model) or pid 1 (EPERM, not
+            // the guest's to signal); pid 0 is the
+            // guest's own group, pid -1 every process
+            // the guest may signal (only itself here),
+            // pid < -1 the group -pid, judged by the
+            // same session model as killpg. Anything
+            // else is ESRCH.
             let mut state = cell.borrow_mut();
-            if x[0] == 0 || x[0] == std::process::id() as u64 {
-                ret(gate, 0);
+            let pid = x[0] as i32;
+            let signo = x[1] as i32;
+            let self_pid = std::process::id() as i32;
+            let own = state
+                .libsys
+                .session_table
+                .getpgid10(self_pid)
+                .unwrap_or(1);
+            let result: Result<(), i32> = if !(0..=31).contains(&signo) {
+                Err(EINVAL)
+            } else if pid == 0 || pid == -1 || pid == self_pid {
+                Ok(())
+            } else if pid == 1 {
+                Err(EPERM)
+            } else if pid < -1 {
+                let target = -pid;
+                if target == own {
+                    Ok(())
+                } else if target == 1 {
+                    Err(EPERM)
+                } else {
+                    Err(ESRCH)
+                }
             } else {
-                fail(core, &mut state, gate, 3);
+                Err(ESRCH)
+            };
+            match result {
+                Ok(()) => ret(gate, 0),
+                Err(e) => fail(core, &mut state, gate, e),
             }
         }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
@@ -20673,5 +20756,118 @@ mod tests {
         // Failure never writes status or rusage.
         assert_eq!(guest_bytes(&core, status, 64), vec![0xa5u8; 64]);
         assert_eq!(guest_bytes(&core, rusage, 64), vec![0x5au8; 64]);
+    }
+
+    #[test]
+    fn session_completion_setpgrp_killpg_kill_selectors() {
+        // getpgid/getsid/setpgid/setsid/getpgrp were
+        // already wired; setpgrp/killpg answered
+        // ENOSYS and kill ignored group selectors.
+        for (symbol, index) in [
+            ("_setpgrp", libsys_fn::SETPGRP),
+            ("_killpg", libsys_fn::KILLPG),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let pid = std::process::id() as u64;
+        let neg = |v: i64| v as u64;
+        // Seeded in pid 1's group/session: killpg to
+        // own group (0 or 1) and kill selectors for
+        // self/own-group/broadcast post nothing, 0.
+        assert_eq!(call(&mut core, libsys_fn::GETPGRP, [0; 9]), 1);
+        for pgrp in [0u64, 1] {
+            assert_eq!(
+                call(&mut core, libsys_fn::KILLPG, [pgrp, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+        }
+        for target in [0u64, pid, neg(-1), neg(-1) ] {
+            assert_eq!(
+                call(&mut core, libsys_fn::KILL, [target, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0,
+                "kill {target}"
+            );
+        }
+        // kill(-1 group) while own group is 1: same.
+        assert_eq!(
+            call(&mut core, libsys_fn::KILL, [neg(-1), 15, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Bad signo and unknown group/pid.
+        for (index, x, want) in [
+            (libsys_fn::KILLPG, [0u64, 32, 0, 0, 0, 0, 0, 0, 0], EINVAL),
+            (libsys_fn::KILLPG, [neg(-5), 0, 0, 0, 0, 0, 0, 0, 0], EINVAL),
+            (libsys_fn::KILLPG, [424242, 0, 0, 0, 0, 0, 0, 0, 0], ESRCH),
+            (libsys_fn::KILL, [pid, 99, 0, 0, 0, 0, 0, 0, 0], EINVAL),
+            (libsys_fn::KILL, [424242, 0, 0, 0, 0, 0, 0, 0, 0], ESRCH),
+            (libsys_fn::KILL, [neg(-424242), 0, 0, 0, 0, 0, 0, 0, 0], ESRCH),
+            (libsys_fn::KILL, [1, 0, 0, 0, 0, 0, 0, 0, 0], EPERM),
+        ] {
+            assert_eq!(call(&mut core, index, x), -1, "index {index}");
+            assert_eq!(errno(&cell, &mut core), want, "index {index}");
+        }
+        // setpgrp == setpgid(0,0): own group becomes
+        // pid, session unchanged; setsid then EPERM
+        // (group leader), setpgrp again is a no-op 0.
+        assert_eq!(call(&mut core, libsys_fn::SETPGRP, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::GETPGRP, [0; 9]), pid as i64);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPGID, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            pid as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSID, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(call(&mut core, libsys_fn::SETPGRP, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::SETSID, [0; 9]), -1);
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        // Now pid 1's group is foreign: EPERM, while
+        // own group by 0, pid, and kill(-pid) is 0.
+        assert_eq!(
+            call(&mut core, libsys_fn::KILLPG, [1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(&mut core, libsys_fn::KILL, [neg(-1), 0, 0, 0, 0, 0, 0, 0, 0]),
+            0,
+            "kill(-1) is broadcast, not group 1"
+        );
+        for pgrp in [0u64, pid] {
+            assert_eq!(
+                call(&mut core, libsys_fn::KILLPG, [pgrp, 15, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+        }
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::KILL,
+                [neg(-(pid as i64)), 15, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
     }
 }
