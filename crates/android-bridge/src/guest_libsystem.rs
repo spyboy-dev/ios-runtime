@@ -1273,7 +1273,31 @@ pub mod libsys_fn {
     // null/non-host port KERN_INVALID_HOST (the
     // host_statistics rule).
     pub const HOST_PROCESSOR_INFO: u32 = 1352;
-    pub const LAST: u32 = 1352;
+    // host_processors/processor_info past
+    // host_processor_info so no existing index
+    // moves: neither had a symbol alias and both
+    // answered ENOSYS. processor_info is reachable
+    // only through processor ports, so the pair
+    // lands together: host_processors hands out
+    // the 4 guest-model processor ports (allocated
+    // once in the Mach namespace, a fresh send
+    // reference per call like task_threads, array
+    // heap_alloc at vm_allocate alignment for the
+    // caller's vm_deallocate), and processor_info
+    // serves that slot's BASIC/CPU_LOAD words (the
+    // host_processor_info source) into the caller's
+    // buffer with the host port written back. A
+    // port host_processors never handed out
+    // (including 0) and unknown flavors are
+    // KERN_INVALID_ARGUMENT (the darwin-kernel
+    // core's invalid-slot rule; kern_return.h has
+    // no invalid-processor code), short capacity
+    // KERN_FAILURE (the host-family rule), null
+    // outs KERN_INVALID_ARGUMENT, null/non-host
+    // host_processors port KERN_INVALID_HOST.
+    pub const HOST_PROCESSORS: u32 = 1353;
+    pub const PROCESSOR_INFO: u32 = 1354;
+    pub const LAST: u32 = 1354;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1796,6 +1820,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_host_statistics" => f::HOST_STATISTICS,
         "_task_threads" => f::TASK_THREADS,
         "_host_processor_info" => f::HOST_PROCESSOR_INFO,
+        "_host_processors" => f::HOST_PROCESSORS,
+        "_processor_info" => f::PROCESSOR_INFO,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2682,6 +2708,9 @@ pub struct LibSysState {
     /// 31 until setscheduler/setparam move them.
     sched_policy: i32,
     sched_priority: i32,
+    /// Guest-model processor ports by slot, 0 until
+    /// host_processors first allocates them.
+    processor_ports: [u32; 4],
     strerror_buf: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
@@ -2951,6 +2980,7 @@ impl LibSysState {
             rand48_seed_buf: 0,
             sched_policy: 1,
             sched_priority: 31,
+            processor_ports: [0; 4],
             strerror_buf: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
@@ -14716,6 +14746,147 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::HOST_PROCESSORS => {
+            // (host, &processor_list, &processor_count);
+            // kern_return_t is the return value.
+            let (port, listp, countp) = (x[0] as u32, x[1], x[2]);
+            let kr: u32 = if listp == 0 || countp == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if port
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                let (array, ports) = {
+                    let mut state = cell.borrow_mut();
+                    // Allocate each slot's port once
+                    // (receive right + send right in
+                    // the guest namespace), then take
+                    // the caller's fresh send
+                    // reference per port, as
+                    // task_threads does.
+                    for slot in 0..4 {
+                        if state.libsys.processor_ports[slot]
+                            == 0
+                        {
+                            if let Ok(name) = state
+                                .libsys
+                                .mach_ipc
+                                .allocate(1)
+                            {
+                                let _ = state
+                                    .libsys
+                                    .mach_ipc
+                                    .insert_right(name, 0);
+                                state.libsys.processor_ports
+                                    [slot] = name;
+                            }
+                        }
+                        let name =
+                            state.libsys.processor_ports[slot];
+                        if name != 0 {
+                            let _ = state
+                                .libsys
+                                .mach_ipc
+                                .mod_refs(name, 0, 1);
+                        }
+                    }
+                    let ports = state.libsys.processor_ports;
+                    let array = state
+                        .libsys
+                        .heap_alloc(core, 16, 16384);
+                    (array, ports)
+                };
+                if array == 0 || ports.contains(&0) {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    for (i, name) in ports.iter().enumerate() {
+                        put_bytes(
+                            core,
+                            array + (i as u64) * 4,
+                            &name.to_le_bytes(),
+                        );
+                    }
+                    put_bytes(
+                        core, listp, &array.to_le_bytes(),
+                    );
+                    put_bytes(
+                        core, countp, &4u32.to_le_bytes(),
+                    );
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::PROCESSOR_INFO => {
+            // (processor, flavor, &host, info_out,
+            // &info_count); kern_return_t return.
+            let (processor, flavor, hostp, out, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3], x[4]);
+            let cap = if countp == 0 {
+                0
+            } else {
+                u32::from_le_bytes(
+                    guest_bytes(core, countp, 4)
+                        .try_into()
+                        .unwrap_or([0; 4]),
+                )
+            };
+            let slot = {
+                let state = cell.borrow();
+                if processor == 0 {
+                    None
+                } else {
+                    state
+                        .libsys
+                        .processor_ports
+                        .iter()
+                        .position(|&name| name == processor)
+                }
+            };
+            let need: u32 = if flavor == 1 { 5 } else { 4 };
+            let kr: u32 = if hostp == 0 || out == 0
+                || countp == 0
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else if slot.is_none() {
+                4 // never handed out by host_processors
+            } else if flavor != 1 && flavor != 2 {
+                4 // only BASIC/CPU_LOAD served
+            } else if cap < need {
+                5 // KERN_FAILURE, host-family rule
+            } else {
+                match processor_info_words(flavor) {
+                    None => 5, // KERN_FAILURE, source
+                    Some(words) => {
+                        let start =
+                            slot.unwrap() * need as usize;
+                        for (i, w) in words
+                            [start..start + need as usize]
+                            .iter()
+                            .enumerate()
+                        {
+                            put_bytes(
+                                core,
+                                out + (i as u64) * 4,
+                                &w.to_le_bytes(),
+                            );
+                        }
+                        put_bytes(
+                            core, hostp,
+                            &darwin_kernel::mach_ipc::HOST_SELF_PORT
+                                .to_le_bytes(),
+                        );
+                        put_bytes(
+                            core, countp,
+                            &need.to_le_bytes(),
+                        );
+                        0
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -24379,6 +24550,160 @@ mod tests {
         ] {
             assert_eq!(
                 call(&mut core, libsys_fn::HOST_PROCESSOR_INFO, x),
+                want
+            );
+        }
+    }
+
+    #[test]
+    fn host_processors_and_processor_info_slots() {
+        assert_eq!(
+            libsys_fn_for_symbol("_host_processors"),
+            Some(libsys_fn::HOST_PROCESSORS)
+        );
+        assert_eq!(
+            libsys_fn_for_symbol("_processor_info"),
+            Some(libsys_fn::PROCESSOR_INFO)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&libsys_fn::PROCESSOR_INFO)
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let listp = core.data_alloc(8, 8);
+        let countp = core.data_alloc(4, 4);
+        let hostp = core.data_alloc(4, 4);
+        let out = core.data_alloc(20, 8);
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        // processor_info before any port is handed out:
+        // no name is a processor yet.
+        core.write_bytes(countp, &5u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::PROCESSOR_INFO,
+                 [3, 1, hostp, out, countp, 0, 0, 0, 0]),
+            4
+        );
+        // 4 distinct nonzero ports, count 4, list
+        // vm_deallocate-able; a second call hands back
+        // the same names.
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_PROCESSORS,
+                 [3, listp, countp, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd32(&core, countp), 4);
+        let list = u64::from_le_bytes(
+            guest_bytes(&core, listp, 8).try_into().unwrap(),
+        );
+        let ports: Vec<u32> =
+            (0..4).map(|i| rd32(&core, list + i * 4)).collect();
+        assert!(ports.iter().all(|&name| name != 0));
+        let mut sorted = ports.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 4);
+        assert_eq!(
+            call(&mut core, libsys_fn::VM_DEALLOCATE,
+                 [1, list, 16, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_PROCESSORS,
+                 [3, listp, countp, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let list2 = u64::from_le_bytes(
+            guest_bytes(&core, listp, 8).try_into().unwrap(),
+        );
+        for i in 0..4u64 {
+            assert_eq!(rd32(&core, list2 + i * 4), ports[i as usize]);
+        }
+        // BASIC per slot agrees with host_processor_info
+        // shape; host written back is the host port.
+        for (slot, &name) in ports.iter().enumerate() {
+            core.write_bytes(countp, &5u32.to_le_bytes())
+                .unwrap();
+            assert_eq!(
+                call(&mut core, libsys_fn::PROCESSOR_INFO,
+                     [name as u64, 1, hostp, out, countp,
+                      0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(rd32(&core, hostp), 3);
+            assert_eq!(rd32(&core, countp), 5);
+            assert_eq!(rd32(&core, out), 0x0100_000c);
+            assert_eq!(rd32(&core, out + 12), slot as u32);
+            assert_eq!(
+                rd32(&core, out + 16),
+                u32::from(slot == 0)
+            );
+        }
+        // CPU_LOAD for slot 0: real ticks, NICE 0.
+        core.write_bytes(countp, &4u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::PROCESSOR_INFO,
+                 [ports[0] as u64, 2, hostp, out, countp,
+                  0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd32(&core, countp), 4);
+        assert!(rd32(&core, out) > 0);
+        assert!(rd32(&core, out + 8) > 0);
+        assert_eq!(rd32(&core, out + 12), 0);
+        // Short capacity KERN_FAILURE; unknown flavor,
+        // unknown/null processor, null outs invalid
+        // argument; host_processors null/non-host rules.
+        core.write_bytes(countp, &3u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::PROCESSOR_INFO,
+                 [ports[0] as u64, 2, hostp, out, countp,
+                  0, 0, 0, 0]),
+            5
+        );
+        core.write_bytes(countp, &5u32.to_le_bytes()).unwrap();
+        for (x, want) in [
+            ([ports[0] as u64, 99, hostp, out, countp,
+              0, 0, 0, 0], 4),
+            ([9999, 1, hostp, out, countp, 0, 0, 0, 0], 4),
+            ([0, 1, hostp, out, countp, 0, 0, 0, 0], 4),
+            ([ports[0] as u64, 1, 0, out, countp,
+              0, 0, 0, 0], 4),
+            ([ports[0] as u64, 1, hostp, 0, countp,
+              0, 0, 0, 0], 4),
+            ([ports[0] as u64, 1, hostp, out, 0,
+              0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(
+                call(&mut core, libsys_fn::PROCESSOR_INFO, x),
+                want
+            );
+        }
+        for (x, want) in [
+            ([3, 0, countp, 0, 0, 0, 0, 0, 0], 4),
+            ([3, listp, 0, 0, 0, 0, 0, 0, 0], 4),
+            ([0, listp, countp, 0, 0, 0, 0, 0, 0], 22),
+            ([1, listp, countp, 0, 0, 0, 0, 0, 0], 22),
+        ] {
+            assert_eq!(
+                call(&mut core, libsys_fn::HOST_PROCESSORS, x),
                 want
             );
         }
