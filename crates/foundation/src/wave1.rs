@@ -4602,6 +4602,22 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSPositionalSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPosition:objectSpecifier:", "@@:Q@"),
+            ("position", "Q@:"),
+            ("objectSpecifier", "@@:"),
+            ("insertionContainer", "@@:"),
+            ("insertionKey", "@@:"),
+            ("insertionIndex", "q@:"),
+            ("insertionReplaces", "c@:"),
+            ("setInsertionClassDescription:", "v@:@"),
+            ("evaluate", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -23287,6 +23303,15 @@ impl FoundationRuntime {
                     end_subelement_index: 0,
                 }
             }
+            "NSPositionalSpecifier" => {
+                FoundationObject::PositionalSpecifier {
+                    position: 0,
+                    object_specifier: None,
+                    object_specifier_addr: 0,
+                    insertion_class_description: None,
+                    insertion_class_description_addr: 0,
+                }
+            }
             "NSScriptSuiteRegistry" => {
                 FoundationObject::ScriptSuiteRegistry {
                     suites: Vec::new(),
@@ -23686,6 +23711,10 @@ impl FoundationRuntime {
             }
             "NSSpecifierTest" => {
                 self.specifier_test_send(
+                    selector, receiver, args)
+            }
+            "NSPositionalSpecifier" => {
+                self.positional_specifier_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -54493,6 +54522,300 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 class_name, selector)),
+        }
+    }
+
+    fn positional_specifier_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 146.
+        // NSPositionalSpecifier is an
+        // NSObject subclass, not an
+        // NSScriptObjectSpecifier: held
+        // insertion position
+        // (NSInsertionPosition 0
+        // beginning, 1 end, 2 before,
+        // 3 after, 4 replace), held
+        // object specifier and held
+        // insertion class description as
+        // real values in-process; a guest
+        // specifier or class description
+        // is held opaque by address,
+        // never claimed as a host
+        // object. Plain init holds
+        // position 0 and no specifier.
+        // insertionReplaces is position
+        // replace; insertionContainer
+        // and insertionKey derive from
+        // the held host specifier's
+        // container and key (nil for a
+        // guest or absent specifier);
+        // insertionIndex is 0 at the
+        // beginning, the held index
+        // specifier's index before or
+        // replacing, index plus one
+        // after, and NSNotFound at the
+        // end or when no index is known.
+        // evaluate answers nil: no
+        // container object graph is
+        // evaluated in-process, no
+        // script is executed and no
+        // Apple Event is built or sent.
+        // A position outside 0-4, a nil
+        // or non-object or non-specifier
+        // host object specifier, a nil
+        // or non-object or
+        // non-description host insertion
+        // class description, or a nil
+        // coder raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Script object specifier and
+        // other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let (position, object_specifier,
+            object_specifier_addr,
+            insertion_class_description,
+            insertion_class_description_addr) =
+            match self.objects.get(&receiver) {
+                Some(
+                    FoundationObject::PositionalSpecifier {
+                        position,
+                        object_specifier,
+                        object_specifier_addr,
+                        insertion_class_description,
+                        insertion_class_description_addr,
+                    },
+                ) => (
+                    *position,
+                    *object_specifier,
+                    *object_specifier_addr,
+                    *insertion_class_description,
+                    *insertion_class_description_addr,
+                ),
+                _ => {
+                    return Err(missing(
+                        "NSPositionalSpecifier",
+                    ))
+                }
+            };
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match (id, addr) {
+                (Some(id), _) => {
+                    FoundationValue::Object(id)
+                }
+                (None, addr) if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                _ => FoundationValue::Null,
+            }
+        };
+        let object_arg = |args: &[FoundationValue],
+                          i: usize,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // Held host specifier facts for
+        // the derived insertion values.
+        let spec_facts = object_specifier.and_then(
+            |id| match self.objects.get(&id) {
+                Some(
+                    FoundationObject::ScriptObjectSpecifier {
+                        container_specifier,
+                        container_specifier_addr,
+                        key,
+                        key_addr,
+                        index_value,
+                        has_index,
+                        ..
+                    },
+                ) => Some((
+                    *container_specifier,
+                    *container_specifier_addr,
+                    *key,
+                    *key_addr,
+                    *index_value,
+                    *has_index,
+                )),
+                _ => None,
+            },
+        );
+        let store = |this: &mut Self,
+                     position: i64,
+                     spec: Option<ObjectId>,
+                     spec_addr: u64,
+                     desc: Option<ObjectId>,
+                     desc_addr: u64| {
+            if let Some(slot) =
+                this.objects.get_mut(&receiver)
+            {
+                *slot =
+                    FoundationObject::PositionalSpecifier {
+                        position,
+                        object_specifier: spec,
+                        object_specifier_addr: spec_addr,
+                        insertion_class_description:
+                            desc,
+                        insertion_class_description_addr:
+                            desc_addr,
+                    };
+            }
+        };
+        match selector {
+            "init" => {
+                store(self, 0, None, 0, None, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                object_arg(args, 0,
+                    "NSPositionalSpecifier coder must be an object")?;
+                store(self, 0, None, 0, None, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPosition:objectSpecifier:" => {
+                let new_position = match args.get(0) {
+                    Some(FoundationValue::Int(n))
+                        if (0..=4).contains(n) =>
+                    {
+                        *n
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSPositionalSpecifier position must be an NSInsertionPosition (0-4)",
+                        ))
+                    }
+                };
+                let (spec, spec_addr) = object_arg(
+                    args, 1,
+                    "NSPositionalSpecifier object specifier must be an object")?;
+                if let Some(id) = spec {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(
+                            FoundationObject::ScriptObjectSpecifier { .. }
+                        )
+                    ) {
+                        return Err(provider_invalid(
+                            "NSPositionalSpecifier object specifier must be an NSScriptObjectSpecifier",
+                        ));
+                    }
+                }
+                store(self, new_position, spec,
+                    spec_addr, None, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "position" => {
+                Ok(FoundationValue::Int(position))
+            }
+            "objectSpecifier" => Ok(held(
+                object_specifier,
+                object_specifier_addr,
+            )),
+            "insertionContainer" => Ok(match spec_facts
+            {
+                Some((container, cont_addr, ..)) => {
+                    held(container, cont_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "insertionKey" => Ok(match spec_facts {
+                Some((_, _, key, key_addr, ..)) => {
+                    held(key, key_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "insertionIndex" => {
+                let index = match (
+                    position, spec_facts,
+                ) {
+                    (0, Some(_)) => 0,
+                    (2, Some((.., idx, true))) => idx,
+                    (3, Some((.., idx, true))) => {
+                        idx + 1
+                    }
+                    (4, Some((.., idx, true))) => idx,
+                    _ => -1,
+                };
+                Ok(FoundationValue::Int(index))
+            }
+            "insertionReplaces" => Ok(
+                FoundationValue::Bool(position == 4),
+            ),
+            "setInsertionClassDescription:" => {
+                let (desc, desc_addr) = object_arg(
+                    args, 0,
+                    "NSPositionalSpecifier insertion class description must be an object")?;
+                if let Some(id) = desc {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(
+                            FoundationObject::ScriptClassDescription { .. }
+                        ) | Some(
+                            FoundationObject::ClassDescription { .. }
+                        )
+                    ) {
+                        return Err(provider_invalid(
+                            "NSPositionalSpecifier insertion class description must be an NSScriptClassDescription",
+                        ));
+                    }
+                }
+                store(self, position,
+                    object_specifier,
+                    object_specifier_addr, desc,
+                    desc_addr);
+                Ok(FoundationValue::Null)
+            }
+            "evaluate" => Ok(FoundationValue::Null),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSPositionalSpecifier: {:#x}> {{ position: {}, objectSpecifier: {}, insertionClassDescription: {}, insertionReplaces: {} }}",
+                    receiver.0,
+                    position,
+                    if object_specifier.is_some()
+                        || object_specifier_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if insertion_class_description
+                        .is_some()
+                        || insertion_class_description_addr
+                            != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    position == 4,
+                )),
+            )),
+            _ => Err(no_method(
+                "NSPositionalSpecifier", selector)),
         }
     }
 

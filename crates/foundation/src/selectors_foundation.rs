@@ -3482,6 +3482,7 @@ impl FoundationRuntime {
             | "NSRelativeSpecifier"
             | "NSWhoseSpecifier"
             | "NSMiddleSpecifier"
+            | "NSPositionalSpecifier"
         ) {
             return None;
         }
@@ -3614,6 +3615,7 @@ impl FoundationRuntime {
             | "NSRelativeSpecifier"
             | "NSWhoseSpecifier"
             | "NSMiddleSpecifier"
+            | "NSPositionalSpecifier"
         ) {
             return None;
         }

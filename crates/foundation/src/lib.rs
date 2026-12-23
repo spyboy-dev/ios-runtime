@@ -1078,6 +1078,28 @@ enum FoundationObject {
         evaluations: i64,
         last_result: bool,
     },
+    /// NSPositionalSpecifier (gate
+    /// widening 146). NSObject subclass,
+    /// not an NSScriptObjectSpecifier:
+    /// held insertion position
+    /// (NSInsertionPosition 0 beginning,
+    /// 1 end, 2 before, 3 after,
+    /// 4 replace), held object
+    /// specifier and held insertion class
+    /// description as real values
+    /// in-process; guest addresses held
+    /// opaque. Insertion container, key
+    /// and index derive from the held
+    /// host specifier; no object graph
+    /// is evaluated and no Apple Event
+    /// is built or sent.
+    PositionalSpecifier {
+        position: i64,
+        object_specifier: Option<ObjectId>,
+        object_specifier_addr: u64,
+        insertion_class_description: Option<ObjectId>,
+        insertion_class_description_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1484,6 +1506,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSRelativeSpecifier" => "NSScriptObjectSpecifier",
         "NSWhoseSpecifier" => "NSScriptObjectSpecifier",
         "NSMiddleSpecifier" => "NSScriptObjectSpecifier",
+        "NSPositionalSpecifier" => "NSObject",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2189,6 +2212,9 @@ impl FoundationRuntime {
             FoundationObject::SpecifierTest {
                 ..
             } => "NSSpecifierTest".to_string(),
+            FoundationObject::PositionalSpecifier {
+                ..
+            } => "NSPositionalSpecifier".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
