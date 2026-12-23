@@ -4402,6 +4402,53 @@ enum {
 - (NSScriptObjectSpecifier *)baseSpecifier;
 @end
 
+// NSWhoseSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and whose
+// test as real values in-process; a
+// guest test is held opaque by
+// address. Plain init holds no test
+// and zero start and end subelement
+// identifier and index. The whose
+// init holds the validated values
+// and links as the container
+// specifier's child. No object graph
+// is evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key, nil,
+// non-object or non-whose-test test,
+// or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values, test and subelement values.
+// Whose selectors do not leak onto
+// the base, index, name, property,
+// range, unique ID or relative
+// specifier or other objects and
+// their selectors do not leak onto
+// it. Equality and hash are by
+// identity; no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSWhoseSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    test:(NSScriptWhoseTest *)test;
+- (NSScriptWhoseTest *)test;
+- (NSInteger)startSubelementIdentifier;
+- (NSInteger)startSubelementIndex;
+- (NSInteger)endSubelementIdentifier;
+- (NSInteger)endSubelementIndex;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
