@@ -1283,8 +1283,8 @@ impl Default for UrlCacheState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CachedUrlResponseState {
-    pub response: ObjectId,
-    pub data: ObjectId,
+    pub response: Option<ObjectId>,
+    pub data: Option<ObjectId>,
     pub user_info: Option<ObjectId>,
     pub storage_policy: i64,
 }
@@ -5364,12 +5364,18 @@ fn network_classes() -> Vec<ObjCClass> {
             ("removeCachedResponseForDataTask:", "v@:@"),
         ]),
         cls("NSCachedURLResponse", &[
+            ("init", "@@:"),
             ("initWithResponse:data:", "@@:@ @"),
             ("initWithResponse:data:userInfo:storagePolicy:", "@@:@ @@Q"),
             ("response", "@@:"),
             ("data", "@@:"),
             ("userInfo", "@@:"),
             ("storagePolicy", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSHTTPCookie", &[
             ("cookieWithProperties:", "@@:@"),
@@ -21849,8 +21855,8 @@ impl FoundationRuntime {
             }
             "NSURLCache" => FoundationObject::UrlCache(UrlCacheState::default()),
             "NSCachedURLResponse" => FoundationObject::CachedUrlResponse(CachedUrlResponseState {
-                response: ObjectId::default(),
-                data: ObjectId::default(),
+                response: None,
+                data: None,
                 user_info: None,
                 storage_policy: 0,
             }),
@@ -52620,7 +52626,7 @@ impl FoundationRuntime {
                     if let Some(FoundationObject::CachedUrlResponse(state)) =
                         self.objects.get(&cached)
                     {
-                        total += self.data_value(state.data).map(|d| d.len() as i64).unwrap_or(0);
+                        total += state.data.and_then(|id| self.data_value(id)).map(|d| d.len() as i64).unwrap_or(0);
                     }
                 }
                 Ok(FoundationValue::Int(total))
@@ -52729,15 +52735,58 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 96. Response, data, userInfo and
+        // storagePolicy are real values held in-process.
+        // A non-NSURLResponse response, non-NSData data,
+        // non-dictionary userInfo, or a storagePolicy
+        // outside NSURLCacheStorageAllowed (0),
+        // AllowedInMemoryOnly (1) and NotAllowed (2)
+        // raises NSInvalidArgumentException; nothing is
+        // coerced into place. Plain init holds nil
+        // response, data and userInfo with policy 0.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::CachedUrlResponse(state)) => state.clone(),
+            _ => return Err(missing("NSCachedURLResponse")),
+        };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithResponse:data:" | "initWithResponse:data:userInfo:storagePolicy:" => {
-                let response = a_obj(args, 0, selector)?;
-                let data = a_obj(args, 1, selector)?;
+                let response = a_opt_obj(args, 0);
+                if !matches!(
+                    response.and_then(|id| self.objects.get(&id)),
+                    Some(FoundationObject::UrlResponse(_))
+                ) {
+                    return Err(provider_invalid(
+                        "NSCachedURLResponse initWithResponse: response must be an NSURLResponse",
+                    ));
+                }
+                let data = a_opt_obj(args, 1);
+                if !matches!(
+                    data.and_then(|id| self.objects.get(&id)),
+                    Some(FoundationObject::Data(_))
+                ) {
+                    return Err(provider_invalid(
+                        "NSCachedURLResponse initWithResponse: data must be an NSData",
+                    ));
+                }
                 let (user_info, storage_policy) = if args.len() > 3 {
-                    (a_opt_obj(args, 2), a_int(args, 3, selector)?)
+                    let user_info = a_opt_obj(args, 2);
+                    if let Some(id) = user_info {
+                        self.dict_entries(id).map_err(|_| {
+                            provider_invalid(
+                                "NSCachedURLResponse initWithResponse: userInfo must be an NSDictionary",
+                            )
+                        })?;
+                    }
+                    (user_info, a_int(args, 3, selector)?)
                 } else {
                     (None, 0)
                 };
+                if !(0..=2).contains(&storage_policy) {
+                    return Err(provider_invalid(
+                        "NSCachedURLResponse initWithResponse: storagePolicy is not a NSURLCacheStoragePolicy",
+                    ));
+                }
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::CachedUrlResponse(CachedUrlResponseState {
                         response,
@@ -52748,37 +52797,48 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "response" => {
-                let response = match self.objects.get(&receiver) {
-                    Some(FoundationObject::CachedUrlResponse(state)) => state.response,
-                    _ => return Err(missing("NSCachedURLResponse")),
+            "response" => Ok(match state.response {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "data" => Ok(match state.data {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "userInfo" => Ok(match state.user_info {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "storagePolicy" => Ok(FoundationValue::Int(state.storage_policy)),
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::CachedUrlResponse(other_state)) => {
+                        state.response == other_state.response
+                            && state.data == other_state.data
+                            && state.user_info == other_state.user_info
+                            && state.storage_policy == other_state.storage_policy
+                    }
+                    _ => other == Some(receiver),
                 };
-                Ok(FoundationValue::Object(response))
+                Ok(FoundationValue::Bool(eq))
             }
-            "data" => {
-                let data = match self.objects.get(&receiver) {
-                    Some(FoundationObject::CachedUrlResponse(state)) => state.data,
-                    _ => return Err(missing("NSCachedURLResponse")),
-                };
-                Ok(FoundationValue::Object(data))
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for id in [state.response, state.data, state.user_info] {
+                    hash = (hash ^ id.map(|id| id.0 as i64).unwrap_or(0))
+                        .wrapping_mul(1099511628211);
+                }
+                hash = (hash ^ state.storage_policy).wrapping_mul(1099511628211);
+                Ok(FoundationValue::Int(hash))
             }
-            "userInfo" => {
-                let user_info = match self.objects.get(&receiver) {
-                    Some(FoundationObject::CachedUrlResponse(state)) => state.user_info,
-                    _ => return Err(missing("NSCachedURLResponse")),
-                };
-                Ok(match user_info {
-                    Some(id) => FoundationValue::Object(id),
-                    None => FoundationValue::Null,
-                })
-            }
-            "storagePolicy" => {
-                let policy = match self.objects.get(&receiver) {
-                    Some(FoundationObject::CachedUrlResponse(state)) => state.storage_policy,
-                    _ => return Err(missing("NSCachedURLResponse")),
-                };
-                Ok(FoundationValue::Int(policy))
-            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::CachedUrlResponse(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSCachedURLResponse: {:#x}> {{ storagePolicy: {} }}",
+                receiver.0, state.storage_policy
+            )))),
             _ => Err(no_method("NSCachedURLResponse", selector)),
         }
     }

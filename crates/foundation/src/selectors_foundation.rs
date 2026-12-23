@@ -3420,6 +3420,7 @@ impl FoundationRuntime {
             | "NSProcessInfo"
             | "NSURLResponse"
             | "NSHTTPURLResponse"
+            | "NSCachedURLResponse"
         ) {
             return None;
         }
@@ -3502,6 +3503,7 @@ impl FoundationRuntime {
             | "NSProcessInfo"
             | "NSURLResponse"
             | "NSHTTPURLResponse"
+            | "NSCachedURLResponse"
         ) {
             return None;
         }

@@ -17486,6 +17486,86 @@ mod tests {
         }
     }
     #[test]
+    fn cached_url_response_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSCachedURLResponse";
+        let ov = FoundationValue::Object;
+        let url = rt.nsurl("https://example.com/data");
+        let mime = rt.nsstring("text/plain");
+        let response = rt.alloc_default("NSURLResponse").unwrap();
+        rt.send_message("NSURLResponse",
+            "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            response, &[ov(url), ov(mime), FoundationValue::Int(5),
+            FoundationValue::Null]).unwrap();
+        let data = rt.alloc(FoundationObject::Data(b"hello".to_vec()));
+        let info_key = rt.nsstring("X-Gate");
+        let info_value = rt.nsstring("widen96");
+        let user_info = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(info_key, info_value)],
+            mutable: false,
+        });
+        let cached = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithResponse:data:userInfo:storagePolicy:",
+            cached, &[ov(response), ov(data), ov(user_info),
+            FoundationValue::Int(1)]).unwrap();
+        assert_eq!(rt.class_name_of(cached).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "response", cached, &[]).unwrap(), ov(response));
+        assert_eq!(rt.send_message(cls, "data", cached, &[]).unwrap(), ov(data));
+        assert_eq!(rt.send_message(cls, "userInfo", cached, &[]).unwrap(), ov(user_info));
+        assert_eq!(rt.send_message(cls, "storagePolicy", cached, &[]).unwrap(),
+            FoundationValue::Int(1));
+        // Copy is distinct and equal with the same hash.
+        let copy = rt.send_message(cls, "copy", cached, &[]).unwrap().as_object().unwrap();
+        assert_ne!(copy, cached);
+        assert_eq!(rt.send_message(cls, "isEqual:", cached, &[ov(copy)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", cached, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description", cached, &[])
+            .unwrap().as_object().unwrap();
+        assert!(rt.string_value(value).unwrap().contains("NSCachedURLResponse"));
+        // Two-argument init: nil userInfo, policy allowed.
+        let bare = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithResponse:data:", bare,
+            &[ov(response), ov(data)]).unwrap();
+        assert_eq!(rt.send_message(cls, "userInfo", bare, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "storagePolicy", bare, &[]).unwrap(),
+            FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isEqual:", cached, &[ov(bare)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Plain init: nil response, data and userInfo.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "response", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "data", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "userInfo", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "storagePolicy", plain, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        for args in [
+            vec![ov(mime), ov(data), ov(user_info), FoundationValue::Int(0)],
+            vec![FoundationValue::Null, ov(data), ov(user_info), FoundationValue::Int(0)],
+            vec![ov(response), ov(mime), ov(user_info), FoundationValue::Int(0)],
+            vec![ov(response), FoundationValue::Null, ov(user_info), FoundationValue::Int(0)],
+            vec![ov(response), ov(data), ov(mime), FoundationValue::Int(0)],
+            vec![ov(response), ov(data), ov(user_info), FoundationValue::Int(3)],
+            vec![ov(response), ov(data), ov(user_info), FoundationValue::Int(-1)],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithResponse:data:userInfo:storagePolicy:", bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+    }
+    #[test]
     fn http_url_response_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSHTTPURLResponse";
