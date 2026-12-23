@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.232.0 (2026-12-23)
+
+SwiftUI Button diagnostics: the v0.231.0 tester fixture still rendered Count 0 with no Increment label after three taps, guest_presses=0, and the tap landed on the Count line with the gesture recognizer failing, so the Button node never reaches screen or hit-test. TAPDIAG now prints per-view draw_probe rejection reasons, button_probe unknown dispatch pairs, and full view and layer trees with frames, hidden, alpha, opacity, and text contents, to pin whether the Increment text layer is absent, zero-frame, or hidden. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.231.0 (2026-12-23)
 
 SwiftUI Button tap: the v0.230.0 tester fixture rendered Count 0 with no crash but no Increment label, because SwiftUI invalidates its own layer rather than the hosting view, so no setNeedsDisplay reached the host mirror and the cached first draw was presented forever, hiding graph updates such as the Button insertion. Hosting layout now marks the host display-dirty on every run-loop turn and at the first-touch barrier, so post-layout graph changes redraw. TAPDIAG draw_probe and button_probe lines distinguish render-missing, hit-test, and state failures. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
