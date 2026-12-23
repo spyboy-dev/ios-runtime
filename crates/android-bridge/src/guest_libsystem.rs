@@ -797,7 +797,23 @@ pub mod libsys_fn {
     // does not model, so it keeps answering ENOSYS
     // rather than faking jetsam control.
     pub const MEMORYSTATUS_GET_LEVEL: u32 = 1260;
-    pub const LAST: u32 = 1260;
+    // Scheduling priority (syscalls.master
+    // setpriority 96, getpriority 100; nice rides
+    // on both) past memorystatus so no existing
+    // index moves: all three had no symbol alias
+    // and answered ENOSYS. The guest is one
+    // process, so its nice value is modelled
+    // state seeded from the host process; other
+    // processes/groups/users answer ESRCH and
+    // ledger (373) stays unmapped: its real
+    // command flavors take pointer arguments the
+    // darwin-kernel credit/debit core does not
+    // model, so it keeps answering ENOSYS rather
+    // than guessing the ledger ABI.
+    pub const GETPRIORITY: u32 = 1261;
+    pub const SETPRIORITY: u32 = 1262;
+    pub const NICE: u32 = 1263;
+    pub const LAST: u32 = 1263;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1228,6 +1244,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_kevent64" => f::KEVENT64,
         "_proc_pidinfo" => f::PROC_PIDINFO,
         "_memorystatus_get_level" => f::MEMORYSTATUS_GET_LEVEL,
+        "_getpriority" => f::GETPRIORITY,
+        "_setpriority" => f::SETPRIORITY,
+        "_nice" => f::NICE,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -1987,6 +2006,13 @@ pub struct LibSysState {
     /// bridge and memorystatus_control stays
     /// ENOSYS; only the level read is wired.
     memorystatus_level: darwin_kernel::jetsam::SharedLevel,
+    /// Guest nice value (getpriority/setpriority/
+    /// nice): seeded from the host process at
+    /// startup, then guest-owned state. Raising
+    /// priority (lowering the value) needs
+    /// privilege the guest uid 501 does not hold,
+    /// so that direction answers EACCES.
+    nice_value: i32,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2243,6 +2269,11 @@ impl LibSysState {
             itimers: darwin_kernel::itimer::ItimerCore::new(),
             audit: darwin_kernel::audit_auid::ProcessAuditState::new(),
             memorystatus_level: darwin_kernel::jetsam::SharedLevel::default(),
+            nice_value: {
+                // SAFETY: plain libc query on self.
+                let host = unsafe { libc::getpriority(0, 0) };
+                if (-20..=20).contains(&host) { host } else { 0 }
+            },
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -5454,6 +5485,75 @@ fn memorystatus_get_level_guest(
     core.write_bytes(x[0], &level.to_le_bytes())
         .map_err(|_| EFAULT)?;
     Ok(0)
+}
+
+/// getpriority/setpriority/nice over the guest
+/// nice model. which: PRIO_PROCESS 0, PRIO_PGRP
+/// 1, PRIO_USER 2 (sys/resource.h); anything else
+/// is EINVAL. who 0 names the guest itself, its
+/// group, or its user; the guest pid, session
+/// pgid, and uid 501 name the same targets. Any
+/// other who is a process this bridge does not
+/// run, so ESRCH, never a guessed priority.
+/// setpriority clamps prio to -20..=20 like XNU;
+/// lowering the value raises scheduling priority
+/// and needs privilege, so EACCES for uid 501
+/// and the value does not move.
+fn priority_target(
+    state: &HleState,
+    which: i32,
+    who: i32,
+) -> Result<(), i32> {
+    let pid = std::process::id() as i32;
+    let pgid = state
+        .libsys
+        .session_table
+        .getpgid10(1)
+        .unwrap_or(1);
+    let known = match which {
+        0 => who == 0 || who == pid,
+        1 => who == 0 || who == pgid,
+        2 => who == 0 || who == 501,
+        _ => return Err(EINVAL),
+    };
+    if known { Ok(()) } else { Err(ESRCH) }
+}
+
+fn getpriority_guest(
+    state: &mut HleState,
+    x: &[u64],
+) -> Result<i64, i32> {
+    priority_target(state, x[0] as i32, x[1] as i32)?;
+    Ok(state.libsys.nice_value as i64)
+}
+
+fn setpriority_guest(
+    state: &mut HleState,
+    x: &[u64],
+) -> Result<i64, i32> {
+    priority_target(state, x[0] as i32, x[1] as i32)?;
+    let prio = (x[2] as i32).clamp(-20, 20);
+    if prio < state.libsys.nice_value {
+        return Err(EACCES);
+    }
+    state.libsys.nice_value = prio;
+    Ok(0)
+}
+
+fn nice_guest(
+    state: &mut HleState,
+    x: &[u64],
+) -> Result<i64, i32> {
+    let target = state
+        .libsys
+        .nice_value
+        .saturating_add(x[0] as i32)
+        .clamp(-20, 20);
+    if target < state.libsys.nice_value {
+        return Err(EACCES);
+    }
+    state.libsys.nice_value = target;
+    Ok(target as i64)
 }
 
 /// Filesystem control: fsctl (242) and quotactl
@@ -11802,6 +11902,27 @@ fn call_libsys_fn_tail(
         f::MEMORYSTATUS_GET_LEVEL => {
             let mut state = cell.borrow_mut();
             match memorystatus_get_level_guest(&mut state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::GETPRIORITY => {
+            let mut state = cell.borrow_mut();
+            match getpriority_guest(&mut state, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::SETPRIORITY => {
+            let mut state = cell.borrow_mut();
+            match setpriority_guest(&mut state, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::NICE => {
+            let mut state = cell.borrow_mut();
+            match nice_guest(&mut state, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -18511,5 +18632,79 @@ mod tests {
         );
         assert!(level <= 100, "level {level} in 0..=100");
         assert_eq!(guest_bytes(&core, buf + 4, 8), vec![0xa5; 8]);
+    }
+
+    #[test]
+    fn priority_symbols_and_guest_round_trip() {
+        // getpriority/setpriority/nice had no alias
+        // and answered ENOSYS. ledger stays ENOSYS:
+        // its pointer-argument flavors are not the
+        // darwin-kernel credit/debit core.
+        for (symbol, index) in [
+            ("_getpriority", libsys_fn::GETPRIORITY),
+            ("_setpriority", libsys_fn::SETPRIORITY),
+            ("_nice", libsys_fn::NICE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in ["ledger", "memorystatus_control", "kevent_qos"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let args = |a: i32, b: i32, c: i32| -> [u64; 9] {
+            [a as i64 as u64, b as i64 as u64, c as i64 as u64, 0, 0, 0, 0, 0, 0]
+        };
+
+        // Seeded from the host: in Darwin range.
+        let start = call(&mut core, libsys_fn::GETPRIORITY, args(0, 0, 0));
+        assert!((-20..=20).contains(&start), "nice {start}");
+        // Same target by pid, group, and user.
+        let pid = std::process::id() as i32;
+        assert_eq!(call(&mut core, libsys_fn::GETPRIORITY, args(0, pid, 0)), start);
+        assert_eq!(call(&mut core, libsys_fn::GETPRIORITY, args(1, 0, 0)), start);
+        assert_eq!(call(&mut core, libsys_fn::GETPRIORITY, args(2, 501, 0)), start);
+        // Invalid which is EINVAL; unknown who ESRCH.
+        assert_eq!(call(&mut core, libsys_fn::GETPRIORITY, args(3, 0, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, libsys_fn::GETPRIORITY, args(0, pid + 999_999, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), ESRCH);
+
+        // Raising the value (lowering priority) works
+        // and clamps at 20; lowering it back needs
+        // privilege, so EACCES and no movement.
+        assert_eq!(call(&mut core, libsys_fn::SETPRIORITY, args(0, 0, 99)), 0);
+        assert_eq!(call(&mut core, libsys_fn::GETPRIORITY, args(0, 0, 0)), 20);
+        assert_eq!(call(&mut core, libsys_fn::SETPRIORITY, args(0, 0, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), EACCES);
+        assert_eq!(call(&mut core, libsys_fn::GETPRIORITY, args(0, 0, 0)), 20);
+        // nice(0) reads back; nice(-1) is EACCES.
+        assert_eq!(call(&mut core, libsys_fn::NICE, args(0, 0, 0)), 20);
+        assert_eq!(call(&mut core, libsys_fn::NICE, args(-1, 0, 0)), -1);
+        assert_eq!(errno(&cell, &mut core), EACCES);
     }
 }
