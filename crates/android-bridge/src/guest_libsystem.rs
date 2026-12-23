@@ -2566,7 +2566,42 @@ pub mod libsys_fn {
     pub const SETSERVENT: u32 = 1561;
     pub const ENDSERVENT: u32 = 1562;
     pub const HSTRERROR: u32 = 1563;
-    pub const LAST: u32 = 1563;
+    // getproto/getnet family past hstrerror so no
+    // existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only). Modelled /etc/protocols and
+    // /etc/networks tables in the same style as
+    // the hosts/services tables above: real
+    // protocol numbers with their uppercase
+    // aliases, and the BSD short-form network
+    // numbers (loopback 127, link-local 169.254)
+    // as inet_network folds them, so n_net is
+    // the host-order network number and
+    // getnetbyaddr takes that same number with
+    // AF_INET (the only n_addrtype modelled).
+    // Results live in one static protoent/netent
+    // buffer each, overwritten by the next call
+    // like libSystem; getprotoent/getnetent
+    // iterate the modelled tables,
+    // setprotoent/setnetent rewind,
+    // endprotoent/endnetent close (the next
+    // get*ent reopens from the top). Unknown
+    // name/number/network answers NULL; h_errno
+    // is not set, as for services. Limits: the
+    // tables are the common entries, not the
+    // full files, and the stayopen argument
+    // holds no file open.
+    pub const GETPROTOBYNAME: u32 = 1564;
+    pub const GETPROTOBYNUMBER: u32 = 1565;
+    pub const GETPROTOENT: u32 = 1566;
+    pub const SETPROTOENT: u32 = 1567;
+    pub const ENDPROTOENT: u32 = 1568;
+    pub const GETNETBYNAME: u32 = 1569;
+    pub const GETNETBYADDR: u32 = 1570;
+    pub const GETNETENT: u32 = 1571;
+    pub const SETNETENT: u32 = 1572;
+    pub const ENDNETENT: u32 = 1573;
+    pub const LAST: u32 = 1573;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2754,6 +2789,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setservent" => f::SETSERVENT,
         "_endservent" => f::ENDSERVENT,
         "_hstrerror" => f::HSTRERROR,
+        "_getprotobyname" => f::GETPROTOBYNAME,
+        "_getprotobynumber" => f::GETPROTOBYNUMBER,
+        "_getprotoent" => f::GETPROTOENT,
+        "_setprotoent" => f::SETPROTOENT,
+        "_endprotoent" => f::ENDPROTOENT,
+        "_getnetbyname" => f::GETNETBYNAME,
+        "_getnetbyaddr" => f::GETNETBYADDR,
+        "_getnetent" => f::GETNETENT,
+        "_setnetent" => f::SETNETENT,
+        "_endnetent" => f::ENDNETENT,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -4248,15 +4293,20 @@ pub struct LibSysState {
     optreset_slot: u64,
     optarg_slot: u64,
     /// netdb static result buffers (hostent 32
-    /// bytes, servent 32 bytes), allocated once
+    /// bytes, servent 32 bytes, protoent 24
+    /// bytes, netent 24 bytes), allocated once
     /// and overwritten per call; iteration
-    /// cursors into the modelled hosts/services
-    /// tables; the _h_errno data slot, 0 until
-    /// first resolved or set.
+    /// cursors into the modelled hosts/services/
+    /// protocols/networks tables; the _h_errno
+    /// data slot, 0 until first resolved or set.
     netdb_hostent: u64,
     netdb_servent: u64,
+    netdb_protoent: u64,
+    netdb_netent: u64,
     hostent_cursor: usize,
     servent_cursor: usize,
+    protoent_cursor: usize,
+    netent_cursor: usize,
     h_errno_slot: u64,
     /// glob(3) allocations by guest glob_t address:
     /// (pathv vector, string blocks, gl_offs), so
@@ -4603,8 +4653,12 @@ impl LibSysState {
             optarg_slot: 0,
             netdb_hostent: 0,
             netdb_servent: 0,
+            netdb_protoent: 0,
+            netdb_netent: 0,
             hostent_cursor: 0,
             servent_cursor: 0,
+            protoent_cursor: 0,
+            netent_cursor: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
             regex_compiled: HashMap::new(),
@@ -11687,6 +11741,64 @@ const NETDB_SERVICES: &[(&str, &[&str], u16, &str)] = &[
     ("mqtt", &[], 1883, "tcp"),
 ];
 
+/// The modelled /etc/protocols table: (name,
+/// aliases, protocol number). Numbers are the
+/// real IANA assignments; the uppercase alias
+/// is the one the Darwin file carries.
+const NETDB_PROTOCOLS: &[(&str, &[&str], i32)] = &[
+    ("ip", &["IP"], 0),
+    ("icmp", &["ICMP"], 1),
+    ("igmp", &["IGMP"], 2),
+    ("ggp", &["GGP"], 3),
+    ("ipencap", &["IP-ENCAP"], 4),
+    ("st", &["ST"], 5),
+    ("tcp", &["TCP"], 6),
+    ("egp", &["EGP"], 8),
+    ("igp", &["IGP"], 9),
+    ("pup", &["PUP"], 12),
+    ("udp", &["UDP"], 17),
+    ("hmp", &["HMP"], 20),
+    ("xns-idp", &["XNS-IDP"], 22),
+    ("rdp", &["RDP"], 27),
+    ("iso-tp4", &["ISO-TP4"], 29),
+    ("xtp", &["XTP"], 36),
+    ("ddp", &["DDP"], 37),
+    ("ipv6", &["IPv6"], 41),
+    ("ipv6-route", &["IPv6-Route"], 43),
+    ("ipv6-frag", &["IPv6-Frag"], 44),
+    ("rsvp", &["RSVP"], 46),
+    ("gre", &["GRE"], 47),
+    ("esp", &["ESP"], 50),
+    ("ah", &["AH"], 51),
+    ("skip", &["SKIP"], 57),
+    ("ipv6-icmp", &["IPv6-ICMP"], 58),
+    ("ipv6-nonxt", &["IPv6-NoNxt"], 59),
+    ("ipv6-opts", &["IPv6-Opts"], 60),
+    ("eigrp", &["EIGRP"], 88),
+    ("ospf", &["OSPF"], 89),
+    ("ipip", &["IPIP"], 94),
+    ("etherip", &["ETHERIP"], 97),
+    ("pim", &["PIM"], 103),
+    ("ipcomp", &["IPCOMP"], 108),
+    ("vrrp", &["VRRP"], 112),
+    ("l2tp", &["L2TP"], 115),
+    ("isis", &["ISIS"], 124),
+    ("sctp", &["SCTP"], 132),
+    ("udplite", &["UDPLITE"], 136),
+];
+
+/// The modelled /etc/networks table: (name,
+/// aliases, network number). The numbers are
+/// the BSD short forms folded the way
+/// inet_network folds them ("127" is 127,
+/// "169.254" is 0xa9fe), which is the
+/// host-order n_net libSystem reports and the
+/// value getnetbyaddr takes back.
+const NETDB_NETWORKS: &[(&str, &[&str], u32)] = &[
+    ("loopback", &[], 127),
+    ("link-local", &["linklocal"], 0xa9fe),
+];
+
 impl LibSysState {
     fn ensure_h_errno_slot(&mut self, core: &mut BridgeCore) -> u64 {
         if self.h_errno_slot == 0 {
@@ -11797,6 +11909,54 @@ fn netdb_fill_servent(
     );
     put_bytes(core, buf + 20, &0i32.to_le_bytes());
     core.write_u64(buf + 24, proto_addr);
+    buf
+}
+
+/// Fill the static protoent buffer (Darwin
+/// layout: p_name 0, p_aliases 8, p_proto 16,
+/// size 24) and return its address.
+fn netdb_fill_protoent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    entry: &(&str, &[&str], i32),
+) -> u64 {
+    if libsys.netdb_protoent == 0 {
+        libsys.netdb_protoent = core.data_alloc(24, 8);
+    }
+    let buf = libsys.netdb_protoent;
+    let name_addr = netdb_cstr(core, libsys, entry.0);
+    let aliases_addr = netdb_strvec(core, libsys, entry.1);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(core, buf + 16, &entry.2.to_le_bytes());
+    put_bytes(core, buf + 20, &0i32.to_le_bytes());
+    buf
+}
+
+/// Fill the static netent buffer (Darwin
+/// layout: n_name 0, n_aliases 8, n_addrtype
+/// 16, n_net 20 host order, size 24) and
+/// return its address. Every modelled network
+/// is AF_INET.
+fn netdb_fill_netent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    entry: &(&str, &[&str], u32),
+) -> u64 {
+    if libsys.netdb_netent == 0 {
+        libsys.netdb_netent = core.data_alloc(24, 8);
+    }
+    let buf = libsys.netdb_netent;
+    let name_addr = netdb_cstr(core, libsys, entry.0);
+    let aliases_addr = netdb_strvec(core, libsys, entry.1);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(
+        core,
+        buf + 16,
+        &crate::guest_sockets::AF_INET.to_le_bytes(),
+    );
+    put_bytes(core, buf + 20, &entry.2.to_le_bytes());
     buf
 }
 
@@ -19861,6 +20021,145 @@ fn call_libsys_fn_tail(
             let mut state = cell.borrow_mut();
             let addr = netdb_cstr(core, &mut state.libsys, text);
             ret(gate, addr);
+        }
+        f::GETPROTOBYNAME | f::GETPROTOBYNUMBER => {
+            // getprotobyname(name) matches the name
+            // or an alias; getprotobynumber(proto)
+            // matches the protocol number. An
+            // unknown name/number answers NULL
+            // (h_errno is not set for protocols).
+            let found = if index == f::GETPROTOBYNAME {
+                let name = if x[0] != 0 {
+                    read_cstr_lossy(core, x[0])
+                } else {
+                    String::new()
+                };
+                NETDB_PROTOCOLS.iter().find(|entry| {
+                    entry.0.eq_ignore_ascii_case(&name)
+                        || entry
+                            .1
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(&name))
+                })
+            } else {
+                let proto = x[0] as i32;
+                NETDB_PROTOCOLS
+                    .iter()
+                    .find(|entry| entry.2 == proto)
+            };
+            let mut state = cell.borrow_mut();
+            match found {
+                Some(entry) => {
+                    let buf = netdb_fill_protoent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::GETPROTOENT => {
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.protoent_cursor;
+            match NETDB_PROTOCOLS.get(cursor) {
+                Some(entry) => {
+                    state.libsys.protoent_cursor = cursor + 1;
+                    let buf = netdb_fill_protoent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETPROTOENT => {
+            // setprotoent(stayopen): rewind the
+            // protocols iteration; no file is held.
+            let mut state = cell.borrow_mut();
+            state.libsys.protoent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ENDPROTOENT => {
+            // Close the protocols iteration; the
+            // next getprotoent reopens from the
+            // top, as libSystem does.
+            let mut state = cell.borrow_mut();
+            state.libsys.protoent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::GETNETBYNAME | f::GETNETBYADDR => {
+            // getnetbyname(name) matches the name
+            // or an alias; getnetbyaddr(net, type)
+            // takes the host-order network number
+            // n_net reports, AF_INET only. An
+            // unknown name/network or another
+            // address type answers NULL (h_errno
+            // is not set for networks).
+            let found = if index == f::GETNETBYNAME {
+                let name = if x[0] != 0 {
+                    read_cstr_lossy(core, x[0])
+                } else {
+                    String::new()
+                };
+                NETDB_NETWORKS.iter().find(|entry| {
+                    entry.0.eq_ignore_ascii_case(&name)
+                        || entry
+                            .1
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(&name))
+                })
+            } else if x[1] as i32
+                == crate::guest_sockets::AF_INET
+            {
+                let net = x[0] as u32;
+                NETDB_NETWORKS
+                    .iter()
+                    .find(|entry| entry.2 == net)
+            } else {
+                None
+            };
+            let mut state = cell.borrow_mut();
+            match found {
+                Some(entry) => {
+                    let buf = netdb_fill_netent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::GETNETENT => {
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.netent_cursor;
+            match NETDB_NETWORKS.get(cursor) {
+                Some(entry) => {
+                    state.libsys.netent_cursor = cursor + 1;
+                    let buf = netdb_fill_netent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETNETENT => {
+            let mut state = cell.borrow_mut();
+            state.libsys.netent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ENDNETENT => {
+            let mut state = cell.borrow_mut();
+            state.libsys.netent_cursor = 0;
+            ret(gate, 0);
         }
         // --- sockets (network-egress slice) ---
         f::SOCKET => {
@@ -38922,7 +39221,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39110,7 +39409,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39214,7 +39513,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39403,7 +39702,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39542,7 +39841,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDNETENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
