@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.229.0 (2026-12-23)
+
+SwiftUI SIGSEGV fix, third site: the v0.228.0 tester SwiftUI fixture crashed at guest pc 0x580399918 in a Dictionary grow/rehash helper loading capacity from bit-62 tagged storage raw. All 103 grow-shape copies in the pinned SwiftUI are scan-patched with plain-b caves that replay the inout-slot load and mask bits 63:62 before the capacity load, guarded on exact shape, count, and zero caves. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.228.0 (2026-12-23)
 
 SwiftUI SIGSEGV fix, second site: the v0.227.0 tester SwiftUI fixture crashed in libswiftCore _swift_release dereferencing bit-62 tagged dictionary storage raw. The 58 native retain/release entries (x0 family plus _xN variants) are now wrapped with caves that mask bits 63:62 before calling the original body and restore the tagged register after, guarded on exact entry words. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
