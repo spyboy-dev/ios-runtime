@@ -850,6 +850,14 @@ enum FoundationObject {
         client_addr: u64,
         task: Option<ObjectId>,
     },
+    UrlConnection {
+        request: Option<ObjectId>,
+        delegate_addr: u64,
+        delegate_queue: Option<ObjectId>,
+        started: bool,
+        cancelled: bool,
+        modes: Vec<String>,
+    },
     AssertionHandler,
     PointerFunctions {
         options: i64,
@@ -1795,6 +1803,7 @@ impl FoundationRuntime {
                 "NSURLSessionWebSocketMessage".to_string()
             }
             FoundationObject::UrlProtocol { .. } => "NSURLProtocol".to_string(),
+            FoundationObject::UrlConnection { .. } => "NSURLConnection".to_string(),
             FoundationObject::AssertionHandler => "NSAssertionHandler".to_string(),
             FoundationObject::PointerFunctions { .. } => "NSPointerFunctions".to_string(),
             FoundationObject::TextTab { .. } => "NSTextTab".to_string(),
@@ -17958,6 +17967,124 @@ mod tests {
         }
     }
     #[test]
+    fn url_connection_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLConnection";
+        let ov = FoundationValue::Object;
+        // Plain init: no request, not started.
+        let conn = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", conn, &[]).unwrap();
+        for selector in ["originalRequest", "currentRequest"] {
+            assert_eq!(rt.send_message(cls, selector, conn, &[])
+                .unwrap(), FoundationValue::Null, "{selector}");
+        }
+        let url_text = rt.nsstring("https://example.com/");
+        let url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(url_text)])
+            .unwrap().as_object().unwrap();
+        let request = rt.send_class_message("NSURLRequest",
+            "requestWithURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        // canHandleRequest by scheme.
+        assert_eq!(rt.send_class_message(cls,
+            "canHandleRequest:", &[ov(request)]).unwrap(),
+            FoundationValue::Bool(true));
+        let file_text = rt.nsstring("file:///tmp/x");
+        let file_url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(file_text)])
+            .unwrap().as_object().unwrap();
+        let file_req = rt.send_class_message("NSURLRequest",
+            "requestWithURL:", &[ov(file_url)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "canHandleRequest:", &[ov(file_req)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Init holds request and delegate, started
+        // only when asked; factory starts.
+        rt.send_message(cls,
+            "initWithRequest:delegate:startImmediately:", conn,
+            &[ov(request), FoundationValue::GuestAddr(0x42),
+              FoundationValue::Bool(false)]).unwrap();
+        assert_eq!(rt.send_message(cls, "originalRequest",
+            conn, &[]).unwrap(), ov(request));
+        assert_eq!(rt.send_message(cls, "currentRequest",
+            conn, &[]).unwrap(), ov(request));
+        let made = rt.send_class_message(cls,
+            "connectionWithRequest:delegate:",
+            &[ov(request), FoundationValue::GuestAddr(0)])
+            .unwrap().as_object().unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            made, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("started: true"));
+        // Start, cancel, modes, delegate queue.
+        rt.send_message(cls, "start", conn, &[]).unwrap();
+        let mode = rt.nsstring("NSDefaultRunLoopMode");
+        let loop_id = rt.alloc_default("NSRunLoop").unwrap();
+        rt.send_message(cls, "scheduleInRunLoop:forMode:",
+            conn, &[ov(loop_id), ov(mode)]).unwrap();
+        rt.send_message(cls, "scheduleInRunLoop:forMode:",
+            conn, &[ov(loop_id), ov(mode)]).unwrap();
+        let queue = rt.alloc_default("NSOperationQueue").unwrap();
+        rt.send_message(cls, "setDelegateQueue:", conn,
+            &[ov(queue)]).unwrap();
+        rt.send_message(cls, "setDelegateQueue:", conn,
+            &[FoundationValue::Null]).unwrap();
+        rt.send_message(cls, "unscheduleFromRunLoop:forMode:",
+            conn, &[ov(loop_id), ov(mode)]).unwrap();
+        rt.send_message(cls, "cancel", conn, &[]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            conn, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSURLConnection"));
+        assert!(desc.contains("cancelled: true"));
+        assert!(desc.contains("modes: 0"));
+        // Synchronous send loads nothing: no data.
+        assert_eq!(rt.send_class_message(cls,
+            "sendSynchronousRequest:returningResponse:error:",
+            &[ov(request), FoundationValue::Null,
+              FoundationValue::Null]).unwrap(),
+            FoundationValue::Null);
+        rt.send_class_message(cls,
+            "sendAsynchronousRequest:queue:completionHandler:",
+            &[ov(request), ov(queue),
+              FoundationValue::GuestAddr(0)]).unwrap();
+        // Invalid values raise, old values stay.
+        for (selector, arg) in [
+            ("canHandleRequest:", ov(url)),
+            ("canHandleRequest:", FoundationValue::Null),
+            ("connectionWithRequest:delegate:", ov(url)),
+        ] {
+            assert!(rt.send_class_message(cls, selector,
+                &[arg, FoundationValue::GuestAddr(0)]).is_err(),
+                "{selector} must raise");
+        }
+        assert!(rt.send_message(cls,
+            "initWithRequest:delegate:", conn,
+            &[ov(url), FoundationValue::GuestAddr(0)]).is_err());
+        assert!(rt.send_message(cls, "setDelegateQueue:",
+            conn, &[ov(url)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", conn,
+            &[FoundationValue::Null, ov(mode)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", conn,
+            &[ov(loop_id), ov(url)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "sendAsynchronousRequest:queue:completionHandler:",
+            &[ov(request), FoundationValue::Null,
+              FoundationValue::GuestAddr(0)]).is_err());
+        assert_eq!(rt.send_message(cls, "originalRequest",
+            conn, &[]).unwrap(), ov(request));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", conn,
+            &[ov(conn)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", conn,
+            &[ov(made)]).unwrap(), FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", conn, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", made, &[]).unwrap());
+    }
     #[test]
     fn url_protocol_holds_real_values() {
         let mut rt = FoundationRuntime::new();

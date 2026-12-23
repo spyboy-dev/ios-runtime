@@ -5641,6 +5641,25 @@ fn network_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSURLConnection", &[
+            ("canHandleRequest:", "c@:@"),
+            ("connectionWithRequest:delegate:", "@@:@@"),
+            ("sendSynchronousRequest:returningResponse:error:", "@@:@^@^@"),
+            ("sendAsynchronousRequest:queue:completionHandler:", "v@:@@@"),
+            ("initWithRequest:delegate:", "@@:@@"),
+            ("initWithRequest:delegate:startImmediately:", "@@:@@c"),
+            ("originalRequest", "@@:"),
+            ("currentRequest", "@@:"),
+            ("start", "v@:"),
+            ("cancel", "v@:"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("unscheduleFromRunLoop:forMode:", "v@:@@"),
+            ("setDelegateQueue:", "v@:@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
     ]
 }
 
@@ -21985,6 +22004,14 @@ impl FoundationRuntime {
                 client_addr: 0,
                 task: None,
             },
+            "NSURLConnection" => FoundationObject::UrlConnection {
+                request: None,
+                delegate_addr: 0,
+                delegate_queue: None,
+                started: false,
+                cancelled: false,
+                modes: Vec::new(),
+            },
             "NSMeasurement" => FoundationObject::Measurement {
                 value: 0.0,
                 unit: ObjectId::default(),
@@ -23282,7 +23309,7 @@ pub(crate) fn is_network_class(class: &str) -> bool {
             | "NSCachedURLResponse" | "NSHTTPCookie" | "NSHTTPCookieStorage" | "NSURLCredential"
             | "NSURLCredentialStorage" | "NSURLProtectionSpace" | "NSURLAuthenticationChallenge"
             | "NSURLSessionTaskMetrics" | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionWebSocketMessage" | "NSURLProtocol" | "NSHost" | "NSNetService"
+            | "NSURLSessionWebSocketMessage" | "NSURLProtocol" | "NSURLConnection" | "NSHost" | "NSNetService"
             | "NSNetServiceBrowser"
     )
 }
@@ -51096,6 +51123,55 @@ impl FoundationRuntime {
                     .retain(|(r, k, _)| !(*r == request && *k == key));
                 Ok(FoundationValue::Void)
             }
+            // Gate widening 109. Request, delegate,
+            // delegate queue, start/cancel state and
+            // scheduled run-loop modes are real
+            // values held in-process; no loading
+            // happens and no delegate callback
+            // fires. A nil or non-NSURLRequest
+            // request, a nil or non-NSOperationQueue
+            // queue, a nil run loop, or a nil or
+            // non-string mode raises
+            // NSInvalidArgumentException; nothing
+            // is coerced or stored.
+            ("NSURLConnection", "canHandleRequest:") => {
+                let request = self.connection_request_arg(args, 0)?;
+                let url = self.request_url_string(request)
+                    .unwrap_or_default();
+                Ok(FoundationValue::Bool(
+                    url.starts_with("http://")
+                        || url.starts_with("https://"),
+                ))
+            }
+            ("NSURLConnection", "connectionWithRequest:delegate:") => {
+                let request = self.connection_request_arg(args, 0)?;
+                let delegate = a_addr(args, 1);
+                let id = self.alloc_default("NSURLConnection")
+                    .ok_or_else(|| missing("NSURLConnection"))?;
+                if let Some(slot) = self.objects.get_mut(&id) {
+                    *slot = FoundationObject::UrlConnection {
+                        request: Some(request),
+                        delegate_addr: delegate,
+                        delegate_queue: None,
+                        started: true,
+                        cancelled: false,
+                        modes: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(id))
+            }
+            ("NSURLConnection",
+             "sendSynchronousRequest:returningResponse:error:") => {
+                self.connection_request_arg(args, 0)?;
+                // No loading in-process: no data.
+                Ok(FoundationValue::Null)
+            }
+            ("NSURLConnection",
+             "sendAsynchronousRequest:queue:completionHandler:") => {
+                self.connection_request_arg(args, 0)?;
+                self.connection_queue_arg(args, 1, false)?;
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method(class, selector)),
         }
     }
@@ -51165,6 +51241,7 @@ impl FoundationRuntime {
             }
             "NSURLSessionWebSocketMessage" => self.websocket_message_send(selector, receiver, args),
             "NSURLProtocol" => self.url_protocol_send(selector, receiver, args),
+            "NSURLConnection" => self.url_connection_send(selector, receiver, args),
             _ => Err(no_method(class, selector)),
         }
     }
@@ -56060,6 +56137,171 @@ impl FoundationRuntime {
             }),
             "startLoading" | "stopLoading" => Ok(FoundationValue::Void),
             _ => Err(no_method("NSURLProtocol", selector)),
+        }
+    }
+
+    fn connection_request_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::UrlRequest(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLConnection request must be an NSURLRequest",
+            )),
+        }
+    }
+
+    fn connection_queue_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        nil_ok: bool,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::OperationQueue(_))
+            ) => Ok(Some(id)),
+            None if nil_ok => Ok(None),
+            _ => Err(provider_invalid(
+                "NSURLConnection queue must be an NSOperationQueue",
+            )),
+        }
+    }
+
+    fn url_connection_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 109. Request, delegate,
+        // delegate queue, start/cancel state and
+        // scheduled modes held in-process; plain
+        // init holds none and is not started. No
+        // loading happens. Bad request, queue,
+        // run loop or mode raises
+        // NSInvalidArgumentException and old
+        // values stay. Identity equality, no copy.
+        let (request, started, cancelled, modes) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::UrlConnection {
+                    request, started, cancelled, modes, ..
+                }) => (*request, *started, *cancelled, modes.clone()),
+                _ => return Err(missing("NSURLConnection")),
+            };
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLConnection: {:#x}> {{ request: {}, started: {}, cancelled: {}, modes: {} }}",
+                receiver.0,
+                if request.is_some() { "set" } else { "none" },
+                started, cancelled, modes.len(),
+            )))),
+            "initWithRequest:delegate:"
+            | "initWithRequest:delegate:startImmediately:" => {
+                let request = self.connection_request_arg(args, 0)?;
+                let delegate = a_addr(args, 1);
+                let start = if selector.ends_with("startImmediately:") {
+                    a_bool(args, 2, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLConnection startImmediately must be a BOOL",
+                        )
+                    })?
+                } else {
+                    true
+                };
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlConnection {
+                        request: Some(request),
+                        delegate_addr: delegate,
+                        delegate_queue: None,
+                        started: start,
+                        cancelled: false,
+                        modes: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "originalRequest" | "currentRequest" => Ok(match request {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "start" => {
+                if let Some(FoundationObject::UrlConnection {
+                    started, cancelled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    if !*cancelled {
+                        *started = true;
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "cancel" => {
+                if let Some(FoundationObject::UrlConnection {
+                    started, cancelled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *started = false;
+                    *cancelled = true;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scheduleInRunLoop:forMode:"
+            | "unscheduleFromRunLoop:forMode:" => {
+                if a_opt_obj(args, 0).is_none()
+                    && a_addr(args, 0) == 0
+                {
+                    return Err(provider_invalid(
+                        "NSURLConnection run loop must not be nil",
+                    ));
+                }
+                let mode = match a_opt_obj(args, 1) {
+                    Some(id) => self.string_of(id, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSURLConnection mode must be an NSString",
+                        ))?,
+                    None => return Err(provider_invalid(
+                        "NSURLConnection mode must be an NSString",
+                    )),
+                };
+                if let Some(FoundationObject::UrlConnection {
+                    modes, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    if selector.starts_with("schedule") {
+                        if !modes.contains(&mode) {
+                            modes.push(mode);
+                        }
+                    } else {
+                        modes.retain(|m| m != &mode);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "setDelegateQueue:" => {
+                let queue = self.connection_queue_arg(args, 0, true)?;
+                if let Some(FoundationObject::UrlConnection {
+                    delegate_queue, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *delegate_queue = queue;
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSURLConnection", selector)),
         }
     }
 }
