@@ -3510,6 +3510,37 @@ enum {
 - (void)dispatch;
 @end
 
+// NSDistantObject: target or local object
+// and proxy protocol held as real values
+// in-process. Plain init and initWithCoder:
+// hold no target; initWithTarget:connection:,
+// initWithLocal:connection: and the proxy
+// factories hold the validated object.
+// setProtocolForProxy: holds or clears the
+// protocol. connectionForProxy answers nil
+// with no NSConnection created and no
+// message forwarded anywhere. A nil target,
+// a non-nil connection, or a non-object
+// value raises NSInvalidArgumentException
+// with old values staying. Proxy selectors
+// do not leak onto other objects and their
+// selectors do not leak onto the proxy.
+// Equality and hash are by identity; there
+// is no copy.
+@interface NSDistantObject : NSObject
++ (NSDistantObject *)proxyWithTarget:(id)target
+    connection:(NSConnection *)connection;
++ (NSDistantObject *)proxyWithLocal:(id)local
+    connection:(NSConnection *)connection;
+- (id)initWithTarget:(id)target
+    connection:(NSConnection *)connection;
+- (id)initWithLocal:(id)local
+    connection:(NSConnection *)connection;
+- (id)initWithCoder:(NSCoder *)coder;
+- (void)setProtocolForProxy:(void *)protocol;
+- (NSConnection *)connectionForProxy;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values

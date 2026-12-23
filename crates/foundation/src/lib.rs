@@ -18700,6 +18700,116 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn distant_object_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSDistantObject";
+        let ov = FoundationValue::Object;
+        // Plain init: no target, no protocol, no
+        // connection.
+        let proxy = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", proxy, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "connectionForProxy", proxy, &[]).unwrap(),
+            FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSDistantObject"));
+        assert!(desc.contains("target: none"));
+        assert!(desc.contains("local: false"));
+        assert!(desc.contains("protocol: none"));
+        // Target init holds the object; nil target,
+        // non-nil connection, and non-object values
+        // raise with old values staying.
+        let target = rt.alloc_default("NSNumber").unwrap();
+        let conn = rt.alloc_default("NSNumber").unwrap();
+        rt.send_message(cls, "initWithTarget:connection:",
+            proxy, &[ov(target), FoundationValue::Null])
+            .unwrap();
+        assert!(rt.send_message(cls,
+            "initWithTarget:connection:", proxy,
+            &[FoundationValue::Null,
+              FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:connection:", proxy,
+            &[ov(target), ov(conn)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:connection:", proxy,
+            &[FoundationValue::Int(3),
+              FoundationValue::Null]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("target: held"));
+        assert!(desc.contains("local: false"));
+        // Local init and factories hold real values.
+        let local = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithLocal:connection:",
+            local, &[ov(target), FoundationValue::Null])
+            .unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            local, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("local: true"));
+        let made = rt.send_class_message(cls,
+            "proxyWithTarget:connection:",
+            &[ov(target), FoundationValue::Null])
+            .unwrap().as_object().unwrap();
+        assert_ne!(made, proxy);
+        assert!(rt.send_class_message(cls,
+            "proxyWithLocal:connection:",
+            &[FoundationValue::Null,
+              FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls,
+            "proxyWithTarget:connection:",
+            &[ov(target), ov(conn)]).is_err());
+        // setProtocolForProxy holds and clears;
+        // non-object raises with old value staying.
+        let proto = rt.alloc_default("NSNumber").unwrap();
+        rt.send_message(cls, "setProtocolForProxy:",
+            proxy, &[ov(proto)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("protocol: held"));
+        assert!(rt.send_message(cls,
+            "setProtocolForProxy:", proxy,
+            &[FoundationValue::Int(1)]).is_err());
+        rt.send_message(cls, "setProtocolForProxy:",
+            proxy, &[FoundationValue::Null]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("protocol: none"));
+        // initWithCoder clears to no target; a
+        // non-object coder raises.
+        assert!(rt.send_message(cls, "initWithCoder:",
+            proxy, &[FoundationValue::Int(1)]).is_err());
+        rt.send_message(cls, "initWithCoder:", proxy,
+            &[ov(proto)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("target: none"));
+        // Proxy selectors do not leak onto a number;
+        // number selectors do not leak onto a proxy.
+        assert!(rt.send_message("NSNumber",
+            "connectionForProxy", target, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", proxy,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            proxy, &[ov(proxy)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            proxy, &[ov(made)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", proxy,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", made, &[])
+                .unwrap());
+    }
+    #[test]
     fn distributed_lock_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSDistributedLock";
