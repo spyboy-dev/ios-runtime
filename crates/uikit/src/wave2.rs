@@ -4204,6 +4204,12 @@ impl UIKitRuntime {
         }
     }
 
+    /// Mark a view as needing display: its draw cache is
+    /// stale and the next present must redraw it.
+    pub fn set_needs_display(&mut self, view: ViewId) {
+        self.view_ext_mut(view).needs_display = true;
+    }
+
     /// Mark a view and its ancestors as needing layout.
     pub fn set_needs_layout(&mut self, view: ViewId) {
         let mut current = Some(view);
