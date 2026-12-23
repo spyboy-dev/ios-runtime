@@ -2212,7 +2212,22 @@ pub mod libsys_fn {
     pub const MEMRCHR: u32 = 1492;
     pub const STRNSTR: u32 = 1493;
     pub const STRCASESTR: u32 = 1494;
-    pub const LAST: u32 = 1494;
+    // Path split past substring search so no existing
+    // index moves: neither had a symbol alias and both
+    // answered ENOSYS. libgen rules on raw bytes:
+    // trailing slashes stripped, an all-slash path
+    // answers "/", an empty path ".", basename is the
+    // final component, dirname everything before it
+    // ("." when there is no slash, "/" when only the
+    // root precedes it). The guest path is not
+    // modified (POSIX permits, not requires, that);
+    // the answer is a fresh arena copy per call, so
+    // it stays valid across later calls and must not
+    // be freed, the static-storage contract kept
+    // without the overwrite.
+    pub const BASENAME: u32 = 1495;
+    pub const DIRNAME: u32 = 1496;
+    pub const LAST: u32 = 1496;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2333,6 +2348,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_memrchr" => f::MEMRCHR,
         "_strnstr" => f::STRNSTR,
         "_strcasestr" => f::STRCASESTR,
+        "_basename" => f::BASENAME,
+        "_dirname" => f::DIRNAME,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -5441,6 +5458,54 @@ fn find_subslice(haystack: &[u8], needle: &[u8], fold_case: bool) -> Option<usiz
     };
     (0..=haystack.len() - needle.len())
         .find(|&i| haystack[i..i + needle.len()].iter().zip(needle).all(|(&a, &b)| eq(a, b)))
+}
+
+/// libgen basename/dirname over raw path bytes.
+/// Empty path answers "." for both; an all-slash
+/// path answers "/". Trailing slashes are stripped
+/// before the split, and repeated interior slashes
+/// collapse at the split point.
+fn guest_basename(path: &[u8]) -> Vec<u8> {
+    if path.is_empty() {
+        return b".".to_vec();
+    }
+    let mut end = path.len();
+    while end > 0 && path[end - 1] == b'/' {
+        end -= 1;
+    }
+    if end == 0 {
+        return b"/".to_vec();
+    }
+    let start = path[..end]
+        .iter()
+        .rposition(|&c| c == b'/')
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    path[start..end].to_vec()
+}
+
+fn guest_dirname(path: &[u8]) -> Vec<u8> {
+    if path.is_empty() {
+        return b".".to_vec();
+    }
+    let mut end = path.len();
+    while end > 0 && path[end - 1] == b'/' {
+        end -= 1;
+    }
+    if end == 0 {
+        return b"/".to_vec();
+    }
+    let Some(slash) = path[..end].iter().rposition(|&c| c == b'/') else {
+        return b".".to_vec();
+    };
+    let mut dir_end = slash;
+    while dir_end > 0 && path[dir_end - 1] == b'/' {
+        dir_end -= 1;
+    }
+    if dir_end == 0 {
+        return b"/".to_vec();
+    }
+    path[..dir_end].to_vec()
 }
 
 fn write_cstr(core: &mut BridgeCore, addr: u64, text: &str, max: usize) -> usize {
@@ -10980,6 +11045,18 @@ pub fn call_libsys_fn(
                 Some(pos) => ret(gate, x[0] + pos as u64),
                 None => ret(gate, 0),
             }
+        }
+        f::BASENAME | f::DIRNAME => {
+            let path = read_cstr_bytes(core, x[0], usize::MAX);
+            let answer = if index == f::BASENAME {
+                guest_basename(&path)
+            } else {
+                guest_dirname(&path)
+            };
+            let addr = core.data_alloc(answer.len() + 1, 1);
+            put_bytes(core, addr, &answer);
+            core.write_bytes(addr + answer.len() as u64, &[0]).ok();
+            ret(gate, addr);
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -31798,7 +31875,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31848,7 +31925,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31924,7 +32001,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32004,7 +32081,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32089,7 +32166,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32146,7 +32223,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32190,7 +32267,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32230,7 +32307,7 @@ mod tests {
                    Some(libsys_fn::MINHERIT));
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::MINHERIT));
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32291,7 +32368,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -32355,7 +32432,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::STRCASESTR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -32429,6 +32506,63 @@ mod tests {
         let high_needle = put(&mut core, b"\xffabc");
         assert_eq!(call(&mut core, libsys_fn::STRCASESTR,
                         [high, high_needle, 0, 0, 0, 0, 0, 0, 0]), high);
+    }
+
+    #[test]
+    fn c32_basename_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_basename", libsys_fn::BASENAME),
+            ("_dirname", libsys_fn::DIRNAME),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::DIRNAME);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        for (path, base, dir) in [
+            ("/usr/lib", "lib", "/usr"),
+            ("/usr/", "usr", "/"),
+            ("/usr", "usr", "/"),
+            ("/", "/", "/"),
+            ("//", "/", "/"),
+            ("", ".", "."),
+            ("usr", "usr", "."),
+            ("a/b/c", "c", "a/b"),
+            ("a//b//", "b", "a"),
+            ("a/b/", "b", "a"),
+        ] {
+            let addr = write_cstr(&mut core, path);
+            let got_base = call(&mut core, libsys_fn::BASENAME,
+                                [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(got_base, 0, "basename {path:?}");
+            assert_eq!(core.read_cstr(got_base).unwrap(), base,
+                       "basename {path:?}");
+            let got_dir = call(&mut core, libsys_fn::DIRNAME,
+                               [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(got_dir, 0, "dirname {path:?}");
+            assert_eq!(core.read_cstr(got_dir).unwrap(), dir,
+                       "dirname {path:?}");
+            // The guest path itself is not modified, and
+            // the earlier basename answer survives the
+            // dirname call.
+            assert_eq!(core.read_cstr(addr).unwrap(), path);
+            assert_eq!(core.read_cstr(got_base).unwrap(), base);
+        }
+        // NULL path reads as empty: "." for both.
+        for index in [libsys_fn::BASENAME, libsys_fn::DIRNAME] {
+            let got = call(&mut core, index, [0; 9]);
+            assert_eq!(core.read_cstr(got).unwrap(), ".");
+        }
     }
 
 }
