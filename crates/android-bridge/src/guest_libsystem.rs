@@ -635,8 +635,7 @@ pub mod libsys_fn {
     // (476) stay unmapped: the legacy 64-bit stat layout
     // is unverified and the attrlist surface is unmodelled
     // on this bridge, so both keep answering ENOSYS rather
-    // than guessing. kevent64 (369) likewise: seven
-    // arguments do not fit the svc gate's six.
+    // than guessing.
     pub const OPENAT: u32 = 1208;
     pub const RENAMEAT: u32 = 1209;
     pub const FACCESSAT: u32 = 1210;
@@ -760,7 +759,21 @@ pub mod libsys_fn {
     // getfh/fsgetpath stay unmapped.
     pub const FSCTL: u32 = 1256;
     pub const QUOTACTL: u32 = 1257;
-    pub const LAST: u32 = 1257;
+    // kevent64 (syscalls.master 369) past fsctl/
+    // quotactl so no existing index moves: it had no
+    // symbol alias and answered ENOSYS. Its seven
+    // arguments are (kq, changelist, nchanges,
+    // eventlist, nevents, flags, timeout): the svc
+    // gate's six carry everything except timeout,
+    // which this tick-driven runtime accepts and
+    // never waits on (exactly like kevent's), so
+    // nothing is guessed. kevent_qos (374) and
+    // kevent_id (375) stay unmapped: flags is the
+    // eighth argument, past the svc gate, and the
+    // kevent_qos_s layout is unverified on this
+    // bridge.
+    pub const KEVENT64: u32 = 1258;
+    pub const LAST: u32 = 1258;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1188,6 +1201,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_socketpair" => f::SOCKETPAIR,
         "_kqueue" => f::KQUEUE,
         "_kevent" => f::KEVENT,
+        "_kevent64" => f::KEVENT64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -5196,6 +5210,121 @@ fn audit_guest(
         }
         _ => Err(ENOSYS),
     }
+}
+
+
+/// kevent64 (369) over the same guest kqueue core
+/// kevent uses: 48-byte `kevent64_s` records (the
+/// round8 natural-alignment layout) translate to
+/// plain kevents for registration and back for
+/// delivery, so no event is invented here -- a
+/// fired record is exactly what the core's
+/// `pending` reported, with EVFILT_READ data
+/// carrying the byte count like kevent. Honest
+/// limits: the core does not retain the ext
+/// words, so delivered ext is zero (receipts echo
+/// the changelist ext); timeout is accepted and
+/// never waited on; counts cap at 1024 like the
+/// kevent handler. Validation order: pointers
+/// first (NULL/misaligned/unmapped changelist,
+/// eventlist, or timeout is EFAULT, before flags
+/// or the kqueue are read), then flags (bits
+/// outside KEVENT_FLAG_USER, both dynamic-kq
+/// bits, KEVENT_FLAG_WORKQ/WORKLOOP on this
+/// plain queue, and negative counts are EINVAL;
+/// DYNAMIC_KQ_MUST_EXIST alone is satisfied by
+/// the named queue, MUST_NOT_EXIST contradicts
+/// it), then the kqueue itself (EBADF, or EINVAL
+/// for a non-kqueue descriptor). ERROR_EVENTS
+/// returns receipts only and STACK_DATA reverses
+/// the output, per round8 semantics.
+fn kevent64_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use darwin_kernel::round8::{
+        Kevent64, KEVENT_FLAG_DYNAMIC_KQ_MUST_EXIST8,
+        KEVENT_FLAG_DYNAMIC_KQ_MUST_NOT_EXIST8, KEVENT_FLAG_ERROR_EVENTS8,
+        KEVENT_FLAG_STACK_DATA8, KEVENT_FLAG_USER8, KEVENT_FLAG_WORKLOOP8,
+        KEVENT_FLAG_WORKQ8,
+    };
+    let nchanges = x[2] as i32;
+    let nevents = x[4] as i32;
+    // Pointer validation first.
+    let mut changes: Vec<Kevent64> = Vec::new();
+    if nchanges > 0 {
+        if x[1] == 0 || x[1] % 8 != 0 {
+            return Err(EFAULT);
+        }
+        for i in 0..(nchanges as usize).min(1024) {
+            let at = x[1]
+                .checked_add((i as u64) * 48)
+                .ok_or(EFAULT)?;
+            let bytes = core.read_bytes(at, 48).map_err(|_| EFAULT)?;
+            changes.push(Kevent64::decode8(&bytes).map_err(|_| EFAULT)?);
+        }
+    }
+    if nevents > 0 {
+        if x[3] == 0 || x[3] % 8 != 0 {
+            return Err(EFAULT);
+        }
+        let span = (nevents as usize).min(1024) * 48;
+        core.read_bytes(x[3], span).map_err(|_| EFAULT)?;
+    }
+    if x[6] != 0 {
+        if x[6] % 8 != 0 {
+            return Err(EFAULT);
+        }
+        core.read_bytes(x[6], 16).map_err(|_| EFAULT)?;
+    }
+    // Then flags and counts.
+    let flags = x[5] as u32;
+    if flags & !KEVENT_FLAG_USER8 != 0
+        || (flags & KEVENT_FLAG_DYNAMIC_KQ_MUST_EXIST8 != 0
+            && flags & KEVENT_FLAG_DYNAMIC_KQ_MUST_NOT_EXIST8 != 0)
+        || flags & KEVENT_FLAG_DYNAMIC_KQ_MUST_NOT_EXIST8 != 0
+        || flags & (KEVENT_FLAG_WORKQ8 | KEVENT_FLAG_WORKLOOP8) != 0
+        || nchanges < 0
+        || nevents < 0
+    {
+        return Err(EINVAL);
+    }
+    let kq = kqueue_of(state, x[0] as i32)?;
+    let now = state.libsys.clock.elapsed_ns() / 1_000_000;
+    let plain: Vec<darwin_kernel::events::Kevent> =
+        changes.iter().map(|c| c.to_kevent()).collect();
+    let receipts = kq.borrow_mut().register_receipts(&plain, now);
+    let mut out: Vec<Kevent64> = receipts
+        .iter()
+        .map(|ev| {
+            let ext = changes
+                .iter()
+                .find(|c| c.ident == ev.ident && c.filter == ev.filter)
+                .map_or([0, 0], |c| c.ext);
+            Kevent64::from_kevent(ev, ext)
+        })
+        .collect();
+    if flags & KEVENT_FLAG_ERROR_EVENTS8 == 0 {
+        let readable = |ident: u64| fd_readable(state, ident as i32, 0).0;
+        let writable = |ident: u64| fd_writable(state, ident as i32, 0);
+        let mut fired = kq.borrow_mut().pending(now, &readable, &writable);
+        for ev in fired.iter_mut() {
+            if ev.filter == darwin_kernel::events::EVFILT_READ {
+                ev.data = fd_readable(state, ev.ident as i32, 0).1;
+            }
+        }
+        out.extend(fired.iter().map(|ev| Kevent64::from_kevent(ev, [0, 0])));
+    }
+    out.truncate((nevents as usize).min(1024));
+    if flags & KEVENT_FLAG_STACK_DATA8 != 0 {
+        out.reverse();
+    }
+    for (i, ev) in out.iter().enumerate() {
+        core.write_bytes(x[3] + (i as u64) * 48, &ev.encode8())
+            .map_err(|_| EFAULT)?;
+    }
+    Ok(out.len() as i64)
 }
 
 /// Filesystem control: fsctl (242) and quotactl
@@ -11520,6 +11649,13 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::KEVENT64 => {
+            let mut state = cell.borrow_mut();
+            match kevent64_guest(&mut state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -16043,12 +16179,12 @@ mod tests {
         assert_eq!(darwin_kernel::files::AT_SYMLINK_NOFOLLOW, 0x0020);
         assert_eq!(darwin_kernel::files::AT_SYMLINK_FOLLOW, 0x0040);
         assert_eq!(darwin_kernel::files::AT_REMOVEDIR, 0x0080);
-        // Deliberately still ENOSYS: kevent64 takes seven
+        // Deliberately still ENOSYS: kevent_qos takes eight
         // arguments past the svc gate's six, getattrlistat's
         // attrlist surface is unmodelled on this bridge,
         // and the fstatat64/stat64 legacy stat layout is
         // unverified. None is guessed.
-        for name in ["kevent64", "getattrlistat", "fstatat64", "stat64"] {
+        for name in ["kevent_qos", "getattrlistat", "fstatat64", "stat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -16076,13 +16212,13 @@ mod tests {
             );
         }
         // Deliberately still ENOSYS, never guessed:
-        // kevent64 takes seven arguments past the svc
+        // kevent_qos takes eight arguments past the svc
         // gate's six, mach_vm_map eleven, getattrlistat's
         // attrlist surface is unmodelled on this bridge,
         // and the fstatat64/stat64 legacy stat layout is
         // unverified.
         for name in [
-            "kevent64",
+            "kevent_qos",
             "mach_vm_map",
             "getattrlistat",
             "fstatat64",
@@ -16271,7 +16407,7 @@ mod tests {
         assert_eq!(ENOATTR, 93);
         assert_eq!(ERANGE, 34);
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -16541,7 +16677,7 @@ mod tests {
         assert_eq!(darwin_kernel::round5::SEM_VALUE_MAX, 32767);
         assert_eq!(EOVERFLOW, 75);
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -16781,7 +16917,7 @@ mod tests {
         assert_eq!(darwin_kernel::round4::pathconf_value_for(5), 1024);
         assert_eq!(EPERM, 1);
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -16975,7 +17111,7 @@ mod tests {
         assert_eq!(EPERM, 1);
         assert_eq!(ESRCH, 3);
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -17197,7 +17333,7 @@ mod tests {
             );
         }
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -17453,7 +17589,7 @@ mod tests {
             "auditctl",
             "getaudit",
             "setaudit",
-            "kevent64",
+            "kevent_qos",
             "mach_vm_map",
             "getattrlistat",
             "fstatat64",
@@ -17600,7 +17736,7 @@ mod tests {
         // Deliberately still ENOSYS, never guessed:
         // the guest cannot mount or unmount, and
         // there is no file-handle mount lookup.
-        for name in ["mount", "unmount", "getfh", "fsgetpath", "audit", "kevent64"] {
+        for name in ["mount", "unmount", "getfh", "fsgetpath", "audit", "kevent_qos"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -17816,5 +17952,204 @@ mod tests {
             assert_eq!(got, want);
             assert_ne!(got, 69, "never EDQUOT");
         }
+    }
+    #[test]
+    fn kevent64_symbol_and_guest_round_trip() {
+        // kevent64 (369) had no alias and answered
+        // ENOSYS; the svc gate's six carry kq through
+        // flags and timeout is never waited on.
+        // kevent_qos/kevent_id stay ENOSYS: flags is
+        // the eighth argument and kevent_qos_s is
+        // unverified on this bridge.
+        assert_eq!(
+            libsys_fn_for_symbol("_kevent64"),
+            Some(libsys_fn::KEVENT64)
+        );
+        assert!(
+            (libsys_fn::FIRST..=libsys_fn::LAST).contains(&libsys_fn::KEVENT64),
+            "kevent64 index inside the libSystem range"
+        );
+        for name in ["kevent_qos", "kevent_id"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        use darwin_kernel::events::{EVFILT_READ, EVFILT_USER, EV_ADD, EV_ERROR, EV_RECEIPT};
+        use darwin_kernel::round8::Kevent64;
+        let buf = core.data_alloc(8192, 8);
+        let changes = buf;
+        let events = buf + 1024;
+        let put_change = |core: &mut BridgeCore, at: u64, ev: Kevent64| {
+            put_bytes(core, at, &ev.encode8());
+        };
+        let get_event = |core: &BridgeCore, at: u64| -> Kevent64 {
+            Kevent64::decode8(&guest_bytes(core, at, 48)).unwrap()
+        };
+        let kq = call(&mut core, libsys_fn::KQUEUE, [0; 9]) as u64;
+        assert!(kq > 0);
+
+        // Pointer validation first, even with bad
+        // flags: NULL/misaligned/unmapped changelist,
+        // eventlist, and timeout are EFAULT.
+        put_change(
+            &mut core,
+            changes,
+            Kevent64 {
+                ext: [11, 22],
+                ..Kevent64::new(7, EVFILT_USER, EV_ADD | EV_RECEIPT)
+            },
+        );
+        for (x, want) in [
+            ([kq, 0, 1, events, 4, 0x200, 0, 0, 0], EFAULT),
+            ([kq, changes + 2, 1, events, 4, 0, 0, 0, 0], EFAULT),
+            ([kq, 0xdead_0000, 1, events, 4, 0, 0, 0, 0], EFAULT),
+            ([kq, changes, 1, 0, 4, 0, 0, 0, 0], EFAULT),
+            ([kq, changes, 1, events + 2, 4, 0, 0, 0, 0], EFAULT),
+            ([kq, changes, 1, 0xdead_0000, 4, 0, 0, 0, 0], EFAULT),
+            ([kq, changes, 1, events, 4, 0, 0xdead_0000, 0, 0], EFAULT),
+            // Bad flags and counts are EINVAL: outside
+            // KEVENT_FLAG_USER, both dynamic bits,
+            // MUST_NOT_EXIST, WORKQ on a plain queue,
+            // negative counts.
+            ([kq, changes, 1, events, 4, 0x200, 0, 0, 0], EINVAL),
+            ([kq, changes, 1, events, 4, 0x60_000, 0, 0, 0], EINVAL),
+            ([kq, changes, 1, events, 4, 0x40_000, 0, 0, 0], EINVAL),
+            ([kq, changes, 1, events, 4, 0x20, 0, 0, 0], EINVAL),
+            ([kq, changes, u64::MAX, events, 4, 0, 0, 0, 0], EINVAL),
+            ([kq, changes, 1, events, u64::MAX, 0, 0, 0, 0], EINVAL),
+            // Then the kqueue: unknown fd EBADF.
+            ([9999, changes, 1, events, 4, 0, 0, 0, 0], EBADF),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::KEVENT64, x), -1);
+            assert_eq!(errno(&cell, &mut core), want);
+        }
+
+        // Receipt round trip: EV_ERROR, udata and ext
+        // echo the changelist; no event is invented
+        // for the untriggered user filter.
+        let mut change = Kevent64::new(7, EVFILT_USER, EV_ADD | EV_RECEIPT);
+        change.udata = 0x1234;
+        change.ext = [11, 22];
+        put_change(&mut core, changes, change);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::KEVENT64,
+                [kq, changes, 1, events, 4, 0x20_000, 0, 0, 0]
+            ),
+            1
+        );
+        let ev = get_event(&core, events);
+        assert_eq!((ev.ident, ev.filter, ev.flags), (7, EVFILT_USER, EV_ERROR));
+        assert_eq!((ev.data, ev.udata, ev.ext), (0, 0x1234, [11, 22]));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::KEVENT64,
+                [kq, 0, 0, events, 4, 1, 0, 0, 0]
+            ),
+            0
+        );
+
+        // Real readiness: a pipe with 3 bytes fires
+        // EVFILT_READ with data 3 through the same
+        // core kevent uses; delivered ext is zero
+        // (the core does not retain it).
+        let pipefds = buf + 2048;
+        assert_eq!(
+            call(&mut core, libsys_fn::PIPE, [pipefds, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let pair = u64::from_le_bytes(guest_bytes(&core, pipefds, 8).try_into().unwrap());
+        let (read_fd, write_fd) = (pair & 0xffff_ffff, pair >> 32);
+        let payload = buf + 2112;
+        put_bytes(&mut core, payload, b"abc");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::WRITE,
+                [write_fd, payload, 3, 0, 0, 0, 0, 0, 0]
+            ),
+            3
+        );
+        // A non-kqueue descriptor is EINVAL.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::KEVENT64,
+                [read_fd, 0, 0, events, 4, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        let mut change = Kevent64::new(read_fd, EVFILT_READ, EV_ADD);
+        change.udata = 0x99;
+        change.ext = [5, 6];
+        put_change(&mut core, changes, change);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::KEVENT64,
+                [kq, changes, 1, events, 4, 0, 0, 0, 0]
+            ),
+            1
+        );
+        let ev = get_event(&core, events);
+        assert_eq!((ev.ident, ev.filter, ev.data), (read_fd, EVFILT_READ, 3));
+        assert_eq!((ev.udata, ev.ext), (0x99, [0, 0]));
+
+        // ERROR_EVENTS returns receipts only, even
+        // with the pipe still readable; STACK_DATA
+        // reverses the output order.
+        let mut change = Kevent64::new(8, EVFILT_USER, EV_ADD | EV_RECEIPT);
+        change.udata = 8;
+        put_change(&mut core, changes, change);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::KEVENT64,
+                [kq, changes, 1, events, 4, 2, 0, 0, 0]
+            ),
+            1
+        );
+        assert_eq!(get_event(&core, events).ident, 8);
+        for (i, ident) in [9u64, 10].iter().enumerate() {
+            put_change(
+                &mut core,
+                changes + (i as u64) * 48,
+                Kevent64::new(*ident, EVFILT_USER, EV_ADD | EV_RECEIPT),
+            );
+        }
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::KEVENT64,
+                [kq, changes, 2, events, 2, 8, 0, 0, 0]
+            ),
+            2
+        );
+        assert_eq!(get_event(&core, events).ident, 10);
+        assert_eq!(get_event(&core, events + 48).ident, 9);
     }
 }
