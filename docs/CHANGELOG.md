@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.228.0 (2026-12-23)
+
+SwiftUI SIGSEGV fix, second site: the v0.227.0 tester SwiftUI fixture crashed in libswiftCore _swift_release dereferencing bit-62 tagged dictionary storage raw. The 58 native retain/release entries (x0 family plus _xN variants) are now wrapped with caves that mask bits 63:62 before calling the original body and restore the tagged register after, guarded on exact entry words. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.227.0 (2026-12-23)
 
 SwiftUI SIGSEGV fix: past the v0.226.0 launch-hang fix, the tester SwiftUI fixture crashed at guest pc 0x5803102b8 in a dict lookup helper dereferencing tagged dictionary storage (x20=0x4000000f02024000) raw. The dict-header patch now masks the tagged storage into x16 at 28 sites (crash helper, its sibling, and the mutation helper base-x20 derefs) via plain-b caves, replaying each load with rn=x16 so x20 keeps its tag and x30 is preserved. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
