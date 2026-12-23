@@ -510,6 +510,17 @@ enum FoundationObject {
         user_info: Option<ObjectId>,
     },
     NotificationCenter(crate::wave1::NotificationCenterState),
+    /// NSNotificationQueue (gate widening 86). Queued
+    /// notifications in this guest process only, posted
+    /// through the held center (nil means the default
+    /// center) on the next run-loop due-work pass for
+    /// ASAP/idle styles, at once for PostNow. Entries are
+    /// (notification, posting style, run-loop modes); an
+    /// empty mode list means the default mode.
+    NotificationQueue {
+        center: Option<ObjectId>,
+        queued: Vec<(ObjectId, i64, Vec<String>)>,
+    },
     Timer(crate::wave1::TimerState),
     RunLoop(crate::wave1::RunLoopState),
     Operation(crate::wave1::OperationState),
@@ -1085,6 +1096,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMetadataQueryResultGroup" => "NSObject",
         "NSMetadataQueryAttributeValueTuple" => "NSObject",
         "NSMetadataQuery" => "NSObject",
+        "NSNotificationQueue" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1185,6 +1197,9 @@ pub struct FoundationRuntime {
     /// Notifications waiting for bridge delivery to guest
     /// observers.
     pub(crate) pending_notifications: Vec<crate::wave1::PendingNotification>,
+    /// NSNotificationQueues with ASAP/idle entries waiting
+    /// for the next run-loop due-work pass.
+    pub(crate) notification_queues: Vec<ObjectId>,
     /// Timers waiting for bridge delivery (target/selector
     /// and block timers).
     pub(crate) pending_timers: Vec<crate::wave1::PendingTimer>,
@@ -1319,6 +1334,7 @@ impl FoundationRuntime {
             pending_kvo: Vec::new(),
             pending_performs: Vec::new(),
             pending_notifications: Vec::new(),
+            notification_queues: Vec::new(),
             pending_timers: Vec::new(),
             pending_xml_events: Vec::new(),
             pending_stream_events: Vec::new(),
@@ -1565,6 +1581,9 @@ impl FoundationRuntime {
             FoundationObject::SortDescriptor { .. } => "NSSortDescriptor".to_string(),
             FoundationObject::Notification { .. } => "NSNotification".to_string(),
             FoundationObject::NotificationCenter(_) => "NSNotificationCenter".to_string(),
+            FoundationObject::NotificationQueue { .. } => {
+                "NSNotificationQueue".to_string()
+            }
             FoundationObject::Timer(_) => "NSTimer".to_string(),
             FoundationObject::RunLoop(_) => "NSRunLoop".to_string(),
             FoundationObject::Operation(_) => "NSOperation".to_string(),
@@ -17308,5 +17327,165 @@ mod tests {
         let bad2 = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
         assert!(rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", bad2,
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
+    }
+    #[test]
+    fn notification_queue_posts_coalesces_and_dequeues() {
+        let mut rt = FoundationRuntime::new();
+        let center = rt
+            .send_class_message("NSNotificationCenter", "defaultCenter", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let queue = rt
+            .send_class_message("NSNotificationQueue", "defaultQueue", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let queue2 = rt
+            .send_class_message("NSNotificationQueue", "defaultQueue", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(queue, queue2);
+        // Block observer on the default center; deliveries
+        // land in pending_notifications.
+        let any = rt.nsstring("GateQueueNote");
+        rt.send_message(
+            "NSNotificationCenter",
+            "addObserverForName:object:queue:usingBlock:",
+            center,
+            &[
+                FoundationValue::Object(any),
+                FoundationValue::Null,
+                FoundationValue::Null,
+                FoundationValue::GuestAddr(4242),
+            ],
+        )
+        .unwrap();
+        let note = |rt: &mut FoundationRuntime, name: &str| {
+            let n = rt.nsstring(name);
+            rt.send_class_message(
+                "NSNotification",
+                "notificationWithName:object:",
+                &[FoundationValue::Object(n), FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap()
+        };
+        // ASAP waits for the run-loop pass; coalescing on
+        // name+sender (two-arg form) keeps only the last.
+        let first = note(&mut rt, "GateQueueNote");
+        let second = note(&mut rt, "GateQueueNote");
+        for n in [first, second] {
+            rt.send_message(
+                "NSNotificationQueue",
+                "enqueueNotification:postingStyle:",
+                queue,
+                &[FoundationValue::Object(n), FoundationValue::Int(2)],
+            )
+            .unwrap();
+        }
+        assert!(rt.take_pending_notifications().is_empty());
+        assert!(rt.run_due_work(1.0e9, true));
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].notification, second);
+        // PostNow posts at once.
+        let now = note(&mut rt, "GateQueueNote");
+        rt.send_message(
+            "NSNotificationQueue",
+            "enqueueNotification:postingStyle:",
+            queue,
+            &[FoundationValue::Object(now), FoundationValue::Int(3)],
+        )
+        .unwrap();
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].notification, now);
+        // Dequeue by name drops the queued idle entry.
+        let idle = note(&mut rt, "GateQueueNote");
+        rt.send_message(
+            "NSNotificationQueue",
+            "enqueueNotification:postingStyle:coalesceMask:forModes:",
+            queue,
+            &[
+                FoundationValue::Object(idle),
+                FoundationValue::Int(1),
+                FoundationValue::Int(0),
+                FoundationValue::Null,
+            ],
+        )
+        .unwrap();
+        rt.send_message(
+            "NSNotificationQueue",
+            "dequeueNotificationsMatching:coalesceMask:",
+            queue,
+            &[FoundationValue::Object(idle), FoundationValue::Int(1)],
+        )
+        .unwrap();
+        rt.run_due_work(1.0e9, true);
+        assert!(rt.take_pending_notifications().is_empty());
+        // A custom-mode entry waits for that mode.
+        let custom = note(&mut rt, "GateQueueNote");
+        let mode = rt.nsstring("GateQueueMode");
+        let modes = rt.alloc(FoundationObject::Array(vec![mode]));
+        rt.send_message(
+            "NSNotificationQueue",
+            "enqueueNotification:postingStyle:coalesceMask:forModes:",
+            queue,
+            &[
+                FoundationValue::Object(custom),
+                FoundationValue::Int(2),
+                FoundationValue::Int(0),
+                FoundationValue::Object(modes),
+            ],
+        )
+        .unwrap();
+        rt.run_due_work(1.0e9, true);
+        assert!(rt.take_pending_notifications().is_empty());
+        let run_loop = rt
+            .send_class_message("NSRunLoop", "mainRunLoop", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let mode = rt.nsstring("GateQueueMode");
+        let date = rt.alloc(FoundationObject::Date(1.0e9));
+        rt.send_message(
+            "NSRunLoop",
+            "runMode:beforeDate:",
+            run_loop,
+            &[FoundationValue::Object(mode), FoundationValue::Object(date)],
+        )
+        .unwrap();
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].notification, custom);
+        // Edges raise.
+        assert!(rt
+            .send_message(
+                "NSNotificationQueue",
+                "enqueueNotification:postingStyle:",
+                queue,
+                &[FoundationValue::Null, FoundationValue::Int(2)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                "NSNotificationQueue",
+                "enqueueNotification:postingStyle:",
+                queue,
+                &[FoundationValue::Object(now), FoundationValue::Int(9)],
+            )
+            .is_err());
+        let bare = rt.alloc_default("NSNotificationQueue").unwrap();
+        assert!(rt
+            .send_message(
+                "NSNotificationQueue",
+                "initWithNotificationCenter:",
+                bare,
+                &[FoundationValue::Null],
+            )
+            .is_err());
     }
 }

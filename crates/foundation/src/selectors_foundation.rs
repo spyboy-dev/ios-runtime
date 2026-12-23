@@ -3410,6 +3410,7 @@ impl FoundationRuntime {
             | "NSMetadataQueryResultGroup"
             | "NSMetadataQueryAttributeValueTuple"
             | "NSMetadataQuery"
+            | "NSNotificationQueue"
         ) {
             return None;
         }
@@ -3482,6 +3483,7 @@ impl FoundationRuntime {
             | "NSMetadataQueryResultGroup"
             | "NSMetadataQueryAttributeValueTuple"
             | "NSMetadataQuery"
+            | "NSNotificationQueue"
         ) {
             return None;
         }

@@ -2658,6 +2658,49 @@ typedef NSString *NSNotificationName;
                 object:(id)object;
 @end
 
+// NSNotificationQueue: queued notifications in this
+// guest process only, posted through its center (the
+// default center for defaultQueue and plain init).
+// NSPostNow posts at once after queued entries for
+// the current mode; NSPostASAP and NSPostWhenIdle
+// wait and post on the next run-loop pass, ASAP
+// before idle, honoring run-loop modes (nil modes
+// means the default mode). The two-argument enqueue
+// coalesces on name and sender. Coalescing and
+// dequeue match by name and/or sender per the mask;
+// mask 0 matches only the identical notification.
+// Nil or wrong-type notifications, unknown posting
+// styles or mask bits, and empty mode lists raise
+// NSInvalidArgumentException. No cross-process or
+// distributed notification service exists here and
+// none is faked.
+typedef NSInteger NSPostingStyle;
+enum {
+    NSPostWhenIdle = 1,
+    NSPostASAP = 2,
+    NSPostNow = 3,
+};
+typedef NSUInteger NSNotificationCoalescing;
+enum {
+    NSNotificationNoCoalescing = 0,
+    NSNotificationCoalescingOnName = 1,
+    NSNotificationCoalescingOnSender = 2,
+};
+@interface NSNotificationQueue : NSObject
++ (NSNotificationQueue *)defaultQueue;
+- (instancetype)initWithNotificationCenter:
+    (NSNotificationCenter *)notificationCenter;
+- (void)enqueueNotification:(NSNotification *)notification
+               postingStyle:(NSPostingStyle)postingStyle;
+- (void)enqueueNotification:(NSNotification *)notification
+               postingStyle:(NSPostingStyle)postingStyle
+               coalesceMask:(NSNotificationCoalescing)coalesceMask
+                   forModes:(NSArray *)modes;
+- (void)dequeueNotificationsMatching:
+    (NSNotification *)notification
+    coalesceMask:(NSNotificationCoalescing)coalesceMask;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;

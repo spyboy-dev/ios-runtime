@@ -3212,6 +3212,15 @@ fn service_classes() -> Vec<ObjCClass> {
             ("object", "@@:"),
             ("userInfo", "@@:"),
         ]),
+        cls("NSNotificationQueue", &[
+            ("defaultQueue", "@@:"),
+            ("init", "@@:"),
+            ("initWithNotificationCenter:", "@@:@"),
+            ("enqueueNotification:postingStyle:", "v@:@q"),
+            ("enqueueNotification:postingStyle:coalesceMask:forModes:", "v@:@qQ@"),
+            ("dequeueNotificationsMatching:coalesceMask:", "v@:@Q"),
+            ("description", "@@:"),
+        ]),
         cls("NSTimer", &[
             ("timerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
             ("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
@@ -21570,6 +21579,10 @@ impl FoundationRuntime {
             "NSNotificationCenter" => {
                 FoundationObject::NotificationCenter(NotificationCenterState::default())
             }
+            "NSNotificationQueue" => FoundationObject::NotificationQueue {
+                center: None,
+                queued: Vec::new(),
+            },
             "NSNotification" => FoundationObject::Notification {
                 name: String::new(),
                 object: None,
@@ -21995,6 +22008,9 @@ impl FoundationRuntime {
         match class {
             "NSNotificationCenter" => self.notification_center_send(selector, receiver, args),
             "NSNotification" => self.notification_send(selector, receiver, args),
+            "NSNotificationQueue" => {
+                self.notification_queue_send(selector, receiver, args)
+            }
             "NSTimer" => self.timer_send(selector, receiver, args),
             "NSRunLoop" => self.runloop_send(selector, receiver, args),
             "NSOperation" => self.operation_send(selector, receiver, args),
@@ -22221,6 +22237,26 @@ impl FoundationRuntime {
                     "notificationCenter",
                     FoundationObject::NotificationCenter(NotificationCenterState::default()),
                 ))),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSNotificationQueue" => match selector {
+                "defaultQueue" => {
+                    let center = self.get_or_make_singleton(
+                        "notificationCenter",
+                        FoundationObject::NotificationCenter(
+                            NotificationCenterState::default(),
+                        ),
+                    );
+                    let queue = self.get_or_make_singleton(
+                        "notificationQueue",
+                        FoundationObject::NotificationQueue {
+                            center: Some(center),
+                            queued: Vec::new(),
+                        },
+                    );
+                    self.register_notification_queue(queue);
+                    Ok(FoundationValue::Object(queue))
+                }
                 _ => Err(no_method(class, selector)),
             },
             "NSNotification" => match selector {
@@ -23194,6 +23230,354 @@ impl FoundationRuntime {
         }
     }
 
+    // --- NSNotificationQueue ---
+    // Gate widening 86. Single guest process only: the
+    // queue holds real notifications and posts them
+    // through its NSNotificationCenter (the default
+    // center when none was given). NSPostNow posts at
+    // once, after any already-queued entries for the
+    // current mode; NSPostASAP and NSPostWhenIdle wait
+    // in the queue and post on the next run-loop
+    // due-work pass (frame pump, runMode:beforeDate:,
+    // runUntilDate:, run), ASAP before idle, each FIFO,
+    // honoring the entry's run-loop modes. Coalescing
+    // removes queued entries matching by name and/or
+    // sender per the mask; dequeue removes matching
+    // entries without posting them. No cross-process
+    // or distributed notification service exists here
+    // and none is faked.
+    fn register_notification_queue(&mut self, queue: ObjectId) {
+        if !self.notification_queues.contains(&queue) {
+            self.notification_queues.push(queue);
+        }
+    }
+
+    fn queue_center(&mut self, queue: ObjectId) -> ObjectId {
+        let held = match self.objects.get(&queue) {
+            Some(FoundationObject::NotificationQueue { center, .. }) => *center,
+            _ => None,
+        };
+        match held {
+            Some(center) => center,
+            None => self.get_or_make_singleton(
+                "notificationCenter",
+                FoundationObject::NotificationCenter(
+                    NotificationCenterState::default(),
+                ),
+            ),
+        }
+    }
+
+    fn notification_parts(
+        &self,
+        note: ObjectId,
+    ) -> Option<(String, Option<ObjectId>)> {
+        match self.objects.get(&note) {
+            Some(FoundationObject::Notification { name, object, .. }) => {
+                Some((name.clone(), *object))
+            }
+            _ => None,
+        }
+    }
+
+    /// Coalesce/dequeue match: mask 0 matches only the
+    /// identical notification; bit 1 (OnName) requires
+    /// equal names, bit 2 (OnSender) equal senders, and
+    /// both bits require both.
+    fn queue_note_matches(
+        &self,
+        queued: ObjectId,
+        note: ObjectId,
+        mask: i64,
+    ) -> bool {
+        if mask == 0 {
+            return queued == note;
+        }
+        let (Some((q_name, q_object)), Some((name, object))) = (
+            self.notification_parts(queued),
+            self.notification_parts(note),
+        ) else {
+            return false;
+        };
+        (mask & 1 == 0 || q_name == name)
+            && (mask & 2 == 0 || q_object == object)
+    }
+
+    fn queue_mode_matches(modes: &[String], mode: &str) -> bool {
+        if modes.is_empty() {
+            return true;
+        }
+        modes.iter().any(|m| {
+            m == mode
+                || m == "NSRunLoopCommonModes"
+                || m == "kCFRunLoopCommonModes"
+                || ((m == "NSDefaultRunLoopMode"
+                    || m == "kCFRunLoopDefaultMode")
+                    && (mode == "NSDefaultRunLoopMode"
+                        || mode == "kCFRunLoopDefaultMode"))
+        })
+    }
+
+    /// Post every queued ASAP/idle entry whose modes
+    /// match `mode` (default mode when None), ASAP
+    /// first. Returns whether anything posted.
+    fn drain_notification_queues(&mut self, mode: Option<&str>) -> bool {
+        let mode = mode.unwrap_or("kCFRunLoopDefaultMode").to_string();
+        let queues = self.notification_queues.clone();
+        let mut posted = false;
+        for queue in queues {
+            let entries = match self.objects.get(&queue) {
+                Some(FoundationObject::NotificationQueue { queued, .. }) => {
+                    queued.clone()
+                }
+                _ => continue,
+            };
+            if entries.is_empty() {
+                continue;
+            }
+            let mut deliver: Vec<(ObjectId, i64)> = Vec::new();
+            let mut keep: Vec<(ObjectId, i64, Vec<String>)> = Vec::new();
+            for (note, style, modes) in entries {
+                if Self::queue_mode_matches(&modes, &mode) {
+                    deliver.push((note, style));
+                } else {
+                    keep.push((note, style, modes));
+                }
+            }
+            if deliver.is_empty() {
+                continue;
+            }
+            if let Some(FoundationObject::NotificationQueue {
+                queued, ..
+            }) = self.objects.get_mut(&queue)
+            {
+                *queued = keep;
+            }
+            // ASAP (2) before idle (1), FIFO within each.
+            deliver.sort_by_key(|(_, style)| if *style == 2 { 0 } else { 1 });
+            let center = self.queue_center(queue);
+            for (note, _) in deliver {
+                self.post_notification(center, note);
+                posted = true;
+            }
+        }
+        posted
+    }
+
+    fn notification_queue_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if !matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::NotificationQueue { .. })
+        ) {
+            return Err(missing("NSNotificationQueue"));
+        }
+        match selector {
+            "init" => {
+                if let Some(FoundationObject::NotificationQueue {
+                    center,
+                    queued,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *center = None;
+                    queued.clear();
+                }
+                self.register_notification_queue(receiver);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithNotificationCenter:" => {
+                let center = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "initWithNotificationCenter: requires a center",
+                    )
+                })?;
+                if !matches!(
+                    self.objects.get(&center),
+                    Some(FoundationObject::NotificationCenter(_))
+                ) {
+                    return Err(provider_invalid(
+                        "initWithNotificationCenter: center must be an NSNotificationCenter",
+                    ));
+                }
+                if let Some(FoundationObject::NotificationQueue {
+                    center: slot,
+                    queued,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(center);
+                    queued.clear();
+                }
+                self.register_notification_queue(receiver);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "enqueueNotification:postingStyle:"
+            | "enqueueNotification:postingStyle:coalesceMask:forModes:" => {
+                let note = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(&format!(
+                        "{selector} requires a notification"
+                    ))
+                })?;
+                if self.notification_parts(note).is_none() {
+                    return Err(provider_invalid(&format!(
+                        "{selector} notification must be an NSNotification"
+                    )));
+                }
+                let style = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(&format!(
+                        "{selector} requires a posting style"
+                    ))
+                })?;
+                if !(1..=3).contains(&style) {
+                    return Err(provider_invalid(&format!(
+                        "{selector} posting style {style} is not NSPostWhenIdle, NSPostASAP or NSPostNow"
+                    )));
+                }
+                // The two-argument form coalesces on name
+                // and sender, in the default mode.
+                let (mask, modes) = if selector
+                    == "enqueueNotification:postingStyle:"
+                {
+                    (3, Vec::new())
+                } else {
+                    let mask = a_int(args, 2, selector).map_err(|_| {
+                        provider_invalid(&format!(
+                            "{selector} requires a coalesce mask"
+                        ))
+                    })?;
+                    if mask & !3 != 0 {
+                        return Err(provider_invalid(&format!(
+                            "{selector} coalesce mask {mask} has unknown bits"
+                        )));
+                    }
+                    let mut modes = Vec::new();
+                    if let Some(id) = a_opt_obj(args, 3) {
+                        let elements = match self.objects.get(&id) {
+                            Some(FoundationObject::Array(items))
+                            | Some(FoundationObject::MutableArray(items)) => {
+                                items.clone()
+                            }
+                            _ => {
+                                return Err(provider_invalid(&format!(
+                                    "{selector} modes must be an NSArray of run-loop mode strings"
+                                )))
+                            }
+                        };
+                        if elements.is_empty() {
+                            return Err(provider_invalid(&format!(
+                                "{selector} modes must not be empty; pass nil for the default mode"
+                            )));
+                        }
+                        for element in elements {
+                            match self.nsstring_value(element) {
+                                Some(mode) if !mode.is_empty() => {
+                                    modes.push(mode)
+                                }
+                                _ => {
+                                    return Err(provider_invalid(&format!(
+                                        "{selector} modes must hold non-empty strings"
+                                    )))
+                                }
+                            }
+                        }
+                    }
+                    (mask, modes)
+                };
+                // Coalescing drops queued matches first.
+                let queued = match self.objects.get(&receiver) {
+                    Some(FoundationObject::NotificationQueue {
+                        queued, ..
+                    }) => queued.clone(),
+                    _ => Vec::new(),
+                };
+                let kept: Vec<(ObjectId, i64, Vec<String>)> = queued
+                    .into_iter()
+                    .filter(|(other, _, _)| {
+                        !self.queue_note_matches(*other, note, mask)
+                    })
+                    .collect();
+                if let Some(FoundationObject::NotificationQueue {
+                    queued, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *queued = kept;
+                }
+                self.register_notification_queue(receiver);
+                if style == 3 {
+                    // PostNow: queued entries for the
+                    // current mode post first, then this.
+                    self.drain_notification_queues(None);
+                    let center = self.queue_center(receiver);
+                    self.post_notification(center, note);
+                } else {
+                    if let Some(FoundationObject::NotificationQueue {
+                        queued, ..
+                    }) = self.objects.get_mut(&receiver)
+                    {
+                        queued.push((note, style, modes));
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "dequeueNotificationsMatching:coalesceMask:" => {
+                let note = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(&format!(
+                        "{selector} requires a notification"
+                    ))
+                })?;
+                if self.notification_parts(note).is_none() {
+                    return Err(provider_invalid(&format!(
+                        "{selector} notification must be an NSNotification"
+                    )));
+                }
+                let mask = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(&format!(
+                        "{selector} requires a coalesce mask"
+                    ))
+                })?;
+                if mask & !3 != 0 {
+                    return Err(provider_invalid(&format!(
+                        "{selector} coalesce mask {mask} has unknown bits"
+                    )));
+                }
+                let queued = match self.objects.get(&receiver) {
+                    Some(FoundationObject::NotificationQueue {
+                        queued, ..
+                    }) => queued.clone(),
+                    _ => Vec::new(),
+                };
+                let kept: Vec<(ObjectId, i64, Vec<String>)> = queued
+                    .into_iter()
+                    .filter(|(other, _, _)| {
+                        !self.queue_note_matches(*other, note, mask)
+                    })
+                    .collect();
+                if let Some(FoundationObject::NotificationQueue {
+                    queued, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *queued = kept;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let count = match self.objects.get(&receiver) {
+                    Some(FoundationObject::NotificationQueue {
+                        queued, ..
+                    }) => queued.len(),
+                    _ => 0,
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSNotificationQueue: {count} queued>"
+                ))))
+            }
+            _ => Err(no_method("NSNotificationQueue", selector)),
+        }
+    }
+
     // ---------------- Timers and run loop ----------------
 
     fn make_timer(
@@ -23446,6 +23830,25 @@ impl FoundationRuntime {
         let mut fired = false;
         loop {
             let mut progressed = false;
+            // Queued notifications (NSNotificationQueue
+            // ASAP/idle) post on this run-loop pass, in
+            // the loop's current mode when one is set.
+            let queue_mode = {
+                let run_loop = self.get_or_make_singleton(
+                    "mainRunLoop",
+                    FoundationObject::RunLoop(RunLoopState::default()),
+                );
+                match self.objects.get(&run_loop) {
+                    Some(FoundationObject::RunLoop(state)) => {
+                        state.current_mode.clone()
+                    }
+                    _ => None,
+                }
+            };
+            if self.drain_notification_queues(queue_mode.as_deref()) {
+                fired = true;
+                progressed = true;
+            }
             let run_loop = self.get_or_make_singleton(
                 "mainRunLoop",
                 FoundationObject::RunLoop(RunLoopState::default()),
