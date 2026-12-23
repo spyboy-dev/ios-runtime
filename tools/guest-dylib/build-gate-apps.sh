@@ -190,6 +190,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSMessagePortNameServer, _OBJC_METACLASS_$_NSMessagePortNameServer, "
          "_OBJC_CLASS_$_NSSocketPort, _OBJC_METACLASS_$_NSSocketPort, "
          "_OBJC_CLASS_$_NSDistributedLock, _OBJC_METACLASS_$_NSDistributedLock, "
+         "_OBJC_CLASS_$_NSPortCoder, _OBJC_METACLASS_$_NSPortCoder, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -393,3 +394,4 @@ build_one messageportnameserver GateMessagePortNameServerApp com.example.gate.me
 build_one socketportnameserver GateSocketPortNameServerApp com.example.gate.socketportnameserver
 build_one socketport GateSocketPortApp com.example.gate.socketport
 build_one distributedlock GateDistributedLockApp com.example.gate.distributedlock
+build_one portcoder GatePortCoderApp com.example.gate.portcoder

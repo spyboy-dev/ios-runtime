@@ -3472,6 +3472,44 @@ enum {
 - (NSDate *)lockDate;
 @end
 
+// NSPortCoder: receive port, send port,
+// components and encoded port objects held
+// as real values in-process. Plain init
+// holds no ports and no components;
+// initWithReceivePort:sendPort:components:
+// and the factory hold the validated ports
+// and a copy of the components.
+// encodePortObject: holds the port in
+// order and decodePortObject answers held
+// ports back FIFO, nil when none. isBycopy
+// and isByref answer false, connection
+// answers nil with no NSConnection created,
+// and dispatch clears the components and
+// encoded ports with no port message sent
+// or received in-process. A non-NSPort
+// port, non-array components, or a
+// component neither NSData nor NSPort
+// raises NSInvalidArgumentException with
+// old values staying. Coder selectors do
+// not leak onto ports and port selectors
+// do not leak onto the coder. Equality and
+// hash are by identity; there is no copy.
+@class NSConnection;
+@interface NSPortCoder : NSObject
++ (NSPortCoder *)portCoderWithReceivePort:(NSPort *)receivePort
+    sendPort:(NSPort *)sendPort
+    components:(NSArray *)components;
+- (id)initWithReceivePort:(NSPort *)receivePort
+    sendPort:(NSPort *)sendPort
+    components:(NSArray *)components;
+- (NSConnection *)connection;
+- (void)encodePortObject:(NSPort *)port;
+- (NSPort *)decodePortObject;
+- (BOOL)isBycopy;
+- (BOOL)isByref;
+- (void)dispatch;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
