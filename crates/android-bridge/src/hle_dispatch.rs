@@ -22101,6 +22101,86 @@ fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [
     true
 }
 
+/// Null-destructor guard for the pinned guest
+/// libswiftCore. The v0.229.0 tester passed the
+/// dictionary-grow load, then died SIGSEGV pc 0x0
+/// fault 0x0 with lr libswiftCore+0x2e99a4, returns
+/// +0x2ea5f0 (release dealloc path), the retain/release
+/// cave +0x4a31e0, and SwiftUI+0x8b41f8 (the mutation
+/// function's grow call), x0/x20/x25 the same attribute
+/// dictionary storage untagged at 0xf02024000. The
+/// grow/rehash helper allocated the new storage, moved
+/// or copied the elements, zeroed the old count on the
+/// move path, and released the old storage; the
+/// refcount reached zero and `__swift_release_dealloc`
+/// (+0x2e9988) loaded the heap destructor from
+/// metadata-16 (`ldur x8,[x8,#-16]` at +0x2e9998) and
+/// called it unconditionally (`blr x8` at +0x2e99a0).
+/// That slot is zero for this runtime-instantiated
+/// generic `_DictionaryStorage` metadata, so the call
+/// went to pc 0. Prespecialized storage metadata in
+/// the same image carries the destructor at that slot;
+/// the generic instantiation the guest runtime built
+/// for the SwiftUI attribute key/value types does not.
+///
+/// Guard the one destructor call site in the image:
+/// the `blr x8` branches with plain `b` (x30 keeps the
+/// dealloc return address) to a cave in the __TEXT
+/// tail zero padding after the retain/release caves
+/// that returns to the epilogue when the destructor
+/// is null and otherwise replays the call. A null
+/// destructor then leaks the dead storage instead of
+/// crashing: on this path its elements already moved
+/// or were copied into the new storage and its count
+/// was zeroed, so no live value is skipped, and any
+/// other null-destructor object was already headed
+/// for the same pc-0 crash. Guarded on the exact
+/// load/call/epilogue words and zero cave words; any
+/// mismatch refuses the patch.
+fn patch_guest_swiftcore_null_destructor(install_name: &str, bytes: &mut [u8]) -> bool {
+    // __swift_release_dealloc destructor call.
+    const SITE: usize = 0x2e99a0;
+    const SITE_WORD: u32 = 0xd63f_0100; // blr x8
+    const LOAD_WORD: u32 = 0xf85f_0108; // ldur x8,[x8,#-16]
+    const CAVE: usize = 0x4a3740;
+    const CAVE_WORDS: usize = 3;
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    if word(bytes, SITE - 12) != Some(0xf940_0008) // ldr x8,[x0]
+        || word(bytes, SITE - 8) != Some(LOAD_WORD)
+        || word(bytes, SITE - 4) != Some(0xaa00_03f4) // mov x20,x0
+        || word(bytes, SITE) != Some(SITE_WORD)
+    {
+        return false;
+    }
+    for i in 0..CAVE_WORDS {
+        if word(bytes, CAVE + i * 4) != Some(0) {
+            return false;
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    let cave_words = [
+        0xb400_0048, // cbz x8,CAVE+8 (null destructor: skip)
+        SITE_WORD,   // blr x8
+        branch(CAVE + 8, SITE + 4),
+    ];
+    for (i, w) in cave_words.iter().enumerate() {
+        bytes[CAVE + i * 4..CAVE + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    let to_cave = branch(SITE, CAVE);
+    bytes[SITE..SITE + 4].copy_from_slice(&to_cave.to_le_bytes());
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -26595,6 +26675,7 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftcore_small_metadata_guard(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_uniquely_referenced_tagged(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_retain_release_tagged(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_null_destructor(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -32278,6 +32359,48 @@ mod tests {
         assert_eq!(at(&bytes, 0x337c00), 0xf100_041f);
         // Second application refuses.
         assert!(!patch_guest_swiftcore_retain_release_tagged(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+    }
+
+    #[test]
+    fn guest_swiftcore_null_destructor_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x4a4000];
+        let put = |bytes: &mut [u8], off: usize, w: u32| {
+            bytes[off..off + 4].copy_from_slice(&w.to_le_bytes());
+        };
+        // __swift_release_dealloc destructor load + call.
+        put(&mut bytes, 0x2e9994, 0xf940_0008); // ldr x8,[x0]
+        put(&mut bytes, 0x2e9998, 0xf85f_0108); // ldur x8,[x8,#-16]
+        put(&mut bytes, 0x2e999c, 0xaa00_03f4); // mov x20,x0
+        put(&mut bytes, 0x2e99a0, 0xd63f_0100); // blr x8
+        assert!(!patch_guest_swiftcore_null_destructor(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftcore_null_destructor(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+        let at = |bytes: &[u8], off: usize| {
+            u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+        };
+        let target = |bytes: &[u8], off: usize| {
+            let w = at(bytes, off);
+            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
+            (off as i64 + imm as i64 * 4) as usize
+        };
+        // Call site branches to the cave; the cave skips a
+        // null destructor and otherwise replays blr x8.
+        assert_eq!(at(&bytes, 0x2e99a0) & 0xfc00_0000, 0x1400_0000);
+        assert_eq!(target(&bytes, 0x2e99a0), 0x4a3740);
+        assert_eq!(at(&bytes, 0x4a3740), 0xb400_0048); // cbz x8,+8
+        assert_eq!(at(&bytes, 0x4a3744), 0xd63f_0100); // blr x8
+        assert_eq!(target(&bytes, 0x4a3748), 0x2e99a4);
+        // Load words untouched; second application refuses.
+        assert_eq!(at(&bytes, 0x2e9998), 0xf85f_0108);
+        assert!(!patch_guest_swiftcore_null_destructor(
             "/usr/lib/swift/libswiftCore.dylib",
             &mut bytes
         ));
