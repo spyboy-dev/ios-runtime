@@ -3453,6 +3453,7 @@ impl FoundationRuntime {
             | "NSAttributedStringMarkdownParsingOptions"
             | "NSClassDescription"
             | "NSScriptClassDescription"
+            | "NSScriptCoercionHandler"
         ) {
             return None;
         }
@@ -3568,6 +3569,7 @@ impl FoundationRuntime {
             | "NSAttributedStringMarkdownParsingOptions"
             | "NSClassDescription"
             | "NSScriptClassDescription"
+            | "NSScriptCoercionHandler"
         ) {
             return None;
         }

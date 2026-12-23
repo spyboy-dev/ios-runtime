@@ -4238,6 +4238,18 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptCoercionHandler", &[
+            ("sharedCoercionHandler", "@@:"),
+            ("shared", "@@:"),
+            ("init", "@@:"),
+            ("registerCoercer:selector:toConvertFromClass:toClass:", "v@:@:# #"),
+            ("registerCoercer:selector:toConvertFrom:to:", "v@:@:# #"),
+            ("coerceValue:toClass:", "@@:@#"),
+            ("coerceValue:to:", "@@:@#"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22526,6 +22538,11 @@ impl FoundationRuntime {
                     dictionary_addr: 0,
                 }
             }
+            "NSScriptCoercionHandler" => {
+                FoundationObject::ScriptCoercionHandler {
+                    coercers: Vec::new(),
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22851,6 +22868,10 @@ impl FoundationRuntime {
                 self.script_class_description_send(
                     selector, receiver, args)
             }
+            "NSScriptCoercionHandler" => {
+                self.script_coercion_handler_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -23061,6 +23082,23 @@ impl FoundationRuntime {
                     let hint = self.orthography_hint(orthography);
                     compute_tags(&text, range, unit, &scheme, options, &hint, selector)?;
                     Ok(FoundationValue::Void)
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSScriptCoercionHandler" => match selector {
+                // Gate widening 129. The shared
+                // handler is one real singleton
+                // holding its registered
+                // coercers in-process.
+                "sharedCoercionHandler" | "shared" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "scriptCoercionHandler",
+                            FoundationObject::ScriptCoercionHandler {
+                                coercers: Vec::new(),
+                            },
+                        ),
+                    ))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -51088,6 +51126,379 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSScriptClassDescription",
+                selector)),
+        }
+    }
+
+    fn script_coercion_handler_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 129. Registered
+        // coercers held as real (from class,
+        // to class, coercer, selector)
+        // values in-process; re-registering
+        // the same pair replaces it. Plain
+        // init holds none. Built-in
+        // coercions run for real: a value
+        // already of the target class (or
+        // its mutable variant) returns
+        // itself, NSString parses to
+        // NSNumber and forms an NSURL,
+        // NSNumber and NSURL render to
+        // NSString, NSArray and NSSet
+        // convert to each other, and a
+        // lone value wraps in an NSArray.
+        // A registered host-readable
+        // coercer is dispatched its selector
+        // with the value for real; a guest
+        // coercer is held opaque and the
+        // value returns unchanged, as it
+        // does when no coercion is known.
+        // No Apple Event is sent anywhere.
+        // A nil or non-object coercer, an
+        // empty or non-selector selector, a
+        // nil or non-object from/to class,
+        // or a nil to class in coerce
+        // raises NSInvalidArgumentException
+        // with old registrations staying.
+        // Coercion selectors do not leak
+        // onto other objects and their
+        // selectors do not leak onto the
+        // handler. Identity equality and
+        // hash, no copy.
+        let coercers = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptCoercionHandler {
+                    coercers,
+                },
+            ) => coercers.clone(),
+            _ => {
+                return Err(missing(
+                    "NSScriptCoercionHandler",
+                ))
+            }
+        };
+        let class_name = |this: &Self,
+                          args: &[FoundationValue],
+                          i: usize|
+         -> Result<String, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    this.class_name_of(*id).map_err(
+                        |_| {
+                            provider_invalid(
+                                "NSScriptCoercionHandler class must be an object",
+                            )
+                        },
+                    )
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => {
+                    Ok(format!("guest:{addr:#x}"))
+                }
+                _ => Err(provider_invalid(
+                    "NSScriptCoercionHandler class must be an object",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptCoercionHandler {
+                        coercers: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "registerCoercer:selector:toConvertFromClass:toClass:"
+            | "registerCoercer:selector:toConvertFrom:to:" => {
+                let (coercer, coercer_addr) =
+                    match args.get(0) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {
+                            (Some(*id), 0)
+                        }
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {
+                            (None, *addr)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCoercionHandler coercer must be an object",
+                            ))
+                        }
+                    };
+                let sel = match args.get(1) {
+                    Some(FoundationValue::String(
+                        text,
+                    )) if !text.is_empty() => {
+                        text.clone()
+                    }
+                    Some(FoundationValue::Object(
+                        id,
+                    )) if id.0 != 0 => self
+                        .string_value(*id)
+                        .filter(|t| !t.is_empty())
+                        .ok_or_else(|| {
+                            provider_invalid(
+                                "NSScriptCoercionHandler selector must not be empty",
+                            )
+                        })?,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptCoercionHandler selector must not be empty",
+                        ))
+                    }
+                };
+                let from = class_name(self, args, 2)?;
+                let to = class_name(self, args, 3)?;
+                if let Some(
+                    FoundationObject::ScriptCoercionHandler {
+                        coercers: slot,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    slot.retain(|(f, t, _, _, _)| {
+                        !(f == &from && t == &to)
+                    });
+                    slot.push((
+                        from,
+                        to,
+                        coercer,
+                        coercer_addr,
+                        sel,
+                    ));
+                }
+                Ok(FoundationValue::Void)
+            }
+            "coerceValue:toClass:" | "coerceValue:to:" => {
+                let to = class_name(self, args, 1)?;
+                let (value, value_class) =
+                    match args.get(0) {
+                        Some(FoundationValue::Null)
+                        | None => {
+                            return Ok(
+                                FoundationValue::Null,
+                            )
+                        }
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {
+                            let class = self
+                                .class_name_of(*id)
+                                .map_err(|_| {
+                                    provider_invalid(
+                                        "NSScriptCoercionHandler value must be an object",
+                                    )
+                                })?;
+                            (Some(*id), class)
+                        }
+                        Some(FoundationValue::String(
+                            text,
+                        )) => {
+                            let id = self.nsstring(text);
+                            (Some(id), "NSString".to_string())
+                        }
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {
+                            return Ok(
+                                FoundationValue::GuestAddr(
+                                    *addr,
+                                ),
+                            )
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCoercionHandler value must be an object",
+                            ))
+                        }
+                    };
+                let value = value.unwrap();
+                let mutable_of = |name: &str| {
+                    name.strip_prefix("NSMutable")
+                        .map(|rest| {
+                            format!("NS{rest}")
+                        })
+                };
+                if value_class == to
+                    || mutable_of(&value_class)
+                        .as_deref()
+                        == Some(to.as_str())
+                    || mutable_of(&to).as_deref()
+                        == Some(value_class.as_str())
+                    || to == "NSObject"
+                {
+                    return Ok(FoundationValue::Object(
+                        value,
+                    ));
+                }
+                // Registered coercer wins over
+                // the built-ins.
+                if let Some((_, _, coercer, _, sel)) =
+                    coercers.iter().find(|(f, t, _, _, _)| {
+                        f == &value_class && t == &to
+                    })
+                {
+                    if let Some(coercer) = coercer {
+                        let coercer_class = self
+                            .class_name_of(*coercer)
+                            .unwrap_or_default();
+                        if let Ok(result) = self
+                            .send_message(
+                                &coercer_class,
+                                sel,
+                                *coercer,
+                                &[FoundationValue::Object(
+                                    value,
+                                )],
+                            )
+                        {
+                            return Ok(result);
+                        }
+                    }
+                    // Guest coercer held opaque:
+                    // value returns unchanged.
+                    return Ok(FoundationValue::Object(
+                        value,
+                    ));
+                }
+                let text = self.string_value(value);
+                let coerced = match (
+                    value_class.as_str(),
+                    to.as_str(),
+                ) {
+                    ("NSString", "NSNumber")
+                    | ("NSMutableString", "NSNumber") => {
+                        text.as_deref().and_then(|t| {
+                            let t = t.trim();
+                            if let Ok(v) =
+                                t.parse::<i64>()
+                            {
+                                Some(self.alloc(
+                                    FoundationObject::Number(
+                                        NumberValue::Int(v),
+                                    ),
+                                ))
+                            } else if let Ok(v) =
+                                t.parse::<f64>()
+                            {
+                                Some(self.alloc(
+                                    FoundationObject::Number(
+                                        NumberValue::Double(v),
+                                    ),
+                                ))
+                            } else {
+                                None
+                            }
+                        })
+                    }
+                    ("NSNumber", "NSString")
+                    | ("NSNumber", "NSMutableString") => {
+                        let rendered =
+                            self.object_description(value);
+                        Some(self.nsstring(&rendered))
+                    }
+                    ("NSString", "NSURL")
+                    | ("NSMutableString", "NSURL") => {
+                        text.as_deref()
+                            .filter(|t| !t.is_empty())
+                            .map(|t| {
+                                self.alloc(
+                                    FoundationObject::Url(
+                                        crate::parse_url(t),
+                                    ),
+                                )
+                            })
+                    }
+                    ("NSURL", "NSString")
+                    | ("NSURL", "NSMutableString") => {
+                        match self.objects.get(&value) {
+                            Some(FoundationObject::Url(
+                                parts,
+                            )) => {
+                                let rendered =
+                                    parts.string.clone();
+                                Some(
+                                    self.nsstring(&rendered),
+                                )
+                            }
+                            _ => None,
+                        }
+                    }
+                    ("NSArray", "NSSet")
+                    | ("NSMutableArray", "NSSet")
+                    | ("NSArray", "NSMutableSet")
+                    | ("NSMutableArray", "NSMutableSet") => {
+                        self.array_items(value).ok().map(
+                            |items| {
+                                self.alloc(
+                                    FoundationObject::Set(
+                                        items,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    ("NSSet", "NSArray")
+                    | ("NSMutableSet", "NSArray")
+                    | ("NSSet", "NSMutableArray")
+                    | ("NSMutableSet", "NSMutableArray") => {
+                        self.set_items(value).ok().map(
+                            |items| {
+                                self.alloc(
+                                    FoundationObject::Array(
+                                        items,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    (_, "NSArray")
+                    | (_, "NSMutableArray") => {
+                        Some(self.nsarray(&[value]))
+                    }
+                    _ => None,
+                };
+                Ok(FoundationValue::Object(
+                    coerced.unwrap_or(value),
+                ))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let pairs: Vec<String> = coercers
+                    .iter()
+                    .map(|(f, t, _, _, sel)| {
+                        format!("{f}->{t} via {sel}")
+                    })
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSScriptCoercionHandler: {:#x}> {{ coercers: {}, pairs: [{}] }}",
+                        receiver.0,
+                        coercers.len(),
+                        pairs.join(", "),
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSScriptCoercionHandler",
                 selector)),
         }
     }

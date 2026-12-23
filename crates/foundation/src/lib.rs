@@ -862,6 +862,26 @@ enum FoundationObject {
         dictionary: Option<ObjectId>,
         dictionary_addr: u64,
     },
+    /// NSScriptCoercionHandler (gate
+    /// widening 129). Registered coercers
+    /// held as real (from class, to class,
+    /// coercer, selector) values
+    /// in-process; built-in NSString,
+    /// NSNumber, NSURL, NSArray and NSSet
+    /// coercions run for real, and a
+    /// host-readable registered coercer is
+    /// dispatched for real. A guest coercer
+    /// is held opaque. No Apple Event is
+    /// sent anywhere.
+    ScriptCoercionHandler {
+        coercers: Vec<(
+            String,
+            String,
+            Option<ObjectId>,
+            u64,
+            String,
+        )>,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1928,6 +1948,9 @@ impl FoundationRuntime {
             FoundationObject::ScriptClassDescription {
                 ..
             } => "NSScriptClassDescription".to_string(),
+            FoundationObject::ScriptCoercionHandler {
+                ..
+            } => "NSScriptCoercionHandler".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
