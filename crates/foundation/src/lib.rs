@@ -746,6 +746,8 @@ enum FoundationObject {
     FileVersion {
         url: ObjectId,
         resolved: bool,
+        discardable: bool,
+        removed: bool,
     },
     FileAccessIntent {
         url: ObjectId,
@@ -17977,6 +17979,128 @@ mod tests {
             assert_eq!(domain_of(err),
                 "NSInvalidArgumentException");
         }
+    }
+    #[test]
+    fn file_version_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSFileVersion";
+        let ov = FoundationValue::Object;
+        // Plain init: no item, unresolved, idle.
+        let version = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", version, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "URL", version, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isResolved", version,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isDiscardable",
+            version, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isConflict", version,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "persistentIdentifier",
+            version, &[]).unwrap(), FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            version, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSFileVersion"));
+        assert!(desc.contains("url: none"));
+        assert!(desc.contains("removed: false"));
+        // Current version holds the real item URL.
+        let url = rt.nsurl("file:///tmp/doc.txt");
+        let current = rt.send_class_message(cls,
+            "currentVersionOfItemAtURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(current, version);
+        assert_eq!(rt.send_message(cls, "URL", current, &[])
+            .unwrap(), ov(url));
+        assert_eq!(rt.send_message(cls, "isResolved", current,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        let name_id = rt.send_message(cls, "localizedName",
+            current, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(name_id).unwrap(),
+            "doc.txt");
+        // Resolved and discardable are real values.
+        rt.send_message(cls, "setResolved:", current,
+            &[FoundationValue::Bool(false)]).unwrap();
+        rt.send_message(cls, "setDiscardable:", current,
+            &[FoundationValue::Bool(true)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isResolved", current,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isDiscardable",
+            current, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // No version store: other versions empty,
+        // persistent lookup nil, remove-other true.
+        let others = rt.send_class_message(cls,
+            "otherVersionsOfItemAtURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        assert!(matches!(rt.objects.get(&others),
+            Some(FoundationObject::Array(items))
+                if items.is_empty()));
+        let pid = rt.nsstring("pid-1");
+        assert_eq!(rt.send_class_message(cls,
+            "versionOfItemAtURL:forPersistentIdentifier:",
+            &[ov(url), ov(pid)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_class_message(cls,
+            "removeOtherVersionsOfItemAtURL:error:",
+            &[ov(url), FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(true));
+        // Remove marks removed, idempotent.
+        assert_eq!(rt.send_message(cls,
+            "removeAndReturnError:", current,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "removeAndReturnError:", current,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(true));
+        let desc_id = rt.send_message(cls, "description",
+            current, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("removed: true"));
+        // Invalid values raise, old values stay.
+        let date = rt.alloc_default("NSDate").unwrap();
+        let web = rt.nsurl("https://example.com/doc.txt");
+        assert!(rt.send_class_message(cls,
+            "currentVersionOfItemAtURL:",
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls,
+            "currentVersionOfItemAtURL:", &[ov(date)])
+            .is_err());
+        assert!(rt.send_class_message(cls,
+            "otherVersionsOfItemAtURL:", &[ov(web)])
+            .is_err());
+        assert!(rt.send_class_message(cls,
+            "versionOfItemAtURL:forPersistentIdentifier:",
+            &[ov(url), FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "setResolved:", current,
+            &[ov(date)]).is_err());
+        assert!(rt.send_message(cls, "setDiscardable:",
+            current, &[]).is_err());
+        assert!(rt.send_message(cls,
+            "replaceItemAtURL:options:error:", current,
+            &[FoundationValue::Null,
+              FoundationValue::Int(0),
+              FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "replaceItemAtURL:options:error:", current,
+            &[ov(url), FoundationValue::Int(7),
+              FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "isDiscardable",
+            current, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", version,
+            &[ov(version)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", version,
+            &[ov(current)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", version, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", current, &[])
+                .unwrap());
     }
     #[test]
     fn bundle_resource_request_holds_real_values() {

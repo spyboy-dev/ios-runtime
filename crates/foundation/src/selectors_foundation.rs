@@ -3437,6 +3437,7 @@ impl FoundationRuntime {
             | "NSURLDownload"
             | "NSPort"
             | "NSBundleResourceRequest"
+            | "NSFileVersion"
         ) {
             return None;
         }
@@ -3536,6 +3537,7 @@ impl FoundationRuntime {
             | "NSURLDownload"
             | "NSPort"
             | "NSBundleResourceRequest"
+            | "NSFileVersion"
         ) {
             return None;
         }

@@ -4004,6 +4004,10 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setDiscardable:", "v@:c"),
             ("replaceItemAtURL:options:error:", "c@:@ Q^@"),
             ("removeAndReturnError:", "c@:^^@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
@@ -22196,6 +22200,8 @@ impl FoundationRuntime {
             "NSFileVersion" => FoundationObject::FileVersion {
                 url: ObjectId::default(),
                 resolved: false,
+                discardable: false,
+                removed: false,
             },
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
@@ -22702,22 +22708,65 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSFileVersion" => match selector {
-                "otherVersionsOfItemAtURL:" | "unresolvedConflictVersionsOfItemAtURL:" => {
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(Vec::new()))))
+                // Gate widening 113. No version store
+                // in-process: there are no other or
+                // conflict versions to list and no
+                // nonlocal versions to fetch, so those
+                // answer empty after validating the
+                // file URL. The current version is
+                // real: it holds the item URL itself.
+                // Persistent identifiers are never
+                // minted here, so a lookup by one
+                // answers nil. A nil, non-URL or
+                // non-file URL, or a nil persistent
+                // identifier, raises
+                // NSInvalidArgumentException.
+                "otherVersionsOfItemAtURL:"
+                | "unresolvedConflictVersionsOfItemAtURL:" => {
+                    self.coordinator_file_url(args, 0, selector)?;
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::Array(Vec::new())),
+                    ))
                 }
-                "currentVersionOfItemAtURL:"
-                | "versionOfItemAtURL:forPersistentIdentifier:" => Ok(FoundationValue::Null),
-                "removeOtherVersionsOfItemAtURL:error:" => Ok(FoundationValue::Bool(true)),
+                "currentVersionOfItemAtURL:" => {
+                    let url =
+                        self.coordinator_file_url(args, 0, selector)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::FileVersion {
+                            url,
+                            resolved: true,
+                            discardable: false,
+                            removed: false,
+                        },
+                    )))
+                }
+                "versionOfItemAtURL:forPersistentIdentifier:" => {
+                    self.coordinator_file_url(args, 0, selector)?;
+                    if a_opt_obj(args, 1).is_none() {
+                        return Err(provider_invalid(
+                            "NSFileVersion persistent identifier must not be nil",
+                        ));
+                    }
+                    Ok(FoundationValue::Null)
+                }
+                "removeOtherVersionsOfItemAtURL:error:" => {
+                    self.coordinator_file_url(args, 0, selector)?;
+                    Ok(FoundationValue::Bool(true))
+                }
                 "getNonlocalVersionsOfItemAtURL:completionHandler:" => {
+                    self.coordinator_file_url(args, 0, selector)?;
                     let block = a_addr(args, 1);
-                    let versions = self.alloc(FoundationObject::Array(Vec::new()));
-                    let null = self.nsnull();
-                    self.pending_blocks.push(PendingBlock {
-                        ordered: Vec::new(),
-                        block,
-                        objects: vec![versions, null],
-                        ints: Vec::new(),
-                    });
+                    if block != 0 {
+                        let versions =
+                            self.alloc(FoundationObject::Array(Vec::new()));
+                        let null = self.nsnull();
+                        self.pending_blocks.push(PendingBlock {
+                            ordered: Vec::new(),
+                            block,
+                            objects: vec![versions, null],
+                            ints: Vec::new(),
+                        });
+                    }
                     Ok(FoundationValue::Void)
                 }
                 _ => Err(no_method(class, selector)),
@@ -47621,13 +47670,79 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
-        let (url, resolved) = match self.objects.get(&receiver) {
-            Some(FoundationObject::FileVersion { url, resolved }) => (*url, *resolved),
-            _ => return Err(missing("NSFileVersion")),
-        };
+        // Gate widening 113. URL, resolved,
+        // discardable and removed state held as
+        // real values in-process; plain init
+        // holds no item, unresolved, not
+        // discardable and not removed. There is
+        // no version store in-process, so there
+        // is no saving computer, modification
+        // date or persistent identifier (all
+        // nil) and no conflict version; replace
+        // copies the held item contents for
+        // real, and remove only marks this
+        // version removed. A nil, non-URL or
+        // non-file replace target, replace
+        // options other than 0 or 1, or a
+        // non-BOOL resolved/discardable value
+        // raises NSInvalidArgumentException;
+        // nothing is coerced or stored and old
+        // values stay. Identity equality and
+        // hash, no copy.
+        let (url, resolved, discardable, removed) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::FileVersion {
+                    url,
+                    resolved,
+                    discardable,
+                    removed,
+                }) => (*url, *resolved, *discardable, *removed),
+                _ => return Err(missing("NSFileVersion")),
+            };
         match selector {
-            "URL" => Ok(FoundationValue::Object(url)),
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::FileVersion {
+                        url: ObjectId::default(),
+                        resolved: false,
+                        discardable: false,
+                        removed: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let path = if url.0 == 0 {
+                    "none".to_string()
+                } else {
+                    self.file_path_of_url(url)
+                        .unwrap_or_else(|| "none".to_string())
+                };
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSFileVersion: {:#x}> {{ url: {}, resolved: {}, discardable: {}, conflict: false, removed: {} }}",
+                        receiver.0, path, resolved, discardable,
+                        removed,
+                    ),
+                )))
+            }
+            "URL" => {
+                if url.0 == 0 {
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::Object(url))
+                }
+            }
             "localizedName" => {
+                if url.0 == 0 {
+                    return Ok(FoundationValue::Null);
+                }
                 let parsed = self.url_parsed(url)?;
                 let name = parsed
                     .path
@@ -47635,25 +47750,63 @@ impl FoundationRuntime {
                     .next()
                     .unwrap_or_default()
                     .to_string();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(name))))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(name)),
+                ))
             }
-            "localizedNameOfSavingComputer" | "modificationDate" | "persistentIdentifier" => {
-                Ok(FoundationValue::Null)
-            }
+            "localizedNameOfSavingComputer" | "modificationDate"
+            | "persistentIdentifier" => Ok(FoundationValue::Null),
             "isResolved" => Ok(FoundationValue::Bool(resolved)),
             "setResolved:" => {
-                let resolved = a_bool(args, 0, selector)?;
-                if let Some(FoundationObject::FileVersion { resolved: slot, .. }) =
-                    self.objects.get_mut(&receiver)
+                let value = a_bool(args, 0, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSFileVersion resolved must be a BOOL",
+                    )
+                })?;
+                if let Some(FoundationObject::FileVersion {
+                    resolved: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
                 {
-                    *slot = resolved;
+                    *slot = value;
                 }
                 Ok(FoundationValue::Void)
             }
-            "isConflict" | "isDiscardable" => Ok(FoundationValue::Bool(false)),
-            "setDiscardable:" => Ok(FoundationValue::Void),
+            "isConflict" => Ok(FoundationValue::Bool(false)),
+            "isDiscardable" => {
+                Ok(FoundationValue::Bool(discardable))
+            }
+            "setDiscardable:" => {
+                let value = a_bool(args, 0, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSFileVersion discardable must be a BOOL",
+                    )
+                })?;
+                if let Some(FoundationObject::FileVersion {
+                    discardable: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
             "replaceItemAtURL:options:error:" => {
-                let target = a_obj(args, 0, selector)?;
+                let target =
+                    self.coordinator_file_url(args, 0, selector)?;
+                let options = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSFileVersion replace options must be an integer",
+                    )
+                })?;
+                if options != 0 && options != 1 {
+                    return Err(provider_invalid(
+                        "NSFileVersion replace options must be 0 or 1",
+                    ));
+                }
+                if url.0 == 0 || removed {
+                    return Ok(FoundationValue::Bool(false));
+                }
                 let source_path = self.url_file_path(url)?;
                 let target_path = self.url_file_path(target)?;
                 let source = self.resolve_path(&source_path)?;
@@ -47666,7 +47819,16 @@ impl FoundationRuntime {
                     Err(e) => Err(io_error(&e)),
                 }
             }
-            "removeAndReturnError:" => Ok(FoundationValue::Bool(true)),
+            "removeAndReturnError:" => {
+                if let Some(FoundationObject::FileVersion {
+                    removed: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = true;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
             _ => Err(no_method("NSFileVersion", selector)),
         }
     }
