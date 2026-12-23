@@ -1761,7 +1761,23 @@ pub mod libsys_fn {
     // or a short count KERN_INVALID_ARGUMENT.
     pub const THREAD_CREATE: u32 = 1417;
     pub const THREAD_CREATE_RUNNING: u32 = 1418;
-    pub const LAST: u32 = 1418;
+    // thread_switch/thread_depress_abort past
+    // thread_create_running: neither had a symbol
+    // alias. One guest thread: switch to
+    // THREAD_NULL or self is the sched_yield shape
+    // and succeeds at once; the depress (1) and
+    // wait (2) options have no scheduler here to
+    // depress or wait on, so they also return
+    // immediately (bridge limit, cond-wait rule)
+    // and no priority depression is ever pending,
+    // which is why depress_abort of self succeeds
+    // as a no-op. An option past 2, a switch to
+    // any other thread, and depress_abort of a
+    // non-self or null thread are
+    // KERN_INVALID_ARGUMENT (thread_info rule).
+    pub const THREAD_SWITCH: u32 = 1419;
+    pub const THREAD_DEPRESS_ABORT: u32 = 1420;
+    pub const LAST: u32 = 1420;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2365,6 +2381,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_thread_create" => f::THREAD_CREATE,
         "_thread_create_running" =>
             f::THREAD_CREATE_RUNNING,
+        "_thread_switch" => f::THREAD_SWITCH,
+        "_thread_depress_abort" =>
+            f::THREAD_DEPRESS_ABORT,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -17192,6 +17211,23 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::THREAD_SWITCH | f::THREAD_DEPRESS_ABORT => {
+            // thread_switch(new_thread, option,
+            // timeout_ms); thread_depress_abort(thread).
+            let thread = x[0] as u32;
+            let self_port =
+                darwin_kernel::mach_ipc::THREAD_SELF_PORT;
+            let kr: u32 = if index == f::THREAD_DEPRESS_ABORT {
+                if thread == self_port { 0 } else { 4 }
+            } else if (x[1] as u32) > 2
+                || (thread != 0 && thread != self_port)
+            {
+                4 // KERN_INVALID_ARGUMENT
+            } else {
+                0 // yield/depress/wait: immediate here
+            };
+            ret(gate, u64::from(kr));
+        }
         f::THREAD_CREATE | f::THREAD_CREATE_RUNNING => {
             // thread_create(task, &child);
             // thread_create_running(task, flavor,
@@ -29249,7 +29285,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1418);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::THREAD_CREATE_RUNNING));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29268,7 +29305,7 @@ mod tests {
                          [1, out, 0, 0, 0, 0, 0, 0, 0]), 6);
         assert_eq!(call(&mut core, libsys_fn::THREAD_CREATE_RUNNING,
                          [1, 6, out + 16, 68, out, 0, 0, 0, 0]), 6);
-        assert_eq!(core.read_u64(out), Ok(0xdead_beef));
+        assert_eq!(core.read_u64(out).unwrap(), 0xdead_beef);
         for (index, x, want) in [
             (libsys_fn::THREAD_CREATE,
              [0, out, 0, 0, 0, 0, 0, 0, 0], 4),
@@ -29284,6 +29321,55 @@ mod tests {
              [1, 6, out + 16, 67, out, 0, 0, 0, 0], 4),
             (libsys_fn::THREAD_CREATE_RUNNING,
              [9999, 6, out + 16, 68, out, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn thread_switch_and_depress_abort() {
+        for (name, index) in [
+            ("_thread_switch", libsys_fn::THREAD_SWITCH),
+            ("_thread_depress_abort",
+             libsys_fn::THREAD_DEPRESS_ABORT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1420);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        for (index, x, want) in [
+            // Yield to null/self, every option.
+            (libsys_fn::THREAD_SWITCH,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::THREAD_SWITCH,
+             [2, 0, 0, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::THREAD_SWITCH,
+             [0, 1, 100, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::THREAD_SWITCH,
+             [2, 2, 100, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::THREAD_SWITCH,
+             [0, 3, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_SWITCH,
+             [9999, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_SWITCH,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            // No depression pending: self no-op.
+            (libsys_fn::THREAD_DEPRESS_ABORT,
+             [2, 0, 0, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::THREAD_DEPRESS_ABORT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_DEPRESS_ABORT,
+             [9999, 0, 0, 0, 0, 0, 0, 0, 0], 4),
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
