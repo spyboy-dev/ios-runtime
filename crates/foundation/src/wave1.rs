@@ -49241,7 +49241,6 @@ impl FoundationRuntime {
         // with the old value staying.
         let value = match args.first() {
             Some(FoundationValue::Double(v)) => *v,
-            Some(FoundationValue::Float(v)) => *v as f64,
             Some(FoundationValue::Int(v)) => *v as f64,
             _ => {
                 return Err(provider_invalid(

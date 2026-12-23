@@ -18829,6 +18829,166 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn connection_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSConnection";
+        let ov = FoundationValue::Object;
+        // Plain init: no ports, no root object,
+        // no delegate, default mode, zero
+        // timeouts, valid.
+        let conn = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", conn, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "receivePort",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "sendPort",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "rootObject",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "delegate",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isValid",
+            conn, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "requestTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(0.0));
+        assert_eq!(rt.send_message(cls, "replyTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(0.0));
+        let modes = rt.send_message(cls, "requestModes",
+            conn, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(modes).unwrap(), 1);
+        let first = rt.nsarray_object_at(modes, 0)
+            .unwrap();
+        assert_eq!(rt.string_value(first).unwrap(),
+            "NSDefaultRunLoopMode");
+        let desc_id = rt.send_message(cls, "description",
+            conn, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSConnection"));
+        assert!(desc.contains("receivePort: none"));
+        assert!(desc.contains("valid: true"));
+        // Port init holds validated ports; bad
+        // ports raise with old values staying.
+        let recv = rt.alloc_default("NSPort").unwrap();
+        rt.send_message("NSPort", "init", recv, &[])
+            .unwrap();
+        let send = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        rt.send_message("NSMessagePort", "init", send,
+            &[]).unwrap();
+        let number = rt.alloc_default("NSNumber")
+            .unwrap();
+        rt.send_message(cls,
+            "initWithReceivePort:sendPort:", conn,
+            &[ov(recv), ov(send)]).unwrap();
+        assert_eq!(rt.send_message(cls, "receivePort",
+            conn, &[]).unwrap(), ov(recv));
+        assert_eq!(rt.send_message(cls, "sendPort",
+            conn, &[]).unwrap(), ov(send));
+        assert!(rt.send_message(cls,
+            "initWithReceivePort:sendPort:", conn,
+            &[ov(number), ov(send)]).is_err());
+        assert_eq!(rt.send_message(cls, "receivePort",
+            conn, &[]).unwrap(), ov(recv));
+        // Factory holds its ports; bad port raises.
+        let made = rt.send_class_message(cls,
+            "connectionWithReceivePort:sendPort:",
+            &[ov(send), ov(recv)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(made, conn);
+        assert_eq!(rt.send_message(cls, "receivePort",
+            made, &[]).unwrap(), ov(send));
+        assert!(rt.send_class_message(cls,
+            "connectionWithReceivePort:sendPort:",
+            &[ov(number), ov(recv)]).is_err());
+        // Root object and delegate hold and clear;
+        // non-object raises.
+        rt.send_message(cls, "setRootObject:", conn,
+            &[ov(number)]).unwrap();
+        assert_eq!(rt.send_message(cls, "rootObject",
+            conn, &[]).unwrap(), ov(number));
+        assert!(rt.send_message(cls, "setRootObject:",
+            conn, &[FoundationValue::Int(1)]).is_err());
+        rt.send_message(cls, "setDelegate:", conn,
+            &[ov(recv)]).unwrap();
+        assert_eq!(rt.send_message(cls, "delegate",
+            conn, &[]).unwrap(), ov(recv));
+        rt.send_message(cls, "setRootObject:", conn,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "rootObject",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        // Timeouts hold; negative or non-number
+        // raises with old value staying.
+        rt.send_message(cls, "setRequestTimeout:", conn,
+            &[FoundationValue::Double(2.5)]).unwrap();
+        assert_eq!(rt.send_message(cls, "requestTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(2.5));
+        assert!(rt.send_message(cls,
+            "setRequestTimeout:", conn,
+            &[FoundationValue::Double(-1.0)]).is_err());
+        assert!(rt.send_message(cls, "setReplyTimeout:",
+            conn, &[ov(number)]).is_err());
+        assert_eq!(rt.send_message(cls, "requestTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(2.5));
+        rt.send_message(cls, "setReplyTimeout:", conn,
+            &[FoundationValue::Int(3)]).unwrap();
+        assert_eq!(rt.send_message(cls, "replyTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(3.0));
+        // Request modes add without duplicates
+        // and remove; bad modes raise.
+        let mode = rt.nsstring("NSConnectionReplyMode");
+        rt.send_message(cls, "addRequestMode:", conn,
+            &[ov(mode)]).unwrap();
+        rt.send_message(cls, "addRequestMode:", conn,
+            &[ov(mode)]).unwrap();
+        let modes = rt.send_message(cls, "requestModes",
+            conn, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(modes).unwrap(), 2);
+        assert!(rt.send_message(cls, "addRequestMode:",
+            conn, &[ov(number)]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls, "addRequestMode:",
+            conn, &[ov(empty)]).is_err());
+        rt.send_message(cls, "removeRequestMode:", conn,
+            &[ov(mode)]).unwrap();
+        let modes = rt.send_message(cls, "requestModes",
+            conn, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(modes).unwrap(), 1);
+        // Invalidate is real; re-init restores.
+        rt.send_message(cls, "invalidate", conn, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isValid",
+            conn, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        rt.send_message(cls, "init", conn, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid",
+            conn, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // Connection selectors do not leak onto a
+        // port; port selectors do not leak onto
+        // a connection.
+        assert!(rt.send_message("NSPort", "rootObject",
+            recv, &[]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", conn,
+            &[ov(recv), ov(mode)]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            conn, &[ov(conn)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            conn, &[ov(made)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", conn,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", made, &[])
+                .unwrap());
+    }
+    #[test]
     fn distributed_lock_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSDistributedLock";
