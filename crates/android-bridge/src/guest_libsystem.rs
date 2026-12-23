@@ -1746,7 +1746,22 @@ pub mod libsys_fn {
     // KERN_INVALID_TASK.
     pub const TASK_FOR_PID: u32 = 1415;
     pub const TASK_TERMINATE: u32 = 1416;
-    pub const LAST: u32 = 1416;
+    // thread_create/thread_create_running past
+    // task_terminate: neither had a symbol alias.
+    // One guest thread (pthread_create EAGAIN model):
+    // a valid request in the self task is
+    // KERN_RESOURCE_SHORTAGE (6), no second thread
+    // exists to hand out and the out port is left
+    // untouched. Null task or null out is
+    // KERN_INVALID_ARGUMENT, a non-self task
+    // KERN_INVALID_TASK. create_running also
+    // validates the initial state the way
+    // thread_set_state does: only
+    // ARM_THREAD_STATE64 (6, 68 words), null state
+    // or a short count KERN_INVALID_ARGUMENT.
+    pub const THREAD_CREATE: u32 = 1417;
+    pub const THREAD_CREATE_RUNNING: u32 = 1418;
+    pub const LAST: u32 = 1418;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2347,6 +2362,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_port_set_seqno" => f::MACH_PORT_SET_SEQNO,
         "_task_for_pid" => f::TASK_FOR_PID,
         "_task_terminate" => f::TASK_TERMINATE,
+        "_thread_create" => f::THREAD_CREATE,
+        "_thread_create_running" =>
+            f::THREAD_CREATE_RUNNING,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -17174,6 +17192,32 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::THREAD_CREATE | f::THREAD_CREATE_RUNNING => {
+            // thread_create(task, &child);
+            // thread_create_running(task, flavor,
+            // state, count, &child).
+            let task = x[0] as u32;
+            let out = if index == f::THREAD_CREATE {
+                x[1]
+            } else {
+                x[4]
+            };
+            let kr: u32 = if task == 0 || out == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if index == f::THREAD_CREATE_RUNNING
+                && (x[1] as u32 != 6 || x[2] == 0
+                    || (x[3] as u32) < 68)
+            {
+                4 // flavor/state/count, set_state rule
+            } else {
+                6 // KERN_RESOURCE_SHORTAGE: one thread
+            };
+            ret(gate, u64::from(kr));
+        }
         f::TASK_FOR_PID | f::TASK_TERMINATE => {
             // task_for_pid(task, pid, &target);
             // task_terminate(task).
@@ -29141,7 +29185,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1416);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::TASK_TERMINATE));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29192,5 +29237,55 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::TASK_TERMINATE,
                          [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(cell.borrow().libsys.exit_code, Some(0));
+    }
+
+    #[test]
+    fn thread_create_and_create_running() {
+        for (name, index) in [
+            ("_thread_create", libsys_fn::THREAD_CREATE),
+            ("_thread_create_running",
+             libsys_fn::THREAD_CREATE_RUNNING),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1418);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(1024, 8);
+        core.write_u64(out, 0xdead_beef);
+        // Valid requests: one guest thread, shortage,
+        // out port untouched.
+        assert_eq!(call(&mut core, libsys_fn::THREAD_CREATE,
+                         [1, out, 0, 0, 0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_CREATE_RUNNING,
+                         [1, 6, out + 16, 68, out, 0, 0, 0, 0]), 6);
+        assert_eq!(core.read_u64(out), Ok(0xdead_beef));
+        for (index, x, want) in [
+            (libsys_fn::THREAD_CREATE,
+             [0, out, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_CREATE,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_CREATE,
+             [9999, out, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::THREAD_CREATE_RUNNING,
+             [1, 1, out + 16, 68, out, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_CREATE_RUNNING,
+             [1, 6, 0, 68, out, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_CREATE_RUNNING,
+             [1, 6, out + 16, 67, out, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_CREATE_RUNNING,
+             [9999, 6, out + 16, 68, out, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
     }
 }
