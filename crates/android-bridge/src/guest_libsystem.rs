@@ -1847,7 +1847,35 @@ pub mod libsys_fn {
     // KERN_INVALID_ARGUMENT (4, null-out rule).
     pub const HOST_KERNEL_VERSION: u32 = 1428;
     pub const HOST_GET_BOOT_INFO: u32 = 1429;
-    pub const LAST: u32 = 1429;
+    // Processor-set assignment past host identity
+    // so no existing index moves: none of the eight
+    // had a symbol alias and all answered ENOSYS,
+    // while the processor-set family already models
+    // the one set (pset0) every processor, the one
+    // guest task and its thread belong to.
+    // get_assignment hands out that set's port
+    // (allocated once, fresh send reference, the
+    // processor_set_default rule); assign to that
+    // set and assign_default are already-true
+    // no-ops answering KERN_SUCCESS, the wait /
+    // assign_threads flags moving nothing in a
+    // one-set guest. A set port never handed out
+    // and a processor port host_processors never
+    // handed out are KERN_INVALID_ARGUMENT (the
+    // processor_set_info / processor_info rules),
+    // a non-self task KERN_INVALID_TASK (16), a
+    // non-self thread KERN_INVALID_ARGUMENT
+    // (thread_info rule), a null out port
+    // KERN_INVALID_ARGUMENT.
+    pub const PROCESSOR_ASSIGN: u32 = 1430;
+    pub const PROCESSOR_GET_ASSIGNMENT: u32 = 1431;
+    pub const TASK_ASSIGN: u32 = 1432;
+    pub const TASK_ASSIGN_DEFAULT: u32 = 1433;
+    pub const TASK_GET_ASSIGNMENT: u32 = 1434;
+    pub const THREAD_ASSIGN: u32 = 1435;
+    pub const THREAD_ASSIGN_DEFAULT: u32 = 1436;
+    pub const THREAD_GET_ASSIGNMENT: u32 = 1437;
+    pub const LAST: u32 = 1437;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2465,6 +2493,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_wait_until" => f::MACH_WAIT_UNTIL,
         "_host_kernel_version" => f::HOST_KERNEL_VERSION,
         "_host_get_boot_info" => f::HOST_GET_BOOT_INFO,
+        "_processor_assign" => f::PROCESSOR_ASSIGN,
+        "_processor_get_assignment" =>
+            f::PROCESSOR_GET_ASSIGNMENT,
+        "_task_assign" => f::TASK_ASSIGN,
+        "_task_assign_default" => f::TASK_ASSIGN_DEFAULT,
+        "_task_get_assignment" => f::TASK_GET_ASSIGNMENT,
+        "_thread_assign" => f::THREAD_ASSIGN,
+        "_thread_assign_default" =>
+            f::THREAD_ASSIGN_DEFAULT,
+        "_thread_get_assignment" =>
+            f::THREAD_GET_ASSIGNMENT,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -17292,6 +17331,81 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
+        | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
+        | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
+        | f::THREAD_ASSIGN_DEFAULT
+        | f::THREAD_GET_ASSIGNMENT => {
+            // assign(port, pset, [flag]);
+            // assign_default(port, [flag]);
+            // get_assignment(port, &pset).
+            let is_processor = matches!(
+                index,
+                f::PROCESSOR_ASSIGN
+                    | f::PROCESSOR_GET_ASSIGNMENT
+            );
+            let is_task = matches!(
+                index,
+                f::TASK_ASSIGN
+                    | f::TASK_ASSIGN_DEFAULT
+                    | f::TASK_GET_ASSIGNMENT
+            );
+            let get = matches!(
+                index,
+                f::PROCESSOR_GET_ASSIGNMENT
+                    | f::TASK_GET_ASSIGNMENT
+                    | f::THREAD_GET_ASSIGNMENT
+            );
+            let default = matches!(
+                index,
+                f::TASK_ASSIGN_DEFAULT
+                    | f::THREAD_ASSIGN_DEFAULT
+            );
+            let port = x[0] as u32;
+            let port_ok = {
+                let state = cell.borrow();
+                if is_processor {
+                    port != 0
+                        && state
+                            .libsys
+                            .processor_ports
+                            .contains(&port)
+                } else if is_task {
+                    port
+                        == darwin_kernel::mach_ipc::TASK_SELF_PORT
+                } else {
+                    port
+                        == darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                }
+            };
+            let kr: u32 = if get && x[1] == 0 {
+                4 // KERN_INVALID_ARGUMENT, null out
+            } else if !port_ok {
+                if is_task { 16 } else { 4 }
+            } else if get {
+                let name = {
+                    let mut state = cell.borrow_mut();
+                    default_processor_set_port(&mut state.libsys)
+                };
+                if name == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(core, x[1], &name.to_le_bytes());
+                    0
+                }
+            } else if default {
+                0 // already in the one set
+            } else {
+                let known = {
+                    let state = cell.borrow();
+                    let pset = x[1] as u32;
+                    pset != 0
+                        && pset == state.libsys.processor_set_port
+                };
+                if known { 0 } else { 4 }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::HOST_KERNEL_VERSION | f::HOST_GET_BOOT_INFO => {
             // host_*(host, out[512 or 4096]).
             let (host, out) = (x[0] as u32, x[1]);
@@ -29765,7 +29879,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1429);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::HOST_GET_BOOT_INFO));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29799,6 +29914,110 @@ mod tests {
              [3, 0, 0, 0, 0, 0, 0, 0, 0], 4),
             (libsys_fn::HOST_GET_BOOT_INFO,
              [3, 0x10, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn processor_set_assignment_family() {
+        for (name, index) in [
+            ("_processor_assign", libsys_fn::PROCESSOR_ASSIGN),
+            ("_processor_get_assignment",
+             libsys_fn::PROCESSOR_GET_ASSIGNMENT),
+            ("_task_assign", libsys_fn::TASK_ASSIGN),
+            ("_task_assign_default",
+             libsys_fn::TASK_ASSIGN_DEFAULT),
+            ("_task_get_assignment",
+             libsys_fn::TASK_GET_ASSIGNMENT),
+            ("_thread_assign", libsys_fn::THREAD_ASSIGN),
+            ("_thread_assign_default",
+             libsys_fn::THREAD_ASSIGN_DEFAULT),
+            ("_thread_get_assignment",
+             libsys_fn::THREAD_GET_ASSIGNMENT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1437);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(64, 8);
+        // task/thread get_assignment allocates the one
+        // set; both report the same port.
+        assert_eq!(call(&mut core, libsys_fn::TASK_GET_ASSIGNMENT,
+                        [1, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let pset = u64::from(rd32(&core, out));
+        assert_ne!(pset, 0);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_GET_ASSIGNMENT,
+                        [2, out + 4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u64::from(rd32(&core, out + 4)), pset);
+        // Assign to that set / assign_default succeed.
+        for (index, x) in [
+            (libsys_fn::TASK_ASSIGN, [1, pset, 1, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::THREAD_ASSIGN, [2, pset, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::TASK_ASSIGN_DEFAULT,
+             [1, 1, 0, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::THREAD_ASSIGN_DEFAULT,
+             [2, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x), 0);
+        }
+        // Processor: unknown before host_processors,
+        // then a handed-out port assigns/reports pset.
+        assert_eq!(call(&mut core,
+                        libsys_fn::PROCESSOR_GET_ASSIGNMENT,
+                        [9999, out, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, libsys_fn::HOST_PROCESSORS,
+                        [3, out, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        let array = u64::from_le_bytes(
+            guest_bytes(&core, out, 8).try_into().unwrap(),
+        );
+        assert_ne!(array, 0);
+        assert_eq!(rd32(&core, out + 8), 4);
+        let cpu = u64::from(rd32(&core, array));
+        assert_ne!(cpu, 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::PROCESSOR_GET_ASSIGNMENT,
+                        [cpu, out + 16, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u64::from(rd32(&core, out + 16)), pset);
+        assert_eq!(call(&mut core, libsys_fn::PROCESSOR_ASSIGN,
+                        [cpu, pset, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // Unknown set / non-self / null out.
+        for (index, x, want) in [
+            (libsys_fn::TASK_ASSIGN,
+             [1, 9999, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_ASSIGN,
+             [2, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PROCESSOR_ASSIGN,
+             [cpu, 9999, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_ASSIGN,
+             [2, pset, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::TASK_ASSIGN_DEFAULT,
+             [9999, 0, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::TASK_GET_ASSIGNMENT,
+             [9999, out, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::THREAD_ASSIGN,
+             [1, pset, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_ASSIGN_DEFAULT,
+             [9999, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_GET_ASSIGNMENT,
+             [2, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PROCESSOR_GET_ASSIGNMENT,
+             [cpu, 0, 0, 0, 0, 0, 0, 0, 0], 4),
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
