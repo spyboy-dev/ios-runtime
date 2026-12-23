@@ -187,6 +187,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSMachPort, _OBJC_METACLASS_$_NSMachPort, "
          "_OBJC_CLASS_$_NSMessagePort, _OBJC_METACLASS_$_NSMessagePort, "
          "_OBJC_CLASS_$_NSMachBootstrapServer, _OBJC_METACLASS_$_NSMachBootstrapServer, "
+         "_OBJC_CLASS_$_NSMessagePortNameServer, _OBJC_METACLASS_$_NSMessagePortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
          "_OBJC_CLASS_$_NSURLSessionTask, _OBJC_METACLASS_$_NSURLSessionTask, "
@@ -385,3 +386,4 @@ build_one fileversion GateFileVersionApp com.example.gate.fileversion
 build_one machport GateMachPortApp com.example.gate.machport
 build_one messageport GateMessagePortApp com.example.gate.messageport
 build_one machbootstrap GateMachBootstrapApp com.example.gate.machbootstrap
+build_one messageportnameserver GateMessagePortNameServerApp com.example.gate.messageportnameserver

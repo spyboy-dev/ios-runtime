@@ -3420,6 +3420,26 @@ enum {
 + (NSMachBootstrapServer *)sharedInstance;
 @end
 
+// NSMessagePortNameServer: one shared
+// registry in-process, and the system
+// default name server in-process because
+// no other name service exists here. Its
+// registry is its own, apart from the
+// bootstrap server. Registered names are
+// held as real values; a non-nil host
+// lookup answers nil with no name service
+// or remote host in-process. Invalid
+// names, hosts and ports (including a
+// name-server port) raise
+// NSInvalidArgumentException with the
+// registry staying. The port selectors
+// do not leak onto the name server.
+// Equality and hash are by identity;
+// there is no copy.
+@interface NSMessagePortNameServer : NSPortNameServer
++ (NSMessagePortNameServer *)sharedInstance;
+@end
+
 // NSURLDownload: request, delegate, resume
 // data, destination, allow-overwrite,
 // deletes-file-upon-failure and cancel state
