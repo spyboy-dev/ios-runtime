@@ -765,6 +765,16 @@ enum FoundationObject {
         locked: bool,
         lock_date: Option<f64>,
     },
+    /// NSPortCoder (gate widening 121). Receive port, send
+    /// port, components and encoded port objects held as
+    /// real values in-process. No connection is created
+    /// and no port message is sent or received.
+    PortCoder {
+        receive_port: Option<ObjectId>,
+        send_port: Option<ObjectId>,
+        components: Vec<ObjectId>,
+        encoded_ports: Vec<ObjectId>,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1803,6 +1813,9 @@ impl FoundationRuntime {
             FoundationObject::FileVersion { .. } => "NSFileVersion".to_string(),
             FoundationObject::DistributedLock { .. } => {
                 "NSDistributedLock".to_string()
+            }
+            FoundationObject::PortCoder { .. } => {
+                "NSPortCoder".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
@@ -18546,6 +18559,130 @@ mod tests {
             &[ov(other)]).unwrap(),
             FoundationValue::Bool(false));
         assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn port_coder_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSPortCoder";
+        let ov = FoundationValue::Object;
+        // Plain init: no ports, no components, no
+        // connection, nothing to decode.
+        let coder = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", coder, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "connection",
+            coder, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isBycopy", coder,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isByref", coder,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let desc_id = rt.send_message(cls, "description",
+            coder, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSPortCoder"));
+        assert!(desc.contains("components: 0"));
+        assert!(desc.contains("encodedPorts: 0"));
+        // Ports and components held as real values.
+        let recv = rt.alloc_default("NSPort").unwrap();
+        rt.send_message("NSPort", "init", recv, &[])
+            .unwrap();
+        let send = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        rt.send_message("NSMessagePort", "init", send,
+            &[]).unwrap();
+        let data = rt.nsdata(&[1, 2, 3]);
+        let comps = rt.nsarray(&[data, recv]);
+        rt.send_message(cls,
+            "initWithReceivePort:sendPort:components:",
+            coder, &[ov(recv), ov(send), ov(comps)])
+            .unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            coder, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("components: 2"));
+        // Bad ports or components raise, old stay.
+        let number = rt.alloc_default("NSNumber").unwrap();
+        assert!(rt.send_message(cls,
+            "initWithReceivePort:sendPort:components:",
+            coder, &[ov(number), ov(send), ov(comps)])
+            .is_err());
+        let bad_comps = rt.nsarray(&[number]);
+        assert!(rt.send_message(cls,
+            "initWithReceivePort:sendPort:components:",
+            coder, &[ov(recv), ov(send), ov(bad_comps)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithReceivePort:sendPort:components:",
+            coder, &[ov(recv), ov(send), ov(number)])
+            .is_err());
+        let desc_id = rt.send_message(cls, "description",
+            coder, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("components: 2"));
+        // encodePortObject holds ports in order;
+        // decodePortObject answers them back FIFO.
+        rt.send_message(cls, "encodePortObject:", coder,
+            &[ov(recv)]).unwrap();
+        rt.send_message(cls, "encodePortObject:", coder,
+            &[ov(send)]).unwrap();
+        assert!(rt.send_message(cls, "encodePortObject:",
+            coder, &[ov(number)]).is_err());
+        assert!(rt.send_message(cls, "encodePortObject:",
+            coder, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), ov(recv));
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), ov(send));
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), FoundationValue::Null);
+        // Factory holds a fresh coder; nil ports and
+        // nil components hold none.
+        let other = rt.send_class_message(cls,
+            "portCoderWithReceivePort:sendPort:components:",
+            &[FoundationValue::Null,
+              FoundationValue::Null,
+              FoundationValue::Null])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, coder);
+        assert_eq!(rt.send_message(cls, "connection",
+            other, &[]).unwrap(), FoundationValue::Null);
+        assert!(rt.send_class_message(cls,
+            "portCoderWithReceivePort:sendPort:components:",
+            &[ov(number), FoundationValue::Null,
+              FoundationValue::Null]).is_err());
+        // dispatch hands the held components off:
+        // nothing is sent in-process and the held
+        // components and encoded ports clear.
+        rt.send_message(cls, "encodePortObject:", coder,
+            &[ov(recv)]).unwrap();
+        rt.send_message(cls, "dispatch", coder, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            coder, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("components: 0"));
+        assert!(desc.contains("encodedPorts: 0"));
+        // Coder selectors do not leak onto a port;
+        // port selectors do not leak onto a coder.
+        assert!(rt.send_message("NSPort",
+            "encodePortObject:", recv, &[ov(recv)])
+            .is_err());
+        assert!(rt.send_message(cls, "isValid", coder,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", coder,
+            &[ov(coder)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", coder,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", coder, &[])
             .unwrap(),
             rt.send_message(cls, "hash", other, &[])
                 .unwrap());

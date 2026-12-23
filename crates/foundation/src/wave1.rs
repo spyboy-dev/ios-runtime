@@ -4099,6 +4099,20 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSPortCoder", &[
+            ("portCoderWithReceivePort:sendPort:components:", "@@:@@@"),
+            ("init", "@@:"),
+            ("initWithReceivePort:sendPort:components:", "@@:@@@"),
+            ("connection", "@@:"),
+            ("encodePortObject:", "v@:@"),
+            ("decodePortObject", "@@:"),
+            ("isBycopy", "c@:"),
+            ("isByref", "c@:"),
+            ("dispatch", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22321,6 +22335,12 @@ impl FoundationRuntime {
                 locked: false,
                 lock_date: None,
             },
+            "NSPortCoder" => FoundationObject::PortCoder {
+                receive_port: None,
+                send_port: None,
+                components: Vec::new(),
+                encoded_ports: Vec::new(),
+            },
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22617,6 +22637,9 @@ impl FoundationRuntime {
             "NSDistributedLock" => {
                 self.distributed_lock_send(selector, receiver, args)
             }
+            "NSPortCoder" => {
+                self.port_coder_send(selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -22906,6 +22929,25 @@ impl FoundationRuntime {
                             path: Some(path),
                             locked: false,
                             lock_date: None,
+                        },
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSPortCoder" => match selector {
+                // Gate widening 121. The factory holds
+                // the validated ports and components
+                // as real values; bad values raise
+                // NSInvalidArgumentException.
+                "portCoderWithReceivePort:sendPort:components:" => {
+                    let (receive_port, send_port, components) =
+                        self.port_coder_parts(args)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::PortCoder {
+                            receive_port,
+                            send_port,
+                            components,
+                            encoded_ports: Vec::new(),
                         },
                     )))
                 }
@@ -48647,6 +48689,222 @@ impl FoundationRuntime {
                 }
             }
             _ => Err(no_method("NSDistributedLock", selector)),
+        }
+    }
+
+    fn port_coder_port(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        // Gate widening 121. A port argument is nil
+        // or a real NSPort (not a name server); any
+        // other value raises
+        // NSInvalidArgumentException.
+        match a_opt_obj(args, index) {
+            None => Ok(None),
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::Port { kind, .. })
+                    if !matches!(
+                        *kind,
+                        "NSMachBootstrapServer"
+                            | "NSPortNameServer"
+                            | "NSMessagePortNameServer"
+                            | "NSSocketPortNameServer"
+                    )
+            ) => Ok(Some(id)),
+            Some(_) => Err(provider_invalid(
+                "NSPortCoder port must be an NSPort",
+            )),
+        }
+    }
+
+    fn port_coder_parts(
+        &self,
+        args: &[FoundationValue],
+    ) -> Result<
+        (Option<ObjectId>, Option<ObjectId>, Vec<ObjectId>),
+        FoundationError,
+    > {
+        // Gate widening 121. Receive port, send port
+        // and components validated before anything
+        // is stored; components are nil or an array
+        // of NSData and NSPort values, copied.
+        let receive_port = self.port_coder_port(args, 0)?;
+        let send_port = self.port_coder_port(args, 1)?;
+        let components = match a_opt_obj(args, 2) {
+            None => Vec::new(),
+            Some(id) => {
+                let items = self.array_items(id).map_err(|_| {
+                    provider_invalid(
+                        "NSPortCoder components must be an NSArray",
+                    )
+                })?;
+                for item in &items {
+                    let ok = matches!(
+                        self.objects.get(item),
+                        Some(FoundationObject::Data(_))
+                    ) || matches!(
+                        self.objects.get(item),
+                        Some(FoundationObject::Port { kind, .. })
+                            if !matches!(
+                                *kind,
+                                "NSMachBootstrapServer"
+                                    | "NSPortNameServer"
+                                    | "NSMessagePortNameServer"
+                                    | "NSSocketPortNameServer"
+                            )
+                    );
+                    if !ok {
+                        return Err(provider_invalid(
+                            "NSPortCoder components must be NSData or NSPort values",
+                        ));
+                    }
+                }
+                items
+            }
+        };
+        Ok((receive_port, send_port, components))
+    }
+
+    fn port_coder_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 121. Receive port, send
+        // port, components and encoded port
+        // objects held as real values in-process.
+        // Plain init holds no ports and no
+        // components; the init and factory hold
+        // the validated ports and a copy of the
+        // components. encodePortObject: holds the
+        // port in order and decodePortObject
+        // answers held ports back FIFO, nil when
+        // none. isBycopy and isByref answer false:
+        // no bycopy or byref encoding is held.
+        // connection answers nil: no NSConnection
+        // is created. dispatch hands the held
+        // components off and clears them with the
+        // encoded ports; no port message is sent
+        // or received in-process. A non-NSPort
+        // port, non-array components, or a
+        // component that is neither NSData nor
+        // NSPort raises NSInvalidArgumentException
+        // with old values staying. Identity
+        // equality and hash, no copy.
+        let (receive_port, send_port, components,
+             encoded_ports) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::PortCoder {
+                    receive_port,
+                    send_port,
+                    components,
+                    encoded_ports,
+                }) => (
+                    *receive_port,
+                    *send_port,
+                    components.clone(),
+                    encoded_ports.clone(),
+                ),
+                _ => return Err(missing("NSPortCoder")),
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::PortCoder {
+                        receive_port: None,
+                        send_port: None,
+                        components: Vec::new(),
+                        encoded_ports: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithReceivePort:sendPort:components:" => {
+                let (receive_port, send_port, components) =
+                    self.port_coder_parts(args)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::PortCoder {
+                        receive_port,
+                        send_port,
+                        components,
+                        encoded_ports: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "connection" => Ok(FoundationValue::Null),
+            "isBycopy" | "isByref" => {
+                Ok(FoundationValue::Bool(false))
+            }
+            "encodePortObject:" => {
+                let port = self.port_coder_port(args, 0)?
+                    .ok_or_else(|| {
+                        provider_invalid(
+                            "NSPortCoder port must be an NSPort",
+                        )
+                    })?;
+                if let Some(FoundationObject::PortCoder {
+                    encoded_ports, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    encoded_ports.push(port);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "decodePortObject" => {
+                if encoded_ports.is_empty() {
+                    return Ok(FoundationValue::Null);
+                }
+                let port = encoded_ports[0];
+                if let Some(FoundationObject::PortCoder {
+                    encoded_ports, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    encoded_ports.remove(0);
+                }
+                Ok(FoundationValue::Object(port))
+            }
+            "dispatch" => {
+                if let Some(FoundationObject::PortCoder {
+                    components,
+                    encoded_ports,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    components.clear();
+                    encoded_ports.clear();
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSPortCoder: {:#x}> {{ receivePort: {}, sendPort: {}, components: {}, encodedPorts: {} }}",
+                    receiver.0,
+                    if receive_port.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if send_port.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    components.len(),
+                    encoded_ports.len(),
+                )),
+            )),
+            _ => Err(no_method("NSPortCoder", selector)),
         }
     }
 

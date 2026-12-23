@@ -3445,6 +3445,7 @@ impl FoundationRuntime {
             | "NSSocketPortNameServer"
             | "NSSocketPort"
             | "NSDistributedLock"
+            | "NSPortCoder"
         ) {
             return None;
         }
@@ -3552,6 +3553,7 @@ impl FoundationRuntime {
             | "NSSocketPortNameServer"
             | "NSSocketPort"
             | "NSDistributedLock"
+            | "NSPortCoder"
         ) {
             return None;
         }
