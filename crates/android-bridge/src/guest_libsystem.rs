@@ -20561,4 +20561,117 @@ mod tests {
         // Failure never writes a fake termios.
         assert_eq!(guest_bytes(&core, buf, 64), vec![0xa5u8; 64]);
     }
+
+    #[test]
+    fn wait_family_symbols_and_echild_model() {
+        // wait family had no alias and answered
+        // ENOSYS. The guest has no children and no
+        // way to make one, so every form is -1
+        // ECHILD with status/rusage untouched.
+        for (symbol, index) in [
+            ("_wait", libsys_fn::WAIT),
+            ("_waitpid", libsys_fn::WAITPID),
+            ("_wait3", libsys_fn::WAIT3),
+            ("_wait4", libsys_fn::WAIT4),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        // Child creation and waitid stay unmapped
+        // ENOSYS, which is what makes ECHILD true.
+        for symbol in [
+            "_fork",
+            "_vfork",
+            "_posix_spawn",
+            "_system",
+            "_popen",
+            "_waitid",
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), None, "{symbol}");
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let status = core.data_alloc(256, 8);
+        let rusage = core.data_alloc(256, 8);
+        put_bytes(&mut core, status, &[0xa5u8; 64]);
+        put_bytes(&mut core, rusage, &[0x5au8; 64]);
+        // wait: status pointer, NULL, and unmapped
+        // all answer ECHILD, never EFAULT.
+        for ptr in [status, 0, 0xdead_0000] {
+            assert_eq!(
+                call(&mut core, libsys_fn::WAIT, [ptr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), ECHILD);
+        }
+        // waitpid: every pid selector, WNOHANG and
+        // WUNTRACED/WCONTINUED included, is ECHILD,
+        // never the 0 that would claim a live child.
+        for pid in [u64::MAX, 0, 1, 501, u64::MAX - 500] {
+            for options in [0u64, 1, 2, 0x10, 0x13] {
+                assert_eq!(
+                    call(
+                        &mut core,
+                        libsys_fn::WAITPID,
+                        [pid, status, options, 0, 0, 0, 0, 0, 0]
+                    ),
+                    -1
+                );
+                assert_eq!(errno(&cell, &mut core), ECHILD);
+            }
+        }
+        // wait3/wait4 carry rusage, also untouched.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::WAIT3,
+                [status, 1, rusage, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ECHILD);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::WAIT4,
+                [u64::MAX, status, 0, rusage, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ECHILD);
+        // Unknown option bits are EINVAL, checked
+        // before the child search.
+        for (index, x) in [
+            (libsys_fn::WAITPID, [u64::MAX, status, 4, 0, 0, 0, 0, 0, 0]),
+            (libsys_fn::WAIT3, [status, 0x20, rusage, 0, 0, 0, 0, 0, 0]),
+            (
+                libsys_fn::WAIT4,
+                [u64::MAX, status, u64::MAX, rusage, 0, 0, 0, 0, 0],
+            ),
+        ] {
+            assert_eq!(call(&mut core, index, x), -1);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        // Failure never writes status or rusage.
+        assert_eq!(guest_bytes(&core, status, 64), vec![0xa5u8; 64]);
+        assert_eq!(guest_bytes(&core, rusage, 64), vec![0x5au8; 64]);
+    }
 }
