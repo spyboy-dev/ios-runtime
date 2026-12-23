@@ -3927,28 +3927,31 @@ mod tests {
             .as_object()
             .unwrap();
         assert_eq!(conn, again);
+        // NSMetadataQuery and NSConnection have real wave1
+        // implementations now; the batch property round-trip
+        // uses a batch-only class.
         let query = rt.alloc(FoundationObject::External {
             addr: 0,
-            class: "NSMetadataQuery".to_string(),
+            class: "NSMorphology".to_string(),
         });
         let name = rt.nsstring("main");
         rt.send_message(
-            "NSMetadataQuery",
-            "setPredicate:",
+            "NSMorphology",
+            "setGrammaticalGender:",
             query,
             &[FoundationValue::Object(name)],
         )
         .unwrap();
         let read_back = rt
-            .send_message("NSMetadataQuery", "predicate", query, &[])
+            .send_message("NSMorphology", "grammaticalGender", query, &[])
             .unwrap()
             .as_object()
             .unwrap();
         assert_eq!(read_back, name);
         assert_eq!(
-            rt.send_message("NSMetadataQuery", "isStarted", query, &[])
+            rt.send_message("NSMorphology", "definiteness", query, &[])
                 .unwrap(),
-            FoundationValue::Bool(false)
+            FoundationValue::Null
         );
     }
 }
