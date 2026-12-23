@@ -21424,4 +21424,156 @@ mod tests {
         );
         assert_eq!(errno(&cell, &mut core), ENOENT);
     }
+
+    #[test]
+    fn tmpfile_family_symbols_and_guest_round_trip() {
+        // tmpfile/tmpnam/tempnam had no alias and
+        // answered ENOSYS. tmpnam_r is not Darwin
+        // and stays ENOSYS, never guessed.
+        for (symbol, index) in [
+            ("_tmpfile", libsys_fn::TMPFILE),
+            ("_tmpnam", libsys_fn::TMPNAM),
+            ("_tempnam", libsys_fn::TEMPNAM),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn_for_symbol("_tmpnam_r"), None);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(256, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+
+        // tmpfile: real FILE, write/seek/read back,
+        // fclose clean, second tmpfile distinct.
+        let file = call(&mut core, libsys_fn::TMPFILE, [0; 9]);
+        assert!(file != 0, "tmpfile NULL");
+        let payload = put(&mut core, "hello");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FWRITE,
+                [payload, 1, 5, file as u64, 0, 0, 0, 0, 0]
+            ),
+            5
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FSEEK,
+                [file as u64, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let buf = core.data_alloc(64, 8);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FREAD,
+                [buf, 1, 5, file as u64, 0, 0, 0, 0, 0]
+            ),
+            5
+        );
+        assert_eq!(core.read_bytes(buf, 5).unwrap(), b"hello");
+        let file2 = call(&mut core, libsys_fn::TMPFILE, [0; 9]);
+        assert!(file2 != 0 && file2 != file);
+        assert_eq!(
+            call(&mut core, libsys_fn::FCLOSE, [file as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::FCLOSE, [file2 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // tmpnam(NULL): static buffer, same pointer
+        // each call, name unused and nothing made.
+        let first = call(&mut core, libsys_fn::TMPNAM, [0; 9]);
+        assert!(first != 0);
+        let name = read_cstr_lossy(&core, first as u64);
+        assert!(name.starts_with("/tmp/tmp."), "{name}");
+        assert_eq!(name.len(), "/tmp/tmp.".len() + 6, "{name}");
+        let probe = put(&mut core, &name);
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [probe, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        let second = call(&mut core, libsys_fn::TMPNAM, [0; 9]);
+        assert_eq!(second, first);
+        // tmpnam(s) writes in place and returns s.
+        let slot = core.data_alloc(1024, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::TMPNAM, [slot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            slot as i64
+        );
+        assert!(read_cstr_lossy(&core, slot).starts_with("/tmp/tmp."));
+
+        // tempnam: heap string, caller directory and
+        // five-char prefix honoured, freeable.
+        let dir = put(&mut core, "/tmp");
+        let prefix = put(&mut core, "abcdefg");
+        let made = call(
+            &mut core,
+            libsys_fn::TEMPNAM,
+            [dir, prefix, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(made != 0);
+        let name = read_cstr_lossy(&core, made as u64);
+        assert!(name.starts_with("/tmp/abcde"), "{name}");
+        assert_eq!(name.len(), "/tmp/abcde".len() + 6, "{name}");
+        call(&mut core, libsys_fn::FREE, [made as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // NULL dir/prefix fall back to TMPDIR/tmp.
+        let made = call(&mut core, libsys_fn::TEMPNAM, [0; 9]);
+        assert!(made != 0);
+        assert!(read_cstr_lossy(&core, made as u64).starts_with("/tmp/tmp."));
+        call(&mut core, libsys_fn::FREE, [made as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        // Failures are NULL with errno: missing
+        // directory ENOENT, file as directory
+        // ENOTDIR, slash in prefix EINVAL.
+        let missing = put(&mut core, "/tmp/no-such-dir-tempnam");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TEMPNAM,
+                [missing, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        let slash = put(&mut core, "a/b");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TEMPNAM,
+                [dir, slash, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+    }
 }
